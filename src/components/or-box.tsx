@@ -189,25 +189,25 @@ function LapPane({ pack, playhead, playing }: { pack: CasePack; playhead: number
   const scheduled = pack.media.fieldClips.find((clip) => playhead >= clip.t_start && playhead < clip.t_end);
   const segment = scheduled?.available ? scheduled : null;
   const media = proxy ?? segment;
-  const mediaReady = media && failedUrl !== media.url;
-  const showMasks = Boolean(mediaReady);
+  const activeMedia = media && failedUrl !== media.url ? media : null;
+  const showMasks = Boolean(activeMedia);
   const phase = activeLapPhase(playhead);
   useEffect(() => {
     const video = videoRef.current;
-    if (!video || !mediaReady) return;
-    const target = Math.max(0, (playhead - mediaReady.t_start) / 1000);
+    if (!video || !activeMedia) return;
+    const target = Math.max(0, (playhead - activeMedia.t_start) / 1000);
     if (Math.abs(video.currentTime - target) > 0.3) video.currentTime = target;
     if (playing) {
       void video.play().catch(() => undefined);
     } else {
       video.pause();
     }
-  }, [mediaReady, playhead, playing]);
+  }, [activeMedia, playhead, playing]);
   if (pack.manifest.case_id === "track-a") return <Gap label="laparoscopic field" />;
   return (
     <div className="relative aspect-video overflow-hidden border border-zinc-700 bg-black">
-      {mediaReady ? (
-        <video key={mediaReady.url} ref={videoRef} src={mediaReady.url} muted playsInline preload="metadata" onError={() => setFailedUrl(mediaReady.url)} className="absolute inset-0 h-full w-full object-contain" aria-label="Pseudonymized laparoscopic field film" />
+      {activeMedia ? (
+        <video key={activeMedia.url} ref={videoRef} src={activeMedia.url} muted playsInline preload="metadata" onError={() => setFailedUrl(activeMedia.url)} className="absolute inset-0 h-full w-full object-contain" aria-label="Pseudonymized laparoscopic field film" />
       ) : (
         <div className="hatched-dark absolute inset-0 grid place-items-center px-6 text-center">
           <div>
@@ -232,14 +232,14 @@ function LapPane({ pack, playhead, playing }: { pack: CasePack; playhead: number
           <text x="364" y="159" fill="#60a5fa" fontFamily="Arial, sans-serif" fontSize="12" fontWeight="600">Clipper</text>
         </svg>
       )}
-      {mediaReady && <div className="absolute inset-y-10 left-1.5 flex w-[26%] max-w-44 flex-col justify-center gap-0.5">
+      {activeMedia && <div className="absolute inset-y-10 left-1.5 flex w-[26%] max-w-44 flex-col justify-center gap-0.5">
         {lapPhases.map((label, index) => (
           <div key={label} className={`px-2.5 py-1 text-[clamp(6px,.72vw,9px)] leading-tight shadow-sm ${phase === index ? "bg-emerald-600/90 font-bold text-white" : "bg-zinc-950/52 font-medium text-zinc-400"}`} style={{ clipPath: "polygon(0 0,93% 0,100% 50%,93% 100%,0 100%,5% 50%)" }}>
             ({index + 1}) {label}
           </div>
         ))}
       </div>}
-      {mediaReady && (
+      {activeMedia && (
         <div className="absolute right-3 top-12 min-w-36 border border-zinc-500/60 bg-black/72 px-3 py-2 text-zinc-300 shadow-lg backdrop-blur-[1px]">
           <p className="mb-1.5 text-right text-sm font-black tracking-[0.16em]">CVS</p>
           <p className="text-right font-mono text-[9px] font-bold text-amber-300">NOT DOCUMENTED</p>
@@ -258,8 +258,8 @@ function LapPane({ pack, playhead, playing }: { pack: CasePack; playhead: number
         <ScanLine className="size-3 text-cyan-300" /> Lap · hero
       </div>
       <div className="absolute right-3 top-3 bg-black/75 px-2 py-1 text-right font-mono text-[8px] uppercase tracking-[0.14em] text-amber-200">
-        {mediaReady ? "PSEUDONYMIZED FILM" : "SIMULATED / NO FILM"}
-        {mediaReady && <span className="ml-2 text-zinc-500">Overlay simulated · SciAlytics-class</span>}
+        {activeMedia ? "PSEUDONYMIZED FILM" : "SIMULATED / NO FILM"}
+        {activeMedia && <span className="ml-2 text-zinc-500">Overlay simulated · SciAlytics-class</span>}
       </div>
       <div className="absolute bottom-3 left-3 bg-black/80 px-2 py-1 font-mono text-xs font-bold text-white">{timecode(playhead)}</div>
     </div>
@@ -378,7 +378,7 @@ function FilmPlayer({
   useEffect(() => {
     const key = (event: KeyboardEvent) => {
       if (["INPUT", "TEXTAREA"].includes((event.target as HTMLElement).tagName)) return;
-      if (event.code === "Space") { event.preventDefault(); setPlaying((value) => !value); }
+      if (event.code === "Space") { event.preventDefault(); setPlaying(!playing); }
       if (event.key.toLowerCase() === "j") setPlayhead(Math.max(0, playhead - 10000));
       if (event.key.toLowerCase() === "l") setPlayhead(Math.min(duration, playhead + 10000));
       if (event.key === "ArrowLeft") setPlayhead(Math.max(0, playhead - 5000));
@@ -386,7 +386,7 @@ function FilmPlayer({
     };
     window.addEventListener("keydown", key);
     return () => window.removeEventListener("keydown", key);
-  }, [duration, playhead, setPlayhead]);
+  }, [duration, playhead, playing, setPlayhead, setPlaying]);
 
   const currentSample = pack.physio.reduce((best, sample) => Math.abs(sample.t - playhead) < Math.abs(best.t - playhead) ? sample : best, pack.physio[0]);
   return (
