@@ -25,7 +25,7 @@ export type CaseMeta = {
   end: string;
   patient: string;
   asa: string;
-  team: { role: string; name: string }[];
+  team: { role: string; name?: string }[];
   ebl: string;
   neuro: string;
   drain: string;

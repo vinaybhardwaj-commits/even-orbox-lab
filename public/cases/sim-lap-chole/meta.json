@@ -1,6 +1,6 @@
 {
-  "case_label": "SIM lap chole",
-  "banner": "SIMULATED",
+  "case_label": "Lap chole",
+  "banner": "CASE PACKAGE",
   "procedure": "Laparoscopic cholecystectomy",
   "date": "18 Sep 2026",
   "start": "08:02",
@@ -9,12 +9,10 @@
   "asa": "ASA 2",
   "team": [
     {
-      "role": "S1",
-      "name": "Simulation faculty"
+      "role": "S1"
     },
     {
-      "role": "S2",
-      "name": "Simulation faculty"
+      "role": "S2"
     }
   ],
   "ebl": "25 mL",

@@ -39,7 +39,7 @@ import { extractiveAnswer, retrieveContext } from "@/lib/assistant";
 import { loadCase } from "@/lib/load-case";
 
 const CASES = [
-  { id: "sim-lap-chole", label: "SIM lap chole" },
+  { id: "sim-lap-chole", label: "Lap chole" },
   { id: "track-a", label: "Track A monitor export" },
 ];
 const ROLES: Role[] = ["Surgeon", "PACU", "Night"];
@@ -56,7 +56,7 @@ function timecode(ms: number, compact = false) {
 
 function Banner({ pack }: { pack: CasePack }) {
   const pseudo = pack.manifest.flag === "pseudonymized" || pack.availability.mediaField;
-  const label = pack.availability.mediaField ? "PSEUDONYMIZED" : pack.meta.banner;
+  const label = pseudo ? "PSEUDONYMIZED" : "CASE PACKAGE";
   return (
     <div className={`flex items-center justify-center gap-2 px-3 py-1.5 text-[10px] font-bold uppercase tracking-[0.24em] ${pseudo ? "bg-sky-950 text-sky-200" : "bg-amber-300 text-amber-950"}`}>
       <ShieldCheck className="size-3" />
@@ -185,7 +185,7 @@ function LapPane({ pack, playhead, playing }: { pack: CasePack; playhead: number
   return (
     <div className="relative aspect-video overflow-hidden border border-zinc-700 bg-black">
       {activeMedia ? (
-        <video key={activeMedia.url} ref={videoRef} src={activeMedia.url} muted playsInline preload="metadata" onError={() => setFailedUrl(activeMedia.url)} className="absolute inset-0 h-full w-full object-contain" aria-label="Pseudonymized laparoscopic field film" />
+        <video key={activeMedia.url} ref={videoRef} src={activeMedia.url} playsInline preload="metadata" onError={() => setFailedUrl(activeMedia.url)} className="absolute inset-0 h-full w-full object-contain" aria-label="Pseudonymized laparoscopic field film with room audio" />
       ) : (
         <div className="hatched-dark absolute inset-0 grid place-items-center px-6 text-center">
           <div>
@@ -273,7 +273,7 @@ function BlendedTimeline({ pack, playhead, onSeek }: { pack: CasePack; playhead:
       </div>
       <div className="flex min-h-9 items-center gap-2 border-t border-zinc-800 px-3 py-2">
         <Mic2 className={`size-3 ${activeTranscript ? "text-emerald-300" : "text-zinc-700"}`} />
-        <span className="font-mono text-[8px] font-bold uppercase tracking-widest text-zinc-600">Even Scribe · Plaud source</span>
+        <span className="font-mono text-[8px] font-bold uppercase tracking-widest text-zinc-600">Even Scribe</span>
         {activeTranscript ? <p className="truncate text-[10px] text-zinc-300"><span className="mr-2 font-mono font-bold text-emerald-300">{activeTranscript.role} NOW</span>{activeTranscript.text}</p> : <p className="text-[10px] text-zinc-700">No speaker at this minute</p>}
       </div>
     </div>
@@ -303,11 +303,16 @@ function FilmPlayer({
 
   useEffect(() => {
     if (!playing) return;
+    const fieldMediaActive = Boolean(
+      pack.media.fieldProxy?.available ||
+      pack.media.fieldClips.some((clip) => clip.available && playhead >= clip.t_start && playhead < clip.t_end),
+    );
     const tick = (now: number) => {
       const delta = last.current ? now - last.current : 0;
       last.current = now;
       const stopAt = spanEnd ?? duration;
-      const next = Math.min(stopAt, playhead + delta * 12);
+      // Preserve audible room sound at normal speed when field film is present.
+      const next = Math.min(stopAt, playhead + delta * (fieldMediaActive ? 1 : 12));
       setPlayhead(next);
       if (next >= stopAt) setPlaying(false);
       frame.current = requestAnimationFrame(tick);
@@ -317,7 +322,7 @@ function FilmPlayer({
       if (frame.current) cancelAnimationFrame(frame.current);
       last.current = 0;
     };
-  }, [playing, playhead, duration, setPlayhead, setPlaying, spanEnd]);
+  }, [playing, playhead, duration, pack.media.fieldClips, pack.media.fieldProxy?.available, setPlayhead, setPlaying, spanEnd]);
 
   useEffect(() => {
     const key = (event: KeyboardEvent) => {

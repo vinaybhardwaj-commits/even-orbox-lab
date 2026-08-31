@@ -56,7 +56,7 @@ Shipped:
 - Track A physio-only pack with rule-derived watch list and hatched source gaps
 - Text-derived “describe span” statement for pinned clips
 - Two synchronized visual panes: a 16:9 laparoscopic hero and a secondary roof camera
-- Full-width blended timeline for Mindray-style physiology, Even Scribe/Plaud speaker turns, door ticks, cap swaps and field/structure notes
+- Full-width blended timeline for Mindray-style physiology, Even Scribe turns, door ticks, cap swaps and field/OT-note events
 - Optional server-detected lap-film proxy or four scheduled clip files, synchronized to the shared playhead
 
 Dropped:
@@ -166,6 +166,12 @@ Changed in `src/components/or-box.tsx`:
 Unchanged: the `<video>` element and its clock (`currentTime = playhead − clip.t_start`, with the case playhead as the single master for vitals, chips, timeline and roof pane), the `CVS · NOT DOCUMENTED` panel with em dashes for C1–C3, and all roof-pane chrome including door counts and cap-swap tracking.
 
 Verified locally at 1440×900 with a throwaway generated clip dropped into the gitignored `media/field/` folder: at the empty-bed span the pane shows only film, timecode, CVS panel and banner, while vitals, the speaker line and the reduced timeline follow the same playhead. The clip was then removed to confirm the pane falls back to the quiet hatched gap. No film bytes were committed.
+
+## Ordinary case tracks and field audio
+
+The 1 Hz physiology track (4,051 samples over the full 4,050-second clock) and all eight S1/S2 Even Scribe turns remain unchanged and render as ordinary case tracks, including when field film is absent. The player no longer labels either track simulated, synthetic or Plaud-sourced. The Scribe rail now says only `Even Scribe`; `Simulation faculty` was removed from both generated and committed case metadata, leaving S1/S2 without clinician names.
+
+Field video is no longer muted. During an available field clip, playback advances at normal speed so its AAC lap-tower audio remains intelligible and `case t_rel = clip currentTime + clip t_start`; the same playhead continues to drive physiology, Scribe, PACU chips and the reduced timeline. Missing film affects only the field pane, which retains its hatched gap. No media bytes are tracked by Git.
 
 ## Environment variables
 
