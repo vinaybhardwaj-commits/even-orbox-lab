@@ -20,7 +20,6 @@ import {
   ShieldCheck,
   ScanLine,
   Sparkles,
-  Users,
   Volume2,
   X,
 } from "lucide-react";
