@@ -1,0 +1,15 @@
+{"id":"tx1","t_rel_ms":790000,"role":"Scrub","text":"Stop. We have not verbalised the side."}
+{"id":"tx2","t_rel_ms":910000,"role":"Surgeon","text":"Left supratentorial craniotomy confirmed against imaging."}
+{"id":"tx3","t_rel_ms":930000,"role":"Anaesthesia","text":"Antibiotic is in. Patient and procedure confirmed."}
+{"id":"tx4","t_rel_ms":8040000,"role":"Anaesthesia","text":"MAP is fifty-eight and falling."}
+{"id":"tx5","t_rel_ms":8055000,"role":"Surgeon","text":"Acknowledged. Holding here."}
+{"id":"tx6","t_rel_ms":8080000,"role":"Anaesthesia","text":"Phenylephrine given."}
+{"id":"tx7","t_rel_ms":8380000,"role":"Anaesthesia","text":"MAP back to seventy-three and stable."}
+{"id":"tx8","t_rel_ms":9060000,"role":"Surgeon","text":"I have lost the view. Suction please."}
+{"id":"tx9","t_rel_ms":9180000,"role":"Surgeon","text":"Bleeding controlled. View is back."}
+{"id":"tx10","t_rel_ms":9840000,"role":"Circulator","text":"Door opening for an equipment question."}
+{"id":"tx11","t_rel_ms":9860000,"role":"Surgeon","text":"Microscope work. Please close the door and quiet the alarm."}
+{"id":"tx12","t_rel_ms":12120000,"role":"Scrub","text":"Count is short one patty. We are not closing."}
+{"id":"tx13","t_rel_ms":12270000,"role":"Scrub","text":"Found and reconciled. Count correct."}
+{"id":"tx14","t_rel_ms":13860000,"role":"Anaesthesia","text":"Awake enough for hand squeeze."}
+{"id":"tx15","t_rel_ms":13920000,"role":"Surgeon","text":"Right grip four of five, left five of five. PACU needs focused neuro observations."}

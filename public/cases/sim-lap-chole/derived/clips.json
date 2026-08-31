@@ -1,0 +1,10 @@
+[
+  {
+    "id": "lc-clip",
+    "title": "Transient hypotension",
+    "t_start": 1500000,
+    "t_end": 1680000,
+    "source": "physio",
+    "note": "Short dip after insufflation."
+  }
+]

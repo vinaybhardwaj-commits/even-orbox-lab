@@ -1,0 +1,21 @@
+{
+  "case_id": "sim-craniotomy",
+  "clock": {
+    "t0": "2026-08-30T09:04:00+01:00",
+    "duration_ms": 14520000
+  },
+  "flag": "simulated",
+  "procedure": "Elective left supratentorial craniotomy",
+  "sources": [
+    "physio",
+    "transcript",
+    "devices",
+    "environment",
+    "schematic-room",
+    "schematic-field"
+  ],
+  "offsets": {
+    "physio": 0,
+    "transcript": 0
+  }
+}

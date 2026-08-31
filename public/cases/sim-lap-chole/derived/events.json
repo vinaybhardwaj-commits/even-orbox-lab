@@ -1,0 +1,34 @@
+[
+  {
+    "id": "lc-timeout",
+    "t_start": 300000,
+    "t_end": 360000,
+    "kind": "process",
+    "label": "Timeout completed",
+    "note": "Patient, procedure, antibiotics and imaging confirmed."
+  },
+  {
+    "id": "lc-hypo",
+    "t_start": 1500000,
+    "t_end": 1680000,
+    "kind": "physio",
+    "label": "Transient hypotension",
+    "note": "Short dip after insufflation; recovered with anaesthetic adjustment."
+  },
+  {
+    "id": "lc-view",
+    "t_start": 2220000,
+    "t_end": 2340000,
+    "kind": "field",
+    "label": "Scope view briefly lost",
+    "note": "Lens cleared and view restored."
+  },
+  {
+    "id": "lc-close",
+    "t_start": 3180000,
+    "t_end": 3420000,
+    "kind": "phase",
+    "label": "Uneventful close",
+    "note": "Counts correct and ports closed."
+  }
+]

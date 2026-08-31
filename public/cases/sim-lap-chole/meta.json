@@ -1,0 +1,15 @@
+{
+  "case_label": "SIM lap chole",
+  "banner": "SIMULATED",
+  "procedure": "Laparoscopic cholecystectomy",
+  "date": "30 Aug 2026",
+  "start": "14:10",
+  "end": "15:10",
+  "patient": "SIM-2088",
+  "asa": "ASA 2",
+  "team": [],
+  "ebl": "20 mL",
+  "neuro": "No new finding documented",
+  "drain": "None",
+  "medications": []
+}

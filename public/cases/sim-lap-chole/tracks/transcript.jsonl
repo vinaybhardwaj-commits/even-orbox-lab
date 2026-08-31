@@ -1,0 +1,5 @@
+{"id":"lctx1","t_rel_ms":320000,"role":"Surgeon","text":"Timeout complete."}
+{"id":"lctx2","t_rel_ms":1510000,"role":"Anaesthesia","text":"Pressure dipped after insufflation; adjusting now."}
+{"id":"lctx3","t_rel_ms":1650000,"role":"Anaesthesia","text":"Pressure recovered."}
+{"id":"lctx4","t_rel_ms":2250000,"role":"Surgeon","text":"Scope view lost; clear the lens."}
+{"id":"lctx5","t_rel_ms":2320000,"role":"Surgeon","text":"View restored."}

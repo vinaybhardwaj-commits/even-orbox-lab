@@ -1,0 +1,32 @@
+[
+  {
+    "id": "tl-1",
+    "t_start": 780000,
+    "t_end": 960000,
+    "text": "Timeout paused for incomplete laterality confirmation, then completed before incision."
+  },
+  {
+    "id": "tl-2",
+    "t_start": 8040000,
+    "t_end": 8400000,
+    "text": "MAP fell to 58 during a critical cranial step; anaesthesia called it, surgery acknowledged, phenylephrine was given, and pressure recovered over about six minutes."
+  },
+  {
+    "id": "tl-3",
+    "t_start": 9060000,
+    "t_end": 9300000,
+    "text": "Brief venous bleeding caused loss of view; suction and haemostasis restored the field."
+  },
+  {
+    "id": "tl-4",
+    "t_start": 12120000,
+    "t_end": 12300000,
+    "text": "A count discrepancy was identified by the scrub nurse and resolved before closure."
+  },
+  {
+    "id": "tl-5",
+    "t_start": 13860000,
+    "t_end": 14040000,
+    "text": "At emergence, right grip was 4/5; focused neurological observation was requested for PACU."
+  }
+]

@@ -1,0 +1,19 @@
+{
+  "case_id": "sim-lap-chole",
+  "clock": {
+    "t0": "2026-08-30T14:10:00+01:00",
+    "duration_ms": 3600000
+  },
+  "flag": "simulated",
+  "procedure": "Laparoscopic cholecystectomy",
+  "sources": [
+    "physio",
+    "transcript",
+    "schematic-room",
+    "schematic-field"
+  ],
+  "offsets": {
+    "physio": 0,
+    "transcript": 0
+  }
+}

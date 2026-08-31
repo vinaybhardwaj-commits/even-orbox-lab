@@ -1,0 +1,20 @@
+[
+  {
+    "id": "lc-t1",
+    "t_start": 300000,
+    "t_end": 360000,
+    "text": "Timeout completed before incision."
+  },
+  {
+    "id": "lc-t2",
+    "t_start": 1500000,
+    "t_end": 1680000,
+    "text": "A short hypotensive dip followed insufflation and resolved."
+  },
+  {
+    "id": "lc-t3",
+    "t_start": 3180000,
+    "t_end": 3420000,
+    "text": "Counts were correct and closure was uneventful."
+  }
+]

@@ -1,0 +1,1 @@
+The operation to remove the left-sided brain lesion was completed. A short period of low blood pressure and a brief episode of bleeding were treated during the operation. At waking, the right hand was slightly weaker than the left, so the recovery team was asked to monitor strength closely.
