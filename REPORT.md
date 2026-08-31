@@ -187,10 +187,19 @@ Field audio was left unmuted so a future drop with real sound plays, but no mute
 
 Verified against a local dev server at 1440×900 with throwaway generated clips in the gitignored drop folder: the video clock and case clock track within about 330 ms, `l` moves both by ten seconds, slider seeks land on the right clip and offset, the ABP path redraws while playing, and per-second readouts change (for example 00:31:00 shows 87/53 at the hypotensive dip and 00:54:06 shows HR 68, ABP 109/66, SpO₂ 99%, EtCO₂ 35). The clips were then deleted to confirm the no-film path still rolls vitals at 1× behind the hatched gap. No media bytes are tracked by Git.
 
+## Hosted field media
+
+`read-case.ts` now supports the server-only `ORBOX_FIELD_MEDIA_BASE` variable for the four scheduled field clips. Local gitignored files remain first priority; when a local file is missing and the variable is set, the clip is marked available and receives the absolute HTTPS URL `${base}/${filename}`. The same `available` value already drives `FILM READY`, the field-film banner, and video mounting, so no separate thumbnail or player path was introduced.
+
+The base is validated as an HTTPS directory URL without credentials, query, or fragment and normalized without a trailing slash. No remote request is made during package loading: Blob availability is the deployment contract. Without the variable and without local files, the existing hatched gap remains.
+
+No media was added to Git. Typecheck, lint, a normal production build, and a production build with a representative Blob base all pass. The Vercel integration available to this agent returned HTTP 403 for the supplied Hospital Product project, so no project, protection setting, environment variable, or deployment was changed from this session; MiniBot can set the production variable and deploy the existing linked project after pulling this commit.
+
 ## Environment variables
 
 - `OPENROUTER_API_KEY`
 - `ORBOX_MODEL_ID`
+- `ORBOX_FIELD_MEDIA_BASE`
 
 No values are stored in the repository or this report.
 

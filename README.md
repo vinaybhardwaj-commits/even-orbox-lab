@@ -72,9 +72,19 @@ The reader recognizes these scheduled files:
 
 An optional `public/cases/sim-lap-chole/media/field-proxy-720p.mp4` may supply the full 67:30 proxy, but it is not required. Missing media never blocks package loading: the clip chip remains and the lap pane renders `film not in this drop`. Refresh the app after adding files so the server can detect them.
 
+### Hosted lap-field drop
+
+Production can serve the same scheduled filenames from a public HTTPS directory without adding media to Git:
+
+```bash
+ORBOX_FIELD_MEDIA_BASE=https://<store>.public.blob.vercel-storage.com/or-box/sim-lap-chole
+```
+
+Do not add a trailing slash. A local file under `public/cases/sim-lap-chole/media/field/` always wins; otherwise each scheduled clip resolves to `${ORBOX_FIELD_MEDIA_BASE}/${filename}` and is presented as available. The browser plays that absolute URL directly. The variable is server-only and must not use a `NEXT_PUBLIC_` prefix.
+
 ## Deploy to Vercel
 
-Import the repository as a Next.js project, set the two environment variable names above as needed, and deploy with the default build command (`npm run build`). No database or external storage is required. Do not upload the pseudonymized film to Vercel in this change; the deployed build intentionally shows honest media gaps.
+Deploy the existing linked Next.js project with the default build command (`npm run build`). Set `ORBOX_FIELD_MEDIA_BASE` in Production when the de-identified clips are hosted in the approved public Blob path. Without that variable, the deployed build intentionally shows honest media gaps.
 
 ## QI rail
 

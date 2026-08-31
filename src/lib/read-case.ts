@@ -62,6 +62,19 @@ async function exists(path: string) {
   }
 }
 
+function remoteFieldMediaBase() {
+  const value = process.env.ORBOX_FIELD_MEDIA_BASE?.trim();
+  if (!value) return null;
+
+  const url = new URL(value);
+  if (url.protocol !== "https:" || url.username || url.password || url.search || url.hash) {
+    throw new Error("ORBOX_FIELD_MEDIA_BASE must be an HTTPS directory URL without credentials, query, or fragment.");
+  }
+
+  const pathname = url.pathname.replace(/\/+$/, "");
+  return `${url.origin}${pathname}`;
+}
+
 export async function readCase(caseId: string): Promise<CasePack> {
   const index = await json<{ cases: string[] }>(join(casesRoot, "index.json"));
   if (!index.cases.includes(caseId)) throw new CaseNotFoundError(`Unknown case package: ${caseId}`);
@@ -96,15 +109,20 @@ export async function readCase(caseId: string): Promise<CasePack> {
 
   const transcript = parseJsonl<TranscriptLine>(transcriptText);
   const mediaRoot = join(base, "media", "field");
+  const remoteMediaBase = remoteFieldMediaBase();
   const fieldClips = await Promise.all(
     clips.filter((clip) => clip.media_filename).map(async (clip) => {
       const filename = basename(clip.media_filename!);
+      const localAvailable = await exists(join(mediaRoot, filename));
+      const localUrl = `/cases/${caseId}/media/field/${encodeURIComponent(filename)}`;
       return {
         filename,
         t_start: clip.t_start,
         t_end: clip.t_end,
-        available: await exists(join(mediaRoot, filename)),
-        url: `/cases/${caseId}/media/field/${encodeURIComponent(filename)}`,
+        available: localAvailable || Boolean(remoteMediaBase),
+        url: localAvailable || !remoteMediaBase
+          ? localUrl
+          : `${remoteMediaBase}/${encodeURIComponent(filename)}`,
       };
     }),
   );
