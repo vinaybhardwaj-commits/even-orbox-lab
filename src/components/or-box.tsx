@@ -157,12 +157,22 @@ function Trace({
 }
 
 function Scene({ pack, playhead, kind }: { pack: CasePack; playhead: number; kind: "field" | "room" }) {
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const hasMedia = kind === "field" ? pack.availability.mediaField : pack.availability.mediaRoom;
+  const mediaUrl = `/cases/${pack.manifest.case_id}/media/${kind}.webm`;
+  useEffect(() => {
+    if (hasMedia && videoRef.current && Math.abs(videoRef.current.currentTime - playhead / 1000) > 0.35) {
+      videoRef.current.currentTime = playhead / 1000;
+    }
+  }, [hasMedia, playhead]);
   if (!pack.availability[kind]) return <Gap label={kind} />;
   const event = pack.events.find((item) => playhead >= item.t_start && playhead <= item.t_end);
   const critical = event?.kind === "field" || event?.kind === "physio";
   return (
     <div className="relative aspect-video overflow-hidden border border-zinc-700 bg-[#111517]">
-      <svg viewBox="0 0 640 360" className="h-full w-full" aria-label={`${kind} schematic`}>
+      {hasMedia ? (
+        <video ref={videoRef} src={mediaUrl} muted playsInline preload="metadata" className="h-full w-full object-cover" aria-label={`${kind} media`} />
+      ) : <svg viewBox="0 0 640 360" className="h-full w-full" aria-label={`${kind} schematic`}>
         <defs>
           <radialGradient id={`glow-${kind}`}><stop stopColor={critical ? "#763535" : "#324d48"} /><stop offset="1" stopColor="#111517" /></radialGradient>
         </defs>
@@ -182,8 +192,8 @@ function Scene({ pack, playhead, kind }: { pack: CasePack; playhead: number; kin
             <path d="M320 25V118M292 25H348" stroke="#7c8c89" strokeWidth="8" />
           </>
         )}
-      </svg>
-      <div className="absolute left-3 top-3 rounded-sm bg-black/70 px-2 py-1 font-mono text-[10px] uppercase tracking-widest text-zinc-300">{kind} schematic</div>
+      </svg>}
+      <div className="absolute left-3 top-3 rounded-sm bg-black/70 px-2 py-1 font-mono text-[10px] uppercase tracking-widest text-zinc-300">{kind} {hasMedia ? "media" : "schematic"}</div>
       <div className="absolute bottom-3 left-3 bg-black/80 px-2 py-1 font-mono text-xs font-bold text-white">{timecode(playhead)}</div>
       {event && <div className="absolute bottom-3 right-3 max-w-[55%] bg-black/80 px-2 py-1 text-right text-[10px] font-medium text-zinc-200">{event.label}</div>}
     </div>
@@ -532,6 +542,25 @@ function FamilySummary({ pack, attested }: { pack: CasePack; attested: boolean }
   );
 }
 
+function Handoff({ pack }: { pack: CasePack }) {
+  return (
+    <section className="border border-zinc-300 bg-[#f7f8f6]">
+      <div className="flex items-center gap-2 border-b border-zinc-200 px-4 py-3">
+        <ArrowRight className="size-4 text-emerald-700" />
+        <div><p className="text-sm font-semibold text-zinc-900">Handoff</p><p className="text-[11px] text-zinc-500">Encounter-bound reduction</p></div>
+      </div>
+      <div className="p-4">
+        <p className="text-xs font-medium leading-5 text-zinc-700">{pack.handoff.summary}</p>
+        <ul className="mt-3 space-y-2">
+          {pack.handoff.actions.map((action) => (
+            <li key={action} className="flex gap-2 text-[11px] leading-4 text-zinc-600"><Check className="mt-0.5 size-3 shrink-0 text-emerald-700" />{action}</li>
+          ))}
+        </ul>
+      </div>
+    </section>
+  );
+}
+
 function Reduction({
   pack,
   role,
@@ -560,6 +589,7 @@ function Reduction({
       <div className="grid gap-3 xl:grid-cols-[1.45fr_1fr]">
         <Timeline role={role} timeline={timeline} onTimeline={setTimeline} onOpen={onOpen} />
         <div className="space-y-3">
+          <Handoff pack={pack} />
           <Clips pack={pack} role={role} pins={pins} onPin={onPin} onOpen={onOpen} />
           {role === "Surgeon" && <Attestation status={status} setStatus={setStatus} pins={pins} dirty={JSON.stringify(timeline) !== JSON.stringify(pack.timeline)} />}
           <FamilySummary pack={pack} attested={status !== "draft"} />
@@ -579,6 +609,7 @@ export default function OrBox() {
   const [timeline, setTimeline] = useState<TimelineSentence[]>([]);
   const [pins, setPins] = useState<string[]>([]);
   const [status, setStatus] = useState<"draft" | "attested" | "amended">("draft");
+  const [spanDescription, setSpanDescription] = useState("");
 
   useEffect(() => {
     let active = true;
@@ -616,6 +647,7 @@ export default function OrBox() {
     setLoadError("");
     setCaseId(id);
     setOpenFilm(role === "Night");
+    setSpanDescription("");
   };
   const changeRole = (nextRole: Role) => {
     setRole(nextRole);
@@ -646,7 +678,22 @@ export default function OrBox() {
           ) : (
             <div className={`grid items-start gap-3 ${openFilm ? "xl:grid-cols-[minmax(520px,0.9fr)_minmax(620px,1.1fr)]" : ""}`}>
               <Reduction pack={pack} role={role} timeline={timeline} setTimeline={setTimeline} pins={pins} onPin={pin} onOpen={open} status={status} setStatus={setStatus} />
-              {openFilm && <div className="sticky top-[88px]"><FilmPlayer pack={pack} playhead={playhead} setPlayhead={setPlayhead} close={() => setOpenFilm(false)} />{role === "Surgeon" && pins.length > 0 && <div className="border-x border-b border-zinc-700 bg-[#111416] p-3 text-xs text-zinc-400"><Pin className="mr-2 inline size-3" />{pins.length} pinned clip{pins.length === 1 ? "" : "s"} · describe span uses event text in this demo.</div>}</div>}
+              {openFilm && <div className="sticky top-[88px]">
+                <FilmPlayer pack={pack} playhead={playhead} setPlayhead={setPlayhead} close={() => setOpenFilm(false)} />
+                {role === "Surgeon" && pins.length > 0 && (
+                  <div className="border-x border-b border-zinc-700 bg-[#111416] p-3 text-xs text-zinc-400">
+                    <div className="flex items-center gap-2">
+                      <Pin className="size-3" />
+                      <span>{pins.length} pinned clip{pins.length === 1 ? "" : "s"}</span>
+                      <Button variant="outline" size="sm" className="ml-auto h-7 rounded-sm border-zinc-700 bg-transparent text-[10px] text-zinc-300 hover:bg-zinc-800 hover:text-white" onClick={() => {
+                        const selected = pack.clips.find((clip) => pins.includes(clip.id) && playhead >= clip.t_start - 1000 && playhead <= clip.t_end + 1000) ?? pack.clips.find((clip) => pins.includes(clip.id));
+                        setSpanDescription(selected ? `${selected.note} Description is composed from events and transcript in this span; no visual model was used.` : "");
+                      }}>Describe this span</Button>
+                    </div>
+                    {spanDescription && <p className="mt-3 border-l border-zinc-700 pl-3 text-[11px] leading-5 text-zinc-400">{spanDescription}</p>}
+                  </div>
+                )}
+              </div>}
             </div>
           )}
         </div>

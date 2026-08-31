@@ -1,36 +1,61 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# Even OR Box demo
 
-## Getting Started
+A standalone, time-aligned case film for one operation. The default PACU surface is a clinical reduction—watch list, timeline, clips, handoff—while the player remains a drill-in and the assistant travels only through evidence in the active case package.
 
-First, run the development server:
+All included cases are simulated or pseudonymized. There is no real PHI.
 
+## Run locally
 ```bash
+npm install
 npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+Open the URL printed by Next.js. To verify a production build:
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+```bash
+npm run typecheck
+npm run lint
+npm run build
+```
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+## Assistant configuration
 
-## Learn More
+The server route uses OpenRouter when configured and automatically falls back to a visibly labeled extractive mode when it is not. Configure these variable names only:
 
-To learn more about Next.js, take a look at the following resources:
+- `OPENROUTER_API_KEY`
+- `ORBOX_MODEL_ID` (optional; defaults to `anthropic/claude-opus-5`)
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+Never expose the key through a `NEXT_PUBLIC_` variable.
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+## Add a case package
 
-## Deploy on Vercel
+Drop a folder under `public/cases/<case_id>/` and add the ID to `public/cases/index.json`. The reader expects this frozen layout:
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
+```text
+manifest.json
+meta.json
+tracks/physio.csv
+tracks/transcript.jsonl       # optional
+tracks/devices.jsonl          # optional
+tracks/environment.jsonl      # optional
+derived/phases.json
+derived/events.json
+derived/clips.json
+derived/timeline.json
+derived/watchlist.json
+derived/handoff.json
+derived/family_summary.md
+media/room.webm               # optional
+media/field.webm              # optional
+```
 
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+Every timed record uses `t_rel_ms`, measured from the first durable capture. Missing optional sources are rendered as first-class gaps. Run `npm run generate:cases` to regenerate the three bundled demonstration packs.
+Declare `media-room` or `media-field` in `manifest.json` sources when the corresponding optional WebM exists; the reader then binds it to the same case clock.
+
+## Deploy to Vercel
+
+Import the repository as a Next.js project, set the two environment variable names above as needed, and deploy with the default build command (`npm run build`). No database or external storage is required.
+
+## QI rail
+
+A separate surgical quality-improvement rail is specified as a future use of the same evidence package, but it is intentionally not built here. This demo is the clinical rail only: encounter-bound reduction, film, grounded retrieval, handoff, and surgeon attestation. It does not score staff, infer malpractice, or present outcome statistics.

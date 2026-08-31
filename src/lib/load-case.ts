@@ -46,8 +46,8 @@ function parsePhysio(value: string) {
 
 export async function loadCase(caseId: string): Promise<CasePack> {
   const base = `/cases/${caseId}`;
+  const manifest = await required<CaseManifest>(`${base}/manifest.json`);
   const [
-    manifest,
     meta,
     events,
     clips,
@@ -59,7 +59,6 @@ export async function loadCase(caseId: string): Promise<CasePack> {
     physioText,
     familySummary,
   ] = await Promise.all([
-    required<CaseManifest>(`${base}/manifest.json`),
     required<CaseMeta>(`${base}/meta.json`),
     required<CaseEvent[]>(`${base}/derived/events.json`),
     required<Clip[]>(`${base}/derived/clips.json`),
@@ -67,7 +66,9 @@ export async function loadCase(caseId: string): Promise<CasePack> {
     required<WatchItem[]>(`${base}/derived/watchlist.json`),
     required<{ summary: string; actions: string[] }>(`${base}/derived/handoff.json`),
     required<Phase[]>(`${base}/derived/phases.json`),
-    optionalText(`${base}/tracks/transcript.jsonl`),
+    manifest.sources.includes("transcript")
+      ? requiredText(`${base}/tracks/transcript.jsonl`)
+      : Promise.resolve(null),
     requiredText(`${base}/tracks/physio.csv`),
     optionalText(`${base}/derived/family_summary.md`),
   ]);
@@ -89,6 +90,8 @@ export async function loadCase(caseId: string): Promise<CasePack> {
       transcript: Boolean(transcript?.length),
       room: manifest.sources.some((source) => source.includes("room")),
       field: manifest.sources.some((source) => source.includes("field")),
+      mediaRoom: manifest.sources.includes("media-room"),
+      mediaField: manifest.sources.includes("media-field"),
     },
   };
 }

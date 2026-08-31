@@ -105,6 +105,8 @@ export type CasePack = {
     transcript: boolean;
     room: boolean;
     field: boolean;
+    mediaRoom: boolean;
+    mediaField: boolean;
   };
 };
 

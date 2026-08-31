@@ -1,0 +1,57 @@
+- generic [active] [ref=f1e1]:
+  - main [ref=f1e2]:
+    - generic [ref=f1e4]:
+      - generic [ref=f1e5]: OR
+      - generic [ref=f1e8]: Case
+      - combobox "Case" [ref=f1e9]:
+        - option "SIM craniotomy"
+        - option "SIM lap chole"
+        - option "Track A monitor export" [selected]
+      - generic "Role switcher" [ref=f1e10]:
+        - button "Surgeon" [ref=f1e11]
+        - button "PACU" [ref=f1e12]
+        - button "Night" [ref=f1e13]
+    - generic [ref=f1e359]: PSEUDONYMIZED · Mindray
+    - generic [ref=f1e364]:
+      - generic [ref=f1e365]:
+        - generic [ref=f1e366]:
+          - generic [ref=f1e367]:
+            - paragraph [ref=f1e368]: Watch list
+            - paragraph [ref=f1e369]: Rule-derived from physio only
+          - generic [ref=f1e370]: 2 items
+        - generic [ref=f1e371]:
+          - 'button "1 Rule: sustained hypotension ABP-derived MAP below 65 for 4 minutes. T+41:00" [ref=f1e372]':
+            - generic [ref=f1e373]: "1"
+            - generic [ref=f1e374]:
+              - generic [ref=f1e375]: "Rule: sustained hypotension"
+              - generic [ref=f1e376]: ABP-derived MAP below 65 for 4 minutes.
+            - generic [ref=f1e377]: T+41:00
+          - 'button "2 Rule: temperature <36.0 °C Monitor export reached 35.8 °C. T+1:10:00" [ref=f1e380]':
+            - generic [ref=f1e381]: "2"
+            - generic [ref=f1e382]:
+              - generic [ref=f1e383]: "Rule: temperature <36.0 °C"
+              - generic [ref=f1e384]: Monitor export reached 35.8 °C.
+            - generic [ref=f1e385]: T+1:10:00
+      - generic [ref=f1e388]:
+        - generic [ref=f1e389]:
+          - generic [ref=f1e392]:
+            - paragraph [ref=f1e393]: Ask this film
+            - paragraph [ref=f1e394]: Pack-bound · ephemeral
+          - generic [ref=f1e395]: Extractive
+        - generic [ref=f1e397]:
+          - generic [ref=f1e398]: Answers are composed only from this operation pack. Citations seek the case clock.
+          - paragraph [ref=f1e399]: Known questions
+          - generic [ref=f1e400]:
+            - button "What happened with the blood pressure?" [ref=f1e401]
+            - button "Was the timeout done?" [ref=f1e405]
+            - button "What should PACU watch for?" [ref=f1e409]
+            - button "When was there bleeding / loss of view?" [ref=f1e413]
+            - button "Summarise for the family in plain language." [ref=f1e417]
+            - button "Did anesthesia tell surgery about the hypotension, and did surgery respond?" [ref=f1e421]
+        - generic [ref=f1e425]:
+          - generic [ref=f1e426]:
+            - textbox "Ask about this operation…" [ref=f1e427]
+            - button [ref=f1e428]
+          - paragraph [ref=f1e429]: Chat is not part of the chart.
+  - button "Open Next.js Dev Tools" [ref=f1e184] [cursor=pointer]
+  - alert [ref=f1e188]

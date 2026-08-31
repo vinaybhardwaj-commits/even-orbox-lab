@@ -22,7 +22,7 @@ function answerFor(question: string, pack: CasePack): { answer: string; ids: str
   if (notInFilm.test(q)) return { answer: "Not in this film.", ids: [] };
   if (/when.*close|closure|did they close/.test(q) && /blood pressure|hypoten/.test(q)) {
     const bp = pack.events.find((item) => item.kind === "physio");
-    const close = pack.events.find((item) => /closure|close/i.test(item.label));
+    const close = pack.events.find((item) => item.kind === "phase" && /closure|close/i.test(item.label));
     if (bp && close) return { answer: `${bp.note} Closure began later, after the count was reconciled.`, ids: [bp.id, close.id] };
   }
   if (/blood pressure|hypoten|map /.test(q)) {
