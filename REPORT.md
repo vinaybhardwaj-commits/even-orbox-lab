@@ -173,6 +173,20 @@ The 1 Hz physiology track (4,051 samples over the full 4,050-second clock) and a
 
 Field video is no longer muted. During an available field clip, playback advances at normal speed so its AAC lap-tower audio remains intelligible and `case t_rel = clip currentTime + clip t_start`; the same playhead continues to drive physiology, Scribe, PACU chips and the reduced timeline. Missing film affects only the field pane, which retains its hatched gap. No media bytes are tracked by Git.
 
+## Reported vitals scrub regression
+
+All three reported hunches were correct.
+
+- `parsePhysio` in `src/lib/read-case.ts` downsampled the 1 Hz track with `stride = floor(lines / 480)`, which is 8 seconds for this 4,050-second case, so every numeric readout moved in 8-second steps. The reader now returns all 4,051 samples, sorted, with non-numeric rows dropped. The numeric strip resolves the nearest true 1 Hz row by binary search and prints an em dash only if a pack carries no physiology at all, so HR, ABP, SpO₂ and EtCO₂ are always populated.
+- `Trace` drew the entire 67:30 case as one sparkline with the playhead as a hairline, which flattened every real excursion. It now renders a rolling window centred on the playhead: ±90 seconds, widened to the active field clip's span when that is longer, clamped at the case ends. Band scales were tightened to the actual data (ABP 50–130 with a dimmer diastolic line, HR 56–84, SpO₂ 92–100, which is flat because every sample is 99). Clicking anywhere in the window seeks to that `t_rel`, and the full-case range slider remains the scrubber.
+- The player's animation frame effect listed `playhead` in its dependencies while `LapPane` reassigned `video.currentTime` on any drift above 0.3 seconds, so React and native playback fought each other. The rAF loop now reads and writes the playhead through refs and is keyed only on `playing`. While a field clip plays, the video owns the clock: a frame loop reads `video.currentTime` and sets `playhead = clip.t_start + currentTime × 1000`, with `timeupdate` as a fallback. `currentTime` is assigned only on user seeks, which are routed through one `seek` helper shared by watch items, clips, citations, the slider, waveform clicks and the J/L/arrow keys. Between clips the same loop advances the case clock at 1×, so vitals keep rolling over the hatched film gap.
+
+Two further defects surfaced while verifying. Playing after a pinned span had finished rewound the clock, because the rAF loop clamped to `spanEnd` even when the playhead was already past it; the loop no longer advances past the stop point and the span is cleared when it completes or when the user seeks. Separately, the numeric strip sat below the transport, which in the taller Night layout pushed it past the fold and under the floating browser bubble — the likely reason HR read blank at 00:54:06. It now sits directly beneath the camera panes, above the blended timeline.
+
+Field audio was left unmuted so a future drop with real sound plays, but no mute affordance is drawn. The `Volume2` glyph beside the keyboard hints was replaced with a keyboard glyph, since it was being read as a mute indicator on files that are silent by construction. Even Scribe turns remain the only speech artefact; no chatter or speech synthesis was added.
+
+Verified against a local dev server at 1440×900 with throwaway generated clips in the gitignored drop folder: the video clock and case clock track within about 330 ms, `l` moves both by ten seconds, slider seeks land on the right clip and offset, the ABP path redraws while playing, and per-second readouts change (for example 00:31:00 shows 87/53 at the hypotensive dip and 00:54:06 shows HR 68, ABP 109/66, SpO₂ 99%, EtCO₂ 35). The clips were then deleted to confirm the no-film path still rolls vitals at 1× behind the hatched gap. No media bytes are tracked by Git.
+
 ## Environment variables
 
 - `OPENROUTER_API_KEY`

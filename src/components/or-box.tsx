@@ -377,6 +377,7 @@ function FilmPlayer({
   playing,
   setPlaying,
   spanEnd,
+  onSpanComplete,
   close,
 }: {
   pack: CasePack;
@@ -387,6 +388,7 @@ function FilmPlayer({
   playing: boolean;
   setPlaying: (playing: boolean) => void;
   spanEnd: number | null;
+  onSpanComplete: () => void;
   close?: () => void;
 }) {
   const duration = pack.manifest.clock.duration_ms;
@@ -403,7 +405,7 @@ function FilmPlayer({
     let frame = requestAnimationFrame(function tick(now: number) {
       const delta = now - last;
       last = now;
-      if (!videoClock.current) {
+      if (!videoClock.current && playheadRef.current < stopAtRef.current) {
         const next = Math.min(stopAtRef.current, playheadRef.current + delta);
         playheadRef.current = next;
         setPlayhead(next);
@@ -414,8 +416,10 @@ function FilmPlayer({
   }, [playing, setPlayhead]);
 
   useEffect(() => {
-    if (playing && playhead >= (spanEnd ?? duration)) setPlaying(false);
-  }, [playhead, playing, spanEnd, duration, setPlaying]);
+    if (!playing || playhead < (spanEnd ?? duration)) return;
+    setPlaying(false);
+    if (spanEnd !== null) onSpanComplete();
+  }, [playhead, playing, spanEnd, duration, setPlaying, onSpanComplete]);
 
   useEffect(() => {
     const key = (event: KeyboardEvent) => {
@@ -445,14 +449,7 @@ function FilmPlayer({
         <LapPane pack={pack} playhead={playhead} playing={playing} seekToken={seekToken} onClock={setPlayhead} onDriving={onDriving} />
         <RoofPane pack={pack} playhead={playhead} />
       </div>
-      <BlendedTimeline pack={pack} playhead={playhead} onSeek={onSeek} />
-      <div className="grid grid-cols-[auto_1fr] items-center gap-3 border-b border-zinc-800 px-3 py-2">
-        <Button size="icon-sm" variant="ghost" className="text-zinc-200 hover:bg-zinc-800 hover:text-white" onClick={() => setPlaying(!playing)} aria-label={playing ? "Pause" : "Play"}>
-          {playing ? <Pause /> : <Play />}
-        </Button>
-        <input aria-label="Case time" type="range" min="0" max={duration} step="1000" value={Math.round(playhead)} onChange={(event) => onSeek(Number(event.target.value))} className="timeline-range w-full" />
-      </div>
-      <div className="grid grid-cols-4 divide-x divide-zinc-800 border-b border-zinc-800 bg-[#111416]">
+      <div className="grid grid-cols-4 divide-x divide-zinc-800 border-y border-zinc-800 bg-[#111416]">
         {[
           ["HR", currentSample ? `${currentSample.hr}` : "—", "text-emerald-300"],
           ["ABP", currentSample ? `${currentSample.sys}/${currentSample.dia}` : "—", "text-red-300"],
@@ -461,6 +458,13 @@ function FilmPlayer({
         ].map(([label, value, color]) => (
           <div key={label} className="px-3 py-2"><p className="font-mono text-[9px] text-zinc-600">{label}</p><p className={`font-mono text-sm font-semibold ${color}`}>{value}</p></div>
         ))}
+      </div>
+      <BlendedTimeline pack={pack} playhead={playhead} onSeek={onSeek} />
+      <div className="grid grid-cols-[auto_1fr] items-center gap-3 border-b border-zinc-800 px-3 py-2">
+        <Button size="icon-sm" variant="ghost" className="text-zinc-200 hover:bg-zinc-800 hover:text-white" onClick={() => setPlaying(!playing)} aria-label={playing ? "Pause" : "Play"}>
+          {playing ? <Pause /> : <Play />}
+        </Button>
+        <input aria-label="Case time" type="range" min="0" max={duration} step="1000" value={Math.round(playhead)} onChange={(event) => onSeek(Number(event.target.value))} className="timeline-range w-full" />
       </div>
       {!pack.availability.transcript && <div className="hatched-dark mx-3 my-2 py-3 text-center font-mono text-[10px] uppercase tracking-widest text-zinc-600">transcript · not in this pack</div>}
       <div className="flex items-center gap-3 border-t border-zinc-800 px-4 py-2 font-mono text-[9px] uppercase tracking-widest text-zinc-600">
@@ -808,8 +812,10 @@ export default function OrBox({ initialPack }: { initialPack: CasePack }) {
 
   const seek = useCallback((ms: number) => {
     setPlayhead(ms);
+    setSpanEnd(null);
     setSeekToken((token) => token + 1);
   }, []);
+  const clearSpan = useCallback(() => setSpanEnd(null), []);
 
   useEffect(() => {
     let active = true;
@@ -877,7 +883,7 @@ export default function OrBox({ initialPack }: { initialPack: CasePack }) {
             <>
               <div className="mb-3 hidden items-end justify-between md:flex"><div><p className="font-mono text-[10px] font-bold uppercase tracking-[0.2em] text-zinc-500">Night review · 02:00</p><h1 className="mt-1 text-xl font-semibold tracking-tight">Operation film and grounded assistant</h1></div><p className="max-w-sm text-right text-xs leading-5 text-zinc-500">The reduction stays available below. Citations seek the same case clock.</p></div>
               <div className="hidden gap-3 md:grid md:grid-cols-[minmax(0,1.5fr)_minmax(340px,0.75fr)]">
-                <FilmPlayer pack={pack} playhead={playhead} setPlayhead={setPlayhead} onSeek={seek} seekToken={seekToken} playing={playing} setPlaying={setPlaying} spanEnd={spanEnd} />
+                <FilmPlayer pack={pack} playhead={playhead} setPlayhead={setPlayhead} onSeek={seek} seekToken={seekToken} playing={playing} setPlaying={setPlaying} spanEnd={spanEnd} onSpanComplete={clearSpan} />
                 <Assistant pack={pack} attested={status !== "draft"} onSeek={cite} />
               </div>
               <div className="space-y-3 md:hidden">
@@ -890,7 +896,7 @@ export default function OrBox({ initialPack }: { initialPack: CasePack }) {
             <div className={`grid items-start gap-3 ${openFilm ? "xl:grid-cols-[minmax(520px,0.9fr)_minmax(620px,1.1fr)]" : ""}`}>
               <Reduction pack={pack} role={role} timeline={timeline} setTimeline={setTimeline} pins={pins} onPin={pin} onOpen={open} status={status} setStatus={setStatus} />
               {openFilm && <div className="sticky top-[88px]">
-                <FilmPlayer pack={pack} playhead={playhead} setPlayhead={setPlayhead} onSeek={seek} seekToken={seekToken} playing={playing} setPlaying={setPlaying} spanEnd={spanEnd} close={() => { setOpenFilm(false); setPlaying(false); }} />
+                <FilmPlayer pack={pack} playhead={playhead} setPlayhead={setPlayhead} onSeek={seek} seekToken={seekToken} playing={playing} setPlaying={setPlaying} spanEnd={spanEnd} onSpanComplete={clearSpan} close={() => { setOpenFilm(false); setPlaying(false); }} />
                 {role === "Surgeon" && pins.length > 0 && (
                   <div className="border-x border-b border-zinc-700 bg-[#111416] p-3 text-xs text-zinc-400">
                     <div className="flex items-center gap-2">
