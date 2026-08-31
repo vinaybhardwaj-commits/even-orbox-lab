@@ -616,6 +616,7 @@ export default function OrBox() {
     loadCase(caseId).then((next) => {
       if (!active) return;
       setPack(next);
+      setLoadError("");
       setTimeline(next.timeline);
       setPlayhead(next.clips[0]?.t_start ?? 0);
       try {
@@ -624,7 +625,11 @@ export default function OrBox() {
         setStatus(["draft", "attested", "amended"].includes(state.status) ? state.status : "draft");
         if (Array.isArray(state.timeline)) setTimeline(state.timeline);
       } catch { setPins([]); setStatus("draft"); }
-    }).catch(() => active && setLoadError("This case package could not be loaded."));
+    }).catch((error: unknown) => {
+      if (!active) return;
+      setPack(null);
+      setLoadError(error instanceof Error ? error.message : "This case package could not be loaded.");
+    });
     return () => { active = false; };
   }, [caseId]);
 
@@ -659,7 +664,7 @@ export default function OrBox() {
       <TopBar caseId={caseId} role={role} onCase={changeCase} onRole={changeRole} />
       {pack && <Banner pack={pack} />}
       {!pack && !loadError && <LoadingSurface />}
-      {loadError && <div className="grid min-h-[80vh] place-items-center"><div className="border border-red-200 bg-white p-6 text-sm text-red-800">{loadError}</div></div>}
+      {loadError && <div className="grid min-h-[80vh] place-items-center px-4"><div className="max-w-md border border-red-200 bg-white p-6"><p className="font-mono text-[10px] font-bold uppercase tracking-widest text-red-700">Case package unavailable</p><p className="mt-2 text-sm text-red-900">{loadError}</p></div></div>}
       {pack && (
         <div className="mx-auto max-w-[1600px] p-3 md:p-5">
           {role === "Night" ? (

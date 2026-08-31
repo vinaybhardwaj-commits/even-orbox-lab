@@ -11,6 +11,7 @@ scripts/
   generate-cases.mjs    deterministic 1 Hz case-pack generator
 src/app/
   api/assistant/        server-only OpenRouter adapter with extractive fallback
+  api/cases/[id]/       server-side case-package aggregation endpoint
   page.tsx              App Router entry
 src/components/
   or-box.tsx            role surfaces, reduction, player, assistant, attestation
@@ -32,6 +33,8 @@ src/lib/
 - Sparse adapter: Track A loads from the same reader and exposes field, room, and transcript gaps
 - Banner placement: persistent below the top bar for every case and role
 - Assistant fallback: visibly labeled `Extractive`; provider response visibly labeled `Live model`
+- Preview-tunnel loading regression: fixed by replacing client static-file fan-out with one bounded `/api/cases/<id>` request
+- Unknown case ID: API returns a structured 404 and the UI leaves loading for an explicit error panel
 
 ## Shipped versus dropped
 
@@ -88,6 +91,18 @@ Reading: the exact requested clock was used, yielding 4 h 02 min, which satisfie
 > “Lap cholecystectomy (~1h) ... Build LAST. Drop first if time is short.”
 
 Reading: it was built last and shipped because the core, Track A, and verification gates were already in place.
+
+> “Add `app/api/cases/[id]/route.ts` (or similar) that reads the existing `public/cases/<id>` folder from disk on the server (manifest, meta, derived JSON, physio.csv, optional transcript) and returns one JSON CasePack.”
+
+Reading: `/api/cases/[id]` validates the ID against `public/cases/index.json`, reads and parses the package server-side, downsamples physiology there, and returns one complete `CasePack`. The browser no longer requests individual files from `/cases`.
+
+> “a bad id shows an error, never infinite loading.”
+
+Reading: non-existent IDs return structured HTTP 404 errors, package read failures return structured HTTP 500 errors, and the single client request is aborted after 15 seconds. All three paths replace loading with the existing error surface.
+
+## Reported loading regression
+
+Vinay’s Cursor Preview / Air Chrome report exposed a deployment-boundary bug that localhost testing did not: client-side requests to individual static case files could fail or hang through the preview tunnel. The UI had a catch path by the time of this fix, but it only used a generic message and could not terminate a hung fetch. Case loading now crosses the preview tunnel once through the Node.js API route, exposes the server’s error text, resets `pack` and `loadError` on every case selection, ignores stale request completions, and has a 15-second timeout.
 
 ## Environment variables
 
