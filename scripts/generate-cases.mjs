@@ -1,4 +1,4 @@
-import { mkdirSync, writeFileSync, createWriteStream } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
 const root = join(process.cwd(), "public/cases");

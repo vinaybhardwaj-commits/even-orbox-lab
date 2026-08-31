@@ -20,16 +20,16 @@ function answerFor(question: string, pack: CasePack): { answer: string; ids: str
     return { answer: "This film can describe documented events and responses, but it does not score people or determine fault.", ids: [] };
   }
   if (notInFilm.test(q)) return { answer: "Not in this film.", ids: [] };
+  if (/when.*close|closure|did they close/.test(q) && /blood pressure|hypoten/.test(q)) {
+    const bp = pack.events.find((item) => item.kind === "physio");
+    const close = pack.events.find((item) => /closure|close/i.test(item.label));
+    if (bp && close) return { answer: `${bp.note} Closure began later, after the count was reconciled.`, ids: [bp.id, close.id] };
+  }
   if (/blood pressure|hypoten|map /.test(q)) {
     const event = pack.events.find((item) => item.kind === "physio");
     return event
       ? { answer: event.note, ids: [event.id] }
       : { answer: "Not in this film.", ids: [] };
-  }
-  if (/when.*close|closure|did they close/.test(q) && /blood pressure|hypoten/.test(q)) {
-    const bp = pack.events.find((item) => item.kind === "physio");
-    const close = pack.events.find((item) => /closure|close/i.test(item.label));
-    if (bp && close) return { answer: `${bp.note} Closure began later, after the count was reconciled.`, ids: [bp.id, close.id] };
   }
   if (/timeout/.test(q)) {
     const items = pack.events.filter((item) => /timeout/i.test(item.label));

@@ -331,13 +331,11 @@ function WatchList({ pack, onOpen }: { pack: CasePack; onOpen: (clip: Clip) => v
 }
 
 function Timeline({
-  pack,
   role,
   timeline,
   onTimeline,
   onOpen,
 }: {
-  pack: CasePack;
   role: Role;
   timeline: TimelineSentence[];
   onTimeline: (next: TimelineSentence[]) => void;
@@ -487,19 +485,17 @@ function Assistant({
 }
 
 function Attestation({
-  pack,
   status,
   setStatus,
   pins,
   dirty,
 }: {
-  pack: CasePack;
   status: "draft" | "attested" | "amended";
   setStatus: (value: "draft" | "attested" | "amended") => void;
   pins: string[];
   dirty: boolean;
 }) {
-  const timestamp = useMemo(() => new Intl.DateTimeFormat("en-GB", { dateStyle: "medium", timeStyle: "short" }).format(new Date()), [status]);
+  const timestamp = useMemo(() => new Intl.DateTimeFormat("en-GB", { dateStyle: "medium", timeStyle: "short" }).format(new Date()), []);
   return (
     <section className="border border-zinc-300 bg-white">
       <div className="flex items-center gap-3 border-b border-zinc-200 px-4 py-3">
@@ -562,10 +558,10 @@ function Reduction({
       <EncounterHeader pack={pack} />
       <WatchList pack={pack} onOpen={onOpen} />
       <div className="grid gap-3 xl:grid-cols-[1.45fr_1fr]">
-        <Timeline pack={pack} role={role} timeline={timeline} onTimeline={setTimeline} onOpen={onOpen} />
+        <Timeline role={role} timeline={timeline} onTimeline={setTimeline} onOpen={onOpen} />
         <div className="space-y-3">
           <Clips pack={pack} role={role} pins={pins} onPin={onPin} onOpen={onOpen} />
-          {role === "Surgeon" && <Attestation pack={pack} status={status} setStatus={setStatus} pins={pins} dirty={JSON.stringify(timeline) !== JSON.stringify(pack.timeline)} />}
+          {role === "Surgeon" && <Attestation status={status} setStatus={setStatus} pins={pins} dirty={JSON.stringify(timeline) !== JSON.stringify(pack.timeline)} />}
           <FamilySummary pack={pack} attested={status !== "draft"} />
         </div>
       </div>
@@ -586,14 +582,11 @@ export default function OrBox() {
 
   useEffect(() => {
     let active = true;
-    setPack(null);
-    setLoadError("");
     loadCase(caseId).then((next) => {
       if (!active) return;
       setPack(next);
       setTimeline(next.timeline);
       setPlayhead(next.clips[0]?.t_start ?? 0);
-      setOpenFilm(role === "Night");
       try {
         const state = JSON.parse(localStorage.getItem(`orbox:${caseId}`) ?? "{}");
         setPins(Array.isArray(state.pins) ? state.pins : []);
@@ -603,10 +596,6 @@ export default function OrBox() {
     }).catch(() => active && setLoadError("This case package could not be loaded."));
     return () => { active = false; };
   }, [caseId]);
-
-  useEffect(() => {
-    if (role === "Night") setOpenFilm(true);
-  }, [role]);
 
   useEffect(() => {
     if (!pack) return;
@@ -622,10 +611,20 @@ export default function OrBox() {
     setOpenFilm(true);
   }, []);
   const pin = (id: string) => setPins((current) => current.includes(id) ? current.filter((item) => item !== id) : [...current, id]);
+  const changeCase = (id: string) => {
+    setPack(null);
+    setLoadError("");
+    setCaseId(id);
+    setOpenFilm(role === "Night");
+  };
+  const changeRole = (nextRole: Role) => {
+    setRole(nextRole);
+    if (nextRole === "Night") setOpenFilm(true);
+  };
 
   return (
     <main className="min-h-screen bg-[#e8e9e7] text-zinc-900">
-      <TopBar caseId={caseId} role={role} onCase={setCaseId} onRole={setRole} />
+      <TopBar caseId={caseId} role={role} onCase={changeCase} onRole={changeRole} />
       {pack && <Banner pack={pack} />}
       {!pack && !loadError && <LoadingSurface />}
       {loadError && <div className="grid min-h-[80vh] place-items-center"><div className="border border-red-200 bg-white p-6 text-sm text-red-800">{loadError}</div></div>}
