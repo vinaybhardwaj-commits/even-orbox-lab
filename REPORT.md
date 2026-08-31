@@ -102,7 +102,7 @@ Reading: non-existent IDs return structured HTTP 404 errors, package read failur
 
 ## Reported loading regression
 
-Vinay’s Cursor Preview / Air Chrome report exposed a deployment-boundary bug that localhost testing did not: client-side requests to individual static case files could fail or hang through the preview tunnel. The UI had a catch path by the time of this fix, but it only used a generic message and could not terminate a hung fetch. Case loading now crosses the preview tunnel once through the Node.js API route, exposes the server’s error text, resets `pack` and `loadError` on every case selection, ignores stale request completions, and has a 15-second timeout.
+Vinay’s Cursor Preview / Air Chrome report exposed deployment-boundary bugs that localhost testing did not: client-side requests to individual static case files could fail or hang through the preview tunnel, and Next.js 16 blocked some development chunks when Air Chrome opened the `0.0.0.0`-bound server through `127.0.0.1`. The UI had a catch path by the time of this fix, but it only used a generic message and could not terminate a hung fetch. Case loading now crosses the preview tunnel once through the Node.js API route, exposes the server’s error text, resets `pack` and `loadError` on every case selection, ignores stale request completions, and has a 15-second timeout. `allowedDevOrigins` narrowly includes `127.0.0.1` so the documented Cursor Preview URL can load all development chunks; this setting does not affect the production build.
 
 ## Environment variables
 
