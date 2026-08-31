@@ -111,7 +111,7 @@ Initial pivot reading: thin contours and labels. This was superseded by the atta
 
 > “Do NOT draw thin contour labels or SVG ellipses. The lap overlay is FILLED translucent anatomy MASKS on tissue, plus a CVS checklist and a 7-phase strip.”
 
-Second-pivot reading: the hero used five irregular filled anatomy regions, two filled instrument masks with blue dot labels and the exact seven-phase strip. The later real-film contract supersedes the achieved-CVS treatment below.
+Second-pivot reading: the hero used five irregular filled anatomy regions, two filled instrument masks with blue dot labels and the exact seven-phase strip. Superseded: those overlays are now removed entirely, because SciAlytics has not run on this film and textbook geometry does not describe this tape.
 
 > “What NOT to copy: their 3-pane chrome (raw feed + wide team shot).”
 
@@ -119,7 +119,7 @@ Reading: none of the reference chrome, title treatment, logos, team shot or pane
 
 > “SciAlytics-class masks MAY still draw as SIMULATED, but the CVS box must NOT tick C1/C2/C3 as achieved.”
 
-Final reading: simulated masks and phase strip may overlay a locally present pseudonymized film, clearly labeled `Overlay simulated · SciAlytics-class`. The CVS panel says `NOT DOCUMENTED` and renders em dashes for C1, C2 and C3—never checks. When no film covers the playhead, no masks are shown.
+Final reading: the permission to draw simulated masks was withdrawn after the overlay was seen painting a textbook Calot triangle over an empty liver bed at T+55:24. No anatomy masks, structure legend, instrument labels or phase strip are drawn anywhere in the field pane now. The CVS panel remains, says `NOT DOCUMENTED`, and renders em dashes for C1, C2 and C3—never checks.
 
 > “If a clip file is missing, the chip still exists (time + label) and the pane shows a hatched gap / ‘film not in this drop’, never a cartoon schematic and never a hang.”
 
