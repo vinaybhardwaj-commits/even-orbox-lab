@@ -7,7 +7,6 @@ public/cases/
   sim-lap-chole/        primary 75 min simulated lap chole case; full tracks and reduction
   track-a/              pseudonymized Mindray physio-only adapter pack
 public/media/
-  simulated-lap-field.png   generated synthetic laparoscopic still
   simulated-roof-room.png  generated synthetic ceiling-camera still
 scripts/
   generate-cases.mjs    deterministic 1 Hz case-pack generator
@@ -38,7 +37,7 @@ src/lib/
 - Preview-tunnel loading regression: fixed by replacing client static-file fan-out with one bounded `/api/cases/<id>` request
 - Unknown case ID: API returns a structured 404 and the UI leaves loading for an explicit error panel
 - Exact Air Chrome URL `http://127.0.0.1:43127`: PACU reduction rendered with no chunk or HMR errors after the development-origin fix
-- API smoke test: `sim-lap-chole` returns the complete watch list, downsampled physiology, S1/S2 transcript, structure/CVS tags, and countable room events
+- API smoke test: `sim-lap-chole` returns the complete watch list, downsampled physiology, S1/S2 transcript, field-note tags, and countable room events
 - Invalid-ID browser test: an injected `not-a-case` selection left loading and rendered `Case package unavailable` with the server error
 
 ## Shipped versus dropped
@@ -48,19 +47,20 @@ Shipped:
 - Full laparoscopic cholecystectomy case with hand-authored 1 Hz physiology
 - PACU encounter card, ordered watch list, reduced timeline, clips, handoff facts, and split player
 - Night desktop 02:00 player/assistant composite and mobile watch-list/assistant surface
-- Grounded room-traffic, CVS/structure, blood-pressure, timeout, PACU and closure questions; exact out-of-pack and no-person-scoring refusals
+- Grounded field-film, stump-suture, CVS-not-documented, blood-pressure, PACU and gallbladder-dissection questions; exact out-of-pack and no-person-scoring refusals
 - Server-only OpenRouter adapter plus deterministic no-key fallback
 - Surgeon timeline editing, clip pinning, localStorage persistence, attestation, amendment label, and family-summary gate
 - Track A physio-only pack with rule-derived watch list and hatched source gaps
 - Text-derived “describe span” statement for pinned clips
 - Two synchronized visual panes: a 16:9 laparoscopic hero and a secondary roof camera
-- Full-width blended timeline for Mindray-style physiology, Even Scribe/Plaud speaker turns, door ticks, cap swaps, structure IDs and CVS tags
+- Full-width blended timeline for Mindray-style physiology, Even Scribe/Plaud speaker turns, door ticks, cap swaps and field/structure notes
+- Optional server-detected lap-film proxy or four scheduled clip files, synchronized to the shared playhead
 
 Dropped:
 
 - Audio, which was optional
 - Multimodal clip description. The shipped clip description is explicitly event-text-derived.
-- Video files. No scraped or copyrighted surgical footage was introduced; generated synthetic stills are driven by the case clock and overlays.
+- Committed video files. The player supports the gitignored Mini drop locally, while the repository and Vercel build contain no `.mp4` or `.mov` bytes.
 
 ## Unsettled judgment calls
 
@@ -108,11 +108,27 @@ Initial pivot reading: thin contours and labels. This was superseded by the atta
 
 > “Do NOT draw thin contour labels or SVG ellipses. The lap overlay is FILLED translucent anatomy MASKS on tissue, plus a CVS checklist and a 7-phase strip.”
 
-Final reading: the hero uses five irregular filled anatomy regions, two filled instrument masks with blue dot labels, the exact seven-phase vertical strip, and a progressive green `CVS · C1 C2 C3` box. There are no anatomy callout lines or SVG ellipses. A compact color key identifies the filled regions. The pane states `SIMULATED / SciAlytics-class` and `No model inference`; no SciAlytics model, weights, output or commercial relationship is claimed.
+Second-pivot reading: the hero used five irregular filled anatomy regions, two filled instrument masks with blue dot labels and the exact seven-phase strip. The later real-film contract supersedes the achieved-CVS treatment below.
 
 > “What NOT to copy: their 3-pane chrome (raw feed + wide team shot).”
 
 Reading: none of the reference chrome, title treatment, logos, team shot or pane composition is reproduced. Even retains a distinct lap hero, separate roof camera and full-width multimodal timeline.
+
+> “SciAlytics-class masks MAY still draw as SIMULATED, but the CVS box must NOT tick C1/C2/C3 as achieved.”
+
+Final reading: simulated masks and phase strip may overlay a locally present pseudonymized film, clearly labeled `Overlay simulated · SciAlytics-class`. The CVS panel says `NOT DOCUMENTED` and renders em dashes for C1, C2 and C3—never checks. When no film covers the playhead, no masks are shown.
+
+> “If a clip file is missing, the chip still exists (time + label) and the pane shows a hatched gap / ‘film not in this drop’, never a cartoon schematic and never a hang.”
+
+Reading: the four scheduled chips come from `derived/clips.json` regardless of disk state. The server checks file existence without reading video bytes; the client only mounts a `<video>` for confirmed files. Missing, unscheduled or decode-failed media renders the hatched gap immediately.
+
+> “Banner: **PSEUDONYMIZED** when field media is present; SIMULATED only when there is no real film.”
+
+Reading: the server returns `availability.mediaField` from the optional proxy and clip files. The persistent banner derives from that value on every role surface.
+
+> “Do NOT commit any .mp4/.mov bytes.”
+
+Reading: repository ignore rules cover `public/cases/**/media/**/*.mp4`, all `.mov` files, and `or-box-media/`. No film bytes are present in the commit. The roof asset remains a generated simulated PNG.
 
 > “No scraped copyrighted surgical video (clock-driven photoreal-ish stills or a clearly simulated lap texture with overlays is OK; YouTube rips are not).”
 

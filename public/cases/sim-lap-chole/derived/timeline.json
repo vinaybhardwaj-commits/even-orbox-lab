@@ -1,32 +1,32 @@
 [
   {
     "id": "lc-t1",
-    "t_start": 300000,
-    "t_end": 360000,
-    "text": "Timeout completed before incision; identity, procedure, antibiotics, imaging and equipment were confirmed."
+    "t_start": 0,
+    "t_end": 150000,
+    "text": "Dense adhesions are visible in the early-field span."
   },
   {
     "id": "lc-t2",
-    "t_start": 1080000,
-    "t_end": 2520000,
-    "text": "During the wound-open interval, six door openings, seven unique people and two sterile-field position swaps were counted."
+    "t_start": 1680000,
+    "t_end": 1920000,
+    "text": "The gallbladder was dissected off the liver bed; CVS criteria were not documented."
   },
   {
     "id": "lc-t3",
-    "t_start": 1200000,
-    "t_end": 2040000,
-    "text": "Simulated overlays identified the cystic duct, cystic artery, CBD boundary and Calot’s triangle; a simulated critical-view-of-safety tag was recorded."
+    "t_start": 2340000,
+    "t_end": 2760000,
+    "text": "The cystic stump was ligated with suture, not clips."
   },
   {
     "id": "lc-t4",
-    "t_start": 2040000,
-    "t_end": 2220000,
-    "text": "A short MAP dip below 65 was called by anaesthesia and resolved after adjustment."
+    "t_start": 3240000,
+    "t_end": 3690000,
+    "text": "The late-field span shows the empty liver bed after gallbladder removal."
   },
   {
     "id": "lc-t5",
-    "t_start": 3600000,
-    "t_end": 4020000,
-    "text": "Counts were correct and port closure was uneventful."
+    "t_start": 3540000,
+    "t_end": 3900000,
+    "text": "A right-sided drain was documented in situ at handover."
   }
 ]

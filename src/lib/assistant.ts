@@ -41,6 +41,16 @@ function answerFor(question: string, pack: CasePack): { answer: string; ids: str
       ? { answer: items.map((item) => item.note).join(" "), ids: items.map((item) => item.id) }
       : { answer: "Not in this film.", ids: [] };
   }
+  if (/stump|sutur|clipp/.test(q)) {
+    const item = pack.events.find((event) => event.id === "lc-stump-suture");
+    return item ? { answer: item.note, ids: [item.id] } : { answer: "Not in this film.", ids: [] };
+  }
+  if (/field film|gallbladder off|liver bed|adhesion|right drain|rt drain/.test(q)) {
+    const items = pack.events.filter((item) => ["lc-adhesions", "lc-off-bed", "lc-stump-suture", "lc-empty-bed", "lc-drain"].includes(item.id));
+    return items.length
+      ? { answer: items.map((item) => item.note).join(" "), ids: items.map((item) => item.id) }
+      : { answer: "Not in this film.", ids: [] };
+  }
   if (/traffic|door|people|occupancy|position swap|swapped/.test(q)) {
     const items = pack.events.filter((item) => ["door", "swap"].includes(item.kind));
     const trafficClip = pack.clips.find((item) => item.id === "lc-traffic");
@@ -49,7 +59,7 @@ function answerFor(question: string, pack: CasePack): { answer: string; ids: str
       : { answer: "Not in this film.", ids: [] };
   }
   if (/critical view|cvs|cystic duct|cystic artery|calot|common bile|cbd|structure/.test(q)) {
-    const items = pack.events.filter((item) => ["structure", "cvs"].includes(item.kind));
+    const items = pack.events.filter((item) => item.id === "lc-cvs-undocumented");
     return items.length
       ? { answer: items.map((item) => item.note).join(" "), ids: items.map((item) => item.id) }
       : { answer: "Not in this film.", ids: [] };

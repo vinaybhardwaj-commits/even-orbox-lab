@@ -15,6 +15,9 @@
 /.playwright-mcp
 /agent-tools
 /track-a-desktop.yml
+or-box-media/
+public/cases/**/media/**/*.mp4
+**/*.mov
 
 # next.js
 /.next/

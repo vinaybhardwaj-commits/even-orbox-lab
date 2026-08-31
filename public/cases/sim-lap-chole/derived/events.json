@@ -1,19 +1,75 @@
 [
   {
     "id": "lc-timeout",
-    "t_start": 300000,
-    "t_end": 360000,
+    "t_start": 90000,
+    "t_end": 120000,
     "kind": "process",
-    "label": "Timeout completed",
-    "note": "Team confirmed patient, procedure, antibiotics, imaging and equipment before incision."
+    "label": "Timeout documented",
+    "note": "The de-identified note records timeout completion."
+  },
+  {
+    "id": "lc-adhesions",
+    "t_start": 0,
+    "t_end": 150000,
+    "kind": "field",
+    "label": "Dense adhesions",
+    "note": "Dense adhesions are present in the early-field span."
+  },
+  {
+    "id": "lc-off-bed",
+    "t_start": 1680000,
+    "t_end": 1920000,
+    "kind": "field",
+    "label": "Gallbladder off liver bed",
+    "note": "The gallbladder is dissected off the liver bed in this span."
+  },
+  {
+    "id": "lc-cvs-undocumented",
+    "t_start": 1920000,
+    "t_end": 1921000,
+    "kind": "documentation",
+    "label": "CVS not documented",
+    "note": "Critical View of Safety criteria C1, C2 and C3 were not documented in the supplied note."
+  },
+  {
+    "id": "lc-hypo",
+    "t_start": 1800000,
+    "t_end": 1920000,
+    "kind": "physio",
+    "label": "Transient hypotension",
+    "note": "MAP fell below 65 briefly and recovered after anaesthetic adjustment."
+  },
+  {
+    "id": "lc-stump-suture",
+    "t_start": 2340000,
+    "t_end": 2760000,
+    "kind": "field",
+    "label": "Cystic stump sutured",
+    "note": "The cystic stump was ligated with suture, not clips."
+  },
+  {
+    "id": "lc-empty-bed",
+    "t_start": 3240000,
+    "t_end": 3690000,
+    "kind": "field",
+    "label": "Empty liver bed and specimen out",
+    "note": "The late-field span shows the empty liver bed after gallbladder removal."
+  },
+  {
+    "id": "lc-drain",
+    "t_start": 3540000,
+    "t_end": 3900000,
+    "kind": "device",
+    "label": "RT drain in situ",
+    "note": "A right-sided drain is documented in situ at handover."
   },
   {
     "id": "lc-door-1",
-    "t_start": 920000,
-    "t_end": 921000,
+    "t_start": 820000,
+    "t_end": 821000,
     "kind": "door",
     "label": "Door · entry",
-    "note": "Cyan cap entered before wound-open phase."
+    "note": "Cyan cap entered while wound open."
   },
   {
     "id": "lc-door-2",
@@ -21,15 +77,7 @@
     "t_end": 1121000,
     "kind": "door",
     "label": "Door · exit",
-    "note": "White cap exited after access; wound open."
-  },
-  {
-    "id": "lc-structure-duct",
-    "t_start": 1200000,
-    "t_end": 1500000,
-    "kind": "structure",
-    "label": "Cystic duct identified",
-    "note": "Simulated structure overlay marks the cystic duct."
+    "note": "White cap exited while wound open."
   },
   {
     "id": "lc-door-3",
@@ -38,30 +86,6 @@
     "kind": "door",
     "label": "Door · entry",
     "note": "Green cap entered while wound open."
-  },
-  {
-    "id": "lc-structure-artery",
-    "t_start": 1380000,
-    "t_end": 1680000,
-    "kind": "structure",
-    "label": "Cystic artery identified",
-    "note": "Simulated structure overlay marks the cystic artery."
-  },
-  {
-    "id": "lc-structure-cbd",
-    "t_start": 1500000,
-    "t_end": 1860000,
-    "kind": "structure",
-    "label": "CBD boundary identified",
-    "note": "Simulated overlay marks the common bile duct boundary as a no-cut reference."
-  },
-  {
-    "id": "lc-calot",
-    "t_start": 1560000,
-    "t_end": 1920000,
-    "kind": "structure",
-    "label": "Calot’s triangle exposed",
-    "note": "Simulated overlay marks the hepatocystic triangle during dissection."
   },
   {
     "id": "lc-swap-1",
@@ -80,28 +104,12 @@
     "note": "Green cap exited while wound open."
   },
   {
-    "id": "lc-cvs",
-    "t_start": 1860000,
-    "t_end": 2040000,
-    "kind": "cvs",
-    "label": "Critical view of safety documented",
-    "note": "Two structures enter the gallbladder and the lower third is separated from the liver bed; simulated CVS tag recorded."
-  },
-  {
     "id": "lc-door-5",
     "t_start": 2050000,
     "t_end": 2051000,
     "kind": "door",
     "label": "Door · entry",
     "note": "Violet cap entered while wound open."
-  },
-  {
-    "id": "lc-hypo",
-    "t_start": 2040000,
-    "t_end": 2220000,
-    "kind": "physio",
-    "label": "Transient hypotension",
-    "note": "MAP fell below 65 after insufflation; anaesthesia called it and pressure recovered after adjustment."
   },
   {
     "id": "lc-swap-2",
@@ -121,8 +129,8 @@
   },
   {
     "id": "lc-close",
-    "t_start": 3600000,
-    "t_end": 4020000,
+    "t_start": 3690000,
+    "t_end": 4050000,
     "kind": "phase",
     "label": "Closure",
     "note": "Counts were correct; ports were closed and the wound-open interval ended."

@@ -1,7 +1,7 @@
 import "server-only";
 
-import { readFile } from "node:fs/promises";
-import { join } from "node:path";
+import { access, readFile } from "node:fs/promises";
+import { basename, join } from "node:path";
 import type {
   CaseEvent,
   CaseManifest,
@@ -49,6 +49,15 @@ function parsePhysio(value: string): PhysioSample[] {
 
 export class CaseNotFoundError extends Error {}
 
+async function exists(path: string) {
+  try {
+    await access(path);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export async function readCase(caseId: string): Promise<CasePack> {
   const index = await json<{ cases: string[] }>(join(casesRoot, "index.json"));
   if (!index.cases.includes(caseId)) throw new CaseNotFoundError(`Unknown case package: ${caseId}`);
@@ -82,6 +91,22 @@ export async function readCase(caseId: string): Promise<CasePack> {
   ]);
 
   const transcript = parseJsonl<TranscriptLine>(transcriptText);
+  const mediaRoot = join(base, "media", "field");
+  const fieldClips = await Promise.all(
+    clips.filter((clip) => clip.media_filename).map(async (clip) => {
+      const filename = basename(clip.media_filename!);
+      return {
+        filename,
+        t_start: clip.t_start,
+        t_end: clip.t_end,
+        available: await exists(join(mediaRoot, filename)),
+        url: `/cases/${caseId}/media/field/${encodeURIComponent(filename)}`,
+      };
+    }),
+  );
+  const proxyFilename = "field-proxy-720p.mp4";
+  const proxyAvailable = await exists(join(base, "media", proxyFilename));
+  const mediaField = proxyAvailable || fieldClips.some((clip) => clip.available);
   return {
     manifest,
     meta,
@@ -94,12 +119,19 @@ export async function readCase(caseId: string): Promise<CasePack> {
     transcript,
     physio: parsePhysio(physioText),
     familySummary: familySummary?.trim() ?? "Not in this film.",
+    media: {
+      fieldProxy: {
+        available: proxyAvailable,
+        url: `/cases/${caseId}/media/${proxyFilename}`,
+      },
+      fieldClips,
+    },
     availability: {
       transcript: Boolean(transcript?.length),
       room: manifest.sources.some((source) => source.includes("room")),
-      field: manifest.sources.some((source) => source.includes("field")),
+      field: mediaField,
       mediaRoom: manifest.sources.includes("media-room"),
-      mediaField: manifest.sources.includes("media-field"),
+      mediaField,
     },
   };
 }

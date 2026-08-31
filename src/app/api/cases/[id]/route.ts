@@ -10,7 +10,7 @@ export async function GET(
   const { id } = await params;
   try {
     return NextResponse.json(await readCase(id), {
-      headers: { "Cache-Control": "public, max-age=0, s-maxage=300" },
+      headers: { "Cache-Control": "no-store" },
     });
   } catch (error) {
     if (error instanceof CaseNotFoundError) {

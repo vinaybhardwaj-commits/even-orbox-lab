@@ -55,11 +55,12 @@ function timecode(ms: number, compact = false) {
 }
 
 function Banner({ pack }: { pack: CasePack }) {
-  const pseudo = pack.manifest.flag === "pseudonymized";
+  const pseudo = pack.manifest.flag === "pseudonymized" || pack.availability.mediaField;
+  const label = pack.availability.mediaField ? "PSEUDONYMIZED" : pack.meta.banner;
   return (
     <div className={`flex items-center justify-center gap-2 px-3 py-1.5 text-[10px] font-bold uppercase tracking-[0.24em] ${pseudo ? "bg-sky-950 text-sky-200" : "bg-amber-300 text-amber-950"}`}>
       <ShieldCheck className="size-3" />
-      {pack.meta.banner}
+      {label}
     </div>
   );
 }
@@ -170,25 +171,52 @@ const lapPhases = [
 ];
 
 function activeLapPhase(playhead: number) {
-  if (playhead < 600000) return 0;
-  if (playhead < 2040000) return 1;
+  if (playhead < 150000) return 0;
+  if (playhead < 1680000) return 1;
+  if (playhead < 2340000) return 3;
   if (playhead < 2760000) return 2;
-  if (playhead < 3300000) return 3;
-  if (playhead < 3500000) return 4;
-  if (playhead < 3800000) return 5;
-  return 6;
+  if (playhead < 3240000) return 4;
+  if (playhead < 3690000) return 6;
+  return 5;
 }
 
-function LapPane({ pack, playhead }: { pack: CasePack; playhead: number }) {
-  if (pack.manifest.case_id === "track-a") return <Gap label="laparoscopic field" />;
-  const showMasks = playhead >= 1080000 && playhead <= 3300000;
-  const showCvs = playhead >= 1740000 && playhead <= 2400000;
+function LapPane({ pack, playhead, playing }: { pack: CasePack; playhead: number; playing: boolean }) {
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const [failedUrl, setFailedUrl] = useState("");
+  const proxy = pack.media.fieldProxy?.available
+    ? { url: pack.media.fieldProxy.url, t_start: 0, t_end: pack.manifest.clock.duration_ms }
+    : null;
+  const scheduled = pack.media.fieldClips.find((clip) => playhead >= clip.t_start && playhead < clip.t_end);
+  const segment = scheduled?.available ? scheduled : null;
+  const media = proxy ?? segment;
+  const mediaReady = media && failedUrl !== media.url;
+  const showMasks = Boolean(mediaReady);
   const phase = activeLapPhase(playhead);
-  const cvsChecks = [playhead >= 1860000, playhead >= 1900000, playhead >= 1980000];
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!video || !mediaReady) return;
+    const target = Math.max(0, (playhead - mediaReady.t_start) / 1000);
+    if (Math.abs(video.currentTime - target) > 0.3) video.currentTime = target;
+    if (playing) {
+      void video.play().catch(() => undefined);
+    } else {
+      video.pause();
+    }
+  }, [mediaReady, playhead, playing]);
+  if (pack.manifest.case_id === "track-a") return <Gap label="laparoscopic field" />;
   return (
     <div className="relative aspect-video overflow-hidden border border-zinc-700 bg-black">
-      <Image src="/media/simulated-lap-field.png" alt="Clearly simulated laparoscopic cholecystectomy field" fill priority sizes="(min-width: 1280px) 56vw, 100vw" className="object-cover" />
-      <div className="absolute inset-0 bg-[radial-gradient(circle_at_center,transparent_52%,rgba(0,0,0,.48)_100%)]" />
+      {mediaReady ? (
+        <video key={mediaReady.url} ref={videoRef} src={mediaReady.url} muted playsInline preload="metadata" onError={() => setFailedUrl(mediaReady.url)} className="absolute inset-0 h-full w-full object-contain" aria-label="Pseudonymized laparoscopic field film" />
+      ) : (
+        <div className="hatched-dark absolute inset-0 grid place-items-center px-6 text-center">
+          <div>
+            <CircleAlert className="mx-auto mb-2 size-5 text-zinc-600" />
+            <p className="font-mono text-[10px] font-bold uppercase tracking-[0.16em] text-zinc-400">Film not in this drop</p>
+            <p className="mt-1 font-mono text-[9px] text-zinc-600">{scheduled?.filename ?? "No field clip scheduled at this minute"}</p>
+          </div>
+        </div>
+      )}
       {showMasks && (
         <svg viewBox="0 0 818 460" className="pointer-events-none absolute inset-0 h-full w-full" aria-label="Simulated filled anatomy masks and instrument labels">
           <path d="M99 41C151 5 260 8 331 48C371 82 374 149 349 208C326 259 270 287 193 278C121 269 74 225 68 160C63 105 72 66 99 41Z" fill="rgba(34,197,94,.52)" stroke="rgba(74,222,128,.7)" strokeWidth="1.2" />
@@ -204,19 +232,18 @@ function LapPane({ pack, playhead }: { pack: CasePack; playhead: number }) {
           <text x="364" y="159" fill="#60a5fa" fontFamily="Arial, sans-serif" fontSize="12" fontWeight="600">Clipper</text>
         </svg>
       )}
-      <div className="absolute inset-y-10 left-1.5 flex w-[26%] max-w-44 flex-col justify-center gap-0.5">
+      {mediaReady && <div className="absolute inset-y-10 left-1.5 flex w-[26%] max-w-44 flex-col justify-center gap-0.5">
         {lapPhases.map((label, index) => (
           <div key={label} className={`px-2.5 py-1 text-[clamp(6px,.72vw,9px)] leading-tight shadow-sm ${phase === index ? "bg-emerald-600/90 font-bold text-white" : "bg-zinc-950/52 font-medium text-zinc-400"}`} style={{ clipPath: "polygon(0 0,93% 0,100% 50%,93% 100%,0 100%,5% 50%)" }}>
             ({index + 1}) {label}
           </div>
         ))}
-      </div>
-      {showCvs && (
-        <div className="absolute right-3 top-12 min-w-32 border border-emerald-500/60 bg-black/62 px-3 py-2 text-emerald-400 shadow-lg backdrop-blur-[1px]">
+      </div>}
+      {mediaReady && (
+        <div className="absolute right-3 top-12 min-w-36 border border-zinc-500/60 bg-black/72 px-3 py-2 text-zinc-300 shadow-lg backdrop-blur-[1px]">
           <p className="mb-1.5 text-right text-sm font-black tracking-[0.16em]">CVS</p>
-          <div className="flex justify-end gap-2.5 font-mono text-[10px] font-bold">
-            {cvsChecks.map((checked, index) => <span key={index} className={checked ? "text-emerald-400" : "text-emerald-950"}>{checked ? "✓" : "○"}C{index + 1}</span>)}
-          </div>
+          <p className="text-right font-mono text-[9px] font-bold text-amber-300">NOT DOCUMENTED</p>
+          <div className="mt-1 flex justify-end gap-2.5 font-mono text-[9px] font-bold text-zinc-600"><span>— C1</span><span>— C2</span><span>— C3</span></div>
         </div>
       )}
       {showMasks && (
@@ -231,8 +258,8 @@ function LapPane({ pack, playhead }: { pack: CasePack; playhead: number }) {
         <ScanLine className="size-3 text-cyan-300" /> Lap · hero
       </div>
       <div className="absolute right-3 top-3 bg-black/75 px-2 py-1 text-right font-mono text-[8px] uppercase tracking-[0.14em] text-amber-200">
-        SIMULATED / SciAlytics-class
-        <span className="ml-2 text-zinc-500">No model inference</span>
+        {mediaReady ? "PSEUDONYMIZED FILM" : "SIMULATED / NO FILM"}
+        {mediaReady && <span className="ml-2 text-zinc-500">Overlay simulated · SciAlytics-class</span>}
       </div>
       <div className="absolute bottom-3 left-3 bg-black/80 px-2 py-1 font-mono text-xs font-bold text-white">{timecode(playhead)}</div>
     </div>
@@ -282,7 +309,7 @@ function BlendedTimeline({ pack, playhead, onSeek }: { pack: CasePack; playhead:
   const lanes = [
     { label: "DOOR", kinds: ["door"], color: "bg-amber-300" },
     { label: "CAP SWAP", kinds: ["swap"], color: "bg-violet-300" },
-    { label: "STRUCTURE / CVS", kinds: ["structure", "cvs"], color: "bg-cyan-300" },
+    { label: "FIELD / STRUCTURE NOTE", kinds: ["field", "documentation", "device"], color: "bg-cyan-300" },
   ];
   return (
     <div className="border-y border-zinc-800 bg-[#090b0c]">
@@ -313,14 +340,19 @@ function FilmPlayer({
   pack,
   playhead,
   setPlayhead,
+  playing,
+  setPlaying,
+  spanEnd,
   close,
 }: {
   pack: CasePack;
   playhead: number;
   setPlayhead: (ms: number) => void;
+  playing: boolean;
+  setPlaying: (playing: boolean) => void;
+  spanEnd: number | null;
   close?: () => void;
 }) {
-  const [playing, setPlaying] = useState(false);
   const frame = useRef<number | null>(null);
   const last = useRef<number>(0);
   const duration = pack.manifest.clock.duration_ms;
@@ -330,7 +362,10 @@ function FilmPlayer({
     const tick = (now: number) => {
       const delta = last.current ? now - last.current : 0;
       last.current = now;
-      setPlayhead(Math.min(duration, playhead + delta * 12));
+      const stopAt = spanEnd ?? duration;
+      const next = Math.min(stopAt, playhead + delta * 12);
+      setPlayhead(next);
+      if (next >= stopAt) setPlaying(false);
       frame.current = requestAnimationFrame(tick);
     };
     frame.current = requestAnimationFrame(tick);
@@ -338,7 +373,7 @@ function FilmPlayer({
       if (frame.current) cancelAnimationFrame(frame.current);
       last.current = 0;
     };
-  }, [playing, playhead, duration, setPlayhead]);
+  }, [playing, playhead, duration, setPlayhead, setPlaying, spanEnd]);
 
   useEffect(() => {
     const key = (event: KeyboardEvent) => {
@@ -364,7 +399,7 @@ function FilmPlayer({
         {close && <button onClick={close} className="ml-3 rounded p-1 text-zinc-500 hover:bg-zinc-800 hover:text-white" aria-label="Close player"><X className="size-4" /></button>}
       </div>
       <div className="grid gap-1 p-1 md:grid-cols-[minmax(0,1.7fr)_minmax(240px,.72fr)]">
-        <LapPane pack={pack} playhead={playhead} />
+        <LapPane pack={pack} playhead={playhead} playing={playing} />
         <RoofPane pack={pack} playhead={playhead} />
       </div>
       <BlendedTimeline pack={pack} playhead={playhead} onSeek={setPlayhead} />
@@ -403,7 +438,7 @@ function EncounterHeader({ pack }: { pack: CasePack }) {
         </div>
       </div>
       <div className="grid grid-cols-2 divide-x divide-zinc-200 md:grid-cols-4">
-        <Fact label={pack.manifest.flag === "pseudonymized" ? "Source" : "Safety view"} value={pack.manifest.flag === "pseudonymized" ? "Mindray export" : "CVS tag recorded"} />
+        <Fact label={pack.manifest.flag === "pseudonymized" ? "Source" : "Safety record"} value={pack.manifest.flag === "pseudonymized" ? "Mindray export" : "CVS not documented"} />
         <Fact label="Procedure time" value={`${pack.meta.start}–${pack.meta.end}`} />
         <Fact label="Medication" value={pack.meta.medications.join(", ") || "None in pack"} />
         <Fact label="Capture" value={pack.manifest.sources.includes("transcript") ? "Multi-source" : "Physio only"} />
@@ -486,30 +521,36 @@ function Clips({
 }) {
   return (
     <section className="border border-zinc-300 bg-white">
-      <div className="border-b border-zinc-200 px-4 py-3"><p className="text-sm font-semibold text-zinc-900">Clips</p><p className="mt-0.5 text-[11px] text-zinc-500">Source-bound spans, not exported video</p></div>
+      <div className="border-b border-zinc-200 px-4 py-3"><p className="text-sm font-semibold text-zinc-900">Field film</p><p className="mt-0.5 text-[11px] text-zinc-500">Scheduled chips remain visible when local media is absent</p></div>
       <div className="grid gap-2 p-3 sm:grid-cols-2">
-        {pack.clips.map((clip) => (
-          <div key={clip.id} className="border border-zinc-200 p-3 hover:border-zinc-400">
+        {pack.clips.map((clip) => {
+          const localMedia = pack.media.fieldClips.find((item) => item.filename === clip.media_filename);
+          const mediaReady = Boolean(pack.media.fieldProxy?.available || localMedia?.available);
+          return <div key={clip.id} className="border border-zinc-200 p-3 hover:border-zinc-400">
             <button onClick={() => onOpen(clip)} className="w-full text-left">
-              <div className="mb-2 flex items-center justify-between font-mono text-[9px] uppercase tracking-wider text-zinc-400"><span>{clip.source}</span><span>{timecode(clip.t_start, true)}</span></div>
+              <div className="mb-2 flex items-center justify-between font-mono text-[9px] uppercase tracking-wider text-zinc-400">
+                <span>{clip.source}</span>
+                <span className={clip.media_filename ? mediaReady ? "text-emerald-700" : "text-amber-700" : ""}>{clip.media_filename ? mediaReady ? "film ready" : "film not in drop" : ""}</span>
+                <span>{timecode(clip.t_start, true)}</span>
+              </div>
               <p className="text-xs font-semibold text-zinc-900">{clip.title}</p>
               <p className="mt-1 line-clamp-2 text-[11px] leading-4 text-zinc-500">{clip.note}</p>
             </button>
             {role === "Surgeon" && <Button variant="ghost" size="sm" className="mt-2 h-7 rounded-sm px-2 text-[10px]" onClick={() => onPin(clip.id)}><Pin className={pins.includes(clip.id) ? "fill-current" : ""} />{pins.includes(clip.id) ? "Pinned" : "Pin clip"}</Button>}
           </div>
-        ))}
+        })}
       </div>
     </section>
   );
 }
 
 const QUICK_QUESTIONS = [
-  "What happened with room traffic while the wound was open?",
-  "Was the critical view of safety obtained, and which structures were identified?",
+  "What did the field film show?",
+  "How was the cystic stump secured?",
+  "Was the critical view of safety documented?",
   "What happened with the blood pressure?",
-  "Was the timeout done?",
   "What should PACU watch for?",
-  "When did they close?",
+  "When was the gallbladder off the liver bed?",
 ];
 
 function Assistant({
@@ -708,6 +749,8 @@ export default function OrBox({ initialPack }: { initialPack: CasePack }) {
   const [pack, setPack] = useState<CasePack | null>(initialPack);
   const [loadError, setLoadError] = useState("");
   const [playhead, setPlayhead] = useState(1860000);
+  const [playing, setPlaying] = useState(false);
+  const [spanEnd, setSpanEnd] = useState<number | null>(null);
   const [openFilm, setOpenFilm] = useState(false);
   const [timeline, setTimeline] = useState<TimelineSentence[]>(initialPack.timeline);
   const [pins, setPins] = useState<string[]>([]);
@@ -743,10 +786,14 @@ export default function OrBox({ initialPack }: { initialPack: CasePack }) {
 
   const open = useCallback((clip: Clip) => {
     setPlayhead(clip.t_start);
+    setSpanEnd(clip.t_end);
+    setPlaying(true);
     setOpenFilm(true);
   }, []);
   const cite = useCallback((citation: Citation) => {
     setPlayhead(Math.min(citation.t_end, Math.max(citation.t_start, citation.t_start)));
+    setSpanEnd(citation.t_end);
+    setPlaying(true);
     setOpenFilm(true);
   }, []);
   const pin = (id: string) => setPins((current) => current.includes(id) ? current.filter((item) => item !== id) : [...current, id]);
@@ -755,6 +802,8 @@ export default function OrBox({ initialPack }: { initialPack: CasePack }) {
     setLoadError("");
     setCaseId(id);
     setOpenFilm(role === "Night");
+    setPlaying(false);
+    setSpanEnd(null);
     setSpanDescription("");
   };
   const changeRole = (nextRole: Role) => {
@@ -774,7 +823,7 @@ export default function OrBox({ initialPack }: { initialPack: CasePack }) {
             <>
               <div className="mb-3 hidden items-end justify-between md:flex"><div><p className="font-mono text-[10px] font-bold uppercase tracking-[0.2em] text-zinc-500">Night review · 02:00</p><h1 className="mt-1 text-xl font-semibold tracking-tight">Operation film and grounded assistant</h1></div><p className="max-w-sm text-right text-xs leading-5 text-zinc-500">The reduction stays available below. Citations seek the same case clock.</p></div>
               <div className="hidden gap-3 md:grid md:grid-cols-[minmax(0,1.5fr)_minmax(340px,0.75fr)]">
-                <FilmPlayer pack={pack} playhead={playhead} setPlayhead={setPlayhead} />
+                <FilmPlayer pack={pack} playhead={playhead} setPlayhead={setPlayhead} playing={playing} setPlaying={setPlaying} spanEnd={spanEnd} />
                 <Assistant pack={pack} attested={status !== "draft"} onSeek={cite} />
               </div>
               <div className="space-y-3 md:hidden">
@@ -787,7 +836,7 @@ export default function OrBox({ initialPack }: { initialPack: CasePack }) {
             <div className={`grid items-start gap-3 ${openFilm ? "xl:grid-cols-[minmax(520px,0.9fr)_minmax(620px,1.1fr)]" : ""}`}>
               <Reduction pack={pack} role={role} timeline={timeline} setTimeline={setTimeline} pins={pins} onPin={pin} onOpen={open} status={status} setStatus={setStatus} />
               {openFilm && <div className="sticky top-[88px]">
-                <FilmPlayer pack={pack} playhead={playhead} setPlayhead={setPlayhead} close={() => setOpenFilm(false)} />
+                <FilmPlayer pack={pack} playhead={playhead} setPlayhead={setPlayhead} playing={playing} setPlaying={setPlaying} spanEnd={spanEnd} close={() => { setOpenFilm(false); setPlaying(false); }} />
                 {role === "Surgeon" && pins.length > 0 && (
                   <div className="border-x border-b border-zinc-700 bg-[#111416] p-3 text-xs text-zinc-400">
                     <div className="flex items-center gap-2">

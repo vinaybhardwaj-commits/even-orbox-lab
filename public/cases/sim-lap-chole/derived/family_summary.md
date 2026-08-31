@@ -1,1 +1,1 @@
-The gallbladder was removed using keyhole surgery. The operation was completed and the recovery team received the routine postoperative plan. A short drop in blood pressure resolved after an anaesthetic adjustment.
+The gallbladder was removed using keyhole surgery. The operation note records difficult adhesions, suture closure of the cystic stump and a right-sided drain for postoperative observation.

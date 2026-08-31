@@ -45,16 +45,36 @@ derived/timeline.json
 derived/watchlist.json
 derived/handoff.json
 derived/family_summary.md
-media/room.webm               # optional
-media/field.webm              # optional
+media/field/                   # optional, gitignored lap clips
+media/field-proxy-720p.mp4     # optional full proxy
 ```
 
 Every timed record uses `t_rel_ms`, measured from the first durable capture. Missing optional sources are rendered as first-class gaps. Run `npm run generate:cases` to regenerate the two bundled demonstration packs: the sole simulated lap-chole case and pseudonymized Track A.
-Declare `media-room` or `media-field` in `manifest.json` sources when the corresponding optional WebM exists; the reader then binds it to the same case clock.
+
+### Local lap-field drop
+
+The real pseudonymized film is never committed. Copy the Mini drop into the gitignored folder to play it locally:
+
+```bash
+mkdir -p public/cases/sim-lap-chole/media/field
+cp ~/dev/or-box-media/lap-field/demo-clips/*.mp4 \
+  public/cases/sim-lap-chole/media/field/
+```
+
+The reader recognizes these scheduled files:
+
+| File | Case time | Duration |
+| --- | ---: | ---: |
+| `00-early-field.mp4` | 0:00 | 2:30 |
+| `01-gb-off-bed.mp4` | 28:00 | 4:00 |
+| `02-stump-suture.mp4` | 39:00 | 7:00 |
+| `03-empty-bed-out.mp4` | 54:00 | 7:30 |
+
+An optional `public/cases/sim-lap-chole/media/field-proxy-720p.mp4` may supply the full 67:30 proxy, but it is not required. Missing media never blocks package loading: the clip chip remains and the lap pane renders `film not in this drop`. Refresh the app after adding files so the server can detect them.
 
 ## Deploy to Vercel
 
-Import the repository as a Next.js project, set the two environment variable names above as needed, and deploy with the default build command (`npm run build`). No database or external storage is required.
+Import the repository as a Next.js project, set the two environment variable names above as needed, and deploy with the default build command (`npm run build`). No database or external storage is required. Do not upload the pseudonymized film to Vercel in this change; the deployed build intentionally shows honest media gaps.
 
 ## QI rail
 

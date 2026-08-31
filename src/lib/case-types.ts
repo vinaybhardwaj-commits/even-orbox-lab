@@ -48,6 +48,15 @@ export type Clip = {
   t_end: number;
   source: string;
   note: string;
+  media_filename?: string;
+};
+
+export type FieldMediaClip = {
+  filename: string;
+  t_start: number;
+  t_end: number;
+  available: boolean;
+  url: string;
 };
 
 export type TimelineSentence = {
@@ -103,6 +112,10 @@ export type CasePack = {
   transcript: TranscriptLine[] | null;
   physio: PhysioSample[];
   familySummary: string;
+  media: {
+    fieldProxy: { available: boolean; url: string } | null;
+    fieldClips: FieldMediaClip[];
+  };
   availability: {
     transcript: boolean;
     room: boolean;

@@ -4,8 +4,8 @@
   "procedure": "Laparoscopic cholecystectomy",
   "date": "18 Sep 2026",
   "start": "08:02",
-  "end": "09:17",
-  "patient": "SIM-LC-041",
+  "end": "09:09",
+  "patient": "PSEUDO-LC-041",
   "asa": "ASA 2",
   "team": [
     {
@@ -19,7 +19,7 @@
   ],
   "ebl": "25 mL",
   "neuro": "No new finding documented",
-  "drain": "None",
+  "drain": "RT drain in situ",
   "medications": [
     "Cefazolin"
   ]

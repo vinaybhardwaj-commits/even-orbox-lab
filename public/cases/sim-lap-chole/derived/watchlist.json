@@ -1,30 +1,30 @@
 [
   {
-    "id": "lc-w-traffic",
+    "id": "lc-w-adhesions",
     "priority": 1,
-    "title": "SSI traffic review",
-    "detail": "Wound open: 6 door openings · 7 unique people · 2 sterile-field position swaps. Counts only; no infection-risk estimate.",
-    "source": "lc-traffic"
+    "title": "Dense adhesions",
+    "detail": "Dense adhesions in the early field. Review the retained span.",
+    "source": "lc-early-field"
   },
   {
-    "id": "lc-w-cvs",
+    "id": "lc-w-off-bed",
     "priority": 2,
-    "title": "Critical view of safety",
-    "detail": "Simulated structure/CVS tags recorded before division. Review the cited lap span.",
-    "source": "lc-cvs-clip"
+    "title": "Gallbladder off liver bed",
+    "detail": "Dissection off the liver bed is retained at T+28:00.",
+    "source": "lc-gb-off-bed"
   },
   {
-    "id": "lc-w-bp",
+    "id": "lc-w-stump",
     "priority": 3,
-    "title": "Transient hypotension",
-    "detail": "MAP below 65 briefly after insufflation; recovered after anaesthetic adjustment.",
-    "source": "lc-hypo-clip"
+    "title": "Cystic stump sutured",
+    "detail": "Stump ligated with suture, not clips. CVS criteria were not documented.",
+    "source": "lc-stump-suture"
   },
   {
-    "id": "lc-w-postop",
+    "id": "lc-w-drain",
     "priority": 4,
-    "title": "Routine PACU observations",
-    "detail": "Observe pain, nausea, wounds and routine post-anaesthetic recovery.",
-    "source": "lc-close"
+    "title": "RT drain",
+    "detail": "Right-sided drain documented in situ at handover.",
+    "source": "lc-empty-bed-out"
   }
 ]

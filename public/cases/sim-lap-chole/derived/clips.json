@@ -1,34 +1,38 @@
 [
   {
-    "id": "lc-traffic",
-    "title": "Room traffic while wound open",
-    "t_start": 1080000,
-    "t_end": 2520000,
-    "source": "roof",
-    "note": "Six door openings, seven unique people observed, and two sterile-field position swaps in the simulated room track."
-  },
-  {
-    "id": "lc-cvs-clip",
-    "title": "Structures and critical view of safety",
-    "t_start": 1980000,
-    "t_end": 2040000,
+    "id": "lc-early-field",
+    "title": "Dense adhesions · early field",
+    "t_start": 0,
+    "t_end": 150000,
     "source": "lap",
-    "note": "Cystic duct, cystic artery, CBD boundary, Calot’s triangle and simulated CVS tag on one case clock."
+    "note": "Early field with dense adhesions.",
+    "media_filename": "00-early-field.mp4"
   },
   {
-    "id": "lc-hypo-clip",
-    "title": "Transient MAP below 65",
-    "t_start": 2040000,
-    "t_end": 2220000,
-    "source": "physio",
-    "note": "Anaesthesia calls a short hypotensive dip; pressure recovers after adjustment."
+    "id": "lc-gb-off-bed",
+    "title": "Gallbladder off liver bed",
+    "t_start": 1680000,
+    "t_end": 1920000,
+    "source": "lap",
+    "note": "Gallbladder dissection off the liver bed.",
+    "media_filename": "01-gb-off-bed.mp4"
   },
   {
-    "id": "lc-timeout-clip",
-    "title": "Timeout complete",
-    "t_start": 300000,
-    "t_end": 360000,
-    "source": "scribe",
-    "note": "S1 and S2 confirm timeout completion in the Even Scribe transcript."
+    "id": "lc-stump-suture",
+    "title": "Cystic stump sutured · not clipped",
+    "t_start": 2340000,
+    "t_end": 2760000,
+    "source": "lap",
+    "note": "The cystic stump is ligated with suture rather than clips.",
+    "media_filename": "02-stump-suture.mp4"
+  },
+  {
+    "id": "lc-empty-bed-out",
+    "title": "Empty liver bed · specimen out",
+    "t_start": 3240000,
+    "t_end": 3690000,
+    "source": "lap",
+    "note": "Late field after gallbladder removal; RT drain documented at handover.",
+    "media_filename": "03-empty-bed-out.mp4"
   }
 ]
