@@ -39,12 +39,16 @@ function parseJsonl<T>(value: string | null): T[] | null {
 }
 
 function parsePhysio(value: string): PhysioSample[] {
-  const lines = value.trim().split("\n").slice(1);
-  const stride = Math.max(1, Math.floor(lines.length / 480));
-  return lines.filter((_, index) => index % stride === 0).map((line) => {
-    const [t, hr, sys, dia, spo2, etco2, temp] = line.split(",").map(Number);
-    return { t, hr, sys, dia, spo2, etco2, temp };
-  });
+  return value
+    .trim()
+    .split("\n")
+    .slice(1)
+    .map((line) => {
+      const [t, hr, sys, dia, spo2, etco2, temp] = line.split(",").map(Number);
+      return { t, hr, sys, dia, spo2, etco2, temp };
+    })
+    .filter((sample) => Number.isFinite(sample.t))
+    .sort((a, b) => a.t - b.t);
 }
 
 export class CaseNotFoundError extends Error {}

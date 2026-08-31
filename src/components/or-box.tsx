@@ -14,13 +14,13 @@ import {
   MessageSquareText,
   Mic2,
   Pause,
+  Keyboard,
   Pin,
   Play,
   Search,
   ShieldCheck,
   ScanLine,
   Sparkles,
-  Volume2,
   X,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
@@ -32,6 +32,7 @@ import type {
   CasePack,
   Citation,
   Clip,
+  PhysioSample,
   Role,
   TimelineSentence,
 } from "@/lib/case-types";
@@ -121,6 +122,39 @@ function Gap({ label }: { label: string }) {
   );
 }
 
+function sampleAt(physio: PhysioSample[], t: number): PhysioSample | null {
+  if (physio.length === 0) return null;
+  let low = 0;
+  let high = physio.length - 1;
+  while (low < high) {
+    const mid = (low + high) >> 1;
+    if (physio[mid].t < t) low = mid + 1;
+    else high = mid;
+  }
+  const after = physio[low];
+  const before = physio[Math.max(0, low - 1)];
+  return Math.abs(after.t - t) <= Math.abs(t - before.t) ? after : before;
+}
+
+function windowSamples(physio: PhysioSample[], from: number, to: number) {
+  const first = physio.findIndex((sample) => sample.t >= from);
+  if (first < 0) return physio.slice(-1);
+  let end = first;
+  while (end < physio.length && physio[end].t <= to) end += 1;
+  return physio.slice(Math.max(0, first - 1), Math.min(physio.length, end + 1));
+}
+
+function traceWindow(pack: CasePack, playhead: number) {
+  const duration = pack.manifest.clock.duration_ms;
+  const clip = pack.media.fieldClips.find((item) => item.available && playhead >= item.t_start && playhead < item.t_end);
+  const span = Math.min(duration, Math.max(180000, clip ? clip.t_end - clip.t_start : 0));
+  let from = playhead - span / 2;
+  let to = playhead + span / 2;
+  if (from < 0) { to -= from; from = 0; }
+  if (to > duration) { from = Math.max(0, from - (to - duration)); to = duration; }
+  return { from, to };
+}
+
 function Trace({
   pack,
   playhead,
@@ -132,37 +166,61 @@ function Trace({
 }) {
   const width = 900;
   const height = 132;
-  const duration = pack.manifest.clock.duration_ms;
-  const points = (key: "hr" | "sys" | "spo2", min: number, max: number, bandY: number, bandHeight: number) =>
-    pack.physio.map((sample, index) => {
-      const x = (sample.t / duration) * width;
+  const { from, to } = traceWindow(pack, playhead);
+  const span = Math.max(1, to - from);
+  const samples = windowSamples(pack.physio, from, to);
+  const points = (key: "hr" | "sys" | "dia" | "spo2", min: number, max: number, bandY: number, bandHeight: number) =>
+    samples.map((sample, index) => {
+      const x = ((sample.t - from) / span) * width;
       const y = bandY + bandHeight - ((sample[key] - min) / (max - min)) * bandHeight;
       return `${index ? "L" : "M"}${x.toFixed(1)},${Math.max(bandY, Math.min(bandY + bandHeight, y)).toFixed(1)}`;
     }).join(" ");
-  const cursorX = (playhead / duration) * width;
+  const cursorX = ((playhead - from) / span) * width;
   return (
     <div className="relative overflow-hidden border-y border-zinc-800 bg-[#090b0c]">
       <svg viewBox={`0 0 ${width} ${height}`} className="block h-32 w-full" preserveAspectRatio="none" onClick={(event) => {
         const rect = event.currentTarget.getBoundingClientRect();
-        onSeek(((event.clientX - rect.left) / rect.width) * duration);
+        onSeek(from + ((event.clientX - rect.left) / rect.width) * span);
       }}>
         <defs><pattern id="grid" width="45" height="22" patternUnits="userSpaceOnUse"><path d="M45 0H0V22" fill="none" stroke="#22272a" strokeWidth="0.7" /></pattern></defs>
         <rect width={width} height={height} fill="url(#grid)" />
-        <path d={points("sys", 45, 150, 6, 36)} fill="none" stroke="#ef6262" strokeWidth="1.7" vectorEffect="non-scaling-stroke" />
-        <path d={points("spo2", 90, 100, 48, 28)} fill="none" stroke="#66d9ef" strokeWidth="1.6" vectorEffect="non-scaling-stroke" />
-        <path d={points("hr", 45, 110, 84, 35)} fill="none" stroke="#68d391" strokeWidth="1.6" vectorEffect="non-scaling-stroke" />
+        <path d={points("sys", 50, 130, 6, 36)} fill="none" stroke="#ef6262" strokeWidth="1.7" vectorEffect="non-scaling-stroke" />
+        <path d={points("dia", 50, 130, 6, 36)} fill="none" stroke="#ef6262" strokeWidth="1" strokeOpacity=".55" vectorEffect="non-scaling-stroke" />
+        <path d={points("spo2", 92, 100, 48, 28)} fill="none" stroke="#66d9ef" strokeWidth="1.6" vectorEffect="non-scaling-stroke" />
+        <path d={points("hr", 56, 84, 84, 35)} fill="none" stroke="#68d391" strokeWidth="1.6" vectorEffect="non-scaling-stroke" />
         <line x1={cursorX} x2={cursorX} y1="0" y2={height} stroke="#f4f4f5" strokeWidth="1" vectorEffect="non-scaling-stroke" />
       </svg>
       <div className="pointer-events-none absolute left-2 top-2 flex flex-col gap-5 font-mono text-[9px] font-bold tracking-wider">
         <span className="text-red-400">ABP</span><span className="text-cyan-300">SpO₂</span><span className="text-emerald-300">HR</span>
       </div>
+      <div className="pointer-events-none absolute inset-x-0 bottom-1 flex justify-between px-2 font-mono text-[8px] tracking-wider text-zinc-600">
+        <span>{timecode(from, true)}</span>
+        <span>{Math.round(span / 1000)}s window</span>
+        <span>{timecode(to, true)}</span>
+      </div>
     </div>
   );
 }
 
-function LapPane({ pack, playhead, playing }: { pack: CasePack; playhead: number; playing: boolean }) {
+function LapPane({
+  pack,
+  playhead,
+  playing,
+  seekToken,
+  onClock,
+  onDriving,
+}: {
+  pack: CasePack;
+  playhead: number;
+  playing: boolean;
+  seekToken: number;
+  onClock: (ms: number) => void;
+  onDriving: (driving: boolean) => void;
+}) {
   const videoRef = useRef<HTMLVideoElement>(null);
+  const playheadRef = useRef(playhead);
   const [failedUrl, setFailedUrl] = useState("");
+  useEffect(() => { playheadRef.current = playhead; }, [playhead]);
   const proxy = pack.media.fieldProxy?.available
     ? { url: pack.media.fieldProxy.url, t_start: 0, t_end: pack.manifest.clock.duration_ms }
     : null;
@@ -170,22 +228,52 @@ function LapPane({ pack, playhead, playing }: { pack: CasePack; playhead: number
   const segment = scheduled?.available ? scheduled : null;
   const media = proxy ?? segment;
   const activeMedia = media && failedUrl !== media.url ? media : null;
+  const activeUrl = activeMedia?.url ?? "";
+  const activeStart = activeMedia?.t_start ?? 0;
+
   useEffect(() => {
     const video = videoRef.current;
-    if (!video || !activeMedia) return;
-    const target = Math.max(0, (playhead - activeMedia.t_start) / 1000);
-    if (Math.abs(video.currentTime - target) > 0.3) video.currentTime = target;
-    if (playing) {
+    if (!video || !activeUrl) return;
+    const target = Math.max(0, (playheadRef.current - activeStart) / 1000);
+    if (Math.abs(video.currentTime - target) > 0.25) video.currentTime = target;
+  }, [seekToken, activeUrl, activeStart]);
+
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!video || !activeUrl) return;
+    if (playing && !video.ended) {
       void video.play().catch(() => undefined);
     } else {
       video.pause();
+      return;
     }
-  }, [activeMedia, playhead, playing]);
+    let frame = requestAnimationFrame(function tick() {
+      if (!video.paused && !video.ended) onClock(activeStart + video.currentTime * 1000);
+      frame = requestAnimationFrame(tick);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [playing, activeUrl, activeStart, onClock]);
+
+  useEffect(() => () => onDriving(false), [activeUrl, onDriving]);
+
   if (pack.manifest.case_id === "track-a") return <Gap label="laparoscopic field" />;
   return (
     <div className="relative aspect-video overflow-hidden border border-zinc-700 bg-black">
       {activeMedia ? (
-        <video key={activeMedia.url} ref={videoRef} src={activeMedia.url} playsInline preload="metadata" onError={() => setFailedUrl(activeMedia.url)} className="absolute inset-0 h-full w-full object-contain" aria-label="Pseudonymized laparoscopic field film with room audio" />
+        <video
+          key={activeMedia.url}
+          ref={videoRef}
+          src={activeMedia.url}
+          playsInline
+          preload="auto"
+          onTimeUpdate={(event) => onClock(activeMedia.t_start + event.currentTarget.currentTime * 1000)}
+          onPlaying={() => onDriving(true)}
+          onPause={() => onDriving(false)}
+          onEnded={() => onDriving(false)}
+          onError={() => { onDriving(false); setFailedUrl(activeMedia.url); }}
+          className="absolute inset-0 h-full w-full object-contain"
+          aria-label="Pseudonymized laparoscopic field film"
+        />
       ) : (
         <div className="hatched-dark absolute inset-0 grid place-items-center px-6 text-center">
           <div>
@@ -284,6 +372,8 @@ function FilmPlayer({
   pack,
   playhead,
   setPlayhead,
+  onSeek,
+  seekToken,
   playing,
   setPlaying,
   spanEnd,
@@ -292,52 +382,56 @@ function FilmPlayer({
   pack: CasePack;
   playhead: number;
   setPlayhead: (ms: number) => void;
+  onSeek: (ms: number) => void;
+  seekToken: number;
   playing: boolean;
   setPlaying: (playing: boolean) => void;
   spanEnd: number | null;
   close?: () => void;
 }) {
-  const frame = useRef<number | null>(null);
-  const last = useRef<number>(0);
   const duration = pack.manifest.clock.duration_ms;
+  const playheadRef = useRef(playhead);
+  playheadRef.current = playhead;
+  const stopAtRef = useRef(spanEnd ?? duration);
+  stopAtRef.current = spanEnd ?? duration;
+  const videoClock = useRef(false);
+  const onDriving = useCallback((driving: boolean) => { videoClock.current = driving; }, []);
 
   useEffect(() => {
     if (!playing) return;
-    const fieldMediaActive = Boolean(
-      pack.media.fieldProxy?.available ||
-      pack.media.fieldClips.some((clip) => clip.available && playhead >= clip.t_start && playhead < clip.t_end),
-    );
-    const tick = (now: number) => {
-      const delta = last.current ? now - last.current : 0;
-      last.current = now;
-      const stopAt = spanEnd ?? duration;
-      // Preserve audible room sound at normal speed when field film is present.
-      const next = Math.min(stopAt, playhead + delta * (fieldMediaActive ? 1 : 12));
-      setPlayhead(next);
-      if (next >= stopAt) setPlaying(false);
-      frame.current = requestAnimationFrame(tick);
-    };
-    frame.current = requestAnimationFrame(tick);
-    return () => {
-      if (frame.current) cancelAnimationFrame(frame.current);
-      last.current = 0;
-    };
-  }, [playing, playhead, duration, pack.media.fieldClips, pack.media.fieldProxy?.available, setPlayhead, setPlaying, spanEnd]);
+    let last = performance.now();
+    let frame = requestAnimationFrame(function tick(now: number) {
+      const delta = now - last;
+      last = now;
+      if (!videoClock.current) {
+        const next = Math.min(stopAtRef.current, playheadRef.current + delta);
+        playheadRef.current = next;
+        setPlayhead(next);
+      }
+      frame = requestAnimationFrame(tick);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [playing, setPlayhead]);
+
+  useEffect(() => {
+    if (playing && playhead >= (spanEnd ?? duration)) setPlaying(false);
+  }, [playhead, playing, spanEnd, duration, setPlaying]);
 
   useEffect(() => {
     const key = (event: KeyboardEvent) => {
       if (["INPUT", "TEXTAREA"].includes((event.target as HTMLElement).tagName)) return;
+      const step = (ms: number) => onSeek(Math.min(duration, Math.max(0, playheadRef.current + ms)));
       if (event.code === "Space") { event.preventDefault(); setPlaying(!playing); }
-      if (event.key.toLowerCase() === "j") setPlayhead(Math.max(0, playhead - 10000));
-      if (event.key.toLowerCase() === "l") setPlayhead(Math.min(duration, playhead + 10000));
-      if (event.key === "ArrowLeft") setPlayhead(Math.max(0, playhead - 5000));
-      if (event.key === "ArrowRight") setPlayhead(Math.min(duration, playhead + 5000));
+      if (event.key.toLowerCase() === "j") step(-10000);
+      if (event.key.toLowerCase() === "l") step(10000);
+      if (event.key === "ArrowLeft") step(-5000);
+      if (event.key === "ArrowRight") step(5000);
     };
     window.addEventListener("keydown", key);
     return () => window.removeEventListener("keydown", key);
-  }, [duration, playhead, playing, setPlayhead, setPlaying]);
+  }, [duration, playing, onSeek, setPlaying]);
 
-  const currentSample = pack.physio.reduce((best, sample) => Math.abs(sample.t - playhead) < Math.abs(best.t - playhead) ? sample : best, pack.physio[0]);
+  const currentSample = sampleAt(pack.physio, playhead);
   return (
     <section className="overflow-hidden bg-[#0c0f10] text-zinc-100 shadow-2xl">
       <div className="flex h-11 items-center border-b border-zinc-800 px-3">
@@ -348,24 +442,29 @@ function FilmPlayer({
         {close && <button onClick={close} className="ml-3 rounded p-1 text-zinc-500 hover:bg-zinc-800 hover:text-white" aria-label="Close player"><X className="size-4" /></button>}
       </div>
       <div className="grid gap-1 p-1 md:grid-cols-[minmax(0,1.7fr)_minmax(240px,.72fr)]">
-        <LapPane pack={pack} playhead={playhead} playing={playing} />
+        <LapPane pack={pack} playhead={playhead} playing={playing} seekToken={seekToken} onClock={setPlayhead} onDriving={onDriving} />
         <RoofPane pack={pack} playhead={playhead} />
       </div>
-      <BlendedTimeline pack={pack} playhead={playhead} onSeek={setPlayhead} />
+      <BlendedTimeline pack={pack} playhead={playhead} onSeek={onSeek} />
       <div className="grid grid-cols-[auto_1fr] items-center gap-3 border-b border-zinc-800 px-3 py-2">
         <Button size="icon-sm" variant="ghost" className="text-zinc-200 hover:bg-zinc-800 hover:text-white" onClick={() => setPlaying(!playing)} aria-label={playing ? "Pause" : "Play"}>
           {playing ? <Pause /> : <Play />}
         </Button>
-        <input aria-label="Case time" type="range" min="0" max={duration} step="1000" value={playhead} onChange={(event) => setPlayhead(Number(event.target.value))} className="timeline-range w-full" />
+        <input aria-label="Case time" type="range" min="0" max={duration} step="1000" value={Math.round(playhead)} onChange={(event) => onSeek(Number(event.target.value))} className="timeline-range w-full" />
       </div>
       <div className="grid grid-cols-4 divide-x divide-zinc-800 border-b border-zinc-800 bg-[#111416]">
-        {[["HR", currentSample?.hr, "text-emerald-300"], ["ABP", `${currentSample?.sys}/${currentSample?.dia}`, "text-red-300"], ["SpO₂", `${currentSample?.spo2}%`, "text-cyan-300"], ["EtCO₂", currentSample?.etco2, "text-zinc-200"]].map(([label, value, color]) => (
+        {[
+          ["HR", currentSample ? `${currentSample.hr}` : "—", "text-emerald-300"],
+          ["ABP", currentSample ? `${currentSample.sys}/${currentSample.dia}` : "—", "text-red-300"],
+          ["SpO₂", currentSample ? `${currentSample.spo2}%` : "—", "text-cyan-300"],
+          ["EtCO₂", currentSample ? `${currentSample.etco2}` : "—", "text-zinc-200"],
+        ].map(([label, value, color]) => (
           <div key={label} className="px-3 py-2"><p className="font-mono text-[9px] text-zinc-600">{label}</p><p className={`font-mono text-sm font-semibold ${color}`}>{value}</p></div>
         ))}
       </div>
       {!pack.availability.transcript && <div className="hatched-dark mx-3 my-2 py-3 text-center font-mono text-[10px] uppercase tracking-widest text-zinc-600">transcript · not in this pack</div>}
       <div className="flex items-center gap-3 border-t border-zinc-800 px-4 py-2 font-mono text-[9px] uppercase tracking-widest text-zinc-600">
-        <Volume2 className="size-3" /> Space play/pause <span>J/L ±10s</span> <span>←/→ ±5s</span>
+        <Keyboard className="size-3" /> Space play/pause <span>J/L ±10s</span> <span>←/→ ±5s</span>
       </div>
     </section>
   );
@@ -705,6 +804,12 @@ export default function OrBox({ initialPack }: { initialPack: CasePack }) {
   const [pins, setPins] = useState<string[]>([]);
   const [status, setStatus] = useState<"draft" | "attested" | "amended">("draft");
   const [spanDescription, setSpanDescription] = useState("");
+  const [seekToken, setSeekToken] = useState(0);
+
+  const seek = useCallback((ms: number) => {
+    setPlayhead(ms);
+    setSeekToken((token) => token + 1);
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -713,7 +818,7 @@ export default function OrBox({ initialPack }: { initialPack: CasePack }) {
       setPack(next);
       setLoadError("");
       setTimeline(next.timeline);
-      setPlayhead(next.clips[0]?.t_start ?? 0);
+      seek(next.clips[0]?.t_start ?? 0);
       try {
         const state = JSON.parse(localStorage.getItem(`orbox:${caseId}`) ?? "{}");
         setPins(Array.isArray(state.pins) ? state.pins : []);
@@ -726,7 +831,7 @@ export default function OrBox({ initialPack }: { initialPack: CasePack }) {
       setLoadError(error instanceof Error ? error.message : "This case package could not be loaded.");
     });
     return () => { active = false; };
-  }, [caseId]);
+  }, [caseId, seek]);
 
   useEffect(() => {
     if (!pack) return;
@@ -734,17 +839,17 @@ export default function OrBox({ initialPack }: { initialPack: CasePack }) {
   }, [caseId, pack, pins, status, timeline]);
 
   const open = useCallback((clip: Clip) => {
-    setPlayhead(clip.t_start);
+    seek(clip.t_start);
     setSpanEnd(clip.t_end);
     setPlaying(true);
     setOpenFilm(true);
-  }, []);
+  }, [seek]);
   const cite = useCallback((citation: Citation) => {
-    setPlayhead(Math.min(citation.t_end, Math.max(citation.t_start, citation.t_start)));
+    seek(Math.min(citation.t_end, Math.max(citation.t_start, citation.t_start)));
     setSpanEnd(citation.t_end);
     setPlaying(true);
     setOpenFilm(true);
-  }, []);
+  }, [seek]);
   const pin = (id: string) => setPins((current) => current.includes(id) ? current.filter((item) => item !== id) : [...current, id]);
   const changeCase = (id: string) => {
     setPack(null);
@@ -772,7 +877,7 @@ export default function OrBox({ initialPack }: { initialPack: CasePack }) {
             <>
               <div className="mb-3 hidden items-end justify-between md:flex"><div><p className="font-mono text-[10px] font-bold uppercase tracking-[0.2em] text-zinc-500">Night review · 02:00</p><h1 className="mt-1 text-xl font-semibold tracking-tight">Operation film and grounded assistant</h1></div><p className="max-w-sm text-right text-xs leading-5 text-zinc-500">The reduction stays available below. Citations seek the same case clock.</p></div>
               <div className="hidden gap-3 md:grid md:grid-cols-[minmax(0,1.5fr)_minmax(340px,0.75fr)]">
-                <FilmPlayer pack={pack} playhead={playhead} setPlayhead={setPlayhead} playing={playing} setPlaying={setPlaying} spanEnd={spanEnd} />
+                <FilmPlayer pack={pack} playhead={playhead} setPlayhead={setPlayhead} onSeek={seek} seekToken={seekToken} playing={playing} setPlaying={setPlaying} spanEnd={spanEnd} />
                 <Assistant pack={pack} attested={status !== "draft"} onSeek={cite} />
               </div>
               <div className="space-y-3 md:hidden">
@@ -785,7 +890,7 @@ export default function OrBox({ initialPack }: { initialPack: CasePack }) {
             <div className={`grid items-start gap-3 ${openFilm ? "xl:grid-cols-[minmax(520px,0.9fr)_minmax(620px,1.1fr)]" : ""}`}>
               <Reduction pack={pack} role={role} timeline={timeline} setTimeline={setTimeline} pins={pins} onPin={pin} onOpen={open} status={status} setStatus={setStatus} />
               {openFilm && <div className="sticky top-[88px]">
-                <FilmPlayer pack={pack} playhead={playhead} setPlayhead={setPlayhead} playing={playing} setPlaying={setPlaying} spanEnd={spanEnd} close={() => { setOpenFilm(false); setPlaying(false); }} />
+                <FilmPlayer pack={pack} playhead={playhead} setPlayhead={setPlayhead} onSeek={seek} seekToken={seekToken} playing={playing} setPlaying={setPlaying} spanEnd={spanEnd} close={() => { setOpenFilm(false); setPlaying(false); }} />
                 {role === "Surgeon" && pins.length > 0 && (
                   <div className="border-x border-b border-zinc-700 bg-[#111416] p-3 text-xs text-zinc-400">
                     <div className="flex items-center gap-2">
