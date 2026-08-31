@@ -205,9 +205,9 @@ function LapPane({ pack, playhead, playing }: { pack: CasePack; playhead: number
       <div className="absolute left-3 top-3 flex items-center gap-2 bg-black/75 px-2 py-1 font-mono text-[9px] font-bold uppercase tracking-[0.16em] text-zinc-200">
         <ScanLine className="size-3 text-cyan-300" /> Lap · hero
       </div>
-      <div className="absolute right-3 top-3 bg-black/75 px-2 py-1 text-right font-mono text-[8px] uppercase tracking-[0.14em] text-amber-200">
+      <div className="absolute right-3 top-3 max-w-[42%] bg-black/75 px-2 py-1 text-right font-mono text-[8px] uppercase tracking-[0.14em] text-amber-200">
         {activeMedia ? "PSEUDONYMIZED FILM" : "NO FILM IN THIS DROP"}
-        {activeMedia && <span className="ml-2 text-zinc-500">Structure overlay off · not run on this film</span>}
+        {activeMedia && <span className="mt-0.5 block normal-case tracking-normal text-zinc-500">Structure overlay off · not run on this film</span>}
       </div>
       <div className="absolute bottom-3 left-3 bg-black/80 px-2 py-1 font-mono text-xs font-bold text-white">{timecode(playhead)}</div>
     </div>

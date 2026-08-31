@@ -153,6 +153,20 @@ Reading: non-existent IDs return structured HTTP 404 errors, package read failur
 
 Vinay’s Cursor Preview / Air Chrome report exposed deployment-boundary bugs that localhost testing did not: client-side requests to individual static case files could fail or hang through the preview tunnel, and Next.js 16 blocked some development chunks when Air Chrome opened the `0.0.0.0`-bound server through `127.0.0.1`. The UI had a catch path by the time of this fix, but it only used a generic message and could not terminate a hung fetch. Case loading now crosses the preview tunnel once through the Node.js API route, exposes the server’s error text, resets `pack` and `loadError` on every case selection, ignores stale request completions, and has a 15-second timeout. `allowedDevOrigins` narrowly includes `127.0.0.1` so the documented Cursor Preview URL can load all development chunks; this setting does not affect the production build.
 
+## Reported field overlay regression
+
+At playhead 00:55:24 the field pane was drawing the simulated SciAlytics-class overlay on top of real pseudonymized film: filled anatomy masks, a red cystic-artery glow, blue instrument-tip labels, the structure colour legend and the seven-phase chevron strip highlighting “Gallbladder extraction”. The reduced timeline for that same span reads “the empty liver bed after gallbladder removal”, so the overlay claimed a Calot triangle and a grasper over tissue where the gallbladder was already out. The geometry was fixed textbook lap-chole SVG and the phase strip was a hard-coded clock mapping; neither derives from this tape.
+
+Changed in `src/components/or-box.tsx`:
+
+- Deleted the anatomy mask SVG, the instrument-tip labels, the structure colour legend, the phase strip and their supporting `lapPhases`, `activeLapPhase` and `MaskKey` code. Nothing paints on the field pane now, in either the film or no-film state. Overlay-on-tissue returns only when SciAlytics actually runs on this film.
+- The film-present banner reads `PSEUDONYMIZED FILM` with a quiet second line, `Structure overlay off · not run on this film`, replacing `Overlay simulated · SciAlytics-class`. The no-film banner reads `NO FILM IN THIS DROP` and the pane keeps the hatched gap with the expected filename.
+- Renamed the timeline lane `FIELD / STRUCTURE NOTE` to `FIELD / OT NOTE`, since those ticks come from the operative note, not from machine structure identification.
+
+Unchanged: the `<video>` element and its clock (`currentTime = playhead − clip.t_start`, with the case playhead as the single master for vitals, chips, timeline and roof pane), the `CVS · NOT DOCUMENTED` panel with em dashes for C1–C3, and all roof-pane chrome including door counts and cap-swap tracking.
+
+Verified locally at 1440×900 with a throwaway generated clip dropped into the gitignored `media/field/` folder: at the empty-bed span the pane shows only film, timecode, CVS panel and banner, while vitals, the speaker line and the reduced timeline follow the same playhead. The clip was then removed to confirm the pane falls back to the quiet hatched gap. No film bytes were committed.
+
 ## Environment variables
 
 - `OPENROUTER_API_KEY`
