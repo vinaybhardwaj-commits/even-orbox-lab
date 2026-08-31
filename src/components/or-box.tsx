@@ -159,50 +159,88 @@ function Trace({
   );
 }
 
+const lapPhases = [
+  "Preparation",
+  "Calot triangle dissection",
+  "Clipping and cutting",
+  "Gallbladder dissection",
+  "Gallbladder packaging",
+  "Cleaning and coagulation",
+  "Gallbladder extraction",
+];
+
+function activeLapPhase(playhead: number) {
+  if (playhead < 600000) return 0;
+  if (playhead < 2040000) return 1;
+  if (playhead < 2760000) return 2;
+  if (playhead < 3300000) return 3;
+  if (playhead < 3500000) return 4;
+  if (playhead < 3800000) return 5;
+  return 6;
+}
+
 function LapPane({ pack, playhead }: { pack: CasePack; playhead: number }) {
   if (pack.manifest.case_id === "track-a") return <Gap label="laparoscopic field" />;
-  const showStructures = playhead >= 1200000 && playhead <= 2220000;
-  const showCvs = playhead >= 1860000 && playhead <= 2040000;
+  const showMasks = playhead >= 1080000 && playhead <= 3300000;
+  const showCvs = playhead >= 1740000 && playhead <= 2400000;
+  const phase = activeLapPhase(playhead);
+  const cvsChecks = [playhead >= 1860000, playhead >= 1900000, playhead >= 1980000];
   return (
     <div className="relative aspect-video overflow-hidden border border-zinc-700 bg-black">
       <Image src="/media/simulated-lap-field.png" alt="Clearly simulated laparoscopic cholecystectomy field" fill priority sizes="(min-width: 1280px) 56vw, 100vw" className="object-cover" />
-      <div className="absolute inset-0 bg-[radial-gradient(circle_at_center,transparent_52%,rgba(0,0,0,.52)_100%)]" />
-      {showStructures && (
-        <svg viewBox="0 0 818 460" className="pointer-events-none absolute inset-0 h-full w-full" aria-label="Simulated structure identification overlay">
-          <path d="M395 204C425 228 449 250 463 289" fill="none" stroke="#67e8f9" strokeWidth="2" />
-          <path d="M405 196C438 193 466 203 488 226" fill="none" stroke="#fbbf24" strokeWidth="2" />
-          <path d="M482 226C493 275 493 329 479 390" fill="none" stroke="#fb7185" strokeWidth="2" strokeDasharray="5 4" />
-          <path d="M371 175L495 194L461 300Z" fill="rgba(167,139,250,.06)" stroke="#a78bfa" strokeWidth="1.5" strokeDasharray="6 4" />
-          <path d="M340 161C386 145 453 153 513 188" fill="none" stroke="#86efac" strokeWidth="2" opacity={showCvs ? 1 : 0.45} />
-          <g className="text-[12px] font-medium">
-            <Label x={286} y={244} color="#67e8f9" text="CYSTIC DUCT" />
-            <Label x={490} y={180} color="#fbbf24" text="CYSTIC ARTERY" />
-            <Label x={500} y={349} color="#fb7185" text="CBD · NO-CUT BOUNDARY" />
-            <Label x={270} y={154} color="#a78bfa" text="CALOT’S TRIANGLE" />
-            {showCvs && <Label x={519} y={137} color="#86efac" text="CRITICAL VIEW OF SAFETY" />}
-          </g>
+      <div className="absolute inset-0 bg-[radial-gradient(circle_at_center,transparent_52%,rgba(0,0,0,.48)_100%)]" />
+      {showMasks && (
+        <svg viewBox="0 0 818 460" className="pointer-events-none absolute inset-0 h-full w-full" aria-label="Simulated filled anatomy masks and instrument labels">
+          <path d="M99 41C151 5 260 8 331 48C371 82 374 149 349 208C326 259 270 287 193 278C121 269 74 225 68 160C63 105 72 66 99 41Z" fill="rgba(34,197,94,.52)" stroke="rgba(74,222,128,.7)" strokeWidth="1.2" />
+          <path d="M329 184C361 174 405 186 443 218C466 239 470 273 451 300C421 301 386 283 357 254C339 235 327 207 329 184Z" fill="rgba(250,204,21,.48)" stroke="rgba(253,224,71,.72)" strokeWidth="1.1" />
+          <path d="M430 214C452 207 477 216 495 239C504 255 501 273 488 286C470 282 453 268 442 250C434 237 430 224 430 214Z" fill="rgba(239,68,68,.62)" stroke="rgba(248,113,113,.82)" strokeWidth="1.1" />
+          <path d="M478 248C504 273 517 312 511 359C505 394 486 421 458 436C446 405 444 367 451 327C456 294 465 267 478 248Z" fill="rgba(34,197,94,.34)" stroke="rgba(74,222,128,.55)" strokeWidth="1" />
+          <path d="M330 166C377 151 434 163 480 202L451 306C395 284 351 247 330 166Z" fill="rgba(168,85,247,.20)" stroke="rgba(196,181,253,.42)" strokeWidth=".8" />
+          <path d="M0 318L311 224L354 250L0 383Z" fill="rgba(214,180,128,.50)" stroke="rgba(253,230,185,.62)" strokeWidth="1" />
+          <path d="M42 0L334 128L355 162L9 37Z" fill="rgba(214,180,128,.44)" stroke="rgba(253,230,185,.56)" strokeWidth="1" />
+          <circle cx="352" cy="249" r="4.5" fill="#2563eb" />
+          <text x="360" y="247" fill="#60a5fa" fontFamily="Arial, sans-serif" fontSize="12" fontWeight="600">Grasper</text>
+          <circle cx="356" cy="161" r="4.5" fill="#2563eb" />
+          <text x="364" y="159" fill="#60a5fa" fontFamily="Arial, sans-serif" fontSize="12" fontWeight="600">Clipper</text>
         </svg>
+      )}
+      <div className="absolute inset-y-10 left-1.5 flex w-[26%] max-w-44 flex-col justify-center gap-0.5">
+        {lapPhases.map((label, index) => (
+          <div key={label} className={`px-2.5 py-1 text-[clamp(6px,.72vw,9px)] leading-tight shadow-sm ${phase === index ? "bg-emerald-600/90 font-bold text-white" : "bg-zinc-950/52 font-medium text-zinc-400"}`} style={{ clipPath: "polygon(0 0,93% 0,100% 50%,93% 100%,0 100%,5% 50%)" }}>
+            ({index + 1}) {label}
+          </div>
+        ))}
+      </div>
+      {showCvs && (
+        <div className="absolute right-3 top-12 min-w-32 border border-emerald-500/60 bg-black/62 px-3 py-2 text-emerald-400 shadow-lg backdrop-blur-[1px]">
+          <p className="mb-1.5 text-right text-sm font-black tracking-[0.16em]">CVS</p>
+          <div className="flex justify-end gap-2.5 font-mono text-[10px] font-bold">
+            {cvsChecks.map((checked, index) => <span key={index} className={checked ? "text-emerald-400" : "text-emerald-950"}>{checked ? "✓" : "○"}C{index + 1}</span>)}
+          </div>
+        </div>
+      )}
+      {showMasks && (
+        <div className="absolute bottom-9 right-3 flex flex-wrap justify-end gap-x-2 gap-y-1 bg-black/64 px-2 py-1.5 font-mono text-[7px] uppercase tracking-wider text-zinc-300">
+          <MaskKey color="#22c55e" label="Gallbladder / CBD" />
+          <MaskKey color="#facc15" label="Cystic duct" />
+          <MaskKey color="#ef4444" label="Cystic artery" />
+          <MaskKey color="#a855f7" label="Calot triangle" />
+        </div>
       )}
       <div className="absolute left-3 top-3 flex items-center gap-2 bg-black/75 px-2 py-1 font-mono text-[9px] font-bold uppercase tracking-[0.16em] text-zinc-200">
         <ScanLine className="size-3 text-cyan-300" /> Lap · hero
       </div>
       <div className="absolute right-3 top-3 bg-black/75 px-2 py-1 text-right font-mono text-[8px] uppercase tracking-[0.14em] text-amber-200">
-        SIMULATED / SciAlytics-class visual language
-        <span className="mt-0.5 block text-zinc-500">Reference overlay · no model inference</span>
+        SIMULATED / SciAlytics-class
+        <span className="ml-2 text-zinc-500">No model inference</span>
       </div>
       <div className="absolute bottom-3 left-3 bg-black/80 px-2 py-1 font-mono text-xs font-bold text-white">{timecode(playhead)}</div>
     </div>
   );
 }
 
-function Label({ x, y, color, text }: { x: number; y: number; color: string; text: string }) {
-  const width = Math.max(74, text.length * 7);
-  return (
-    <g transform={`translate(${x} ${y})`}>
-      <rect x="-5" y="-13" width={width} height="20" fill="rgba(4,7,8,.78)" stroke={color} strokeWidth=".6" />
-      <text fill={color} fontFamily="monospace" letterSpacing="1">{text}</text>
-    </g>
-  );
+function MaskKey({ color, label }: { color: string; label: string }) {
+  return <span className="inline-flex items-center gap-1"><span className="size-1.5" style={{ backgroundColor: color }} />{label}</span>;
 }
 
 const capPositions = [

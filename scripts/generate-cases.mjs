@@ -104,7 +104,7 @@ makePack("sim-lap-chole", {
   ],
   clips: [
     clip("lc-traffic", "Room traffic while wound open", 1080000, 2520000, "roof", "Six door openings, seven unique people observed, and two sterile-field position swaps in the simulated room track."),
-    clip("lc-cvs-clip", "Structures and critical view of safety", 1200000, 2040000, "lap", "Cystic duct, cystic artery, CBD boundary, Calot’s triangle and simulated CVS tag on one case clock."),
+    clip("lc-cvs-clip", "Structures and critical view of safety", 1980000, 2040000, "lap", "Cystic duct, cystic artery, CBD boundary, Calot’s triangle and simulated CVS tag on one case clock."),
     clip("lc-hypo-clip", "Transient MAP below 65", 2040000, 2220000, "physio", "Anaesthesia calls a short hypotensive dip; pressure recovers after adjustment."),
     clip("lc-timeout-clip", "Timeout complete", 300000, 360000, "scribe", "S1 and S2 confirm timeout completion in the Even Scribe transcript."),
   ],

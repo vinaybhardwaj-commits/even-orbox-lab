@@ -104,7 +104,15 @@ Reading: the case switcher, default route, package index, generator and committe
 
 > “Overlay identification of major structures: cystic duct, cystic artery, CBD, Calot’s triangle, critical view of safety. Visual language of SciAlytics Cholecystectomy Assistant”
 
-Reading: thin contours and labels use that class of visual language over a generated synthetic lap image, but the pane states `SIMULATED / SciAlytics-class visual language` and `Reference overlay · no model inference`. No SciAlytics model, weights, output or commercial relationship is claimed.
+Initial pivot reading: thin contours and labels. This was superseded by the attached-reference correction below.
+
+> “Do NOT draw thin contour labels or SVG ellipses. The lap overlay is FILLED translucent anatomy MASKS on tissue, plus a CVS checklist and a 7-phase strip.”
+
+Final reading: the hero uses five irregular filled anatomy regions, two filled instrument masks with blue dot labels, the exact seven-phase vertical strip, and a progressive green `CVS · C1 C2 C3` box. There are no anatomy callout lines or SVG ellipses. A compact color key identifies the filled regions. The pane states `SIMULATED / SciAlytics-class` and `No model inference`; no SciAlytics model, weights, output or commercial relationship is claimed.
+
+> “What NOT to copy: their 3-pane chrome (raw feed + wide team shot).”
+
+Reading: none of the reference chrome, title treatment, logos, team shot or pane composition is reproduced. Even retains a distinct lap hero, separate roof camera and full-width multimodal timeline.
 
 > “No scraped copyrighted surgical video (clock-driven photoreal-ish stills or a clearly simulated lap texture with overlays is OK; YouTube rips are not).”
 
