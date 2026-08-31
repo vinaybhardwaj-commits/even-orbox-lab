@@ -35,6 +35,9 @@ src/lib/
 - Assistant fallback: visibly labeled `Extractive`; provider response visibly labeled `Live model`
 - Preview-tunnel loading regression: fixed by replacing client static-file fan-out with one bounded `/api/cases/<id>` request
 - Unknown case ID: API returns a structured 404 and the UI leaves loading for an explicit error panel
+- Exact Air Chrome URL `http://127.0.0.1:43127`: PACU reduction rendered with no chunk or HMR errors after the development-origin fix
+- API smoke test: `sim-craniotomy` returned 4 watch-list items, 485 display samples, and 15 transcript lines
+- Invalid-ID browser test: an injected `not-a-case` selection left loading and rendered `Case package unavailable` with the server error
 
 ## Shipped versus dropped
 
