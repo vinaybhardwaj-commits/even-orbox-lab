@@ -12,6 +12,9 @@
 
 # testing
 /coverage
+/.playwright-mcp
+/agent-tools
+/track-a-desktop.yml
 
 # next.js
 /.next/
