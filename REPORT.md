@@ -39,6 +39,9 @@ src/lib/
 - Exact Air Chrome URL `http://127.0.0.1:43127`: PACU reduction rendered with no chunk or HMR errors after the development-origin fix
 - API smoke test: `sim-lap-chole` returns the complete watch list, downsampled physiology, S1/S2 transcript, field-note tags, and countable room events
 - Invalid-ID browser test: an injected `not-a-case` selection left loading and rendered `Case package unavailable` with the server error
+- No-media build: all four field chips remain visible with exact schedule and `film not in drop`; opening a chip renders the filename in a hatched lap pane
+- Media hygiene: repository scan found zero `.mp4`/`.mov` files, and ignore checks pass for all four clips, the optional proxy, `.mov`, and `or-box-media/`
+- CVS honesty: encounter card, timeline, handoff, assistant context and player panel all state that CVS criteria were not documented; no achieved checks are rendered
 
 ## Shipped versus dropped
 
