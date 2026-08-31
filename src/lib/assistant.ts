@@ -25,6 +25,10 @@ function answerFor(question: string, pack: CasePack): { answer: string; ids: str
     const close = pack.events.find((item) => item.kind === "phase" && /closure|close/i.test(item.label));
     if (bp && close) return { answer: `${bp.note} Closure began later, after the count was reconciled.`, ids: [bp.id, close.id] };
   }
+  if (/when.*close|closure|did they close/.test(q)) {
+    const close = pack.events.find((item) => item.kind === "phase" && /closure|close/i.test(item.label));
+    return close ? { answer: close.note, ids: [close.id] } : { answer: "Not in this film.", ids: [] };
+  }
   if (/blood pressure|hypoten|map /.test(q)) {
     const event = pack.events.find((item) => item.kind === "physio");
     return event
@@ -33,6 +37,19 @@ function answerFor(question: string, pack: CasePack): { answer: string; ids: str
   }
   if (/timeout/.test(q)) {
     const items = pack.events.filter((item) => /timeout/i.test(item.label));
+    return items.length
+      ? { answer: items.map((item) => item.note).join(" "), ids: items.map((item) => item.id) }
+      : { answer: "Not in this film.", ids: [] };
+  }
+  if (/traffic|door|people|occupancy|position swap|swapped/.test(q)) {
+    const items = pack.events.filter((item) => ["door", "swap"].includes(item.kind));
+    const trafficClip = pack.clips.find((item) => item.id === "lc-traffic");
+    return items.length && trafficClip
+      ? { answer: trafficClip.note, ids: [trafficClip.id] }
+      : { answer: "Not in this film.", ids: [] };
+  }
+  if (/critical view|cvs|cystic duct|cystic artery|calot|common bile|cbd|structure/.test(q)) {
+    const items = pack.events.filter((item) => ["structure", "cvs"].includes(item.kind));
     return items.length
       ? { answer: items.map((item) => item.note).join(" "), ids: items.map((item) => item.id) }
       : { answer: "Not in this film.", ids: [] };
@@ -48,13 +65,13 @@ function answerFor(question: string, pack: CasePack): { answer: string; ids: str
     return item ? { answer: item.note, ids: [item.id] } : { answer: "Not in this film.", ids: [] };
   }
   if (/family|plain language/.test(q)) {
-    const items = pack.events.filter((item) => ["physio", "field", "neuro"].includes(item.kind));
+    const items = pack.events.filter((item) => ["physio", "structure", "cvs"].includes(item.kind));
     return { answer: pack.familySummary, ids: items.slice(0, 3).map((item) => item.id) };
   }
   if (/an(a)?esthesia.*tell|surgery.*respond|acknowledge/.test(q)) {
     const item = pack.events.find((event) => event.id.includes("hypotension"));
     return item
-      ? { answer: "Yes. Anaesthesia called MAP 58 and surgery acknowledged the call and held the critical step. Phenylephrine was then given.", ids: [item.id] }
+      ? { answer: item.note, ids: [item.id] }
       : { answer: "Not in this film.", ids: [] };
   }
   const terms = q.split(/\W+/).filter((term) => term.length > 4);

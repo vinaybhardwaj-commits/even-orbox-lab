@@ -2,14 +2,25 @@
   "case_label": "SIM lap chole",
   "banner": "SIMULATED",
   "procedure": "Laparoscopic cholecystectomy",
-  "date": "30 Aug 2026",
-  "start": "14:10",
-  "end": "15:10",
-  "patient": "SIM-2088",
+  "date": "18 Sep 2026",
+  "start": "08:02",
+  "end": "09:17",
+  "patient": "SIM-LC-041",
   "asa": "ASA 2",
-  "team": [],
-  "ebl": "20 mL",
+  "team": [
+    {
+      "role": "S1",
+      "name": "Simulation faculty"
+    },
+    {
+      "role": "S2",
+      "name": "Simulation faculty"
+    }
+  ],
+  "ebl": "25 mL",
   "neuro": "No new finding documented",
   "drain": "None",
-  "medications": []
+  "medications": [
+    "Cefazolin"
+  ]
 }

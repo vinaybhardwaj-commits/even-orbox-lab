@@ -5,30 +5,126 @@
     "t_end": 360000,
     "kind": "process",
     "label": "Timeout completed",
-    "note": "Patient, procedure, antibiotics and imaging confirmed."
+    "note": "Team confirmed patient, procedure, antibiotics, imaging and equipment before incision."
+  },
+  {
+    "id": "lc-door-1",
+    "t_start": 920000,
+    "t_end": 921000,
+    "kind": "door",
+    "label": "Door · entry",
+    "note": "Cyan cap entered before wound-open phase."
+  },
+  {
+    "id": "lc-door-2",
+    "t_start": 1120000,
+    "t_end": 1121000,
+    "kind": "door",
+    "label": "Door · exit",
+    "note": "White cap exited after access; wound open."
+  },
+  {
+    "id": "lc-structure-duct",
+    "t_start": 1200000,
+    "t_end": 1500000,
+    "kind": "structure",
+    "label": "Cystic duct identified",
+    "note": "Simulated structure overlay marks the cystic duct."
+  },
+  {
+    "id": "lc-door-3",
+    "t_start": 1330000,
+    "t_end": 1331000,
+    "kind": "door",
+    "label": "Door · entry",
+    "note": "Green cap entered while wound open."
+  },
+  {
+    "id": "lc-structure-artery",
+    "t_start": 1380000,
+    "t_end": 1680000,
+    "kind": "structure",
+    "label": "Cystic artery identified",
+    "note": "Simulated structure overlay marks the cystic artery."
+  },
+  {
+    "id": "lc-structure-cbd",
+    "t_start": 1500000,
+    "t_end": 1860000,
+    "kind": "structure",
+    "label": "CBD boundary identified",
+    "note": "Simulated overlay marks the common bile duct boundary as a no-cut reference."
+  },
+  {
+    "id": "lc-calot",
+    "t_start": 1560000,
+    "t_end": 1920000,
+    "kind": "structure",
+    "label": "Calot’s triangle exposed",
+    "note": "Simulated overlay marks the hepatocystic triangle during dissection."
+  },
+  {
+    "id": "lc-swap-1",
+    "t_start": 1660000,
+    "t_end": 1661000,
+    "kind": "swap",
+    "label": "Sterile position swap",
+    "note": "Cyan and amber caps swapped operator-side positions while wound open."
+  },
+  {
+    "id": "lc-door-4",
+    "t_start": 1790000,
+    "t_end": 1791000,
+    "kind": "door",
+    "label": "Door · exit",
+    "note": "Green cap exited while wound open."
+  },
+  {
+    "id": "lc-cvs",
+    "t_start": 1860000,
+    "t_end": 2040000,
+    "kind": "cvs",
+    "label": "Critical view of safety documented",
+    "note": "Two structures enter the gallbladder and the lower third is separated from the liver bed; simulated CVS tag recorded."
+  },
+  {
+    "id": "lc-door-5",
+    "t_start": 2050000,
+    "t_end": 2051000,
+    "kind": "door",
+    "label": "Door · entry",
+    "note": "Violet cap entered while wound open."
   },
   {
     "id": "lc-hypo",
-    "t_start": 1500000,
-    "t_end": 1680000,
+    "t_start": 2040000,
+    "t_end": 2220000,
     "kind": "physio",
     "label": "Transient hypotension",
-    "note": "Short dip after insufflation; recovered with anaesthetic adjustment."
+    "note": "MAP fell below 65 after insufflation; anaesthesia called it and pressure recovered after adjustment."
   },
   {
-    "id": "lc-view",
-    "t_start": 2220000,
-    "t_end": 2340000,
-    "kind": "field",
-    "label": "Scope view briefly lost",
-    "note": "Lens cleared and view restored."
+    "id": "lc-swap-2",
+    "t_start": 2310000,
+    "t_end": 2311000,
+    "kind": "swap",
+    "label": "Sterile position swap",
+    "note": "Amber and violet caps exchanged assistant-side positions while wound open."
+  },
+  {
+    "id": "lc-door-6",
+    "t_start": 2480000,
+    "t_end": 2481000,
+    "kind": "door",
+    "label": "Door · exit",
+    "note": "Violet cap exited while wound open."
   },
   {
     "id": "lc-close",
-    "t_start": 3180000,
-    "t_end": 3420000,
+    "t_start": 3600000,
+    "t_end": 4020000,
     "kind": "phase",
-    "label": "Uneventful close",
-    "note": "Counts correct and ports closed."
+    "label": "Closure",
+    "note": "Counts were correct; ports were closed and the wound-open interval ended."
   }
 ]

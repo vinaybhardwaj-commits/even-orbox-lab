@@ -4,9 +4,11 @@
 
 ```text
 public/cases/
-  sim-craniotomy/       primary 4 h 02 min simulated case; full tracks and reduction
+  sim-lap-chole/        primary 75 min simulated lap chole case; full tracks and reduction
   track-a/              pseudonymized Mindray physio-only adapter pack
-  sim-lap-chole/        one-hour simulated secondary case
+public/media/
+  simulated-lap-field.png   generated synthetic laparoscopic still
+  simulated-roof-room.png  generated synthetic ceiling-camera still
 scripts/
   generate-cases.mjs    deterministic 1 Hz case-pack generator
 src/app/
@@ -36,28 +38,29 @@ src/lib/
 - Preview-tunnel loading regression: fixed by replacing client static-file fan-out with one bounded `/api/cases/<id>` request
 - Unknown case ID: API returns a structured 404 and the UI leaves loading for an explicit error panel
 - Exact Air Chrome URL `http://127.0.0.1:43127`: PACU reduction rendered with no chunk or HMR errors after the development-origin fix
-- API smoke test: `sim-craniotomy` returned 4 watch-list items, 485 display samples, and 15 transcript lines
+- API smoke test: `sim-lap-chole` returns the complete watch list, downsampled physiology, S1/S2 transcript, structure/CVS tags, and countable room events
 - Invalid-ID browser test: an injected `not-a-case` selection left loading and rendered `Case package unavailable` with the server error
 
 ## Shipped versus dropped
 
 Shipped:
 
-- Full craniotomy case with all six requested beats and hand-authored 1 Hz physiology
+- Full laparoscopic cholecystectomy case with hand-authored 1 Hz physiology
 - PACU encounter card, ordered watch list, reduced timeline, clips, handoff facts, and split player
 - Night desktop 02:00 player/assistant composite and mobile watch-list/assistant surface
-- Six grounded assistant questions, combined blood-pressure/closure query, exact out-of-pack refusal, and no-person-scoring refusal
+- Grounded room-traffic, CVS/structure, blood-pressure, timeout, PACU and closure questions; exact out-of-pack and no-person-scoring refusals
 - Server-only OpenRouter adapter plus deterministic no-key fallback
 - Surgeon timeline editing, clip pinning, localStorage persistence, attestation, amendment label, and family-summary gate
 - Track A physio-only pack with rule-derived watch list and hatched source gaps
 - Text-derived “describe span” statement for pinned clips
-- Secondary laparoscopic cholecystectomy pack
+- Two synchronized visual panes: a 16:9 laparoscopic hero and a secondary roof camera
+- Full-width blended timeline for Mindray-style physiology, Even Scribe/Plaud speaker turns, door ticks, cap swaps, structure IDs and CVS tags
 
 Dropped:
 
 - Audio, which was optional
 - Multimodal clip description. The shipped clip description is explicitly event-text-derived.
-- Real media files. No synthetic or scraped surgical video was introduced; the full simulated packs use clock-driven schematics.
+- Video files. No scraped or copyrighted surgical footage was introduced; generated synthetic stills are driven by the case clock and overlays.
 
 ## Unsettled judgment calls
 
@@ -69,7 +72,7 @@ Reading: no clause was appended. The exact sentence `Not in this film.` is used 
 
 > “If `media/field.webm` or `media/room.webm` exists, play those on the same clock instead of schematic.”
 
-Reading: no media files were supplied and creating plausible surgical footage would weaken provenance. Full simulated packs therefore declare and render clock-driven schematics; Track A declares neither source and renders hatched gaps.
+Reading at first delivery: no media files were supplied, so clock-driven schematics were used. This was explicitly superseded by the later lap-chole pivot: the rejected schematics are removed and replaced by generated, clearly simulated stills; no WebM or scraped footage was added.
 
 > “Audio optional.”
 
@@ -89,11 +92,27 @@ Reading: role selection changes capabilities and surfaces but is not authenticat
 
 > “30 Aug 09:04–13:06”
 
-Reading: the exact requested clock was used, yielding 4 h 02 min, which satisfies “~4h.”
+Reading at first delivery: the exact clock was used. This requirement was superseded by “No craniotomy”; the craniotomy pack and its clock are now removed.
 
 > “Lap cholecystectomy (~1h) ... Build LAST. Drop first if time is short.”
 
-Reading: it was built last and shipped because the core, Track A, and verification gates were already in place.
+Reading at first delivery: it was built last. The later pivot promotes a newly authored 75-minute lap-chole pack to the sole simulated primary case.
+
+> “Rebuild the demo around laparoscopic cholecystectomy as the ONLY simulated case (keep Track A physio-only as the adapter proof).”
+
+Reading: the case switcher, default route, package index, generator and committed case folders now contain only `sim-lap-chole` and `track-a`; the craniotomy package is deleted.
+
+> “Overlay identification of major structures: cystic duct, cystic artery, CBD, Calot’s triangle, critical view of safety. Visual language of SciAlytics Cholecystectomy Assistant”
+
+Reading: thin contours and labels use that class of visual language over a generated synthetic lap image, but the pane states `SIMULATED / SciAlytics-class visual language` and `Reference overlay · no model inference`. No SciAlytics model, weights, output or commercial relationship is claimed.
+
+> “No scraped copyrighted surgical video (clock-driven photoreal-ish stills or a clearly simulated lap texture with overlays is OK; YouTube rips are not).”
+
+Reading: two original generated still assets are committed, one laparoscopic and one ceiling-camera. Case-clock events drive labels, counts and positions over those stills. No video file or third-party footage is present.
+
+> “Two cameras, one playhead. Do not mash them.”
+
+Reading: the laparoscopic field remains a dominant 16:9 pane and the roof camera remains a smaller, separate pane. They share only the playhead and full-width blended timeline; their pixels and overlays are not composited together.
 
 > “Add `app/api/cases/[id]/route.ts` (or similar) that reads the existing `public/cases/<id>` folder from disk on the server (manifest, meta, derived JSON, physio.csv, optional transcript) and returns one JSON CasePack.”
 

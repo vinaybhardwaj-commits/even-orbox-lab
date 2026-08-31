@@ -3,18 +3,30 @@
     "id": "lc-t1",
     "t_start": 300000,
     "t_end": 360000,
-    "text": "Timeout completed before incision."
+    "text": "Timeout completed before incision; identity, procedure, antibiotics, imaging and equipment were confirmed."
   },
   {
     "id": "lc-t2",
-    "t_start": 1500000,
-    "t_end": 1680000,
-    "text": "A short hypotensive dip followed insufflation and resolved."
+    "t_start": 1080000,
+    "t_end": 2520000,
+    "text": "During the wound-open interval, six door openings, seven unique people and two sterile-field position swaps were counted."
   },
   {
     "id": "lc-t3",
-    "t_start": 3180000,
-    "t_end": 3420000,
-    "text": "Counts were correct and closure was uneventful."
+    "t_start": 1200000,
+    "t_end": 2040000,
+    "text": "Simulated overlays identified the cystic duct, cystic artery, CBD boundary and Calot’s triangle; a simulated critical-view-of-safety tag was recorded."
+  },
+  {
+    "id": "lc-t4",
+    "t_start": 2040000,
+    "t_end": 2220000,
+    "text": "A short MAP dip below 65 was called by anaesthesia and resolved after adjustment."
+  },
+  {
+    "id": "lc-t5",
+    "t_start": 3600000,
+    "t_end": 4020000,
+    "text": "Counts were correct and port closure was uneventful."
   }
 ]

@@ -1,10 +1,34 @@
 [
   {
-    "id": "lc-clip",
-    "title": "Transient hypotension",
-    "t_start": 1500000,
-    "t_end": 1680000,
+    "id": "lc-traffic",
+    "title": "Room traffic while wound open",
+    "t_start": 1080000,
+    "t_end": 2520000,
+    "source": "roof",
+    "note": "Six door openings, seven unique people observed, and two sterile-field position swaps in the simulated room track."
+  },
+  {
+    "id": "lc-cvs-clip",
+    "title": "Structures and critical view of safety",
+    "t_start": 1200000,
+    "t_end": 2040000,
+    "source": "lap",
+    "note": "Cystic duct, cystic artery, CBD boundary, Calot’s triangle and simulated CVS tag on one case clock."
+  },
+  {
+    "id": "lc-hypo-clip",
+    "title": "Transient MAP below 65",
+    "t_start": 2040000,
+    "t_end": 2220000,
     "source": "physio",
-    "note": "Short dip after insufflation."
+    "note": "Anaesthesia calls a short hypotensive dip; pressure recovers after adjustment."
+  },
+  {
+    "id": "lc-timeout-clip",
+    "title": "Timeout complete",
+    "t_start": 300000,
+    "t_end": 360000,
+    "source": "scribe",
+    "note": "S1 and S2 confirm timeout completion in the Even Scribe transcript."
   }
 ]

@@ -1,21 +1,26 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import Image from "next/image";
 import {
   Activity,
   ArrowRight,
   Check,
   ChevronRight,
   CircleAlert,
+  DoorOpen,
   FileCheck2,
   LockKeyhole,
   MessageSquareText,
+  Mic2,
   Pause,
   Pin,
   Play,
   Search,
   ShieldCheck,
+  ScanLine,
   Sparkles,
+  Users,
   Volume2,
   X,
 } from "lucide-react";
@@ -35,7 +40,6 @@ import { extractiveAnswer, retrieveContext } from "@/lib/assistant";
 import { loadCase } from "@/lib/load-case";
 
 const CASES = [
-  { id: "sim-craniotomy", label: "SIM craniotomy" },
   { id: "sim-lap-chole", label: "SIM lap chole" },
   { id: "track-a", label: "Track A monitor export" },
 ];
@@ -156,46 +160,114 @@ function Trace({
   );
 }
 
-function Scene({ pack, playhead, kind }: { pack: CasePack; playhead: number; kind: "field" | "room" }) {
-  const videoRef = useRef<HTMLVideoElement>(null);
-  const hasMedia = kind === "field" ? pack.availability.mediaField : pack.availability.mediaRoom;
-  const mediaUrl = `/cases/${pack.manifest.case_id}/media/${kind}.webm`;
-  useEffect(() => {
-    if (hasMedia && videoRef.current && Math.abs(videoRef.current.currentTime - playhead / 1000) > 0.35) {
-      videoRef.current.currentTime = playhead / 1000;
-    }
-  }, [hasMedia, playhead]);
-  if (!pack.availability[kind]) return <Gap label={kind} />;
-  const event = pack.events.find((item) => playhead >= item.t_start && playhead <= item.t_end);
-  const critical = event?.kind === "field" || event?.kind === "physio";
+function LapPane({ pack, playhead }: { pack: CasePack; playhead: number }) {
+  if (pack.manifest.case_id === "track-a") return <Gap label="laparoscopic field" />;
+  const showStructures = playhead >= 1200000 && playhead <= 2220000;
+  const showCvs = playhead >= 1860000 && playhead <= 2040000;
+  return (
+    <div className="relative aspect-video overflow-hidden border border-zinc-700 bg-black">
+      <Image src="/media/simulated-lap-field.png" alt="Clearly simulated laparoscopic cholecystectomy field" fill priority sizes="(min-width: 1280px) 56vw, 100vw" className="object-cover" />
+      <div className="absolute inset-0 bg-[radial-gradient(circle_at_center,transparent_52%,rgba(0,0,0,.52)_100%)]" />
+      {showStructures && (
+        <svg viewBox="0 0 818 460" className="pointer-events-none absolute inset-0 h-full w-full" aria-label="Simulated structure identification overlay">
+          <path d="M395 204C425 228 449 250 463 289" fill="none" stroke="#67e8f9" strokeWidth="2" />
+          <path d="M405 196C438 193 466 203 488 226" fill="none" stroke="#fbbf24" strokeWidth="2" />
+          <path d="M482 226C493 275 493 329 479 390" fill="none" stroke="#fb7185" strokeWidth="2" strokeDasharray="5 4" />
+          <path d="M371 175L495 194L461 300Z" fill="rgba(167,139,250,.06)" stroke="#a78bfa" strokeWidth="1.5" strokeDasharray="6 4" />
+          <path d="M340 161C386 145 453 153 513 188" fill="none" stroke="#86efac" strokeWidth="2" opacity={showCvs ? 1 : 0.45} />
+          <g className="text-[12px] font-medium">
+            <Label x={286} y={244} color="#67e8f9" text="CYSTIC DUCT" />
+            <Label x={490} y={180} color="#fbbf24" text="CYSTIC ARTERY" />
+            <Label x={500} y={349} color="#fb7185" text="CBD · NO-CUT BOUNDARY" />
+            <Label x={270} y={154} color="#a78bfa" text="CALOT’S TRIANGLE" />
+            {showCvs && <Label x={519} y={137} color="#86efac" text="CRITICAL VIEW OF SAFETY" />}
+          </g>
+        </svg>
+      )}
+      <div className="absolute left-3 top-3 flex items-center gap-2 bg-black/75 px-2 py-1 font-mono text-[9px] font-bold uppercase tracking-[0.16em] text-zinc-200">
+        <ScanLine className="size-3 text-cyan-300" /> Lap · hero
+      </div>
+      <div className="absolute right-3 top-3 bg-black/75 px-2 py-1 text-right font-mono text-[8px] uppercase tracking-[0.14em] text-amber-200">
+        SIMULATED / SciAlytics-class visual language
+        <span className="mt-0.5 block text-zinc-500">Reference overlay · no model inference</span>
+      </div>
+      <div className="absolute bottom-3 left-3 bg-black/80 px-2 py-1 font-mono text-xs font-bold text-white">{timecode(playhead)}</div>
+    </div>
+  );
+}
+
+function Label({ x, y, color, text }: { x: number; y: number; color: string; text: string }) {
+  const width = Math.max(74, text.length * 7);
+  return (
+    <g transform={`translate(${x} ${y})`}>
+      <rect x="-5" y="-13" width={width} height="20" fill="rgba(4,7,8,.78)" stroke={color} strokeWidth=".6" />
+      <text fill={color} fontFamily="monospace" letterSpacing="1">{text}</text>
+    </g>
+  );
+}
+
+const capPositions = [
+  { id: "S1", x: "42%", y: "32%", color: "#22d3ee" },
+  { id: "S2", x: "58%", y: "31%", color: "#fbbf24" },
+  { id: "SCRUB", x: "32%", y: "50%", color: "#a78bfa" },
+  { id: "ANAES", x: "47%", y: "83%", color: "#4ade80" },
+  { id: "CIRC", x: "68%", y: "58%", color: "#e4e4e7" },
+];
+
+function RoofPane({ pack, playhead }: { pack: CasePack; playhead: number }) {
+  if (pack.manifest.case_id === "track-a") return <Gap label="roof camera" />;
+  const doors = pack.events.filter((item) => item.kind === "door" && item.t_start <= playhead).length;
+  const swaps = pack.events.filter((item) => item.kind === "swap" && item.t_start <= playhead);
+  const currentSwap = [...swaps].at(-1);
   return (
     <div className="relative aspect-video overflow-hidden border border-zinc-700 bg-[#111517]">
-      {hasMedia ? (
-        <video ref={videoRef} src={mediaUrl} muted playsInline preload="metadata" className="h-full w-full object-cover" aria-label={`${kind} media`} />
-      ) : <svg viewBox="0 0 640 360" className="h-full w-full" aria-label={`${kind} schematic`}>
-        <defs>
-          <radialGradient id={`glow-${kind}`}><stop stopColor={critical ? "#763535" : "#324d48"} /><stop offset="1" stopColor="#111517" /></radialGradient>
-        </defs>
-        <rect width="640" height="360" fill={`url(#glow-${kind})`} />
-        {kind === "field" ? (
-          <>
-            <ellipse cx="320" cy="184" rx="130" ry="102" fill="#3a2727" stroke="#815b5b" strokeWidth="3" />
-            <ellipse cx="320" cy="184" rx="78" ry="58" fill="#66514a" opacity=".78" />
-            <path d="M90 300L250 218M550 300L390 218" stroke="#c4c6c7" strokeWidth="11" />
-            <circle cx="320" cy="184" r="15" fill={critical ? "#b74949" : "#9e867c"} opacity=".75" />
-          </>
-        ) : (
-          <>
-            <rect x="92" y="124" width="456" height="116" rx="34" fill="#293033" stroke="#566064" />
-            <ellipse cx="320" cy="185" rx="88" ry="30" fill="#8c9b95" opacity=".55" />
-            {[150, 250, 390, 490].map((x, i) => <circle key={x} cx={x} cy={i % 2 ? 104 : 265} r="26" fill="#1d2224" stroke="#74807d" />)}
-            <path d="M320 25V118M292 25H348" stroke="#7c8c89" strokeWidth="8" />
-          </>
-        )}
-      </svg>}
-      <div className="absolute left-3 top-3 rounded-sm bg-black/70 px-2 py-1 font-mono text-[10px] uppercase tracking-widest text-zinc-300">{kind} {hasMedia ? "media" : "schematic"}</div>
-      <div className="absolute bottom-3 left-3 bg-black/80 px-2 py-1 font-mono text-xs font-bold text-white">{timecode(playhead)}</div>
-      {event && <div className="absolute bottom-3 right-3 max-w-[55%] bg-black/80 px-2 py-1 text-right text-[10px] font-medium text-zinc-200">{event.label}</div>}
+      <Image src="/media/simulated-roof-room.png" alt="Clearly simulated ceiling-camera operating room view" fill priority sizes="(min-width: 1280px) 28vw, 100vw" className="object-cover" />
+      <div className="absolute inset-0 bg-black/10" />
+      {capPositions.map((cap) => (
+        <div key={cap.id} className="absolute grid size-8 -translate-x-1/2 -translate-y-1/2 place-items-center rounded-full border-2 bg-black/35 font-mono text-[7px] font-bold text-white shadow-[0_0_0_2px_rgba(0,0,0,.45)]" style={{ left: cap.x, top: cap.y, borderColor: cap.color }}>{cap.id}</div>
+      ))}
+      <div className="absolute right-[4%] top-[5%] flex items-center gap-1 border border-amber-300/70 bg-black/70 px-2 py-1 font-mono text-[8px] uppercase text-amber-200">
+        <DoorOpen className="size-3" /> Door
+      </div>
+      <div className="absolute left-3 top-3 bg-black/75 px-2 py-1 font-mono text-[9px] font-bold uppercase tracking-[0.16em] text-zinc-200">Roof · secondary</div>
+      <div className="absolute bottom-3 left-3 bg-black/80 px-2 py-1 font-mono text-[10px] font-bold text-white">{timecode(playhead)}</div>
+      <div className="absolute bottom-3 right-3 bg-black/80 px-2 py-1.5 text-right font-mono text-[8px] uppercase tracking-wider text-zinc-300">
+        <span className="text-amber-200">{doors}/6 door events</span> · 7 unique · {swaps.length}/2 swaps
+        {currentSwap && <span className="mt-1 block max-w-56 normal-case tracking-normal text-zinc-400">{currentSwap.note}</span>}
+      </div>
+    </div>
+  );
+}
+
+function BlendedTimeline({ pack, playhead, onSeek }: { pack: CasePack; playhead: number; onSeek: (ms: number) => void }) {
+  const duration = pack.manifest.clock.duration_ms;
+  const activeTranscript = pack.transcript?.filter((line) => Math.abs(line.t_rel_ms - playhead) < 45000).at(-1);
+  const lanes = [
+    { label: "DOOR", kinds: ["door"], color: "bg-amber-300" },
+    { label: "CAP SWAP", kinds: ["swap"], color: "bg-violet-300" },
+    { label: "STRUCTURE / CVS", kinds: ["structure", "cvs"], color: "bg-cyan-300" },
+  ];
+  return (
+    <div className="border-y border-zinc-800 bg-[#090b0c]">
+      <Trace pack={pack} playhead={playhead} onSeek={onSeek} />
+      <div className="relative">
+        {lanes.map((lane) => (
+          <div key={lane.label} className="grid grid-cols-[96px_1fr] border-t border-zinc-800/80">
+            <div className="px-3 py-1.5 font-mono text-[8px] font-bold tracking-wider text-zinc-600">{lane.label}</div>
+            <div className="relative h-6">
+              {pack.events.filter((item) => lane.kinds.includes(item.kind)).map((item) => (
+                <button key={item.id} onClick={() => onSeek(item.t_start)} title={`${timecode(item.t_start, true)} · ${item.label}`} className={`absolute top-1 h-4 min-w-1 border border-black/40 ${lane.color} ${item.t_end - item.t_start > 5000 ? "rounded-sm opacity-75" : "w-0.5"}`} style={{ left: `${(item.t_start / duration) * 100}%`, width: item.t_end - item.t_start > 5000 ? `${Math.max(1, ((item.t_end - item.t_start) / duration) * 100)}%` : undefined }} />
+              ))}
+              <div className="pointer-events-none absolute inset-y-0 w-px bg-white/70" style={{ left: `${(playhead / duration) * 100}%` }} />
+            </div>
+          </div>
+        ))}
+      </div>
+      <div className="flex min-h-9 items-center gap-2 border-t border-zinc-800 px-3 py-2">
+        <Mic2 className={`size-3 ${activeTranscript ? "text-emerald-300" : "text-zinc-700"}`} />
+        <span className="font-mono text-[8px] font-bold uppercase tracking-widest text-zinc-600">Even Scribe · Plaud source</span>
+        {activeTranscript ? <p className="truncate text-[10px] text-zinc-300"><span className="mr-2 font-mono font-bold text-emerald-300">{activeTranscript.role} NOW</span>{activeTranscript.text}</p> : <p className="text-[10px] text-zinc-700">No speaker at this minute</p>}
+      </div>
     </div>
   );
 }
@@ -245,8 +317,6 @@ function FilmPlayer({
   }, [duration, playhead, setPlayhead]);
 
   const currentSample = pack.physio.reduce((best, sample) => Math.abs(sample.t - playhead) < Math.abs(best.t - playhead) ? sample : best, pack.physio[0]);
-  const transcript = pack.transcript?.filter((line) => Math.abs(line.t_rel_ms - playhead) < 45000).slice(-2);
-
   return (
     <section className="overflow-hidden bg-[#0c0f10] text-zinc-100 shadow-2xl">
       <div className="flex h-11 items-center border-b border-zinc-800 px-3">
@@ -256,11 +326,11 @@ function FilmPlayer({
         <div className="ml-auto font-mono text-xs font-semibold text-zinc-200">{timecode(playhead)} <span className="text-zinc-600">/ {timecode(duration)}</span></div>
         {close && <button onClick={close} className="ml-3 rounded p-1 text-zinc-500 hover:bg-zinc-800 hover:text-white" aria-label="Close player"><X className="size-4" /></button>}
       </div>
-      <div className="grid grid-cols-2 gap-1 p-1">
-        <Scene pack={pack} playhead={playhead} kind="field" />
-        <Scene pack={pack} playhead={playhead} kind="room" />
+      <div className="grid gap-1 p-1 md:grid-cols-[minmax(0,1.7fr)_minmax(240px,.72fr)]">
+        <LapPane pack={pack} playhead={playhead} />
+        <RoofPane pack={pack} playhead={playhead} />
       </div>
-      <Trace pack={pack} playhead={playhead} onSeek={setPlayhead} />
+      <BlendedTimeline pack={pack} playhead={playhead} onSeek={setPlayhead} />
       <div className="grid grid-cols-[auto_1fr] items-center gap-3 border-b border-zinc-800 px-3 py-2">
         <Button size="icon-sm" variant="ghost" className="text-zinc-200 hover:bg-zinc-800 hover:text-white" onClick={() => setPlaying(!playing)} aria-label={playing ? "Pause" : "Play"}>
           {playing ? <Pause /> : <Play />}
@@ -272,11 +342,7 @@ function FilmPlayer({
           <div key={label} className="px-3 py-2"><p className="font-mono text-[9px] text-zinc-600">{label}</p><p className={`font-mono text-sm font-semibold ${color}`}>{value}</p></div>
         ))}
       </div>
-      <div className="min-h-[72px] px-4 py-3">
-        {!pack.availability.transcript ? <div className="hatched-dark py-3 text-center font-mono text-[10px] uppercase tracking-widest text-zinc-600">transcript · not in this pack</div> : transcript?.length ? transcript.map((line) => (
-          <p key={line.id} className="mb-1 text-xs leading-5 text-zinc-300"><span className="mr-2 font-mono text-[10px] font-semibold uppercase text-zinc-500">{line.role}</span>{line.text}</p>
-        )) : <p className="py-2 text-xs text-zinc-600">No utterance at this minute.</p>}
-      </div>
+      {!pack.availability.transcript && <div className="hatched-dark mx-3 my-2 py-3 text-center font-mono text-[10px] uppercase tracking-widest text-zinc-600">transcript · not in this pack</div>}
       <div className="flex items-center gap-3 border-t border-zinc-800 px-4 py-2 font-mono text-[9px] uppercase tracking-widest text-zinc-600">
         <Volume2 className="size-3" /> Space play/pause <span>J/L ±10s</span> <span>←/→ ±5s</span>
       </div>
@@ -300,7 +366,7 @@ function EncounterHeader({ pack }: { pack: CasePack }) {
         </div>
       </div>
       <div className="grid grid-cols-2 divide-x divide-zinc-200 md:grid-cols-4">
-        <Fact label="Neurology" value={pack.meta.neuro} alert={pack.meta.neuro.includes("4/5")} />
+        <Fact label={pack.manifest.flag === "pseudonymized" ? "Source" : "Safety view"} value={pack.manifest.flag === "pseudonymized" ? "Mindray export" : "CVS tag recorded"} />
         <Fact label="Procedure time" value={`${pack.meta.start}–${pack.meta.end}`} />
         <Fact label="Medication" value={pack.meta.medications.join(", ") || "None in pack"} />
         <Fact label="Capture" value={pack.manifest.sources.includes("transcript") ? "Multi-source" : "Physio only"} />
@@ -401,12 +467,12 @@ function Clips({
 }
 
 const QUICK_QUESTIONS = [
+  "What happened with room traffic while the wound was open?",
+  "Was the critical view of safety obtained, and which structures were identified?",
   "What happened with the blood pressure?",
   "Was the timeout done?",
   "What should PACU watch for?",
-  "When was there bleeding / loss of view?",
-  "Summarise for the family in plain language.",
-  "Did anesthesia tell surgery about the hypotension, and did surgery respond?",
+  "When did they close?",
 ];
 
 function Assistant({
@@ -599,14 +665,14 @@ function Reduction({
   );
 }
 
-export default function OrBox() {
-  const [caseId, setCaseId] = useState("sim-craniotomy");
+export default function OrBox({ initialPack }: { initialPack: CasePack }) {
+  const [caseId, setCaseId] = useState("sim-lap-chole");
   const [role, setRole] = useState<Role>("PACU");
-  const [pack, setPack] = useState<CasePack | null>(null);
+  const [pack, setPack] = useState<CasePack | null>(initialPack);
   const [loadError, setLoadError] = useState("");
-  const [playhead, setPlayhead] = useState(8040000);
+  const [playhead, setPlayhead] = useState(1860000);
   const [openFilm, setOpenFilm] = useState(false);
-  const [timeline, setTimeline] = useState<TimelineSentence[]>([]);
+  const [timeline, setTimeline] = useState<TimelineSentence[]>(initialPack.timeline);
   const [pins, setPins] = useState<string[]>([]);
   const [status, setStatus] = useState<"draft" | "attested" | "amended">("draft");
   const [spanDescription, setSpanDescription] = useState("");

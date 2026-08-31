@@ -1,0 +1,8 @@
+{"t_rel_ms":920000,"event":"door_entry","cap":"cyan"}
+{"t_rel_ms":1120000,"event":"door_exit","cap":"white"}
+{"t_rel_ms":1330000,"event":"door_entry","cap":"green"}
+{"t_rel_ms":1660000,"event":"position_swap","caps":["cyan","amber"]}
+{"t_rel_ms":1790000,"event":"door_exit","cap":"green"}
+{"t_rel_ms":2050000,"event":"door_entry","cap":"violet"}
+{"t_rel_ms":2310000,"event":"position_swap","caps":["amber","violet"]}
+{"t_rel_ms":2480000,"event":"door_exit","cap":"violet"}

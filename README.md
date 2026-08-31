@@ -49,7 +49,7 @@ media/room.webm               # optional
 media/field.webm              # optional
 ```
 
-Every timed record uses `t_rel_ms`, measured from the first durable capture. Missing optional sources are rendered as first-class gaps. Run `npm run generate:cases` to regenerate the three bundled demonstration packs.
+Every timed record uses `t_rel_ms`, measured from the first durable capture. Missing optional sources are rendered as first-class gaps. Run `npm run generate:cases` to regenerate the two bundled demonstration packs: the sole simulated lap-chole case and pseudonymized Track A.
 Declare `media-room` or `media-field` in `manifest.json` sources when the corresponding optional WebM exists; the reader then binds it to the same case clock.
 
 ## Deploy to Vercel

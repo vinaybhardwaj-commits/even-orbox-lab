@@ -1,1 +1,1 @@
-The gallbladder was removed using keyhole surgery. A short drop in blood pressure resolved during the operation, and the operation closed without further concern.
+The gallbladder was removed using keyhole surgery. The operation was completed and the recovery team received the routine postoperative plan. A short drop in blood pressure resolved after an anaesthetic adjustment.

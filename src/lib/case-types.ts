@@ -77,6 +77,8 @@ export type TranscriptLine = {
   t_rel_ms: number;
   role: string;
   text: string;
+  source?: string;
+  presented_as?: string;
 };
 
 export type PhysioSample = {

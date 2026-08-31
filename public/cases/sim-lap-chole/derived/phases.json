@@ -1,14 +1,32 @@
 [
   {
     "id": "lc-p1",
-    "label": "Procedure",
+    "label": "Set-up & timeout",
     "t_start": 0,
-    "t_end": 3180000
+    "t_end": 600000
   },
   {
     "id": "lc-p2",
-    "label": "Closure",
-    "t_start": 3180000,
+    "label": "Access",
+    "t_start": 600000,
+    "t_end": 1080000
+  },
+  {
+    "id": "lc-p3",
+    "label": "Wound open · dissection",
+    "t_start": 1080000,
+    "t_end": 2760000
+  },
+  {
+    "id": "lc-p4",
+    "label": "Separation & retrieval",
+    "t_start": 2760000,
     "t_end": 3600000
+  },
+  {
+    "id": "lc-p5",
+    "label": "Closure & handover",
+    "t_start": 3600000,
+    "t_end": 4500000
   }
 ]

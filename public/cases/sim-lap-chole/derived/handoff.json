@@ -1,6 +1,8 @@
 {
-  "summary": "Uncomplicated simulated laparoscopic cholecystectomy.",
+  "summary": "Simulated laparoscopic cholecystectomy. EBL 25 mL. No drain. Countable room traffic and CVS spans are retained for review.",
   "actions": [
-    "Routine post-anaesthetic observations"
+    "Routine post-anaesthetic observations",
+    "Review the cited CVS span if operative detail is needed",
+    "Traffic item reports counts only; it does not estimate infection risk"
   ]
 }

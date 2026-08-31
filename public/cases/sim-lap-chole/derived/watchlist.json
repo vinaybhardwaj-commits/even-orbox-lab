@@ -1,9 +1,30 @@
 [
   {
-    "id": "lc-w1",
+    "id": "lc-w-traffic",
     "priority": 1,
-    "title": "Routine post-anaesthetic observations",
-    "detail": "No unresolved intraoperative issue identified.",
+    "title": "SSI traffic review",
+    "detail": "Wound open: 6 door openings · 7 unique people · 2 sterile-field position swaps. Counts only; no infection-risk estimate.",
+    "source": "lc-traffic"
+  },
+  {
+    "id": "lc-w-cvs",
+    "priority": 2,
+    "title": "Critical view of safety",
+    "detail": "Simulated structure/CVS tags recorded before division. Review the cited lap span.",
+    "source": "lc-cvs-clip"
+  },
+  {
+    "id": "lc-w-bp",
+    "priority": 3,
+    "title": "Transient hypotension",
+    "detail": "MAP below 65 briefly after insufflation; recovered after anaesthetic adjustment.",
+    "source": "lc-hypo-clip"
+  },
+  {
+    "id": "lc-w-postop",
+    "priority": 4,
+    "title": "Routine PACU observations",
+    "detail": "Observe pain, nausea, wounds and routine post-anaesthetic recovery.",
     "source": "lc-close"
   }
 ]
