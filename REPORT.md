@@ -209,7 +209,7 @@ This branch is for local preview only. No Vercel project, environment variable, 
 
 ## Case Record Chat correction
 
-The prior Night rail called itself `Ask this film`, advertised `Pack-bound · ephemeral` and `Extractive`, and sent most queries to OpenRouter when configured. Those labels and the provider dependency are removed. Both question buttons and form submission now call one deterministic answerer directly against the loaded case record; the retained API route only echoes a validated pack-grounded fallback and never calls a model.
+The prior Night rail called itself `Ask this film`, advertised `Pack-bound · ephemeral` and `Extractive`, and sent most queries to OpenRouter when configured. Those labels and the provider dependency are removed. Both question buttons and form submission now call one deterministic answerer directly against the loaded case record; the retained API route only echoes a validated pack-grounded fallback and never calls a model. The text input sits directly under the rail title so all eight prompts cannot push free-text chat below the fold.
 
 The answerer has explicit clinical handling and paraphrases for drain, stump closure, intra-operative hypotension, cefazolin, PAC availability, CVS documentation, post-operative orders and opioid doses. It then passage-matches free text across event notes, clip notes, the reduced timeline, transcript turns, handoff actions, watch items and allowed metadata. Events, clips, timeline rows and Scribe turns generate clickable clock citations; metadata-only facts such as cefazolin and ASA do not claim a fabricated time span. Missing facts answer exactly `Not in this record.` PAC allergy/airway questions and opioid-dose questions therefore refuse rather than infer.
 

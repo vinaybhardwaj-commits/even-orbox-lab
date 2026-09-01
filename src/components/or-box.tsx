@@ -581,6 +581,13 @@ function Assistant({
         <MessageSquareText className="size-4 text-emerald-300" />
         <div><p className="text-sm font-semibold">Case Record Chat</p><p className="text-[10px] text-zinc-500">Answers only from this case record.</p></div>
       </div>
+      <form onSubmit={(event) => { event.preventDefault(); ask(question); }} className="border-b border-zinc-700 p-3">
+        <div className="flex gap-2">
+          <Input value={question} onChange={(event) => setQuestion(event.target.value)} placeholder="Ask the case record…" className="h-9 rounded-sm border-zinc-700 bg-zinc-900 text-xs text-white placeholder:text-zinc-600" />
+          <Button type="submit" size="icon" aria-label="Ask case record" className="size-9 rounded-sm bg-zinc-100 text-zinc-950 hover:bg-white"><Search /></Button>
+        </div>
+        <p className="mt-2 font-mono text-[9px] text-zinc-600">Chat is not part of the chart.</p>
+      </form>
       <div className="flex-1 overflow-y-auto p-4">
         <p className="mb-2 font-mono text-[9px] uppercase tracking-widest text-zinc-600">Night queries</p>
         <div className="space-y-1.5">
@@ -607,13 +614,6 @@ function Assistant({
           </div>
         )}
       </div>
-      <form onSubmit={(event) => { event.preventDefault(); ask(question); }} className="border-t border-zinc-700 p-3">
-        <div className="flex gap-2">
-          <Input value={question} onChange={(event) => setQuestion(event.target.value)} placeholder="Ask the case record…" className="h-9 rounded-sm border-zinc-700 bg-zinc-900 text-xs text-white placeholder:text-zinc-600" />
-          <Button type="submit" size="icon" aria-label="Ask case record" className="size-9 rounded-sm bg-zinc-100 text-zinc-950 hover:bg-white"><Search /></Button>
-        </div>
-        <p className="mt-2 font-mono text-[9px] text-zinc-600">Chat is not part of the chart.</p>
-      </form>
     </section>
   );
 }
