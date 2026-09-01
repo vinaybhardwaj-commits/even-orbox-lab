@@ -6,7 +6,6 @@ import {
   Activity,
   ArrowRight,
   Check,
-  ChevronRight,
   CircleAlert,
   DoorOpen,
   FileCheck2,
@@ -26,7 +25,6 @@ import {
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Textarea } from "@/components/ui/textarea";
 import type {
   AssistantAnswer,
   CasePack,
@@ -474,12 +472,13 @@ function FilmPlayer({
   );
 }
 
-function EncounterHeader({ pack }: { pack: CasePack }) {
+function EncounterHeader({ pack, role }: { pack: CasePack; role: Role }) {
+  const roleLabel = role === "Surgeon" ? "Surgeon · room close" : role === "PACU" ? "PACU · T+20 receive" : "Night · 02:00";
   return (
     <section className="border border-zinc-300 bg-white">
       <div className="flex flex-wrap items-start justify-between gap-4 border-b border-zinc-200 px-5 py-4">
         <div>
-          <div className="mb-1 flex items-center gap-2 text-[10px] font-bold uppercase tracking-[0.18em] text-zinc-500"><span className="size-1.5 rounded-full bg-emerald-600" /> PACU · T+20</div>
+          <div className="mb-1 flex items-center gap-2 text-[10px] font-bold uppercase tracking-[0.18em] text-zinc-500"><span className="size-1.5 rounded-full bg-emerald-600" /> {roleLabel}</div>
           <h1 className="text-lg font-semibold tracking-tight text-zinc-950">{pack.meta.procedure}</h1>
           <p className="mt-1 font-mono text-xs text-zinc-500">{pack.meta.patient} · {pack.meta.date} · {pack.meta.start}–{pack.meta.end}</p>
         </div>
@@ -504,58 +503,6 @@ function Metric({ label, value }: { label: string; value: string }) {
 }
 function Fact({ label, value, alert }: { label: string; value: string; alert?: boolean }) {
   return <div className="px-5 py-3"><p className="font-mono text-[9px] uppercase tracking-wider text-zinc-400">{label}</p><p className={`mt-1 text-xs font-semibold ${alert ? "text-amber-700" : "text-zinc-800"}`}>{value}</p></div>;
-}
-
-function WatchList({ pack, onOpen }: { pack: CasePack; onOpen: (clip: Clip) => void }) {
-  return (
-    <section className="border border-zinc-300 bg-white">
-      <div className="flex items-center justify-between border-b border-zinc-200 px-4 py-3">
-        <div><p className="text-sm font-semibold text-zinc-900">Watch list</p><p className="mt-0.5 text-[11px] text-zinc-500">{pack.manifest.flag === "pseudonymized" ? "Rule-derived from physio only" : "For the next clinical team"}</p></div>
-        <Badge variant="outline" className="rounded-sm font-mono text-[9px]">{pack.watchlist.length} items</Badge>
-      </div>
-      <div className="divide-y divide-zinc-200">
-        {pack.watchlist.map((item) => {
-          const source = [...pack.clips, ...pack.events].find((entry) => entry.id === item.source || ("id" in entry && pack.clips.find((clip) => clip.id === entry.id)?.id === item.source));
-          const linkedClip = pack.clips.find((clip) => clip.id === item.source) ?? pack.clips.find((clip) => clip.note.toLowerCase().includes(item.title.split(" ")[0].toLowerCase())) ?? (source && "t_start" in source ? { id: source.id, title: item.title, t_start: source.t_start, t_end: source.t_end, source: "event", note: item.detail } : undefined);
-          return (
-            <button key={item.id} onClick={() => linkedClip && onOpen(linkedClip)} className="group grid w-full grid-cols-[30px_1fr_auto] items-start gap-2 px-4 py-3 text-left transition hover:bg-zinc-50">
-              <span className={`mt-0.5 grid size-5 place-items-center rounded-full font-mono text-[9px] font-bold ${item.priority === 1 ? "bg-amber-100 text-amber-800" : "bg-zinc-100 text-zinc-600"}`}>{item.priority}</span>
-              <span><span className="block text-xs font-semibold text-zinc-900">{item.title}</span><span className="mt-1 block text-[11px] leading-4 text-zinc-600">{item.detail}</span></span>
-              <span className="flex items-center gap-1 pt-1 font-mono text-[9px] uppercase tracking-wider text-zinc-400 group-hover:text-zinc-800">{linkedClip ? timecode(linkedClip.t_start, true) : ""}<ChevronRight className="size-3" /></span>
-            </button>
-          );
-        })}
-      </div>
-    </section>
-  );
-}
-
-function Timeline({
-  role,
-  timeline,
-  onTimeline,
-  onOpen,
-}: {
-  role: Role;
-  timeline: TimelineSentence[];
-  onTimeline: (next: TimelineSentence[]) => void;
-  onOpen: (clip: Clip) => void;
-}) {
-  return (
-    <section className="border border-zinc-300 bg-white">
-      <div className="border-b border-zinc-200 px-4 py-3"><p className="text-sm font-semibold text-zinc-900">Reduced timeline</p><p className="mt-0.5 text-[11px] text-zinc-500">Events with source spans</p></div>
-      <div className="divide-y divide-zinc-200">
-        {timeline.map((item) => (
-          <div key={item.id} className="grid grid-cols-[72px_1fr] gap-3 px-4 py-3">
-            <button onClick={() => onOpen({ id: item.id, title: item.text, t_start: item.t_start, t_end: item.t_end, source: "timeline", note: item.text })} className="pt-1 text-left font-mono text-[10px] font-bold text-sky-700 hover:underline">{timecode(item.t_start, true)}</button>
-            {role === "Surgeon" ? (
-              <Textarea value={item.text} onChange={(event) => onTimeline(timeline.map((entry) => entry.id === item.id ? { ...entry, text: event.target.value } : entry))} className="min-h-16 resize-none rounded-sm border-zinc-200 bg-zinc-50 text-xs leading-5 shadow-none" />
-            ) : <p className="text-xs leading-5 text-zinc-700">{item.text}</p>}
-          </div>
-        ))}
-      </div>
-    </section>
-  );
 }
 
 function Clips({
@@ -597,12 +544,11 @@ function Clips({
 }
 
 const QUICK_QUESTIONS = [
-  "What did the field film show?",
-  "How was the cystic stump secured?",
-  "Was the critical view of safety documented?",
-  "What happened with the blood pressure?",
-  "What should PACU watch for?",
-  "When was the gallbladder off the liver bed?",
+  "What was the BP story?",
+  "What did they leave in?",
+  "What are the active orders?",
+  "PAC findings?",
+  "Can I give more opioid?",
 ];
 
 function Assistant({
@@ -738,21 +684,138 @@ function FamilySummary({ pack, attested }: { pack: CasePack; attested: boolean }
   );
 }
 
-function Handoff({ pack }: { pack: CasePack }) {
+type ReductionRow = {
+  id: string;
+  text: string;
+  t_start: number;
+  t_end: number;
+  alert?: boolean;
+};
+
+function eventRow(pack: CasePack, id: string, text: string, alert = false): ReductionRow | null {
+  const item = pack.events.find((event) => event.id === id);
+  return item ? { id, text, t_start: item.t_start, t_end: item.t_end, alert } : null;
+}
+
+function SeekRows({ rows, onOpen }: { rows: ReductionRow[]; onOpen: (clip: Clip) => void }) {
+  if (!rows.length) return <p className="p-4 text-xs text-zinc-500">No source spans in this pack.</p>;
   return (
-    <section className="border border-zinc-300 bg-[#f7f8f6]">
-      <div className="flex items-center gap-2 border-b border-zinc-200 px-4 py-3">
-        <ArrowRight className="size-4 text-emerald-700" />
-        <div><p className="text-sm font-semibold text-zinc-900">Handoff</p><p className="text-[11px] text-zinc-500">Encounter-bound reduction</p></div>
+    <div className="divide-y divide-zinc-200">
+      {rows.map((row) => (
+        <button
+          key={row.id}
+          onClick={() => onOpen({ id: row.id, title: row.text, t_start: row.t_start, t_end: row.t_end, source: "reduction", note: row.text })}
+          className="group grid w-full grid-cols-[72px_1fr_auto] items-start gap-3 px-4 py-3 text-left hover:bg-zinc-50"
+        >
+          <span className="pt-0.5 font-mono text-[10px] font-bold text-sky-700">{timecode(row.t_start, true)}</span>
+          <span className={`text-xs leading-5 ${row.alert ? "font-semibold text-amber-800" : "text-zinc-700"}`}>{row.text}</span>
+          <Play className="mt-1 size-3 text-zinc-400 group-hover:text-sky-700" />
+        </button>
+      ))}
+    </div>
+  );
+}
+
+function RoomRecord({ pack, onOpen }: { pack: CasePack; onOpen: (clip: Clip) => void }) {
+  const rows = pack.manifest.case_id === "sim-lap-chole"
+    ? [
+        eventRow(pack, "lc-adhesions", "Dense adhesions of stomach, omentum and colon to the gallbladder were recorded."),
+        eventRow(pack, "lc-off-bed", "The gallbladder was dissected off the liver bed from body to neck."),
+        eventRow(pack, "lc-empty-bed", "The gallbladder was placed in an Endobag and removed."),
+        eventRow(pack, "lc-stump-suture", "The cystic stump was secured with suture, not clips."),
+        eventRow(pack, "lc-drain", "A right-sided drain was left in situ."),
+        eventRow(pack, "lc-cvs-undocumented", "Critical View of Safety criteria were not described in the supplied record.", true),
+      ].filter((row): row is ReductionRow => Boolean(row))
+    : pack.timeline.map((item) => ({ ...item, id: `record-${item.id}` }));
+  return (
+    <section className="border border-zinc-300 bg-white">
+      <div className="border-b border-zinc-200 px-4 py-3">
+        <p className="font-mono text-[9px] font-bold uppercase tracking-[0.16em] text-emerald-700">Even Scribe · room record</p>
+        <h2 className="mt-1 text-sm font-semibold text-zinc-900">What was said and recorded</h2>
+        <p className="mt-0.5 text-[11px] text-zinc-500">Extractive reduction from the operation record and S1/S2 turns. Select a sentence to seek.</p>
       </div>
-      <div className="p-4">
-        <p className="text-xs font-medium leading-5 text-zinc-700">{pack.handoff.summary}</p>
-        <ul className="mt-3 space-y-2">
-          {pack.handoff.actions.map((action) => (
-            <li key={action} className="flex gap-2 text-[11px] leading-4 text-zinc-600"><Check className="mt-0.5 size-3 shrink-0 text-emerald-700" />{action}</li>
-          ))}
+      <SeekRows rows={rows} onOpen={onOpen} />
+    </section>
+  );
+}
+
+function OrdersCard({ pack, receive = false }: { pack: CasePack; receive?: boolean }) {
+  const isLap = pack.manifest.case_id === "sim-lap-chole";
+  const orders = isLap
+    ? receive
+      ? ["Observe the RT drain and wounds.", "Provide routine pain and nausea care.", "Continue peri-operative antibiotic as given."]
+      : ["RT drain in situ — observe drain and wounds.", "Peri-operative cefazolin was given.", "Routine lap-chole analgesia and antiemetic.", "Diet when awake."]
+    : [
+        ...(pack.meta.drain !== "Not in this pack" ? [pack.meta.drain] : []),
+        ...pack.meta.medications.map((medication) => `${medication} was given.`),
+        ...pack.handoff.actions,
+      ];
+  return (
+    <section className="border border-zinc-300 bg-white">
+      <div className="border-b border-zinc-200 px-4 py-3">
+        <p className="text-sm font-semibold text-zinc-900">{receive ? "Orders now" : "Orders I placed"}</p>
+        <p className="mt-0.5 text-[11px] text-zinc-500">{receive ? "Receive and continue from this pack" : "Recorded for handover"}</p>
+      </div>
+      {orders.length ? (
+        <ul className="space-y-2 p-4">
+          {orders.map((order) => <li key={order} className="flex gap-2 text-xs leading-5 text-zinc-700"><Check className="mt-1 size-3 shrink-0 text-emerald-700" />{order}</li>)}
         </ul>
+      ) : <p className="p-4 text-xs text-zinc-500">No active orders in this pack.</p>}
+    </section>
+  );
+}
+
+function PacCard({ pack, compact = false }: { pack: CasePack; compact?: boolean }) {
+  const asa = pack.meta.asa === "Not in this pack" ? "Not in this pack" : pack.meta.asa;
+  return (
+    <section className="border border-zinc-300 bg-white">
+      <div className="border-b border-zinc-200 px-4 py-3">
+        <p className="text-sm font-semibold text-zinc-900">PAC</p>
+        <p className="mt-0.5 text-[11px] text-zinc-500">Pre-anaesthesia slot</p>
       </div>
+      <div className={`grid ${compact ? "grid-cols-2" : "sm:grid-cols-2"}`}>
+        <Fact label="ASA" value={asa} />
+        {["Airway", "Allergies", "Comorbidities"].map((field) => <Fact key={field} label={field} value="PAC · not in this pack" />)}
+      </div>
+    </section>
+  );
+}
+
+function WhatChanged({ pack, onOpen }: { pack: CasePack; onOpen: (clip: Clip) => void }) {
+  const rows = [
+    eventRow(pack, "lc-stump-suture", "Cystic stump sutured, not clipped."),
+    eventRow(pack, "lc-drain", "Right-sided drain left in situ."),
+    eventRow(pack, "lc-hypo", "Transient MAP dip recovered after anaesthetic adjustment."),
+  ].filter((row): row is ReductionRow => Boolean(row));
+  return (
+    <section className="border border-zinc-300 bg-white">
+      <div className="border-b border-zinc-200 px-4 py-3"><p className="text-sm font-semibold text-zinc-900">What changed in the room</p><p className="mt-0.5 text-[11px] text-zinc-500">Three source-linked changes for receive</p></div>
+      <SeekRows rows={rows} onOpen={onOpen} />
+    </section>
+  );
+}
+
+function PacuWatch({ pack }: { pack: CasePack }) {
+  const items = pack.manifest.case_id === "sim-lap-chole"
+    ? ["Watch MAP after the intraoperative dip.", "Observe drain output and wounds.", "Watch nausea after adhesiolysis."]
+    : pack.watchlist.map((item) => item.detail);
+  return (
+    <section className="border border-zinc-300 bg-white">
+      <div className="border-b border-zinc-200 px-4 py-3"><p className="text-sm font-semibold text-zinc-900">Watch</p><p className="mt-0.5 text-[11px] text-zinc-500">Rule-derived from this case only</p></div>
+      <ul className="space-y-2 p-4">
+        {items.map((item) => <li key={item} className="flex gap-2 text-xs leading-5 text-zinc-700"><CircleAlert className="mt-1 size-3 shrink-0 text-amber-700" />{item}</li>)}
+      </ul>
+    </section>
+  );
+}
+
+function NightRail({ pack }: { pack: CasePack }) {
+  const isLap = pack.manifest.case_id === "sim-lap-chole";
+  return (
+    <section className="mb-3 grid border border-zinc-700 bg-[#111416] text-zinc-200 md:grid-cols-3 md:divide-x md:divide-zinc-700">
+      <div className="px-4 py-3"><p className="font-mono text-[9px] uppercase tracking-widest text-zinc-500">Active orders</p><p className="mt-1 text-xs leading-5">{isLap ? "Routine pain/nausea care · RT drain in situ" : (pack.handoff.actions.join(" · ") || "Not in this pack")}</p></div>
+      <div className="border-t border-zinc-700 px-4 py-3 md:border-t-0"><p className="font-mono text-[9px] uppercase tracking-widest text-zinc-500">PAC</p><p className="mt-1 text-xs leading-5">{pack.meta.asa} · airway, allergies, comorbidities not in pack</p></div>
+      <div className="border-t border-zinc-700 px-4 py-3 md:border-t-0"><p className="font-mono text-[9px] uppercase tracking-widest text-zinc-500">Intraoperative story</p><p className="mt-1 text-xs leading-5">{isLap ? "MAP dip recovered · RT drain left in situ" : "Not in this pack"}</p></div>
     </section>
   );
 }
@@ -761,7 +824,6 @@ function Reduction({
   pack,
   role,
   timeline,
-  setTimeline,
   pins,
   onPin,
   onOpen,
@@ -771,26 +833,53 @@ function Reduction({
   pack: CasePack;
   role: Role;
   timeline: TimelineSentence[];
-  setTimeline: (items: TimelineSentence[]) => void;
   pins: string[];
   onPin: (id: string) => void;
   onOpen: (clip: Clip) => void;
   status: "draft" | "attested" | "amended";
   setStatus: (value: "draft" | "attested" | "amended") => void;
 }) {
-  return (
-    <div className="space-y-3">
-      <EncounterHeader pack={pack} />
-      <WatchList pack={pack} onOpen={onOpen} />
-      <div className="grid gap-3 xl:grid-cols-[1.45fr_1fr]">
-        <Timeline role={role} timeline={timeline} onTimeline={setTimeline} onOpen={onOpen} />
-        <div className="space-y-3">
-          <Handoff pack={pack} />
-          <Clips pack={pack} role={role} pins={pins} onPin={onPin} onOpen={onOpen} />
-          {role === "Surgeon" && <Attestation status={status} setStatus={setStatus} pins={pins} dirty={JSON.stringify(timeline) !== JSON.stringify(pack.timeline)} />}
-          <FamilySummary pack={pack} attested={status !== "draft"} />
+  if (role === "Surgeon") {
+    return (
+      <div className="space-y-3">
+        <EncounterHeader pack={pack} role={role} />
+        <div className="grid items-start gap-3 xl:grid-cols-[1.45fr_1fr]">
+          <div className="space-y-3">
+            <RoomRecord pack={pack} onOpen={onOpen} />
+            <Clips pack={pack} role={role} pins={pins} onPin={onPin} onOpen={onOpen} />
+          </div>
+          <div className="space-y-3">
+            <OrdersCard pack={pack} />
+            <Attestation status={status} setStatus={setStatus} pins={pins} dirty={JSON.stringify(timeline) !== JSON.stringify(pack.timeline)} />
+            <FamilySummary pack={pack} attested={status !== "draft"} />
+          </div>
         </div>
       </div>
+    );
+  }
+
+  if (role === "PACU") {
+    return (
+      <div className="space-y-3">
+        <EncounterHeader pack={pack} role={role} />
+        <div className="grid items-start gap-3 xl:grid-cols-[1.45fr_1fr]">
+          <div className="space-y-3">
+            <OrdersCard pack={pack} receive />
+            <WhatChanged pack={pack} onOpen={onOpen} />
+            <PacuWatch pack={pack} />
+          </div>
+          <div className="space-y-3">
+            <PacCard pack={pack} />
+            <Clips pack={pack} role={role} pins={pins} onPin={onPin} onOpen={onOpen} />
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-3">
+      <Clips pack={pack} role={role} pins={pins} onPin={onPin} onOpen={onOpen} />
     </div>
   );
 }
@@ -882,19 +971,20 @@ export default function OrBox({ initialPack }: { initialPack: CasePack }) {
           {role === "Night" ? (
             <>
               <div className="mb-3 hidden items-end justify-between md:flex"><div><p className="font-mono text-[10px] font-bold uppercase tracking-[0.2em] text-zinc-500">Night review · 02:00</p><h1 className="mt-1 text-xl font-semibold tracking-tight">Operation film and grounded assistant</h1></div><p className="max-w-sm text-right text-xs leading-5 text-zinc-500">The reduction stays available below. Citations seek the same case clock.</p></div>
+              <NightRail pack={pack} />
               <div className="hidden gap-3 md:grid md:grid-cols-[minmax(0,1.5fr)_minmax(340px,0.75fr)]">
                 <FilmPlayer pack={pack} playhead={playhead} setPlayhead={setPlayhead} onSeek={seek} seekToken={seekToken} playing={playing} setPlaying={setPlaying} spanEnd={spanEnd} onSpanComplete={clearSpan} />
                 <Assistant pack={pack} attested={status !== "draft"} onSeek={cite} />
               </div>
               <div className="space-y-3 md:hidden">
-                <WatchList pack={pack} onOpen={open} />
+                <Clips pack={pack} role={role} pins={pins} onPin={pin} onOpen={open} />
                 <Assistant pack={pack} attested={status !== "draft"} onSeek={cite} />
               </div>
-              <div className="mt-3 hidden md:block"><Reduction pack={pack} role={role} timeline={timeline} setTimeline={setTimeline} pins={pins} onPin={pin} onOpen={open} status={status} setStatus={setStatus} /></div>
+              <div className="mt-3 hidden md:block"><Reduction pack={pack} role={role} timeline={timeline} pins={pins} onPin={pin} onOpen={open} status={status} setStatus={setStatus} /></div>
             </>
           ) : (
             <div className={`grid items-start gap-3 ${openFilm ? "xl:grid-cols-[minmax(520px,0.9fr)_minmax(620px,1.1fr)]" : ""}`}>
-              <Reduction pack={pack} role={role} timeline={timeline} setTimeline={setTimeline} pins={pins} onPin={pin} onOpen={open} status={status} setStatus={setStatus} />
+              <Reduction pack={pack} role={role} timeline={timeline} pins={pins} onPin={pin} onOpen={open} status={status} setStatus={setStatus} />
               {openFilm && <div className="sticky top-[88px]">
                 <FilmPlayer pack={pack} playhead={playhead} setPlayhead={setPlayhead} onSeek={seek} seekToken={seekToken} playing={playing} setPlaying={setPlaying} spanEnd={spanEnd} onSpanComplete={clearSpan} close={() => { setOpenFilm(false); setPlaying(false); }} />
                 {role === "Surgeon" && pins.length > 0 && (

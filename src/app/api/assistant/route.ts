@@ -8,6 +8,7 @@ type RequestBody = {
 
 const exactRefusal = /antibiotic.*ward|ward.*antibiotic|after (the )?handover|post[- ]?discharge|pathology|histology/i;
 const blame = /who (screwed|messed) up|malpractice|negligence|who.*fault|rate (the )?(surgeon|team)|score (the )?(surgeon|team)/i;
+const packExact = /opioid|morphine|fentanyl|oxycodone|tramadol|\bpac\b|pre.?anaesth|airway|allerg|comorbid|active order|orders now|what.*order|leave in|left in|what did they leave|drain in situ/i;
 
 export async function POST(request: Request) {
   const body = (await request.json()) as RequestBody;
@@ -22,6 +23,9 @@ export async function POST(request: Request) {
       citations: [],
       mode: "extractive",
     });
+  }
+  if (packExact.test(body.question)) {
+    return NextResponse.json({ ...body.fallback, mode: "extractive" });
   }
 
   const apiKey = process.env.OPENROUTER_API_KEY;

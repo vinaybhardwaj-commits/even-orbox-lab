@@ -20,6 +20,29 @@ function answerFor(question: string, pack: CasePack): { answer: string; ids: str
     return { answer: "This film can describe documented events and responses, but it does not score people or determine fault.", ids: [] };
   }
   if (notInFilm.test(q)) return { answer: "Not in this film.", ids: [] };
+  if (/opioid|morphine|fentanyl|oxycodone|tramadol/.test(q)) {
+    return { answer: "Not in this pack.", ids: [] };
+  }
+  if (/\bpac\b|pre.?anaesth|airway|allerg|comorbid/.test(q)) {
+    const asa = pack.meta.asa === "Not in this pack" ? "ASA is not in this pack." : `${pack.meta.asa} is recorded.`;
+    return { answer: `${asa} Airway, allergies and comorbidities are not in this pack.`, ids: [] };
+  }
+  if (/active order|orders now|what.*order/.test(q)) {
+    const drain = pack.events.find((item) => item.id === "lc-drain");
+    return pack.manifest.case_id === "sim-lap-chole"
+      ? {
+          answer: "RT drain remains in situ; observe the drain and wounds. Provide routine pain and nausea care. Continue the peri-operative antibiotic as given.",
+          ids: drain ? [drain.id] : [],
+        }
+      : {
+          answer: pack.handoff.actions.length ? pack.handoff.actions.join(" ") : "Not in this pack.",
+          ids: [],
+        };
+  }
+  if (/leave in|left in|what did they leave|drain in situ/.test(q)) {
+    const drain = pack.events.find((item) => item.id === "lc-drain");
+    return drain ? { answer: drain.note, ids: [drain.id] } : { answer: "Not in this pack.", ids: [] };
+  }
   if (/when.*close|closure|did they close/.test(q) && /blood pressure|hypoten/.test(q)) {
     const bp = pack.events.find((item) => item.kind === "physio");
     const close = pack.events.find((item) => item.kind === "phase" && /closure|close/i.test(item.label));
@@ -111,5 +134,19 @@ export function retrieveContext(question: string, pack: CasePack) {
   const windows = pack.transcript
     ?.filter((line) => fallback.citations.some((citation) => line.t_rel_ms >= citation.t_start - 30000 && line.t_rel_ms <= citation.t_end + 30000))
     .slice(0, 16);
-  return { fallback, context: { events, transcript_windows: windows ?? [], phases: pack.phases, timeline: pack.timeline } };
+  return {
+    fallback,
+    context: {
+      events,
+      transcript_windows: windows ?? [],
+      phases: pack.phases,
+      timeline: pack.timeline,
+      handoff: pack.handoff,
+      case_meta: {
+        asa: pack.meta.asa,
+        drain: pack.meta.drain,
+        medications: pack.meta.medications,
+      },
+    },
+  };
 }

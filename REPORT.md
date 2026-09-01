@@ -195,6 +195,18 @@ The base is validated as an HTTPS directory URL without credentials, query, or f
 
 No media was added to Git. Typecheck, lint, a normal production build, and a production build with a representative Blob base all pass. The Vercel integration available to this agent returned HTTP 403 for the supplied Hospital Product project, so no project, protection setting, environment variable, or deployment was changed from this session; MiniBot can set the production variable and deploy the existing linked project after pulling this commit.
 
+## Local role-screen recut
+
+The `role-reductions` branch recuts only the reduction surfaces; it does not alter `Clips`, field-film chips, film readiness, tap-to-seek, the lap/roof player, rolling vitals, Scribe NOW rail, CVS panel, media resolution, or case-clock behaviour.
+
+- **Surgeon** now opens on `Even Scribe · room record`: six short, source-linked chart sentences covering the supplied operation facts and the CVS documentation hole. Each row seeks its existing event span. Orders are framed as “Orders I placed”; clip pinning, attestation states and the family-summary lock remain.
+- **PACU** now opens at `PACU · T+20 receive` with orders first, followed by three source-linked room changes and a compact pack-grounded watch module. Its PAC slot exposes ASA 2 and explicitly says airway, allergies and comorbidities are not in the pack. Field Film uses the unchanged `Clips` component in the adjacent column.
+- **Night** keeps the player plus grounded assistant and adds a three-cell rail for active orders/drain, PAC availability and the recovered MAP-dip story. Known questions are now the five 02:00 questions. Opioid questions return exactly `Not in this pack.`; active-order, retained-device and PAC questions use deterministic extractive answers even when a live provider is configured.
+
+Track A remains selectable and degrades from the same components using only its available pack fields. No clinician names, identifiers, media bytes, outcome statistics, PAC details, opioid doses, or new provenance labels were added.
+
+This branch is for local preview only. No Vercel project, environment variable, protection setting, alias or deployment was read or changed.
+
 ## Environment variables
 
 - `OPENROUTER_API_KEY`
