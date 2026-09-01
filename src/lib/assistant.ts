@@ -34,10 +34,7 @@ function answerFor(question: string, pack: CasePack): { answer: string; ids: str
           answer: "RT drain remains in situ; observe the drain and wounds. Provide routine pain and nausea care. Continue the peri-operative antibiotic as given.",
           ids: drain ? [drain.id] : [],
         }
-      : {
-          answer: pack.handoff.actions.length ? pack.handoff.actions.join(" ") : "Not in this pack.",
-          ids: [],
-        };
+      : { answer: "Not in this pack.", ids: [] };
   }
   if (/leave in|left in|what did they leave|drain in situ/.test(q)) {
     const drain = pack.events.find((item) => item.id === "lc-drain");

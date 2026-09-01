@@ -721,10 +721,10 @@ function RoomRecord({ pack, onOpen }: { pack: CasePack; onOpen: (clip: Clip) => 
     ? [
         eventRow(pack, "lc-adhesions", "Dense adhesions of stomach, omentum and colon to the gallbladder were recorded."),
         eventRow(pack, "lc-off-bed", "The gallbladder was dissected off the liver bed from body to neck."),
-        eventRow(pack, "lc-empty-bed", "The gallbladder was placed in an Endobag and removed."),
-        eventRow(pack, "lc-stump-suture", "The cystic stump was secured with suture, not clips."),
-        eventRow(pack, "lc-drain", "A right-sided drain was left in situ."),
         eventRow(pack, "lc-cvs-undocumented", "Critical View of Safety criteria were not described in the supplied record.", true),
+        eventRow(pack, "lc-stump-suture", "The cystic stump was secured with suture, not clips."),
+        eventRow(pack, "lc-empty-bed", "The gallbladder was placed in an Endobag and removed."),
+        eventRow(pack, "lc-drain", "A right-sided drain was left in situ."),
       ].filter((row): row is ReductionRow => Boolean(row))
     : pack.timeline.map((item) => ({ ...item, id: `record-${item.id}` }));
   return (
@@ -748,7 +748,6 @@ function OrdersCard({ pack, receive = false }: { pack: CasePack; receive?: boole
     : [
         ...(pack.meta.drain !== "Not in this pack" ? [pack.meta.drain] : []),
         ...pack.meta.medications.map((medication) => `${medication} was given.`),
-        ...pack.handoff.actions,
       ];
   return (
     <section className="border border-zinc-300 bg-white">
@@ -813,7 +812,7 @@ function NightRail({ pack }: { pack: CasePack }) {
   const isLap = pack.manifest.case_id === "sim-lap-chole";
   return (
     <section className="mb-3 grid border border-zinc-700 bg-[#111416] text-zinc-200 md:grid-cols-3 md:divide-x md:divide-zinc-700">
-      <div className="px-4 py-3"><p className="font-mono text-[9px] uppercase tracking-widest text-zinc-500">Active orders</p><p className="mt-1 text-xs leading-5">{isLap ? "Routine pain/nausea care · RT drain in situ" : (pack.handoff.actions.join(" · ") || "Not in this pack")}</p></div>
+      <div className="px-4 py-3"><p className="font-mono text-[9px] uppercase tracking-widest text-zinc-500">Active orders</p><p className="mt-1 text-xs leading-5">{isLap ? "Routine pain/nausea care · RT drain in situ" : "Not in this pack"}</p></div>
       <div className="border-t border-zinc-700 px-4 py-3 md:border-t-0"><p className="font-mono text-[9px] uppercase tracking-widest text-zinc-500">PAC</p><p className="mt-1 text-xs leading-5">{pack.meta.asa} · airway, allergies, comorbidities not in pack</p></div>
       <div className="border-t border-zinc-700 px-4 py-3 md:border-t-0"><p className="font-mono text-[9px] uppercase tracking-widest text-zinc-500">Intraoperative story</p><p className="mt-1 text-xs leading-5">{isLap ? "MAP dip recovered · RT drain left in situ" : "Not in this pack"}</p></div>
     </section>
