@@ -140,7 +140,7 @@ export async function readCase(caseId: string): Promise<CasePack> {
     phases,
     transcript,
     physio: parsePhysio(physioText),
-    familySummary: familySummary?.trim() ?? "Not in this film.",
+    familySummary: familySummary?.trim() ?? "Not in this record.",
     media: {
       fieldProxy: {
         available: proxyAvailable,

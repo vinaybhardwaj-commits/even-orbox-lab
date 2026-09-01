@@ -18,14 +18,9 @@ npm run lint
 npm run build
 ```
 
-## Assistant configuration
+## Case Record Chat
 
-The server route uses OpenRouter when configured and automatically falls back to a visibly labeled extractive mode when it is not. Configure these variable names only:
-
-- `OPENROUTER_API_KEY`
-- `ORBOX_MODEL_ID` (optional; defaults to `anthropic/claude-opus-5`)
-
-Never expose the key through a `NEXT_PUBLIC_` variable.
+Night chat is deterministic and local to the loaded case pack. Premade questions and typed questions use the same extractive answerer over events, clip notes, timeline, handoff, watch items, S1/S2 turns, physiology events and allowed metadata. It does not call a billed model and needs no model API key.
 
 ## Add a case package
 

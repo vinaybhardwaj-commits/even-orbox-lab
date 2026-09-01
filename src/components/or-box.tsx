@@ -19,7 +19,6 @@ import {
   Search,
   ShieldCheck,
   ScanLine,
-  Sparkles,
   X,
 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
@@ -34,7 +33,7 @@ import type {
   Role,
   TimelineSentence,
 } from "@/lib/case-types";
-import { extractiveAnswer, retrieveContext } from "@/lib/assistant";
+import { extractiveAnswer } from "@/lib/assistant";
 import { loadCase } from "@/lib/load-case";
 
 const CASES = [
@@ -544,10 +543,13 @@ function Clips({
 }
 
 const QUICK_QUESTIONS = [
-  "What was the BP story?",
-  "What did they leave in?",
-  "What are the active orders?",
-  "PAC findings?",
+  "Is there a drain?",
+  "How was the cystic stump closed?",
+  "Any hypotension intra-op?",
+  "What antibiotics were given?",
+  "Any PAC allergies or airway issues?",
+  "Was CVS documented?",
+  "What are the post-op orders?",
   "Can I give more opioid?",
 ];
 
@@ -562,51 +564,32 @@ function Assistant({
 }) {
   const [question, setQuestion] = useState("");
   const [answer, setAnswer] = useState<AssistantAnswer | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
 
-  const ask = async (value: string) => {
+  const ask = (value: string) => {
     if (!value.trim()) return;
     setQuestion(value);
-    setError("");
     if (/family|plain language/i.test(value) && !attested) {
       setAnswer({ answer: "Family summary is held until a surgeon attests the case reduction.", citations: [], mode: "extractive" });
       return;
     }
-    setBusy(true);
-    const { fallback, context } = retrieveContext(value, pack);
-    try {
-      const response = await fetch("/api/assistant", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ question: value, fallback, context }) });
-      if (!response.ok) throw new Error("Assistant unavailable");
-      setAnswer(await response.json());
-    } catch {
-      setAnswer(extractiveAnswer(value, pack));
-      setError("Provider unavailable. Extractive answer shown.");
-    } finally {
-      setBusy(false);
-    }
+    setAnswer(extractiveAnswer(value, pack));
   };
 
   return (
     <section className="flex min-h-[560px] flex-col border border-zinc-700 bg-[#111416] text-zinc-100">
       <div className="flex items-center gap-2 border-b border-zinc-700 px-4 py-3">
         <MessageSquareText className="size-4 text-emerald-300" />
-        <div><p className="text-sm font-semibold">Ask this film</p><p className="font-mono text-[9px] uppercase tracking-wider text-zinc-500">Pack-bound · ephemeral</p></div>
-        <Badge variant="outline" className={`ml-auto rounded-sm border-zinc-700 font-mono text-[9px] ${answer?.mode === "live" ? "text-emerald-300" : "text-amber-300"}`}>{answer?.mode === "live" ? "Live model" : "Extractive"}</Badge>
+        <div><p className="text-sm font-semibold">Case Record Chat</p><p className="text-[10px] text-zinc-500">Answers only from this case record.</p></div>
       </div>
-      <div className="flex-1 p-4">
-        {!answer && (
-          <div>
-            <div className="mb-5 border-l-2 border-emerald-700 pl-3 text-xs leading-5 text-zinc-400">Answers are composed only from this operation pack. Citations seek the case clock.</div>
-            <p className="mb-2 font-mono text-[9px] uppercase tracking-widest text-zinc-600">Known questions</p>
-            <div className="space-y-1.5">
-              {QUICK_QUESTIONS.map((item) => <button key={item} onClick={() => ask(item)} className="flex w-full items-center justify-between border border-zinc-800 px-3 py-2 text-left text-[11px] text-zinc-400 transition hover:border-zinc-600 hover:text-white"><span>{item}</span><ArrowRight className="size-3" /></button>)}
-            </div>
-          </div>
-        )}
-        {busy && <div className="flex items-center gap-2 py-12 text-xs text-zinc-500"><Sparkles className="size-4 animate-pulse" /> Retrieving spans…</div>}
-        {!busy && answer && (
-          <div>
+      <div className="flex-1 overflow-y-auto p-4">
+        <p className="mb-2 font-mono text-[9px] uppercase tracking-widest text-zinc-600">Night queries</p>
+        <div className="space-y-1.5">
+          {QUICK_QUESTIONS.map((item) => <button key={item} onClick={() => ask(item)} className="flex w-full items-center justify-between border border-zinc-800 px-3 py-2 text-left text-[11px] text-zinc-400 transition hover:border-zinc-600 hover:text-white"><span>{item}</span><ArrowRight className="size-3" /></button>)}
+        </div>
+        {answer && (
+          <div className="mt-5 border-t border-zinc-800 pt-4">
+            <p className="mb-1 font-mono text-[9px] uppercase tracking-widest text-zinc-600">Question</p>
+            <p className="mb-3 text-xs text-zinc-500">{question}</p>
             <p className="mb-2 font-mono text-[9px] uppercase tracking-widest text-zinc-600">Answer</p>
             <p className="text-sm leading-6 text-zinc-200">{answer.answer}</p>
             {!!answer.citations.length && (
@@ -621,14 +604,13 @@ function Assistant({
                 ))}
               </div>
             )}
-            {error && <p className="mt-4 text-[10px] text-amber-400">{error}</p>}
           </div>
         )}
       </div>
       <form onSubmit={(event) => { event.preventDefault(); ask(question); }} className="border-t border-zinc-700 p-3">
         <div className="flex gap-2">
-          <Input value={question} onChange={(event) => setQuestion(event.target.value)} placeholder="Ask about this operation…" className="h-9 rounded-sm border-zinc-700 bg-zinc-900 text-xs text-white placeholder:text-zinc-600" />
-          <Button type="submit" size="icon" disabled={busy} className="size-9 rounded-sm bg-zinc-100 text-zinc-950 hover:bg-white"><Search /></Button>
+          <Input value={question} onChange={(event) => setQuestion(event.target.value)} placeholder="Ask the case record…" className="h-9 rounded-sm border-zinc-700 bg-zinc-900 text-xs text-white placeholder:text-zinc-600" />
+          <Button type="submit" size="icon" aria-label="Ask case record" className="size-9 rounded-sm bg-zinc-100 text-zinc-950 hover:bg-white"><Search /></Button>
         </div>
         <p className="mt-2 font-mono text-[9px] text-zinc-600">Chat is not part of the chart.</p>
       </form>

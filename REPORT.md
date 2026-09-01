@@ -201,16 +201,22 @@ The `role-reductions` branch recuts only the reduction surfaces; it does not alt
 
 - **Surgeon** now opens on `Even Scribe · room record`: six short, source-linked chart sentences covering the supplied operation facts and the CVS documentation hole. Each row seeks its existing event span. Orders are framed as “Orders I placed”; clip pinning, attestation states and the family-summary lock remain.
 - **PACU** now opens at `PACU · T+20 receive` with orders first, followed by three source-linked room changes and a compact pack-grounded watch module. Its PAC slot exposes ASA 2 and explicitly says airway, allergies and comorbidities are not in the pack. Field Film uses the unchanged `Clips` component in the adjacent column.
-- **Night** keeps the player plus grounded assistant and adds a three-cell rail for active orders/drain, PAC availability and the recovered MAP-dip story. Known questions are now the five 02:00 questions. Opioid questions return exactly `Not in this pack.`; active-order, retained-device and PAC questions use deterministic extractive answers even when a live provider is configured.
+- **Night** keeps the player and adds a three-cell rail for active orders/drain, PAC availability and the recovered MAP-dip story. The right rail is now `Case Record Chat`, with eight short covering-RMO questions and the same real text-input path.
 
 Track A remains selectable and degrades from the same components using only its available pack fields. No clinician names, identifiers, media bytes, outcome statistics, PAC details, opioid doses, or new provenance labels were added.
 
 This branch is for local preview only. No Vercel project, environment variable, protection setting, alias or deployment was read or changed.
 
+## Case Record Chat correction
+
+The prior Night rail called itself `Ask this film`, advertised `Pack-bound · ephemeral` and `Extractive`, and sent most queries to OpenRouter when configured. Those labels and the provider dependency are removed. Both question buttons and form submission now call one deterministic answerer directly against the loaded case record; the retained API route only echoes a validated pack-grounded fallback and never calls a model.
+
+The answerer has explicit clinical handling and paraphrases for drain, stump closure, intra-operative hypotension, cefazolin, PAC availability, CVS documentation, post-operative orders and opioid doses. It then passage-matches free text across event notes, clip notes, the reduced timeline, transcript turns, handoff actions, watch items and allowed metadata. Events, clips, timeline rows and Scribe turns generate clickable clock citations; metadata-only facts such as cefazolin and ASA do not claim a fabricated time span. Missing facts answer exactly `Not in this record.` PAC allergy/airway questions and opioid-dose questions therefore refuse rather than infer.
+
+The eight Night prompts were manually exercised along with nearby free text (`drain in?`, `stump clips?`, `BP drop?`, `cefazolin?`). Citation controls seek the existing case clock. The Field Film component and both player panes remain unchanged.
+
 ## Environment variables
 
-- `OPENROUTER_API_KEY`
-- `ORBOX_MODEL_ID`
 - `ORBOX_FIELD_MEDIA_BASE`
 
 No values are stored in the repository or this report.
