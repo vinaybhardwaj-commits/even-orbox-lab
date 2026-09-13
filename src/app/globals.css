@@ -162,6 +162,23 @@ textarea {
 
 .timeline-range {
   accent-color: #d4d4d8;
+  min-height: 2.75rem;
+  cursor: pointer;
+}
+
+/* Phone: text controls stay at the 16px iOS focus-zoom threshold, and the
+   scrubber keeps a thumb-sized strip. Desktop returns to the compact bar. */
+@media (max-width: 639px) {
+  input:not([type="range"]),
+  textarea {
+    font-size: max(1rem, 1em);
+  }
+}
+
+@media (min-width: 640px) {
+  .timeline-range {
+    min-height: 1.75rem;
+  }
 }
 
 ::selection {

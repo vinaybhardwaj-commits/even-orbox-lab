@@ -306,12 +306,12 @@ export default function NoteAgent({ onSigned }: { onSigned?: () => void }) {
 
   const filled = Object.values(state.slots).filter((status) => status !== "empty").length;
   return (
-    <section className="overflow-hidden border border-zinc-300 bg-white">
-      <div className="border-b border-zinc-200 bg-zinc-950 px-5 py-4 text-white">
-        <div className="flex flex-wrap items-start gap-4">
+    <section className="@container overflow-hidden border border-zinc-300 bg-white">
+      <div className="border-b border-zinc-200 bg-zinc-950 px-4 py-4 text-white sm:px-5">
+        <div className="flex flex-wrap items-start gap-3 sm:gap-4">
           <div>
             <p className="font-mono text-[9px] font-bold uppercase tracking-[0.2em] text-emerald-300">OT Note Agent · live collector</p>
-            <h2 className="mt-1 text-lg font-semibold">Case 370124 · 73M</h2>
+            <h2 className="mt-1 text-base font-semibold sm:text-lg">Case 370124 · 73M</h2>
             <p className="mt-1 text-[11px] text-zinc-400">Laparoscopic cholecystectomy · PAC document: none</p>
           </div>
           <div className="ml-auto text-right">
@@ -340,7 +340,7 @@ export default function NoteAgent({ onSigned }: { onSigned?: () => void }) {
               <span
                 key={slot.id}
                 title={`${SLOT_LABELS[slot.id]}: ${status}`}
-                className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-[10px] font-semibold ${
+                className={`inline-flex min-h-8 items-center gap-1 rounded-full border px-2.5 py-1.5 text-[11px] font-semibold ${
                   status === "empty"
                     ? "border-zinc-200 bg-zinc-50 text-zinc-400"
                     : status === "denied"
@@ -385,7 +385,7 @@ export default function NoteAgent({ onSigned }: { onSigned?: () => void }) {
                 placeholder="e.g. Dense adhesions to an inflamed gallbladder…"
                 className="min-h-20 rounded-sm border-zinc-300 text-sm"
               />
-              <Button type="submit" size="icon-lg" disabled={!input.trim() || busy} aria-label="Commit pause" className="rounded-sm">
+              <Button type="submit" size="icon-lg" disabled={!input.trim() || busy} aria-label="Commit pause" className="size-11 shrink-0 rounded-sm sm:size-9">
                 {busy ? <LoaderCircle className="animate-spin" /> : <Send />}
               </Button>
             </div>
@@ -394,7 +394,7 @@ export default function NoteAgent({ onSigned }: { onSigned?: () => void }) {
 
         {error ? <p role="alert" className="mt-3 text-xs text-red-700">{error}</p> : null}
 
-        <div className="mt-5 grid gap-3 lg:grid-cols-[1fr_auto]">
+        <div className="mt-5 grid gap-3 @lg:grid-cols-[1fr_auto]">
           <div className="border border-zinc-200 bg-zinc-50 p-4">
             <div className="mb-3 flex items-center gap-2">
               <FileCheck2 className="size-4 text-zinc-500" />
@@ -408,7 +408,7 @@ export default function NoteAgent({ onSigned }: { onSigned?: () => void }) {
           <Button
             onClick={() => void sign()}
             disabled={busy || state.signed || filled === 0}
-            className="h-full min-h-14 rounded-sm bg-zinc-950 px-6 text-white hover:bg-zinc-800 lg:min-w-32"
+            className="h-auto min-h-12 w-full rounded-sm bg-zinc-950 px-6 text-white hover:bg-zinc-800 @lg:h-full @lg:min-h-14 @lg:w-auto @lg:min-w-32"
           >
             <FileCheck2 />
             {state.signed ? "Signed" : "Sign"}

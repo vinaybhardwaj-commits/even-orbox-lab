@@ -5,6 +5,7 @@ import Image from "next/image";
 import {
   Activity,
   ArrowRight,
+  Camera,
   Check,
   CircleAlert,
   DoorOpen,
@@ -73,18 +74,18 @@ function TopBar({
 }) {
   return (
     <header className="sticky top-0 z-50 border-b border-zinc-800 bg-[#101214] text-zinc-100">
-      <div className="mx-auto flex h-14 max-w-[1600px] items-center gap-3 px-3 md:px-6">
-        <div className="mr-auto flex items-center gap-2">
+      <div className="mx-auto flex max-w-[1600px] flex-wrap items-center gap-2 px-3 py-2 sm:h-14 sm:flex-nowrap sm:gap-3 sm:py-0 md:px-6">
+        <div className="mr-auto flex shrink-0 items-center gap-2">
           <div className="grid size-7 place-items-center rounded-sm border border-zinc-700 bg-zinc-900 font-mono text-[10px] font-bold text-emerald-300">OR</div>
           <span className="hidden text-xs font-semibold tracking-[0.16em] text-zinc-300 sm:block">EVEN / BOX</span>
         </div>
         <label className="sr-only" htmlFor="case-select">Case</label>
-        <select id="case-select" value={caseId} onChange={(event) => onCase(event.target.value)} className="h-8 max-w-48 rounded-sm border border-zinc-700 bg-zinc-900 px-2 text-xs font-medium text-zinc-100 outline-none focus:border-zinc-500">
+        <select id="case-select" value={caseId} onChange={(event) => onCase(event.target.value)} className="h-11 min-w-0 flex-1 rounded-sm border border-zinc-700 bg-zinc-900 px-2 text-sm font-medium text-zinc-100 outline-none focus:border-zinc-500 sm:h-8 sm:max-w-48 sm:flex-none sm:text-xs">
           {CASES.map((item) => <option key={item.id} value={item.id}>{item.label}</option>)}
         </select>
-        <div className="flex rounded-sm border border-zinc-700 bg-zinc-900 p-0.5" aria-label="Role switcher">
+        <div className="flex w-full gap-0.5 rounded-sm border border-zinc-700 bg-zinc-900 p-0.5 sm:w-auto sm:gap-0" aria-label="Role switcher">
           {ROLES.map((item) => (
-            <button key={item} onClick={() => onRole(item)} className={`rounded-[2px] px-2.5 py-1.5 text-[11px] font-semibold transition ${role === item ? "bg-zinc-100 text-zinc-950" : "text-zinc-400 hover:text-white"}`}>
+            <button key={item} onClick={() => onRole(item)} aria-pressed={role === item} className={`min-h-11 flex-1 rounded-[2px] px-2.5 text-xs font-semibold transition sm:min-h-0 sm:flex-none sm:py-1.5 sm:text-[11px] ${role === item ? "bg-zinc-100 text-zinc-950" : "text-zinc-400 hover:text-white active:text-white"}`}>
               {item}
             </button>
           ))}
@@ -280,28 +281,28 @@ function LapPane({
         </div>
       )}
       {activeMedia && (
-        <div className="absolute right-3 top-12 min-w-36 border border-zinc-500/60 bg-black/72 px-3 py-2 text-zinc-300 shadow-lg backdrop-blur-[1px]">
-          <p className="mb-1.5 text-right text-sm font-black tracking-[0.16em]">CVS</p>
+        <div className="absolute right-2 top-10 min-w-28 border border-zinc-500/60 bg-black/72 px-2 py-1.5 text-zinc-300 shadow-lg backdrop-blur-[1px] sm:right-3 sm:top-12 sm:min-w-36 sm:px-3 sm:py-2">
+          <p className="mb-1 text-right text-xs font-black tracking-[0.16em] sm:mb-1.5 sm:text-sm">CVS</p>
           <p className="text-right font-mono text-[9px] font-bold text-amber-300">NOT DOCUMENTED</p>
-          <div className="mt-1 flex justify-end gap-2.5 font-mono text-[9px] font-bold text-zinc-600"><span>— C1</span><span>— C2</span><span>— C3</span></div>
+          <div className="mt-1 flex justify-end gap-1.5 font-mono text-[9px] font-bold text-zinc-600 sm:gap-2.5"><span>— C1</span><span>— C2</span><span>— C3</span></div>
         </div>
       )}
-      <div className="absolute left-3 top-3 flex items-center gap-2 bg-black/75 px-2 py-1 font-mono text-[9px] font-bold uppercase tracking-[0.16em] text-zinc-200">
+      <div className="absolute left-2 top-2 flex items-center gap-2 bg-black/75 px-2 py-1 font-mono text-[9px] font-bold uppercase tracking-[0.16em] text-zinc-200 sm:left-3 sm:top-3">
         <ScanLine className="size-3 text-cyan-300" /> Lap · hero
       </div>
-      <div className="absolute right-3 top-3 max-w-[42%] bg-black/75 px-2 py-1 text-right font-mono text-[8px] uppercase tracking-[0.14em] text-amber-200">
+      <div className="absolute right-2 top-2 max-w-[42%] bg-black/75 px-2 py-1 text-right font-mono text-[8px] uppercase tracking-[0.14em] text-amber-200 sm:right-3 sm:top-3">
         {activeMedia ? "PSEUDONYMIZED FILM" : "NO FILM IN THIS DROP"}
-        {activeMedia && <span className="mt-0.5 block normal-case tracking-normal text-zinc-500">Structure overlay off · not run on this film</span>}
+        {activeMedia && <span className="mt-0.5 hidden normal-case tracking-normal text-zinc-500 sm:block">Structure overlay off · not run on this film</span>}
       </div>
       {caption && (
         <div
           aria-live="off"
-          className="absolute bottom-4 left-1/2 z-10 w-fit max-w-[78%] -translate-x-1/2 bg-black/88 px-3 py-1.5 text-center text-sm font-medium leading-5 text-white shadow-lg"
+          className="pointer-events-none absolute bottom-12 left-1/2 z-10 w-[92%] max-w-[52ch] -translate-x-1/2 bg-black/88 px-3 py-2 text-center text-[13px] font-medium leading-5 text-white shadow-lg sm:bottom-4 sm:w-fit sm:max-w-[78%] sm:py-1.5 sm:text-sm"
         >
           {caption}
         </div>
       )}
-      <div className="absolute bottom-3 left-3 bg-black/80 px-2 py-1 font-mono text-xs font-bold text-white">{timecode(playhead)}</div>
+      <div className="absolute bottom-2 left-2 bg-black/80 px-2 py-1 font-mono text-[11px] font-bold text-white sm:bottom-3 sm:left-3 sm:text-xs">{timecode(playhead)}</div>
     </div>
   );
 }
@@ -352,11 +353,11 @@ function BlendedTimeline({ pack, playhead, onSeek }: { pack: CasePack; playhead:
       <Trace pack={pack} playhead={playhead} onSeek={onSeek} />
       <div className="relative">
         {lanes.map((lane) => (
-          <div key={lane.label} className="grid grid-cols-[96px_1fr] border-t border-zinc-800/80">
-            <div className="px-3 py-1.5 font-mono text-[8px] font-bold tracking-wider text-zinc-600">{lane.label}</div>
-            <div className="relative h-6">
+          <div key={lane.label} className="grid grid-cols-[64px_1fr] border-t border-zinc-800/80 sm:grid-cols-[96px_1fr]">
+            <div className="px-2 py-2 font-mono text-[8px] font-bold tracking-wider text-zinc-600 sm:px-3 sm:py-1.5">{lane.label}</div>
+            <div className="relative h-8 sm:h-6">
               {pack.events.filter((item) => lane.kinds.includes(item.kind)).map((item) => (
-                <button key={item.id} onClick={() => onSeek(item.t_start)} title={`${timecode(item.t_start, true)} · ${item.label}`} className={`absolute top-1 h-4 min-w-1 border border-black/40 ${lane.color} ${item.t_end - item.t_start > 5000 ? "rounded-sm opacity-75" : "w-0.5"}`} style={{ left: `${(item.t_start / duration) * 100}%`, width: item.t_end - item.t_start > 5000 ? `${Math.max(1, ((item.t_end - item.t_start) / duration) * 100)}%` : undefined }} />
+                <button key={item.id} onClick={() => onSeek(item.t_start)} title={`${timecode(item.t_start, true)} · ${item.label}`} aria-label={`Seek to ${timecode(item.t_start, true)} · ${item.label}`} className={`absolute top-1 h-6 min-w-1.5 border border-black/40 sm:h-4 sm:min-w-1 ${lane.color} ${item.t_end - item.t_start > 5000 ? "rounded-sm opacity-75" : "w-1 sm:w-0.5"}`} style={{ left: `${(item.t_start / duration) * 100}%`, width: item.t_end - item.t_start > 5000 ? `${Math.max(1, ((item.t_end - item.t_start) / duration) * 100)}%` : undefined }} />
               ))}
               <div className="pointer-events-none absolute inset-y-0 w-px bg-white/70" style={{ left: `${(playhead / duration) * 100}%` }} />
             </div>
@@ -402,6 +403,7 @@ function FilmPlayer({
   stopAtRef.current = spanEnd ?? duration;
   const videoClock = useRef(false);
   const [captionsOn, setCaptionsOn] = useState(false);
+  const [roofOpen, setRoofOpen] = useState(false);
   const onDriving = useCallback((driving: boolean) => { videoClock.current = driving; }, []);
   const captionsAvailable = Boolean(pack.captions?.cues.length);
   const currentCaption = captionsOn
@@ -447,16 +449,29 @@ function FilmPlayer({
   const currentSample = sampleAt(pack.physio, playhead);
   return (
     <section className="overflow-hidden bg-[#0c0f10] text-zinc-100 shadow-2xl">
-      <div className="flex h-11 items-center border-b border-zinc-800 px-3">
+      <div className="flex h-12 items-center border-b border-zinc-800 px-3 sm:h-11">
         <div className="flex items-center gap-2 text-[10px] font-bold uppercase tracking-[0.18em] text-zinc-400">
           <span className="size-1.5 rounded-full bg-emerald-400" /> case film
         </div>
         <div className="ml-auto font-mono text-xs font-semibold text-zinc-200">{timecode(playhead)} <span className="text-zinc-600">/ {timecode(duration)}</span></div>
-        {close && <button onClick={close} className="ml-3 rounded p-1 text-zinc-500 hover:bg-zinc-800 hover:text-white" aria-label="Close player"><X className="size-4" /></button>}
+        {close && <button onClick={close} className="-mr-2 ml-1 grid size-11 shrink-0 place-items-center rounded text-zinc-400 hover:bg-zinc-800 hover:text-white sm:-mr-1 sm:ml-3 sm:size-8" aria-label="Close player"><X className="size-5 sm:size-4" /></button>}
       </div>
-      <div className="grid gap-1 p-1 md:grid-cols-[minmax(0,1.7fr)_minmax(240px,.72fr)]">
+      <div className="grid gap-1 p-1 lg:grid-cols-[minmax(0,1.7fr)_minmax(240px,.72fr)]">
         <LapPane pack={pack} playhead={playhead} playing={playing} seekToken={seekToken} caption={currentCaption} onClock={setPlayhead} onDriving={onDriving} />
-        <RoofPane pack={pack} playhead={playhead} />
+        <div className={roofOpen ? "block" : "hidden lg:block"}>
+          <RoofPane pack={pack} playhead={playhead} />
+        </div>
+      </div>
+      <div className="flex items-center gap-3 border-b border-zinc-800 px-3 py-2 lg:hidden">
+        <button
+          onClick={() => setRoofOpen((current) => !current)}
+          aria-pressed={roofOpen}
+          aria-expanded={roofOpen}
+          className={`inline-flex min-h-11 shrink-0 items-center gap-2 rounded-sm border px-3 font-mono text-[11px] font-bold uppercase tracking-wider transition ${roofOpen ? "border-zinc-300 bg-zinc-100 text-zinc-950" : "border-zinc-700 text-zinc-300 active:bg-zinc-800"}`}
+        >
+          <Camera className="size-4" /> Roof
+        </button>
+        <p className="text-[10px] leading-4 text-zinc-500">{roofOpen ? "Roof camera is stacked under the lap film." : "Lap film is the hero. Tap Roof for the ceiling camera."}</p>
       </div>
       <div className="grid grid-cols-4 divide-x divide-zinc-800 border-y border-zinc-800 bg-[#111416]">
         {[
@@ -465,30 +480,33 @@ function FilmPlayer({
           ["SpO₂", currentSample ? `${currentSample.spo2}%` : "—", "text-cyan-300"],
           ["EtCO₂", currentSample ? `${currentSample.etco2}` : "—", "text-zinc-200"],
         ].map(([label, value, color]) => (
-          <div key={label} className="px-3 py-2"><p className="font-mono text-[9px] text-zinc-600">{label}</p><p className={`font-mono text-sm font-semibold ${color}`}>{value}</p></div>
+          <div key={label} className="px-2 py-2 sm:px-3"><p className="font-mono text-[9px] text-zinc-600">{label}</p><p className={`font-mono text-sm font-semibold ${color}`}>{value}</p></div>
         ))}
       </div>
       <BlendedTimeline pack={pack} playhead={playhead} onSeek={onSeek} />
-      <div className="flex items-center gap-2 border-b border-zinc-800 px-3 py-2">
-        <Button size="icon-sm" variant="ghost" className="text-zinc-200 hover:bg-zinc-800 hover:text-white" onClick={() => setPlaying(!playing)} aria-label={playing ? "Pause" : "Play"}>
-          {playing ? <Pause /> : <Play />}
-        </Button>
-        <Button
-          size="sm"
-          variant="ghost"
-          disabled={!captionsAvailable}
-          aria-label={captionsAvailable ? `${captionsOn ? "Turn off" : "Turn on"} closed captions` : "Closed captions not in this pack"}
-          aria-pressed={captionsOn}
-          title={captionsAvailable ? "Closed captions" : "Captions not in this pack"}
-          className={`h-7 rounded-sm px-2 font-mono text-[10px] font-bold tracking-wider hover:bg-zinc-800 hover:text-white ${captionsOn ? "bg-zinc-100 text-zinc-950 hover:bg-white hover:text-zinc-950" : "text-zinc-400"}`}
-          onClick={() => setCaptionsOn((current) => !current)}
-        >
-          CC
-        </Button>
-        <input aria-label="Case time" type="range" min="0" max={duration} step="1000" value={Math.round(playhead)} onChange={(event) => onSeek(Number(event.target.value))} className="timeline-range w-full flex-1" />
+      <div className="flex flex-col gap-1 border-b border-zinc-800 px-3 py-2 sm:flex-row sm:items-center sm:gap-2">
+        <div className="flex items-center gap-2">
+          <Button size="icon" variant="ghost" className="size-11 rounded-sm text-zinc-200 hover:bg-zinc-800 hover:text-white sm:size-8" onClick={() => setPlaying(!playing)} aria-label={playing ? "Pause" : "Play"}>
+            {playing ? <Pause className="size-5 sm:size-4" /> : <Play className="size-5 sm:size-4" />}
+          </Button>
+          <Button
+            size="sm"
+            variant="ghost"
+            disabled={!captionsAvailable}
+            aria-label={captionsAvailable ? `${captionsOn ? "Turn off" : "Turn on"} closed captions` : "Closed captions not in this pack"}
+            aria-pressed={captionsOn}
+            title={captionsAvailable ? "Closed captions" : "Captions not in this pack"}
+            className={`min-h-11 min-w-11 rounded-sm px-3 font-mono text-xs font-bold tracking-wider hover:bg-zinc-800 hover:text-white sm:h-7 sm:min-h-0 sm:min-w-0 sm:px-2 sm:text-[10px] ${captionsOn ? "bg-zinc-100 text-zinc-950 hover:bg-white hover:text-zinc-950" : "text-zinc-400"}`}
+            onClick={() => setCaptionsOn((current) => !current)}
+          >
+            CC
+          </Button>
+          <span className="ml-auto font-mono text-[11px] font-semibold text-zinc-500 sm:hidden">{timecode(playhead)}</span>
+        </div>
+        <input aria-label="Case time" type="range" min="0" max={duration} step="1000" value={Math.round(playhead)} onChange={(event) => onSeek(Number(event.target.value))} className="timeline-range w-full sm:flex-1" />
       </div>
       {!pack.availability.transcript && <div className="hatched-dark mx-3 my-2 py-3 text-center font-mono text-[10px] uppercase tracking-widest text-zinc-600">transcript · not in this pack</div>}
-      <div className="flex items-center gap-3 border-t border-zinc-800 px-4 py-2 font-mono text-[9px] uppercase tracking-widest text-zinc-600">
+      <div className="hidden items-center gap-3 border-t border-zinc-800 px-4 py-2 font-mono text-[9px] uppercase tracking-widest text-zinc-600 sm:flex">
         <Keyboard className="size-3" /> Space play/pause <span>J/L ±10s</span> <span>←/→ ±5s</span>
       </div>
     </section>
@@ -499,19 +517,19 @@ function EncounterHeader({ pack, role }: { pack: CasePack; role: Role }) {
   const roleLabel = role === "Surgeon" ? "Surgeon · room close" : role === "PACU" ? "PACU · T+20 receive" : "Night · 02:00";
   return (
     <section className="border border-zinc-300 bg-white">
-      <div className="flex flex-wrap items-start justify-between gap-4 border-b border-zinc-200 px-5 py-4">
+      <div className="flex flex-wrap items-start justify-between gap-3 border-b border-zinc-200 px-4 py-4 sm:gap-4 sm:px-5">
         <div>
           <div className="mb-1 flex items-center gap-2 text-[10px] font-bold uppercase tracking-[0.18em] text-zinc-500"><span className="size-1.5 rounded-full bg-emerald-600" /> {roleLabel}</div>
-          <h1 className="text-lg font-semibold tracking-tight text-zinc-950">{pack.meta.procedure}</h1>
-          <p className="mt-1 font-mono text-xs text-zinc-500">{pack.meta.patient} · {pack.meta.date} · {pack.meta.start}–{pack.meta.end}</p>
+          <h1 className="text-base font-semibold tracking-tight text-zinc-950 sm:text-lg">{pack.meta.procedure}</h1>
+          <p className="mt-1 font-mono text-[11px] text-zinc-500 sm:text-xs">{pack.meta.patient} · {pack.meta.date} · {pack.meta.start}–{pack.meta.end}</p>
         </div>
-        <div className="grid grid-cols-3 divide-x divide-zinc-200 border border-zinc-200 text-center">
+        <div className="grid w-full grid-cols-3 divide-x divide-zinc-200 border border-zinc-200 text-center sm:w-auto">
           <Metric label="EBL" value={pack.meta.ebl} />
           <Metric label="Drain" value={pack.meta.drain} />
           <Metric label="ASA" value={pack.meta.asa} />
         </div>
       </div>
-      <div className="grid grid-cols-2 divide-x divide-zinc-200 md:grid-cols-4">
+      <div className="grid grid-cols-2 divide-x divide-y divide-zinc-200 sm:divide-y-0 md:grid-cols-4">
         <Fact label={pack.manifest.flag === "pseudonymized" ? "Source" : "Safety record"} value={pack.manifest.flag === "pseudonymized" ? "Mindray export" : "CVS not documented"} />
         <Fact label="Procedure time" value={`${pack.meta.start}–${pack.meta.end}`} />
         <Fact label="Medication" value={pack.meta.medications.join(", ") || "None in pack"} />
@@ -525,7 +543,7 @@ function Metric({ label, value }: { label: string; value: string }) {
   return <div className="min-w-20 px-3 py-2"><p className="font-mono text-[9px] uppercase tracking-wider text-zinc-400">{label}</p><p className="mt-1 text-xs font-semibold text-zinc-800">{value}</p></div>;
 }
 function Fact({ label, value, alert }: { label: string; value: string; alert?: boolean }) {
-  return <div className="px-5 py-3"><p className="font-mono text-[9px] uppercase tracking-wider text-zinc-400">{label}</p><p className={`mt-1 text-xs font-semibold ${alert ? "text-amber-700" : "text-zinc-800"}`}>{value}</p></div>;
+  return <div className="px-4 py-3 sm:px-5"><p className="font-mono text-[9px] uppercase tracking-wider text-zinc-400">{label}</p><p className={`mt-1 text-xs font-semibold ${alert ? "text-amber-700" : "text-zinc-800"}`}>{value}</p></div>;
 }
 
 function Clips({
@@ -542,14 +560,14 @@ function Clips({
   onOpen: (clip: Clip) => void;
 }) {
   return (
-    <section className="border border-zinc-300 bg-white">
+    <section className="@container border border-zinc-300 bg-white">
       <div className="border-b border-zinc-200 px-4 py-3"><p className="text-sm font-semibold text-zinc-900">Field film</p><p className="mt-0.5 text-[11px] text-zinc-500">Scheduled chips remain visible when local media is absent</p></div>
-      <div className="grid gap-2 p-3 sm:grid-cols-2">
+      <div className="grid gap-2 p-3 @xl:grid-cols-2">
         {pack.clips.map((clip) => {
           const localMedia = pack.media.fieldClips.find((item) => item.filename === clip.media_filename);
           const mediaReady = Boolean(pack.media.fieldProxy?.available || localMedia?.available);
           return <div key={clip.id} className="border border-zinc-200 p-3 hover:border-zinc-400">
-            <button onClick={() => onOpen(clip)} className="w-full text-left">
+            <button onClick={() => onOpen(clip)} className="w-full py-1 text-left">
               <div className="mb-2 flex items-center justify-between font-mono text-[9px] uppercase tracking-wider text-zinc-400">
                 <span>{clip.source}</span>
                 <span className={clip.media_filename ? mediaReady ? "text-emerald-700" : "text-amber-700" : ""}>{clip.media_filename ? mediaReady ? "film ready" : "film not in drop" : ""}</span>
@@ -558,7 +576,7 @@ function Clips({
               <p className="text-xs font-semibold text-zinc-900">{clip.title}</p>
               <p className="mt-1 line-clamp-2 text-[11px] leading-4 text-zinc-500">{clip.note}</p>
             </button>
-            {role === "Surgeon" && <Button variant="ghost" size="sm" className="mt-2 h-7 rounded-sm px-2 text-[10px]" onClick={() => onPin(clip.id)}><Pin className={pins.includes(clip.id) ? "fill-current" : ""} />{pins.includes(clip.id) ? "Pinned" : "Pin clip"}</Button>}
+            {role === "Surgeon" && <Button variant="outline" size="sm" className="mt-2 min-h-11 w-full rounded-sm border-zinc-300 px-3 text-xs sm:min-h-0 sm:h-7 sm:w-auto sm:px-2 sm:text-[10px]" onClick={() => onPin(clip.id)}><Pin className={pins.includes(clip.id) ? "fill-current" : ""} />{pins.includes(clip.id) ? "Pinned" : "Pin clip"}</Button>}
           </div>
         })}
       </div>
@@ -600,22 +618,22 @@ function Assistant({
   };
 
   return (
-    <section className="flex min-h-[560px] flex-col border border-zinc-700 bg-[#111416] text-zinc-100">
+    <section className="flex min-h-[420px] flex-col border border-zinc-700 bg-[#111416] text-zinc-100 lg:min-h-[560px]">
       <div className="flex items-center gap-2 border-b border-zinc-700 px-4 py-3">
         <MessageSquareText className="size-4 text-emerald-300" />
         <div><p className="text-sm font-semibold">Case Record Chat</p><p className="text-[10px] text-zinc-500">Answers only from this case record.</p></div>
       </div>
       <form onSubmit={(event) => { event.preventDefault(); ask(question); }} className="border-b border-zinc-700 p-3">
         <div className="flex gap-2">
-          <Input value={question} onChange={(event) => setQuestion(event.target.value)} placeholder="Ask the case record…" className="h-9 rounded-sm border-zinc-700 bg-zinc-900 text-xs text-white placeholder:text-zinc-600" />
-          <Button type="submit" size="icon" aria-label="Ask case record" className="size-9 rounded-sm bg-zinc-100 text-zinc-950 hover:bg-white"><Search /></Button>
+          <Input value={question} onChange={(event) => setQuestion(event.target.value)} placeholder="Ask the case record…" className="h-11 rounded-sm border-zinc-700 bg-zinc-900 text-sm text-white placeholder:text-zinc-600 sm:h-9 sm:text-xs" />
+          <Button type="submit" size="icon" aria-label="Ask case record" className="size-11 shrink-0 rounded-sm bg-zinc-100 text-zinc-950 hover:bg-white sm:size-9"><Search /></Button>
         </div>
         <p className="mt-2 font-mono text-[9px] text-zinc-600">Chat is not part of the chart.</p>
       </form>
       <div className="flex-1 overflow-y-auto p-4">
         <p className="mb-2 font-mono text-[9px] uppercase tracking-widest text-zinc-600">Night queries</p>
         <div className="space-y-1.5">
-          {QUICK_QUESTIONS.map((item) => <button key={item} onClick={() => ask(item)} className="flex w-full items-center justify-between border border-zinc-800 px-3 py-2 text-left text-[11px] text-zinc-400 transition hover:border-zinc-600 hover:text-white"><span>{item}</span><ArrowRight className="size-3" /></button>)}
+          {QUICK_QUESTIONS.map((item) => <button key={item} onClick={() => ask(item)} className="flex min-h-11 w-full items-center justify-between gap-3 border border-zinc-800 px-3 py-2 text-left text-xs text-zinc-400 transition hover:border-zinc-600 hover:text-white active:border-zinc-500 active:text-white sm:text-[11px]"><span>{item}</span><ArrowRight className="size-3 shrink-0" /></button>)}
         </div>
         {answer && (
           <div className="mt-5 border-t border-zinc-800 pt-4">
@@ -627,7 +645,7 @@ function Assistant({
               <div className="mt-5 space-y-2">
                 <p className="font-mono text-[9px] uppercase tracking-widest text-zinc-600">Source spans</p>
                 {answer.citations.map((citation, index) => (
-                  <button key={`${citation.artefact_id}-${index}`} onClick={() => onSeek(citation)} className="flex w-full items-start gap-3 border border-zinc-700 bg-zinc-900 px-3 py-2 text-left hover:border-sky-600">
+                  <button key={`${citation.artefact_id}-${index}`} onClick={() => onSeek(citation)} className="flex min-h-11 w-full items-start gap-3 border border-zinc-700 bg-zinc-900 px-3 py-2.5 text-left hover:border-sky-600 active:border-sky-500">
                     <span className="font-mono text-[10px] font-bold text-sky-300">{timecode(citation.t_start, true)}</span>
                     <span className="line-clamp-2 text-[11px] leading-4 text-zinc-400">{citation.label ?? citation.artefact_id}</span>
                     <Play className="ml-auto mt-0.5 size-3 text-zinc-500" />
@@ -663,7 +681,7 @@ function SeekRows({ rows, onOpen }: { rows: ReductionRow[]; onOpen: (clip: Clip)
         <button
           key={row.id}
           onClick={() => onOpen({ id: row.id, title: row.text, t_start: row.t_start, t_end: row.t_end, source: "reduction", note: row.text })}
-          className="group grid w-full grid-cols-[72px_1fr_auto] items-start gap-3 px-4 py-3 text-left hover:bg-zinc-50"
+          className="group grid min-h-12 w-full grid-cols-[64px_1fr_auto] items-start gap-3 px-4 py-3 text-left hover:bg-zinc-50 active:bg-zinc-100 sm:grid-cols-[72px_1fr_auto]"
         >
           <span className="pt-0.5 font-mono text-[10px] font-bold text-sky-700">{timecode(row.t_start, true)}</span>
           <span className={`text-xs leading-5 ${row.alert ? "font-semibold text-amber-800" : "text-zinc-700"}`}>{row.text}</span>
@@ -794,9 +812,9 @@ function Reduction({
 }) {
   if (role === "Surgeon") {
     return (
-      <div className="space-y-3">
+      <div className="@container space-y-3">
         <EncounterHeader pack={pack} role={role} />
-        <div className="grid items-start gap-3 xl:grid-cols-[1.45fr_1fr]">
+        <div className="grid items-start gap-3 @4xl:grid-cols-[1.45fr_1fr]">
           <div className="space-y-3">
             <NoteAgent onSigned={() => setStatus("attested")} />
             <RoomRecord pack={pack} onOpen={onOpen} />
@@ -813,9 +831,9 @@ function Reduction({
 
   if (role === "PACU") {
     return (
-      <div className="space-y-3">
+      <div className="@container space-y-3">
         <EncounterHeader pack={pack} role={role} />
-        <div className="grid items-start gap-3 xl:grid-cols-[1.45fr_1fr]">
+        <div className="grid items-start gap-3 @4xl:grid-cols-[1.45fr_1fr]">
           <div className="space-y-3">
             <OrdersCard pack={pack} receive />
             <WhatChanged pack={pack} onOpen={onOpen} />
@@ -850,6 +868,8 @@ export default function OrBox({ initialPack }: { initialPack: CasePack }) {
   const [status, setStatus] = useState<"draft" | "attested" | "amended">("draft");
   const [spanDescription, setSpanDescription] = useState("");
   const [seekToken, setSeekToken] = useState(0);
+  const [revealToken, setRevealToken] = useState(0);
+  const filmRef = useRef<HTMLDivElement>(null);
 
   const seek = useCallback((ms: number) => {
     setPlayhead(ms);
@@ -857,6 +877,14 @@ export default function OrBox({ initialPack }: { initialPack: CasePack }) {
     setSeekToken((token) => token + 1);
   }, []);
   const clearSpan = useCallback(() => setSpanEnd(null), []);
+
+  // Below the desktop breakpoint the film sits above the reduction, so opening a
+  // clip from a card further down the page has to bring the player into view.
+  useEffect(() => {
+    if (!revealToken) return;
+    if (window.matchMedia("(min-width: 1024px)").matches) return;
+    filmRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+  }, [revealToken]);
 
   useEffect(() => {
     let active = true;
@@ -888,12 +916,14 @@ export default function OrBox({ initialPack }: { initialPack: CasePack }) {
     setSpanEnd(clip.t_end);
     setPlaying(true);
     setOpenFilm(true);
+    setRevealToken((token) => token + 1);
   }, [seek]);
   const cite = useCallback((citation: Citation) => {
     seek(Math.min(citation.t_end, Math.max(citation.t_start, citation.t_start)));
     setSpanEnd(citation.t_end);
     setPlaying(true);
     setOpenFilm(true);
+    setRevealToken((token) => token + 1);
   }, [seek]);
   const pin = (id: string) => setPins((current) => current.includes(id) ? current.filter((item) => item !== id) : [...current, id]);
   const changeCase = (id: string) => {
@@ -917,32 +947,40 @@ export default function OrBox({ initialPack }: { initialPack: CasePack }) {
       {!pack && !loadError && <LoadingSurface />}
       {loadError && <div className="grid min-h-[80vh] place-items-center px-4"><div className="max-w-md border border-red-200 bg-white p-6"><p className="font-mono text-[10px] font-bold uppercase tracking-widest text-red-700">Case package unavailable</p><p className="mt-2 text-sm text-red-900">{loadError}</p></div></div>}
       {pack && (
-        <div className="mx-auto max-w-[1600px] p-3 md:p-5">
+        <div className="mx-auto max-w-[1600px] p-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] md:p-5 md:pb-[calc(1.25rem+env(safe-area-inset-bottom))]">
           {role === "Night" ? (
             <>
-              <div className="mb-3 hidden items-end justify-between md:flex"><div><p className="font-mono text-[10px] font-bold uppercase tracking-[0.2em] text-zinc-500">Night review · 02:00</p><h1 className="mt-1 text-xl font-semibold tracking-tight">Operation film and grounded assistant</h1></div><p className="max-w-sm text-right text-xs leading-5 text-zinc-500">The reduction stays available below. Citations seek the same case clock.</p></div>
+              <div className="mb-3 hidden items-end justify-between lg:flex"><div><p className="font-mono text-[10px] font-bold uppercase tracking-[0.2em] text-zinc-500">Night review · 02:00</p><h1 className="mt-1 text-xl font-semibold tracking-tight">Operation film and grounded assistant</h1></div><p className="max-w-sm text-right text-xs leading-5 text-zinc-500">The reduction stays available below. Citations seek the same case clock.</p></div>
               <NightRail pack={pack} />
-              <div className="hidden gap-3 md:grid md:grid-cols-[minmax(0,1.5fr)_minmax(340px,0.75fr)]">
-                <FilmPlayer pack={pack} playhead={playhead} setPlayhead={setPlayhead} onSeek={seek} seekToken={seekToken} playing={playing} setPlaying={setPlaying} spanEnd={spanEnd} onSpanComplete={clearSpan} />
+              <div className="grid gap-3 lg:grid-cols-[minmax(0,1.5fr)_minmax(340px,0.75fr)]">
+                <div ref={filmRef} className="scroll-mt-24">
+                  <FilmPlayer pack={pack} playhead={playhead} setPlayhead={setPlayhead} onSeek={seek} seekToken={seekToken} playing={playing} setPlaying={setPlaying} spanEnd={spanEnd} onSpanComplete={clearSpan} />
+                </div>
                 <Assistant pack={pack} attested={status !== "draft"} onSeek={cite} />
               </div>
-              <div className="space-y-3 md:hidden">
-                <Clips pack={pack} role={role} pins={pins} onPin={pin} onOpen={open} />
-                <Assistant pack={pack} attested={status !== "draft"} onSeek={cite} />
-              </div>
-              <div className="mt-3 hidden md:block"><Reduction pack={pack} role={role} pins={pins} onPin={pin} onOpen={open} setStatus={setStatus} /></div>
+              <div className="mt-3"><Reduction pack={pack} role={role} pins={pins} onPin={pin} onOpen={open} setStatus={setStatus} /></div>
             </>
           ) : (
             <div className={`grid items-start gap-3 ${openFilm ? "xl:grid-cols-[minmax(520px,0.9fr)_minmax(620px,1.1fr)]" : ""}`}>
-              <Reduction pack={pack} role={role} pins={pins} onPin={pin} onOpen={open} setStatus={setStatus} />
-              {openFilm && <div className="sticky top-[88px]">
+              {!openFilm && (
+                <button
+                  onClick={() => { setOpenFilm(true); setRevealToken((token) => token + 1); }}
+                  className="order-1 flex min-h-12 w-full items-center justify-center gap-2 border border-zinc-400 bg-white font-mono text-[11px] font-bold uppercase tracking-[0.16em] text-zinc-700 active:bg-zinc-100 lg:hidden"
+                >
+                  <Play className="size-4" /> Open case film
+                </button>
+              )}
+              <div className="order-2 xl:order-1">
+                <Reduction pack={pack} role={role} pins={pins} onPin={pin} onOpen={open} setStatus={setStatus} />
+              </div>
+              {openFilm && <div ref={filmRef} className="order-1 scroll-mt-24 lg:sticky lg:top-[88px] xl:order-2">
                 <FilmPlayer pack={pack} playhead={playhead} setPlayhead={setPlayhead} onSeek={seek} seekToken={seekToken} playing={playing} setPlaying={setPlaying} spanEnd={spanEnd} onSpanComplete={clearSpan} close={() => { setOpenFilm(false); setPlaying(false); }} />
                 {role === "Surgeon" && pins.length > 0 && (
                   <div className="border-x border-b border-zinc-700 bg-[#111416] p-3 text-xs text-zinc-400">
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
                       <Pin className="size-3" />
                       <span>{pins.length} pinned clip{pins.length === 1 ? "" : "s"}</span>
-                      <Button variant="outline" size="sm" className="ml-auto h-7 rounded-sm border-zinc-700 bg-transparent text-[10px] text-zinc-300 hover:bg-zinc-800 hover:text-white" onClick={() => {
+                      <Button variant="outline" size="sm" className="ml-auto min-h-11 rounded-sm border-zinc-700 bg-transparent px-3 text-xs text-zinc-300 hover:bg-zinc-800 hover:text-white sm:h-7 sm:min-h-0 sm:text-[10px]" onClick={() => {
                         const selected = pack.clips.find((clip) => pins.includes(clip.id) && playhead >= clip.t_start - 1000 && playhead <= clip.t_end + 1000) ?? pack.clips.find((clip) => pins.includes(clip.id));
                         setSpanDescription(selected ? `${selected.note} Description is composed from events and transcript in this span; no visual model was used.` : "");
                       }}>Describe this span</Button>
