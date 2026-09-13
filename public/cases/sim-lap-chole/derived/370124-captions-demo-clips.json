@@ -1,0 +1,1076 @@
+{
+  "caseId": "370124",
+  "source": "gemini-3.8-flash",
+  "location": "global",
+  "conditioned_on": "ot-note-370124-deid operative body",
+  "clips": [
+    {
+      "id": "lc-early-field",
+      "file": "00-early-field.mp4",
+      "tape_offset_s": 0,
+      "duration_s": 150,
+      "captions": [
+        {
+          "t_start_s": 0.0,
+          "t_end_s": 5.5,
+          "absolute_t_start_s": 0.0,
+          "absolute_t_end_s": 5.5,
+          "text": "Dissecting dense omental adhesions off gallbladder with grasper and suction"
+        },
+        {
+          "t_start_s": 5.5,
+          "t_end_s": 11.5,
+          "absolute_t_start_s": 5.5,
+          "absolute_t_end_s": 11.5,
+          "text": "Blunt dissection continues along adhesion plane beneath the liver"
+        },
+        {
+          "t_start_s": 11.5,
+          "t_end_s": 19.5,
+          "absolute_t_start_s": 11.5,
+          "absolute_t_end_s": 19.5,
+          "text": "Laparoscope temporarily withdrawn and cleaned"
+        },
+        {
+          "t_start_s": 19.5,
+          "t_end_s": 25.0,
+          "absolute_t_start_s": 19.5,
+          "absolute_t_end_s": 25.0,
+          "text": "Camera re-enters abdominal cavity, visualizing liver and adherent omentum"
+        },
+        {
+          "t_start_s": 25.0,
+          "t_end_s": 33.0,
+          "absolute_t_start_s": 25.0,
+          "absolute_t_end_s": 33.0,
+          "text": "Grasper retracts omentum while suction probe provides countertraction"
+        },
+        {
+          "t_start_s": 33.0,
+          "t_end_s": 41.0,
+          "absolute_t_start_s": 33.0,
+          "absolute_t_end_s": 41.0,
+          "text": "Dissecting dense omental attachments away from gallbladder wall"
+        },
+        {
+          "t_start_s": 41.0,
+          "t_end_s": 49.0,
+          "absolute_t_start_s": 41.0,
+          "absolute_t_end_s": 49.0,
+          "text": "Continuing blunt adhesiolysis to expose the gallbladder"
+        },
+        {
+          "t_start_s": 49.0,
+          "t_end_s": 57.0,
+          "absolute_t_start_s": 49.0,
+          "absolute_t_end_s": 57.0,
+          "text": "Suction probe separates fibrous adhesions along the liver edge"
+        },
+        {
+          "t_start_s": 57.0,
+          "t_end_s": 66.0,
+          "absolute_t_start_s": 57.0,
+          "absolute_t_end_s": 66.0,
+          "text": "Developing dissection plane between omentum and gallbladder"
+        },
+        {
+          "t_start_s": 66.0,
+          "t_end_s": 75.0,
+          "absolute_t_start_s": 66.0,
+          "absolute_t_end_s": 75.0,
+          "text": "Inflamed gallbladder wall emerges beneath mobilizing adhesions"
+        },
+        {
+          "t_start_s": 75.0,
+          "t_end_s": 85.0,
+          "absolute_t_start_s": 75.0,
+          "absolute_t_end_s": 85.0,
+          "text": "Suction probe peels adherent tissue from gallbladder surface"
+        },
+        {
+          "t_start_s": 85.0,
+          "t_end_s": 95.0,
+          "absolute_t_start_s": 85.0,
+          "absolute_t_end_s": 95.0,
+          "text": "Blunt dissection continues along lateral margin of gallbladder"
+        },
+        {
+          "t_start_s": 95.0,
+          "t_end_s": 105.0,
+          "absolute_t_start_s": 95.0,
+          "absolute_t_end_s": 105.0,
+          "text": "Grasper repositions as suction probe clears dissection field"
+        },
+        {
+          "t_start_s": 105.0,
+          "t_end_s": 116.0,
+          "absolute_t_start_s": 105.0,
+          "absolute_t_end_s": 116.0,
+          "text": "Retraction exposes deeper adhesions tethering the gallbladder"
+        },
+        {
+          "t_start_s": 116.0,
+          "t_end_s": 126.0,
+          "absolute_t_start_s": 116.0,
+          "absolute_t_end_s": 126.0,
+          "text": "Mobilizing inflammatory adhesions away from gallbladder body"
+        },
+        {
+          "t_start_s": 126.0,
+          "t_end_s": 137.0,
+          "absolute_t_start_s": 126.0,
+          "absolute_t_end_s": 137.0,
+          "text": "Suction clears oozing while dissecting fibrous bands"
+        },
+        {
+          "t_start_s": 137.0,
+          "t_end_s": 150.0,
+          "absolute_t_start_s": 137.0,
+          "absolute_t_end_s": 150.0,
+          "text": "Continuing adhesiolysis to further free gallbladder from surrounding structures"
+        }
+      ]
+    },
+    {
+      "id": "lc-gb-off-bed",
+      "file": "01-gb-off-bed.mp4",
+      "tape_offset_s": 1680,
+      "duration_s": 240,
+      "captions": [
+        {
+          "t_start_s": 0.0,
+          "t_end_s": 4.5,
+          "absolute_t_start_s": 1680.0,
+          "absolute_t_end_s": 1684.5,
+          "text": "Grasper retracts tissue amid pooled bloody fluid."
+        },
+        {
+          "t_start_s": 4.5,
+          "t_end_s": 9.5,
+          "absolute_t_start_s": 1684.5,
+          "absolute_t_end_s": 1689.5,
+          "text": "Grasper holds tissue above the surgical field."
+        },
+        {
+          "t_start_s": 9.5,
+          "t_end_s": 15.0,
+          "absolute_t_start_s": 1689.5,
+          "absolute_t_end_s": 1695.0,
+          "text": "Grasper maintains exposure as bloody fluid accumulates."
+        },
+        {
+          "t_start_s": 15.0,
+          "t_end_s": 21.0,
+          "absolute_t_start_s": 1695.0,
+          "absolute_t_end_s": 1701.0,
+          "text": "Suction cannula enters the subhepatic space."
+        },
+        {
+          "t_start_s": 21.0,
+          "t_end_s": 27.5,
+          "absolute_t_start_s": 1701.0,
+          "absolute_t_end_s": 1707.5,
+          "text": "Suction evacuates fluid from around the liver bed."
+        },
+        {
+          "t_start_s": 27.5,
+          "t_end_s": 34.0,
+          "absolute_t_start_s": 1707.5,
+          "absolute_t_end_s": 1714.0,
+          "text": "Suction continues clearing blood near the gallbladder."
+        },
+        {
+          "t_start_s": 34.0,
+          "t_end_s": 41.0,
+          "absolute_t_start_s": 1714.0,
+          "absolute_t_end_s": 1721.0,
+          "text": "Aspirating bloody fluid to visualize dissection plane."
+        },
+        {
+          "t_start_s": 41.0,
+          "t_end_s": 47.5,
+          "absolute_t_start_s": 1721.0,
+          "absolute_t_end_s": 1727.5,
+          "text": "Suction tip clears blood pooling over the liver bed."
+        },
+        {
+          "t_start_s": 47.5,
+          "t_end_s": 54.0,
+          "absolute_t_start_s": 1727.5,
+          "absolute_t_end_s": 1734.0,
+          "text": "Grasper and suction cannula clear the operative field."
+        },
+        {
+          "t_start_s": 54.0,
+          "t_end_s": 61.0,
+          "absolute_t_start_s": 1734.0,
+          "absolute_t_end_s": 1741.0,
+          "text": "Aspirating fluid adjacent to the mobilized gallbladder."
+        },
+        {
+          "t_start_s": 61.0,
+          "t_end_s": 68.0,
+          "absolute_t_start_s": 1741.0,
+          "absolute_t_end_s": 1748.0,
+          "text": "Suction clears blood from the subhepatic recess."
+        },
+        {
+          "t_start_s": 68.0,
+          "t_end_s": 76.0,
+          "absolute_t_start_s": 1748.0,
+          "absolute_t_end_s": 1756.0,
+          "text": "Grasper retracts the gallbladder body."
+        },
+        {
+          "t_start_s": 76.0,
+          "t_end_s": 83.0,
+          "absolute_t_start_s": 1756.0,
+          "absolute_t_end_s": 1763.0,
+          "text": "Suction removes clots near the gallbladder attachment."
+        },
+        {
+          "t_start_s": 83.0,
+          "t_end_s": 90.0,
+          "absolute_t_start_s": 1763.0,
+          "absolute_t_end_s": 1770.0,
+          "text": "Suction clears pooled blood to expose the liver bed."
+        },
+        {
+          "t_start_s": 90.0,
+          "t_end_s": 98.0,
+          "absolute_t_start_s": 1770.0,
+          "absolute_t_end_s": 1778.0,
+          "text": "Grasper repositions gallbladder tissue for retraction."
+        },
+        {
+          "t_start_s": 98.0,
+          "t_end_s": 105.0,
+          "absolute_t_start_s": 1778.0,
+          "absolute_t_end_s": 1785.0,
+          "text": "Suction tip evacuates blood along the liver margin."
+        },
+        {
+          "t_start_s": 105.0,
+          "t_end_s": 113.0,
+          "absolute_t_start_s": 1785.0,
+          "absolute_t_end_s": 1793.0,
+          "text": "Suction clears blood clots around the gallbladder."
+        },
+        {
+          "t_start_s": 113.0,
+          "t_end_s": 121.0,
+          "absolute_t_start_s": 1793.0,
+          "absolute_t_end_s": 1801.0,
+          "text": "Grasper lifts the gallbladder to expose peritoneal fold."
+        },
+        {
+          "t_start_s": 121.0,
+          "t_end_s": 128.0,
+          "absolute_t_start_s": 1801.0,
+          "absolute_t_end_s": 1808.0,
+          "text": "Suction clears residual fluid at the dissection interface."
+        },
+        {
+          "t_start_s": 128.0,
+          "t_end_s": 136.0,
+          "absolute_t_start_s": 1808.0,
+          "absolute_t_end_s": 1816.0,
+          "text": "Gallbladder is retracted upward from the liver bed."
+        },
+        {
+          "t_start_s": 136.0,
+          "t_end_s": 144.0,
+          "absolute_t_start_s": 1816.0,
+          "absolute_t_end_s": 1824.0,
+          "text": "Suction cannula probes the plane beneath the gallbladder."
+        },
+        {
+          "t_start_s": 144.0,
+          "t_end_s": 151.0,
+          "absolute_t_start_s": 1824.0,
+          "absolute_t_end_s": 1831.0,
+          "text": "Retracting gallbladder to inspect liver bed attachments."
+        },
+        {
+          "t_start_s": 151.0,
+          "t_end_s": 158.0,
+          "absolute_t_start_s": 1831.0,
+          "absolute_t_end_s": 1838.0,
+          "text": "Electrocautery hook enters the operative field."
+        },
+        {
+          "t_start_s": 158.0,
+          "t_end_s": 166.0,
+          "absolute_t_start_s": 1838.0,
+          "absolute_t_end_s": 1846.0,
+          "text": "Hook cautery approaches tissue attachments to liver bed."
+        },
+        {
+          "t_start_s": 166.0,
+          "t_end_s": 173.0,
+          "absolute_t_start_s": 1846.0,
+          "absolute_t_end_s": 1853.0,
+          "text": "Hook applies cautery to divide fibrous attachments."
+        },
+        {
+          "t_start_s": 173.0,
+          "t_end_s": 180.0,
+          "absolute_t_start_s": 1853.0,
+          "absolute_t_end_s": 1860.0,
+          "text": "Cautery dissection continues along the gallbladder bed."
+        },
+        {
+          "t_start_s": 180.0,
+          "t_end_s": 188.0,
+          "absolute_t_start_s": 1860.0,
+          "absolute_t_end_s": 1868.0,
+          "text": "Hook cautery divides peritoneal tissue under tension."
+        },
+        {
+          "t_start_s": 188.0,
+          "t_end_s": 196.0,
+          "absolute_t_start_s": 1868.0,
+          "absolute_t_end_s": 1876.0,
+          "text": "Electrocautery mobilization of gallbladder proceeds."
+        },
+        {
+          "t_start_s": 196.0,
+          "t_end_s": 204.0,
+          "absolute_t_start_s": 1876.0,
+          "absolute_t_end_s": 1884.0,
+          "text": "Hook cautery dissects tissue towards the neck."
+        },
+        {
+          "t_start_s": 204.0,
+          "t_end_s": 211.0,
+          "absolute_t_start_s": 1884.0,
+          "absolute_t_end_s": 1891.0,
+          "text": "Dividing residual adhesions at the liver interface."
+        },
+        {
+          "t_start_s": 211.0,
+          "t_end_s": 218.0,
+          "absolute_t_start_s": 1891.0,
+          "absolute_t_end_s": 1898.0,
+          "text": "Grasper grasps freed margin of the gallbladder."
+        },
+        {
+          "t_start_s": 218.0,
+          "t_end_s": 226.0,
+          "absolute_t_start_s": 1898.0,
+          "absolute_t_end_s": 1906.0,
+          "text": "Suction cannula replaces hook to clear surgical field."
+        },
+        {
+          "t_start_s": 226.0,
+          "t_end_s": 233.0,
+          "absolute_t_start_s": 1906.0,
+          "absolute_t_end_s": 1913.0,
+          "text": "Suction aspirates fluid and inspects the liver bed."
+        },
+        {
+          "t_start_s": 233.0,
+          "t_end_s": 240.0,
+          "absolute_t_start_s": 1913.0,
+          "absolute_t_end_s": 1920.0,
+          "text": "Grasper and suction evaluate dissection plane and bed."
+        }
+      ]
+    },
+    {
+      "id": "lc-stump-suture",
+      "file": "02-stump-suture.mp4",
+      "tape_offset_s": 2340,
+      "duration_s": 420,
+      "captions": [
+        {
+          "t_start_s": 0.0,
+          "t_end_s": 4.5,
+          "absolute_t_start_s": 2340.0,
+          "absolute_t_end_s": 2344.5,
+          "text": "Needle driver positions suture around the cystic stump"
+        },
+        {
+          "t_start_s": 4.5,
+          "t_end_s": 9.5,
+          "absolute_t_start_s": 2344.5,
+          "absolute_t_end_s": 2349.5,
+          "text": "Suction cannula stabilizes tissue and clears blood"
+        },
+        {
+          "t_start_s": 9.5,
+          "t_end_s": 15.0,
+          "absolute_t_start_s": 2349.5,
+          "absolute_t_end_s": 2355.0,
+          "text": "Suture needle is advanced through the stump base"
+        },
+        {
+          "t_start_s": 15.0,
+          "t_end_s": 21.0,
+          "absolute_t_start_s": 2355.0,
+          "absolute_t_end_s": 2361.0,
+          "text": "Grasper pulls the suture through to form a loop"
+        },
+        {
+          "t_start_s": 21.0,
+          "t_end_s": 27.5,
+          "absolute_t_start_s": 2361.0,
+          "absolute_t_end_s": 2367.5,
+          "text": "Suction clears blood pooling around the liver bed"
+        },
+        {
+          "t_start_s": 27.5,
+          "t_end_s": 34.0,
+          "absolute_t_start_s": 2367.5,
+          "absolute_t_end_s": 2374.0,
+          "text": "Needle driver grasps the thread to begin knot tying"
+        },
+        {
+          "t_start_s": 34.0,
+          "t_end_s": 41.0,
+          "absolute_t_start_s": 2374.0,
+          "absolute_t_end_s": 2381.0,
+          "text": "Instrument draws suture taut around the cystic duct stump"
+        },
+        {
+          "t_start_s": 41.0,
+          "t_end_s": 47.5,
+          "absolute_t_start_s": 2381.0,
+          "absolute_t_end_s": 2387.5,
+          "text": "Suction cannula aspirates fluid to maintain visualization"
+        },
+        {
+          "t_start_s": 47.5,
+          "t_end_s": 54.0,
+          "absolute_t_start_s": 2387.5,
+          "absolute_t_end_s": 2394.0,
+          "text": "Forming an intracorporeal loop with the suture thread"
+        },
+        {
+          "t_start_s": 54.0,
+          "t_end_s": 61.0,
+          "absolute_t_start_s": 2394.0,
+          "absolute_t_end_s": 2401.0,
+          "text": "First knot throw is slid down to the tissue"
+        },
+        {
+          "t_start_s": 61.0,
+          "t_end_s": 67.5,
+          "absolute_t_start_s": 2401.0,
+          "absolute_t_end_s": 2407.5,
+          "text": "Tensioning the knot to securely constrict the stump"
+        },
+        {
+          "t_start_s": 67.5,
+          "t_end_s": 74.0,
+          "absolute_t_start_s": 2407.5,
+          "absolute_t_end_s": 2414.0,
+          "text": "Graspers tighten the throw under direct vision"
+        },
+        {
+          "t_start_s": 74.0,
+          "t_end_s": 81.0,
+          "absolute_t_start_s": 2414.0,
+          "absolute_t_end_s": 2421.0,
+          "text": "Irrigating and suctioning blood from the stump base"
+        },
+        {
+          "t_start_s": 81.0,
+          "t_end_s": 88.0,
+          "absolute_t_start_s": 2421.0,
+          "absolute_t_end_s": 2428.0,
+          "text": "Needle driver forms a second knot loop"
+        },
+        {
+          "t_start_s": 88.0,
+          "t_end_s": 95.0,
+          "absolute_t_start_s": 2428.0,
+          "absolute_t_end_s": 2435.0,
+          "text": "Advancing second throw down onto the first knot"
+        },
+        {
+          "t_start_s": 95.0,
+          "t_end_s": 102.0,
+          "absolute_t_start_s": 2435.0,
+          "absolute_t_end_s": 2442.0,
+          "text": "Snugging the knot securely around the stump"
+        },
+        {
+          "t_start_s": 102.0,
+          "t_end_s": 109.0,
+          "absolute_t_start_s": 2442.0,
+          "absolute_t_end_s": 2449.0,
+          "text": "Suction device removes blood from the surrounding bed"
+        },
+        {
+          "t_start_s": 109.0,
+          "t_end_s": 116.0,
+          "absolute_t_start_s": 2449.0,
+          "absolute_t_end_s": 2456.0,
+          "text": "Additional loop formed for a locking throw"
+        },
+        {
+          "t_start_s": 116.0,
+          "t_end_s": 123.0,
+          "absolute_t_start_s": 2456.0,
+          "absolute_t_end_s": 2463.0,
+          "text": "Third throw is seated firmly against the knot"
+        },
+        {
+          "t_start_s": 123.0,
+          "t_end_s": 130.0,
+          "absolute_t_start_s": 2463.0,
+          "absolute_t_end_s": 2470.0,
+          "text": "Inspecting the ligated cystic stump for hemostasis"
+        },
+        {
+          "t_start_s": 130.0,
+          "t_end_s": 137.0,
+          "absolute_t_start_s": 2470.0,
+          "absolute_t_end_s": 2477.0,
+          "text": "Suction cannula clears oozing blood around the liver"
+        },
+        {
+          "t_start_s": 137.0,
+          "t_end_s": 144.0,
+          "absolute_t_start_s": 2477.0,
+          "absolute_t_end_s": 2484.0,
+          "text": "Needle driver re-grasps the curved suture needle"
+        },
+        {
+          "t_start_s": 144.0,
+          "t_end_s": 151.0,
+          "absolute_t_start_s": 2484.0,
+          "absolute_t_end_s": 2491.0,
+          "text": "Positioning the needle for an additional reinforcing suture"
+        },
+        {
+          "t_start_s": 151.0,
+          "t_end_s": 158.0,
+          "absolute_t_start_s": 2491.0,
+          "absolute_t_end_s": 2498.0,
+          "text": "Driving the needle through the deep stump margin"
+        },
+        {
+          "t_start_s": 158.0,
+          "t_end_s": 165.0,
+          "absolute_t_start_s": 2498.0,
+          "absolute_t_end_s": 2505.0,
+          "text": "Grasper pulls the needle through the tissue"
+        },
+        {
+          "t_start_s": 165.0,
+          "t_end_s": 172.0,
+          "absolute_t_start_s": 2505.0,
+          "absolute_t_end_s": 2512.0,
+          "text": "Suction tip evacuates blood near the needle exit site"
+        },
+        {
+          "t_start_s": 172.0,
+          "t_end_s": 179.0,
+          "absolute_t_start_s": 2512.0,
+          "absolute_t_end_s": 2519.0,
+          "text": "Drawing suture material completely through the tissue"
+        },
+        {
+          "t_start_s": 179.0,
+          "t_end_s": 186.0,
+          "absolute_t_start_s": 2519.0,
+          "absolute_t_end_s": 2526.0,
+          "text": "Adjusting tension on the second suture line"
+        },
+        {
+          "t_start_s": 186.0,
+          "t_end_s": 193.0,
+          "absolute_t_start_s": 2526.0,
+          "absolute_t_end_s": 2533.0,
+          "text": "Needle driver prepares to throw a new knot"
+        },
+        {
+          "t_start_s": 193.0,
+          "t_end_s": 200.0,
+          "absolute_t_start_s": 2533.0,
+          "absolute_t_end_s": 2540.0,
+          "text": "Wrapping the suture around instrument jaws"
+        },
+        {
+          "t_start_s": 200.0,
+          "t_end_s": 207.0,
+          "absolute_t_start_s": 2540.0,
+          "absolute_t_end_s": 2547.0,
+          "text": "Pulling the free end through the loop"
+        },
+        {
+          "t_start_s": 207.0,
+          "t_end_s": 214.0,
+          "absolute_t_start_s": 2547.0,
+          "absolute_t_end_s": 2554.0,
+          "text": "Advancing the knot down onto the vascular bed"
+        },
+        {
+          "t_start_s": 214.0,
+          "t_end_s": 221.0,
+          "absolute_t_start_s": 2554.0,
+          "absolute_t_end_s": 2561.0,
+          "text": "Continuous suction maintains a clear operative field"
+        },
+        {
+          "t_start_s": 221.0,
+          "t_end_s": 228.0,
+          "absolute_t_start_s": 2561.0,
+          "absolute_t_end_s": 2568.0,
+          "text": "Tightening the reinforcing knot over the tissue"
+        },
+        {
+          "t_start_s": 228.0,
+          "t_end_s": 235.0,
+          "absolute_t_start_s": 2568.0,
+          "absolute_t_end_s": 2575.0,
+          "text": "Forming another reverse throw for knot security"
+        },
+        {
+          "t_start_s": 235.0,
+          "t_end_s": 242.0,
+          "absolute_t_start_s": 2575.0,
+          "absolute_t_end_s": 2582.0,
+          "text": "Locking throw is advanced snugly to the base"
+        },
+        {
+          "t_start_s": 242.0,
+          "t_end_s": 249.0,
+          "absolute_t_start_s": 2582.0,
+          "absolute_t_end_s": 2589.0,
+          "text": "Both instruments apply counter-traction to set knot"
+        },
+        {
+          "t_start_s": 249.0,
+          "t_end_s": 256.0,
+          "absolute_t_start_s": 2589.0,
+          "absolute_t_end_s": 2596.0,
+          "text": "Suction clears pooled irrigation and blood"
+        },
+        {
+          "t_start_s": 256.0,
+          "t_end_s": 263.0,
+          "absolute_t_start_s": 2596.0,
+          "absolute_t_end_s": 2603.0,
+          "text": "Needle driver grasps the needle to reposition"
+        },
+        {
+          "t_start_s": 263.0,
+          "t_end_s": 270.0,
+          "absolute_t_start_s": 2603.0,
+          "absolute_t_end_s": 2610.0,
+          "text": "Carefully handling the sharp needle tip"
+        },
+        {
+          "t_start_s": 270.0,
+          "t_end_s": 277.0,
+          "absolute_t_start_s": 2610.0,
+          "absolute_t_end_s": 2617.0,
+          "text": "Suture tail is held while inspecting the closure"
+        },
+        {
+          "t_start_s": 277.0,
+          "t_end_s": 284.0,
+          "absolute_t_start_s": 2617.0,
+          "absolute_t_end_s": 2624.0,
+          "text": "Suctioning around the duodenum and gallbladder bed"
+        },
+        {
+          "t_start_s": 284.0,
+          "t_end_s": 291.0,
+          "absolute_t_start_s": 2624.0,
+          "absolute_t_end_s": 2631.0,
+          "text": "Passing needle through adjacent bleeding tissue"
+        },
+        {
+          "t_start_s": 291.0,
+          "t_end_s": 298.0,
+          "absolute_t_start_s": 2631.0,
+          "absolute_t_end_s": 2638.0,
+          "text": "Grasper receives needle tip on the opposite side"
+        },
+        {
+          "t_start_s": 298.0,
+          "t_end_s": 305.0,
+          "absolute_t_start_s": 2638.0,
+          "absolute_t_end_s": 2645.0,
+          "text": "Suction keeps operative view clear during needle passage"
+        },
+        {
+          "t_start_s": 305.0,
+          "t_end_s": 312.0,
+          "absolute_t_start_s": 2645.0,
+          "absolute_t_end_s": 2652.0,
+          "text": "Pulling suture through to create hemostatic figure-of-eight"
+        },
+        {
+          "t_start_s": 312.0,
+          "t_end_s": 319.0,
+          "absolute_t_start_s": 2652.0,
+          "absolute_t_end_s": 2659.0,
+          "text": "Drawing suture slack through the tissue edge"
+        },
+        {
+          "t_start_s": 319.0,
+          "t_end_s": 326.0,
+          "absolute_t_start_s": 2659.0,
+          "absolute_t_end_s": 2666.0,
+          "text": "Forming an instrument tie loop over the bed"
+        },
+        {
+          "t_start_s": 326.0,
+          "t_end_s": 333.0,
+          "absolute_t_start_s": 2666.0,
+          "absolute_t_end_s": 2673.0,
+          "text": "Grasping suture tail and pulling knot down"
+        },
+        {
+          "t_start_s": 333.0,
+          "t_end_s": 340.0,
+          "absolute_t_start_s": 2673.0,
+          "absolute_t_end_s": 2680.0,
+          "text": "Tightening the hemostatic stitch around bleeding focus"
+        },
+        {
+          "t_start_s": 340.0,
+          "t_end_s": 347.0,
+          "absolute_t_start_s": 2680.0,
+          "absolute_t_end_s": 2687.0,
+          "text": "Suction clears bleeding to verify knot placement"
+        },
+        {
+          "t_start_s": 347.0,
+          "t_end_s": 354.0,
+          "absolute_t_start_s": 2687.0,
+          "absolute_t_end_s": 2694.0,
+          "text": "Throwing second half-hitch to secure the stitch"
+        },
+        {
+          "t_start_s": 354.0,
+          "t_end_s": 361.0,
+          "absolute_t_start_s": 2694.0,
+          "absolute_t_end_s": 2701.0,
+          "text": "Knot is locked tightly against the liver bed margin"
+        },
+        {
+          "t_start_s": 361.0,
+          "t_end_s": 368.0,
+          "absolute_t_start_s": 2701.0,
+          "absolute_t_end_s": 2708.0,
+          "text": "Suction clears fresh blood from subhepatic space"
+        },
+        {
+          "t_start_s": 368.0,
+          "t_end_s": 375.0,
+          "absolute_t_start_s": 2708.0,
+          "absolute_t_end_s": 2715.0,
+          "text": "Inspecting the stump ligation and liver bed"
+        },
+        {
+          "t_start_s": 375.0,
+          "t_end_s": 382.0,
+          "absolute_t_start_s": 2715.0,
+          "absolute_t_end_s": 2722.0,
+          "text": "Needle driver retrieves needle safely"
+        },
+        {
+          "t_start_s": 382.0,
+          "t_end_s": 389.0,
+          "absolute_t_start_s": 2722.0,
+          "absolute_t_end_s": 2729.0,
+          "text": "Suction tip checks for any persistent oozing"
+        },
+        {
+          "t_start_s": 389.0,
+          "t_end_s": 396.0,
+          "absolute_t_start_s": 2729.0,
+          "absolute_t_end_s": 2736.0,
+          "text": "Needle is grasped securely for extraction"
+        },
+        {
+          "t_start_s": 396.0,
+          "t_end_s": 403.0,
+          "absolute_t_start_s": 2736.0,
+          "absolute_t_end_s": 2743.0,
+          "text": "Suction cannula evacuates residual subhepatic fluid"
+        },
+        {
+          "t_start_s": 403.0,
+          "t_end_s": 410.0,
+          "absolute_t_start_s": 2743.0,
+          "absolute_t_end_s": 2750.0,
+          "text": "Final inspection of the sutured cystic stump"
+        },
+        {
+          "t_start_s": 410.0,
+          "t_end_s": 416.0,
+          "absolute_t_start_s": 2750.0,
+          "absolute_t_end_s": 2756.0,
+          "text": "Hemostasis confirmed at the stump and liver bed"
+        },
+        {
+          "t_start_s": 416.0,
+          "t_end_s": 420.0,
+          "absolute_t_start_s": 2756.0,
+          "absolute_t_end_s": 2760.0,
+          "text": "Suctioning complete prior to peritoneal lavage"
+        }
+      ]
+    },
+    {
+      "id": "lc-empty-bed-out",
+      "file": "03-empty-bed-out.mp4",
+      "tape_offset_s": 3240,
+      "duration_s": 450,
+      "captions": [
+        {
+          "t_start_s": 0.0,
+          "t_end_s": 6.0,
+          "absolute_t_start_s": 3240.0,
+          "absolute_t_end_s": 3246.0,
+          "text": "Grasper extracts a blood clot from the liver bed."
+        },
+        {
+          "t_start_s": 6.0,
+          "t_end_s": 14.0,
+          "absolute_t_start_s": 3246.0,
+          "absolute_t_end_s": 3254.0,
+          "text": "Retracting liver to inspect the subhepatic space."
+        },
+        {
+          "t_start_s": 14.0,
+          "t_end_s": 24.0,
+          "absolute_t_start_s": 3254.0,
+          "absolute_t_end_s": 3264.0,
+          "text": "Grasper removes residual clot and debris."
+        },
+        {
+          "t_start_s": 24.0,
+          "t_end_s": 36.0,
+          "absolute_t_start_s": 3264.0,
+          "absolute_t_end_s": 3276.0,
+          "text": "Inspecting the inferior liver lobe and gallbladder fossa."
+        },
+        {
+          "t_start_s": 36.0,
+          "t_end_s": 48.0,
+          "absolute_t_start_s": 3276.0,
+          "absolute_t_end_s": 3288.0,
+          "text": "Assessing hemostasis at the liver resection surface."
+        },
+        {
+          "t_start_s": 48.0,
+          "t_end_s": 58.0,
+          "absolute_t_start_s": 3288.0,
+          "absolute_t_end_s": 3298.0,
+          "text": "Suction cannula enters the subhepatic space."
+        },
+        {
+          "t_start_s": 58.0,
+          "t_end_s": 70.0,
+          "absolute_t_start_s": 3298.0,
+          "absolute_t_end_s": 3310.0,
+          "text": "Suctioning pooling blood from the liver bed."
+        },
+        {
+          "t_start_s": 70.0,
+          "t_end_s": 82.0,
+          "absolute_t_start_s": 3310.0,
+          "absolute_t_end_s": 3322.0,
+          "text": "Grasper extracts remaining hematoma fragments."
+        },
+        {
+          "t_start_s": 82.0,
+          "t_end_s": 95.0,
+          "absolute_t_start_s": 3322.0,
+          "absolute_t_end_s": 3335.0,
+          "text": "Inspecting the surgical bed under the retracted liver."
+        },
+        {
+          "t_start_s": 95.0,
+          "t_end_s": 110.0,
+          "absolute_t_start_s": 3335.0,
+          "absolute_t_end_s": 3350.0,
+          "text": "Suction tip clears the subhepatic recess."
+        },
+        {
+          "t_start_s": 110.0,
+          "t_end_s": 123.0,
+          "absolute_t_start_s": 3350.0,
+          "absolute_t_end_s": 3363.0,
+          "text": "Inspecting the liver surface and ligated cystic stump region."
+        },
+        {
+          "t_start_s": 123.0,
+          "t_end_s": 136.0,
+          "absolute_t_start_s": 3363.0,
+          "absolute_t_end_s": 3376.0,
+          "text": "Lavage fluid is introduced to irrigate the operative field."
+        },
+        {
+          "t_start_s": 136.0,
+          "t_end_s": 150.0,
+          "absolute_t_start_s": 3376.0,
+          "absolute_t_end_s": 3390.0,
+          "text": "Suctioning irrigation fluid and blood from the fossa."
+        },
+        {
+          "t_start_s": 150.0,
+          "t_end_s": 165.0,
+          "absolute_t_start_s": 3390.0,
+          "absolute_t_end_s": 3405.0,
+          "text": "Irrigating the resection bed for thorough peritoneal lavage."
+        },
+        {
+          "t_start_s": 165.0,
+          "t_end_s": 180.0,
+          "absolute_t_start_s": 3405.0,
+          "absolute_t_end_s": 3420.0,
+          "text": "Suction cannula aspirates fluid from the subhepatic space."
+        },
+        {
+          "t_start_s": 180.0,
+          "t_end_s": 195.0,
+          "absolute_t_start_s": 3420.0,
+          "absolute_t_end_s": 3435.0,
+          "text": "Clearing residual blood clots near the liver bed."
+        },
+        {
+          "t_start_s": 195.0,
+          "t_end_s": 210.0,
+          "absolute_t_start_s": 3435.0,
+          "absolute_t_end_s": 3450.0,
+          "text": "Suctioning fluid collections near the omentum and duodenum."
+        },
+        {
+          "t_start_s": 210.0,
+          "t_end_s": 225.0,
+          "absolute_t_start_s": 3450.0,
+          "absolute_t_end_s": 3465.0,
+          "text": "Continuous suction clears the field to verify hemostasis."
+        },
+        {
+          "t_start_s": 225.0,
+          "t_end_s": 240.0,
+          "absolute_t_start_s": 3465.0,
+          "absolute_t_end_s": 3480.0,
+          "text": "Suction tip cleans the inferior edge of the liver."
+        },
+        {
+          "t_start_s": 240.0,
+          "t_end_s": 255.0,
+          "absolute_t_start_s": 3480.0,
+          "absolute_t_end_s": 3495.0,
+          "text": "Inspecting the gallbladder bed; no active bleeding seen."
+        },
+        {
+          "t_start_s": 255.0,
+          "t_end_s": 270.0,
+          "absolute_t_start_s": 3495.0,
+          "absolute_t_end_s": 3510.0,
+          "text": "Grasper and suction verify clean surgical margins."
+        },
+        {
+          "t_start_s": 270.0,
+          "t_end_s": 285.0,
+          "absolute_t_start_s": 3510.0,
+          "absolute_t_end_s": 3525.0,
+          "text": "Inspecting subdiaphragmatic space above the liver."
+        },
+        {
+          "t_start_s": 285.0,
+          "t_end_s": 300.0,
+          "absolute_t_start_s": 3525.0,
+          "absolute_t_end_s": 3540.0,
+          "text": "Suctioning remaining fluid from the right paracolic area."
+        },
+        {
+          "t_start_s": 300.0,
+          "t_end_s": 315.0,
+          "absolute_t_start_s": 3540.0,
+          "absolute_t_end_s": 3555.0,
+          "text": "Grasper grasps tissue fragment for removal."
+        },
+        {
+          "t_start_s": 315.0,
+          "t_end_s": 330.0,
+          "absolute_t_start_s": 3555.0,
+          "absolute_t_end_s": 3570.0,
+          "text": "Suction cleans the subhepatic gutter."
+        },
+        {
+          "t_start_s": 330.0,
+          "t_end_s": 345.0,
+          "absolute_t_start_s": 3570.0,
+          "absolute_t_end_s": 3585.0,
+          "text": "Broad inspection of the liver bed and adjacent viscera."
+        },
+        {
+          "t_start_s": 345.0,
+          "t_end_s": 358.0,
+          "absolute_t_start_s": 3585.0,
+          "absolute_t_end_s": 3598.0,
+          "text": "Instrument directs toward the lateral abdominal wall."
+        },
+        {
+          "t_start_s": 358.0,
+          "t_end_s": 370.0,
+          "absolute_t_start_s": 3598.0,
+          "absolute_t_end_s": 3610.0,
+          "text": "Grasper emerges through port to grasp the drain tube."
+        },
+        {
+          "t_start_s": 370.0,
+          "t_end_s": 385.0,
+          "absolute_t_start_s": 3610.0,
+          "absolute_t_end_s": 3625.0,
+          "text": "Subhepatic drain tube pulled into the abdominal cavity."
+        },
+        {
+          "t_start_s": 385.0,
+          "t_end_s": 400.0,
+          "absolute_t_start_s": 3625.0,
+          "absolute_t_end_s": 3640.0,
+          "text": "Drain tube advanced toward the gallbladder bed."
+        },
+        {
+          "t_start_s": 400.0,
+          "t_end_s": 415.0,
+          "absolute_t_start_s": 3640.0,
+          "absolute_t_end_s": 3655.0,
+          "text": "Grasper positions drain tip in the subhepatic space."
+        },
+        {
+          "t_start_s": 415.0,
+          "t_end_s": 428.0,
+          "absolute_t_start_s": 3655.0,
+          "absolute_t_end_s": 3668.0,
+          "text": "Adjusting drain placement along the liver bed."
+        },
+        {
+          "t_start_s": 428.0,
+          "t_end_s": 438.0,
+          "absolute_t_start_s": 3668.0,
+          "absolute_t_end_s": 3678.0,
+          "text": "Final check confirms secure drain positioning and hemostasis."
+        },
+        {
+          "t_start_s": 438.0,
+          "t_end_s": 445.0,
+          "absolute_t_start_s": 3678.0,
+          "absolute_t_end_s": 3685.0,
+          "text": "Laparoscope withdraws across the omentum during desufflation."
+        },
+        {
+          "t_start_s": 445.0,
+          "t_end_s": 450.0,
+          "absolute_t_start_s": 3685.0,
+          "absolute_t_end_s": 3690.0,
+          "text": "Camera removed under direct vision; procedure ends."
+        }
+      ]
+    }
+  ]
+}

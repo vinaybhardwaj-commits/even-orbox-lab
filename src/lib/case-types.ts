@@ -59,6 +59,19 @@ export type FieldMediaClip = {
   url: string;
 };
 
+export type CaptionCue = {
+  clip_id: string;
+  t_start: number;
+  t_end: number;
+  text: string;
+};
+
+export type CaptionTrack = {
+  caseId: string;
+  source: string;
+  cues: CaptionCue[];
+};
+
 export type TimelineSentence = {
   id: string;
   t_start: number;
@@ -112,6 +125,7 @@ export type CasePack = {
   transcript: TranscriptLine[] | null;
   physio: PhysioSample[];
   familySummary: string;
+  captions: CaptionTrack | null;
   media: {
     fieldProxy: { available: boolean; url: string } | null;
     fieldClips: FieldMediaClip[];

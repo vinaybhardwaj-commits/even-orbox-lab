@@ -1,0 +1,90 @@
+{
+  "caseId": "370124",
+  "source": "placeholder-demo",
+  "clips": [
+    {
+      "id": "00-early-field",
+      "file": "00-early-field.mp4",
+      "captions": [
+        {
+          "t_start_s": 0,
+          "t_end_s": 3.5,
+          "text": "Early field view."
+        },
+        {
+          "t_start_s": 4,
+          "t_end_s": 8,
+          "text": "Dense adhesions are visible around the gallbladder."
+        },
+        {
+          "t_start_s": 9,
+          "t_end_s": 13,
+          "text": "Dissection continues under direct vision."
+        }
+      ]
+    },
+    {
+      "id": "01-gb-off-bed",
+      "file": "01-gb-off-bed.mp4",
+      "captions": [
+        {
+          "t_start_s": 0,
+          "t_end_s": 3.5,
+          "text": "Gallbladder dissection from the liver bed."
+        },
+        {
+          "t_start_s": 4,
+          "t_end_s": 8,
+          "text": "The plane is developed from body toward neck."
+        },
+        {
+          "t_start_s": 9,
+          "t_end_s": 13,
+          "text": "The field remains under laparoscopic view."
+        }
+      ]
+    },
+    {
+      "id": "02-stump-suture",
+      "file": "02-stump-suture.mp4",
+      "captions": [
+        {
+          "t_start_s": 0,
+          "t_end_s": 3.5,
+          "text": "Attention moves to the cystic stump."
+        },
+        {
+          "t_start_s": 4,
+          "t_end_s": 8,
+          "text": "Suture is used rather than clips."
+        },
+        {
+          "t_start_s": 9,
+          "t_end_s": 13,
+          "text": "The secured stump is inspected."
+        }
+      ]
+    },
+    {
+      "id": "03-empty-bed-out",
+      "file": "03-empty-bed-out.mp4",
+      "captions": [
+        {
+          "t_start_s": 0,
+          "t_end_s": 3.5,
+          "text": "Late field after gallbladder removal."
+        },
+        {
+          "t_start_s": 4,
+          "t_end_s": 8,
+          "text": "The liver bed is inspected."
+        },
+        {
+          "t_start_s": 9,
+          "t_end_s": 13,
+          "text": "Final field view before closure."
+        }
+      ]
+    }
+  ]
+}

@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import Image from "next/image";
 import {
   Activity,
@@ -8,8 +8,6 @@ import {
   Check,
   CircleAlert,
   DoorOpen,
-  FileCheck2,
-  LockKeyhole,
   MessageSquareText,
   Mic2,
   Pause,
@@ -21,9 +19,9 @@ import {
   ScanLine,
   X,
 } from "lucide-react";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import NoteAgent from "@/components/note-agent";
 import type {
   AssistantAnswer,
   CasePack,
@@ -31,7 +29,6 @@ import type {
   Clip,
   PhysioSample,
   Role,
-  TimelineSentence,
 } from "@/lib/case-types";
 import { extractiveAnswer } from "@/lib/assistant";
 import { loadCase } from "@/lib/load-case";
@@ -204,6 +201,7 @@ function LapPane({
   playhead,
   playing,
   seekToken,
+  caption,
   onClock,
   onDriving,
 }: {
@@ -211,6 +209,7 @@ function LapPane({
   playhead: number;
   playing: boolean;
   seekToken: number;
+  caption: string | null;
   onClock: (ms: number) => void;
   onDriving: (driving: boolean) => void;
 }) {
@@ -294,6 +293,14 @@ function LapPane({
         {activeMedia ? "PSEUDONYMIZED FILM" : "NO FILM IN THIS DROP"}
         {activeMedia && <span className="mt-0.5 block normal-case tracking-normal text-zinc-500">Structure overlay off · not run on this film</span>}
       </div>
+      {caption && (
+        <div
+          aria-live="off"
+          className="absolute bottom-4 left-1/2 z-10 w-fit max-w-[78%] -translate-x-1/2 bg-black/88 px-3 py-1.5 text-center text-sm font-medium leading-5 text-white shadow-lg"
+        >
+          {caption}
+        </div>
+      )}
       <div className="absolute bottom-3 left-3 bg-black/80 px-2 py-1 font-mono text-xs font-bold text-white">{timecode(playhead)}</div>
     </div>
   );
@@ -394,7 +401,12 @@ function FilmPlayer({
   const stopAtRef = useRef(spanEnd ?? duration);
   stopAtRef.current = spanEnd ?? duration;
   const videoClock = useRef(false);
+  const [captionsOn, setCaptionsOn] = useState(false);
   const onDriving = useCallback((driving: boolean) => { videoClock.current = driving; }, []);
+  const captionsAvailable = Boolean(pack.captions?.cues.length);
+  const currentCaption = captionsOn
+    ? pack.captions?.cues.find((cue) => playhead >= cue.t_start && playhead < cue.t_end)?.text ?? null
+    : null;
 
   useEffect(() => {
     if (!playing) return;
@@ -443,7 +455,7 @@ function FilmPlayer({
         {close && <button onClick={close} className="ml-3 rounded p-1 text-zinc-500 hover:bg-zinc-800 hover:text-white" aria-label="Close player"><X className="size-4" /></button>}
       </div>
       <div className="grid gap-1 p-1 md:grid-cols-[minmax(0,1.7fr)_minmax(240px,.72fr)]">
-        <LapPane pack={pack} playhead={playhead} playing={playing} seekToken={seekToken} onClock={setPlayhead} onDriving={onDriving} />
+        <LapPane pack={pack} playhead={playhead} playing={playing} seekToken={seekToken} caption={currentCaption} onClock={setPlayhead} onDriving={onDriving} />
         <RoofPane pack={pack} playhead={playhead} />
       </div>
       <div className="grid grid-cols-4 divide-x divide-zinc-800 border-y border-zinc-800 bg-[#111416]">
@@ -457,11 +469,23 @@ function FilmPlayer({
         ))}
       </div>
       <BlendedTimeline pack={pack} playhead={playhead} onSeek={onSeek} />
-      <div className="grid grid-cols-[auto_1fr] items-center gap-3 border-b border-zinc-800 px-3 py-2">
+      <div className="flex items-center gap-2 border-b border-zinc-800 px-3 py-2">
         <Button size="icon-sm" variant="ghost" className="text-zinc-200 hover:bg-zinc-800 hover:text-white" onClick={() => setPlaying(!playing)} aria-label={playing ? "Pause" : "Play"}>
           {playing ? <Pause /> : <Play />}
         </Button>
-        <input aria-label="Case time" type="range" min="0" max={duration} step="1000" value={Math.round(playhead)} onChange={(event) => onSeek(Number(event.target.value))} className="timeline-range w-full" />
+        <Button
+          size="sm"
+          variant="ghost"
+          disabled={!captionsAvailable}
+          aria-label={captionsAvailable ? `${captionsOn ? "Turn off" : "Turn on"} closed captions` : "Closed captions not in this pack"}
+          aria-pressed={captionsOn}
+          title={captionsAvailable ? "Closed captions" : "Captions not in this pack"}
+          className={`h-7 rounded-sm px-2 font-mono text-[10px] font-bold tracking-wider hover:bg-zinc-800 hover:text-white ${captionsOn ? "bg-zinc-100 text-zinc-950 hover:bg-white hover:text-zinc-950" : "text-zinc-400"}`}
+          onClick={() => setCaptionsOn((current) => !current)}
+        >
+          CC
+        </Button>
+        <input aria-label="Case time" type="range" min="0" max={duration} step="1000" value={Math.round(playhead)} onChange={(event) => onSeek(Number(event.target.value))} className="timeline-range w-full flex-1" />
       </div>
       {!pack.availability.transcript && <div className="hatched-dark mx-3 my-2 py-3 text-center font-mono text-[10px] uppercase tracking-widest text-zinc-600">transcript · not in this pack</div>}
       <div className="flex items-center gap-3 border-t border-zinc-800 px-4 py-2 font-mono text-[9px] uppercase tracking-widest text-zinc-600">
@@ -618,54 +642,6 @@ function Assistant({
   );
 }
 
-function Attestation({
-  status,
-  setStatus,
-  pins,
-  dirty,
-}: {
-  status: "draft" | "attested" | "amended";
-  setStatus: (value: "draft" | "attested" | "amended") => void;
-  pins: string[];
-  dirty: boolean;
-}) {
-  const timestamp = useMemo(() => new Intl.DateTimeFormat("en-GB", { dateStyle: "medium", timeStyle: "short" }).format(new Date()), []);
-  return (
-    <section className="border border-zinc-300 bg-white">
-      <div className="flex items-center gap-3 border-b border-zinc-200 px-4 py-3">
-        <FileCheck2 className="size-4 text-zinc-600" />
-        <div><p className="text-sm font-semibold text-zinc-900">Clinical reduction</p><p className="text-[11px] text-zinc-500">Drafts are not chart</p></div>
-        <Badge className={`ml-auto rounded-sm ${status === "draft" ? "bg-amber-100 text-amber-800" : "bg-emerald-100 text-emerald-800"}`}>{status}</Badge>
-      </div>
-      <div className="p-4">
-        {status === "draft" ? (
-          <>
-            <p className="text-xs leading-5 text-zinc-600">{dirty ? "Timeline edits are held locally. " : ""}{pins.length} clip{pins.length === 1 ? "" : "s"} pinned. Attestation will unlock the family summary.</p>
-            <Button className="mt-4 w-full rounded-sm bg-zinc-900 text-xs text-white" onClick={() => setStatus("attested")}><Check />Attest as Surgeon</Button>
-          </>
-        ) : (
-          <div>
-            <div className="flex items-center gap-2 text-xs font-semibold text-emerald-800"><ShieldCheck className="size-4" /> Attested · Surgeon</div>
-            <p className="mt-1 font-mono text-[9px] text-zinc-500">{timestamp} · local demo state</p>
-            {dirty && status === "attested" && <Button variant="outline" className="mt-4 w-full rounded-sm text-xs" onClick={() => setStatus("amended")}>Record amendment</Button>}
-            {status === "amended" && <p className="mt-3 text-[11px] text-zinc-500">Version 2 · prior attestation retained</p>}
-          </div>
-        )}
-      </div>
-      <div className="border-t border-zinc-200 bg-zinc-50 px-4 py-3 text-[10px] leading-4 text-zinc-500">Role switcher represents access control for this standalone demo.</div>
-    </section>
-  );
-}
-
-function FamilySummary({ pack, attested }: { pack: CasePack; attested: boolean }) {
-  return (
-    <section className="border border-zinc-300 bg-white p-4">
-      <div className="mb-3 flex items-center gap-2"><p className="text-sm font-semibold text-zinc-900">Family summary</p>{!attested && <LockKeyhole className="ml-auto size-4 text-zinc-400" />}</div>
-      {attested ? <p className="text-xs leading-5 text-zinc-700">{pack.familySummary}</p> : <div className="hatched-light px-4 py-6 text-center text-[11px] text-zinc-500">Available after surgeon attestation</div>}
-    </section>
-  );
-}
-
 type ReductionRow = {
   id: string;
   text: string;
@@ -804,20 +780,16 @@ function NightRail({ pack }: { pack: CasePack }) {
 function Reduction({
   pack,
   role,
-  timeline,
   pins,
   onPin,
   onOpen,
-  status,
   setStatus,
 }: {
   pack: CasePack;
   role: Role;
-  timeline: TimelineSentence[];
   pins: string[];
   onPin: (id: string) => void;
   onOpen: (clip: Clip) => void;
-  status: "draft" | "attested" | "amended";
   setStatus: (value: "draft" | "attested" | "amended") => void;
 }) {
   if (role === "Surgeon") {
@@ -826,13 +798,13 @@ function Reduction({
         <EncounterHeader pack={pack} role={role} />
         <div className="grid items-start gap-3 xl:grid-cols-[1.45fr_1fr]">
           <div className="space-y-3">
+            <NoteAgent onSigned={() => setStatus("attested")} />
             <RoomRecord pack={pack} onOpen={onOpen} />
             <Clips pack={pack} role={role} pins={pins} onPin={onPin} onOpen={onOpen} />
           </div>
           <div className="space-y-3">
             <OrdersCard pack={pack} />
-            <Attestation status={status} setStatus={setStatus} pins={pins} dirty={JSON.stringify(timeline) !== JSON.stringify(pack.timeline)} />
-            <FamilySummary pack={pack} attested={status !== "draft"} />
+            <PacCard pack={pack} />
           </div>
         </div>
       </div>
@@ -874,7 +846,6 @@ export default function OrBox({ initialPack }: { initialPack: CasePack }) {
   const [playing, setPlaying] = useState(false);
   const [spanEnd, setSpanEnd] = useState<number | null>(null);
   const [openFilm, setOpenFilm] = useState(false);
-  const [timeline, setTimeline] = useState<TimelineSentence[]>(initialPack.timeline);
   const [pins, setPins] = useState<string[]>([]);
   const [status, setStatus] = useState<"draft" | "attested" | "amended">("draft");
   const [spanDescription, setSpanDescription] = useState("");
@@ -893,13 +864,11 @@ export default function OrBox({ initialPack }: { initialPack: CasePack }) {
       if (!active) return;
       setPack(next);
       setLoadError("");
-      setTimeline(next.timeline);
       seek(next.clips[0]?.t_start ?? 0);
       try {
         const state = JSON.parse(localStorage.getItem(`orbox:${caseId}`) ?? "{}");
         setPins(Array.isArray(state.pins) ? state.pins : []);
         setStatus(["draft", "attested", "amended"].includes(state.status) ? state.status : "draft");
-        if (Array.isArray(state.timeline)) setTimeline(state.timeline);
       } catch { setPins([]); setStatus("draft"); }
     }).catch((error: unknown) => {
       if (!active) return;
@@ -911,8 +880,8 @@ export default function OrBox({ initialPack }: { initialPack: CasePack }) {
 
   useEffect(() => {
     if (!pack) return;
-    try { localStorage.setItem(`orbox:${caseId}`, JSON.stringify({ pins, status, timeline })); } catch {}
-  }, [caseId, pack, pins, status, timeline]);
+    try { localStorage.setItem(`orbox:${caseId}`, JSON.stringify({ pins, status })); } catch {}
+  }, [caseId, pack, pins, status]);
 
   const open = useCallback((clip: Clip) => {
     seek(clip.t_start);
@@ -938,7 +907,7 @@ export default function OrBox({ initialPack }: { initialPack: CasePack }) {
   };
   const changeRole = (nextRole: Role) => {
     setRole(nextRole);
-    if (nextRole === "Night") setOpenFilm(true);
+    if (nextRole === "Night" || nextRole === "Surgeon") setOpenFilm(true);
   };
 
   return (
@@ -961,11 +930,11 @@ export default function OrBox({ initialPack }: { initialPack: CasePack }) {
                 <Clips pack={pack} role={role} pins={pins} onPin={pin} onOpen={open} />
                 <Assistant pack={pack} attested={status !== "draft"} onSeek={cite} />
               </div>
-              <div className="mt-3 hidden md:block"><Reduction pack={pack} role={role} timeline={timeline} pins={pins} onPin={pin} onOpen={open} status={status} setStatus={setStatus} /></div>
+              <div className="mt-3 hidden md:block"><Reduction pack={pack} role={role} pins={pins} onPin={pin} onOpen={open} setStatus={setStatus} /></div>
             </>
           ) : (
             <div className={`grid items-start gap-3 ${openFilm ? "xl:grid-cols-[minmax(520px,0.9fr)_minmax(620px,1.1fr)]" : ""}`}>
-              <Reduction pack={pack} role={role} timeline={timeline} pins={pins} onPin={pin} onOpen={open} status={status} setStatus={setStatus} />
+              <Reduction pack={pack} role={role} pins={pins} onPin={pin} onOpen={open} setStatus={setStatus} />
               {openFilm && <div className="sticky top-[88px]">
                 <FilmPlayer pack={pack} playhead={playhead} setPlayhead={setPlayhead} onSeek={seek} seekToken={seekToken} playing={playing} setPlaying={setPlaying} spanEnd={spanEnd} onSpanComplete={clearSpan} close={() => { setOpenFilm(false); setPlaying(false); }} />
                 {role === "Surgeon" && pins.length > 0 && (

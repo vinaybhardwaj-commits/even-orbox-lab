@@ -3,6 +3,7 @@ import "server-only";
 import { access, readFile } from "node:fs/promises";
 import { basename, join } from "node:path";
 import type {
+  CaptionTrack,
   CaseEvent,
   CaseManifest,
   CaseMeta,
@@ -51,6 +52,77 @@ function parsePhysio(value: string): PhysioSample[] {
     .sort((a, b) => a.t - b.t);
 }
 
+function parseCaptionTrack(value: string | null, clips: Clip[]): CaptionTrack | null {
+  if (!value) return null;
+
+  try {
+    const parsed = JSON.parse(value) as {
+      caseId?: unknown;
+      source?: unknown;
+      clips?: unknown;
+    };
+    if (!Array.isArray(parsed.clips)) return null;
+
+    const cues = parsed.clips.flatMap((captionClip) => {
+      if (!captionClip || typeof captionClip !== "object") return [];
+      const candidate = captionClip as {
+        id?: unknown;
+        file?: unknown;
+        captions?: unknown;
+      };
+      const id = typeof candidate.id === "string" ? candidate.id : "";
+      const file = typeof candidate.file === "string" ? basename(candidate.file) : "";
+      const clip = clips.find((item) => {
+        const filename = item.media_filename ? basename(item.media_filename) : "";
+        const stem = filename.replace(/\.[^.]+$/, "");
+        return item.id === id || filename === file || filename === id || stem === id;
+      });
+      if (!clip || !Array.isArray(candidate.captions)) return [];
+
+      return candidate.captions.flatMap((caption) => {
+        if (!caption || typeof caption !== "object") return [];
+        const cue = caption as {
+          t_start_s?: unknown;
+          t_end_s?: unknown;
+          text?: unknown;
+        };
+        if (
+          typeof cue.t_start_s !== "number"
+          || typeof cue.t_end_s !== "number"
+          || typeof cue.text !== "string"
+          || !Number.isFinite(cue.t_start_s)
+          || !Number.isFinite(cue.t_end_s)
+          || cue.t_end_s <= cue.t_start_s
+          || !cue.text.trim()
+        ) return [];
+
+        const clipStartS = clip.t_start / 1000;
+        const clipEndS = clip.t_end / 1000;
+        const clipDurationS = clipEndS - clipStartS;
+        const usesAbsoluteCaseTime = cue.t_start_s >= clipStartS && cue.t_end_s <= clipEndS;
+        const usesClipLocalTime = cue.t_start_s >= 0 && cue.t_end_s <= clipDurationS;
+        if (!usesAbsoluteCaseTime && !usesClipLocalTime) return [];
+        const offsetS = usesAbsoluteCaseTime ? 0 : clipStartS;
+
+        return [{
+          clip_id: clip.id,
+          t_start: (offsetS + cue.t_start_s) * 1000,
+          t_end: (offsetS + cue.t_end_s) * 1000,
+          text: cue.text.trim(),
+        }];
+      });
+    }).sort((a, b) => a.t_start - b.t_start);
+
+    return {
+      caseId: typeof parsed.caseId === "string" ? parsed.caseId : "",
+      source: typeof parsed.source === "string" ? parsed.source : "not specified",
+      cues,
+    };
+  } catch {
+    return null;
+  }
+}
+
 export class CaseNotFoundError extends Error {}
 
 async function exists(path: string) {
@@ -92,6 +164,8 @@ export async function readCase(caseId: string): Promise<CasePack> {
     transcriptText,
     physioText,
     familySummary,
+    derivedCaptionsText,
+    fallbackCaptionsText,
   ] = await Promise.all([
     json<CaseMeta>(join(base, "meta.json")),
     json<CaseEvent[]>(join(base, "derived", "events.json")),
@@ -105,9 +179,15 @@ export async function readCase(caseId: string): Promise<CasePack> {
       : Promise.resolve(null),
     readFile(join(base, "tracks", "physio.csv"), "utf8"),
     optionalText(join(base, "derived", "family_summary.md")),
+    caseId === "sim-lap-chole"
+      ? optionalText(join(base, "derived", "370124-captions-demo-clips.json"))
+      : Promise.resolve(null),
+    optionalText(join(base, "captions.json")),
   ]);
 
   const transcript = parseJsonl<TranscriptLine>(transcriptText);
+  const captions = parseCaptionTrack(derivedCaptionsText, clips)
+    ?? parseCaptionTrack(fallbackCaptionsText, clips);
   const mediaRoot = join(base, "media", "field");
   const remoteMediaBase = remoteFieldMediaBase();
   const fieldClips = await Promise.all(
@@ -141,6 +221,7 @@ export async function readCase(caseId: string): Promise<CasePack> {
     transcript,
     physio: parsePhysio(physioText),
     familySummary: familySummary?.trim() ?? "Not in this record.",
+    captions,
     media: {
       fieldProxy: {
         available: proxyAvailable,

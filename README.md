@@ -22,6 +22,21 @@ npm run build
 
 Night chat is deterministic and local to the loaded case pack. Premade questions and typed questions use the same extractive answerer over events, clip notes, timeline, handoff, watch items, S1/S2 turns, physiology events and allowed metadata. It does not call a billed model and needs no model API key.
 
+## Surgeon OT Note Agent
+
+The Surgeon role has a live lap-chole operative-note collector for demo case `370124` (73M, no PAC document). Each committed speech pause is matched against `lib/note-agent/lap-chole-beat-sheet.json`, updates the beat chips and KX-shaped draft, and may produce one of no more than three sheet-approved gap questions. Signing freezes the note and compiles only explicitly stated visual beats.
+
+Optional server environment:
+
+```bash
+AI_GATEWAY_API_KEY=...     # or VERCEL_OIDC_TOKEN on Vercel
+ELEVENLABS_API_KEY=...     # realtime speech-to-text and gap-line speech
+ELEVENLABS_VOICE_ID=...    # optional; defaults to a premade voice
+DATABASE_URL=...           # optional Neon persistence
+```
+
+Without AI Gateway credentials, the route uses the sheet’s listen terms. Without ElevenLabs credentials, the talk control tries browser speech recognition and always retains the typed pause fallback; gap questions remain visible and are not spoken. Without `DATABASE_URL`, sessions use demo in-process state plus the browser session identifier.
+
 ## Add a case package
 
 Drop a folder under `public/cases/<case_id>/` and add the ID to `public/cases/index.json`. The reader expects this frozen layout:
@@ -40,11 +55,15 @@ derived/timeline.json
 derived/watchlist.json
 derived/handoff.json
 derived/family_summary.md
+derived/370124-captions-demo-clips.json  # preferred CC track for demo 370124
+captions.json                            # optional fallback CC track
 media/field/                   # optional, gitignored lap clips
 media/field-proxy-720p.mp4     # optional full proxy
 ```
 
 Every timed record uses `t_rel_ms`, measured from the first durable capture. Missing optional sources are rendered as first-class gaps. Run `npm run generate:cases` to regenerate the two bundled demonstration packs: the sole simulated lap-chole case and pseudonymized Track A.
+
+For demo case `370124`, production captions are loaded first from `public/cases/sim-lap-chole/derived/370124-captions-demo-clips.json`; the committed `captions.json` remains a small fallback until that Gemini-generated case-pack asset is present. The reader maps caption clips by derived clip ID, media filename, or filename stem. It accepts either case-absolute seconds already baked into the derived pack or clip-local seconds and normalizes both to the shared case clock. If both optional files are absent or invalid, the CC control remains visible but disabled and film playback is unchanged.
 
 ### Local lap-field drop
 
