@@ -21,6 +21,7 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import NoteAgent from "@/components/note-agent";
 import type {
   AssistantAnswer,
   CasePack,
@@ -797,7 +798,7 @@ function Reduction({
         <EncounterHeader pack={pack} role={role} />
         <div className="grid items-start gap-3 xl:grid-cols-[1.45fr_1fr]">
           <div className="space-y-3">
-            {/* NoteAgent module not in this Mini checkout — CC ship stub */ null}
+            <NoteAgent onSigned={() => setStatus("attested")} />
             <RoomRecord pack={pack} onOpen={onOpen} />
             <Clips pack={pack} role={role} pins={pins} onPin={onPin} onOpen={onOpen} />
           </div>
