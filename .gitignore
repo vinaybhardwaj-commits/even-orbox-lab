@@ -1,0 +1,11 @@
+*.wav
+*.flac
+*.pcm
+*.npy
+*.log
+*.out
+*.jsonl
+*.csv
+*.txt
+venv/
+__pycache__/
