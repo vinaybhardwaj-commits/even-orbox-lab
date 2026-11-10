@@ -68,7 +68,7 @@ const captions = {
 save(join(out, "manifest.json"), {
   case_id: "open-maxfac-hyled",
   clock: { t0: NIP, duration_ms: DURATION_MS },
-  flag: "pseudonymized",
+  flag: "real",
   procedure,
   sources: ["field-media-drop"],
   offsets: {},
