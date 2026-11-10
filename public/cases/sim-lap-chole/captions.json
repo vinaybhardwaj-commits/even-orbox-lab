@@ -1,6 +1,7 @@
 {
   "caseId": "370124",
   "source": "placeholder-demo",
+  "model": "placeholder-demo",
   "clips": [
     {
       "id": "00-early-field",

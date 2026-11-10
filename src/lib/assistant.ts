@@ -23,6 +23,22 @@ const cite = (pack: CasePack, id: string): Citation | null => {
   } : null;
 };
 
+/** The drain event is the one whose label is the recorded drain status. */
+function drainEvent(pack: CasePack) {
+  return pack.meta.drain && pack.meta.drain !== "Not in this pack"
+    ? pack.events.find((item) => item.label === pack.meta.drain)
+    : undefined;
+}
+
+/** Fixed pack-authored answers (derived/role.json "answers"). */
+function packAnswer(pack: CasePack, key: string): { answer: string; ids: string[] } | null {
+  const entry = pack.role?.answers?.[key];
+  if (!entry) return null;
+  const event = entry.event_id ? pack.events.find((item) => item.id === entry.event_id) : undefined;
+  if (entry.event_id && !event) return null;
+  return { answer: entry.answer, ids: event ? [event.id] : [] };
+}
+
 function answerFor(question: string, pack: CasePack): { answer: string; ids: string[] } {
   const q = question.toLowerCase().trim();
   if (blame.test(q)) {
@@ -32,24 +48,22 @@ function answerFor(question: string, pack: CasePack): { answer: string; ids: str
   if (/opioid|morphine|fentanyl|oxycodone|tramadol/.test(q)) {
     return miss;
   }
-  if (/allerg|airway|comorbid/.test(q)) return miss;
+  if (/allerg|airway|comorbid/.test(q)) {
+    const pac = pack.role?.pac;
+    const held = pac && [pac.airway, pac.allergies, pac.comorbidities].every((value) => value && !/^(PAC · )?not in this (pack|record)/i.test(value));
+    return held ? { answer: `Airway: ${pac.airway}. Allergies: ${pac.allergies}. Comorbidities: ${pac.comorbidities}.`, ids: [] } : miss;
+  }
   if (/\bpac\b|pre.?anaesth|asa\b/.test(q)) {
     return pack.meta.asa === "Not in this pack"
       ? miss
       : { answer: `${pack.meta.asa} is recorded. Airway, allergies and comorbidities are not in this record.`, ids: [] };
   }
   if (/active orders?|orders? now|what.*orders?|post.?op.*(orders?|plan)|postoperative.*(orders?|plan)/.test(q)) {
-    const drain = pack.events.find((item) => item.id === "lc-drain");
-    return pack.manifest.case_id === "sim-lap-chole"
-      ? {
-          answer: "Observe the RT drain and wounds. Provide routine pain and nausea care. Continue the peri-operative antibiotic as given. Diet when awake.",
-          ids: drain ? [drain.id] : [],
-        }
-      : miss;
+    return packAnswer(pack, "orders") ?? miss;
   }
   if (/\bdrain\b|leave in|left in|what did they leave|retained device/.test(q)) {
-    const drain = pack.events.find((item) => item.id === "lc-drain");
-    return drain ? { answer: "RT drain in situ.", ids: [drain.id] } : miss;
+    const drain = drainEvent(pack);
+    return drain ? { answer: `${drain.label}.`, ids: [drain.id] } : miss;
   }
   if (/antibiotic|antimicrobial|cefazolin|\bcef\b/.test(q)) {
     const medications = pack.meta.medications.filter(Boolean);
@@ -79,27 +93,24 @@ function answerFor(question: string, pack: CasePack): { answer: string; ids: str
       : miss;
   }
   if (/stump|sutur|clipp/.test(q)) {
-    const item = pack.events.find((event) => event.id === "lc-stump-suture");
-    return item ? { answer: "The cystic stump was sutured, not clipped.", ids: [item.id] } : miss;
+    return packAnswer(pack, "stump") ?? miss;
   }
   if (/field|gallbladder off|liver bed|adhesion/.test(q)) {
-    const items = pack.events.filter((item) => ["lc-adhesions", "lc-off-bed", "lc-stump-suture", "lc-empty-bed", "lc-drain"].includes(item.id));
+    const drain = drainEvent(pack);
+    const items = pack.events.filter((item) => item.kind === "field" || item.id === drain?.id);
     return items.length
       ? { answer: items.map((item) => item.note).join(" "), ids: items.map((item) => item.id) }
       : miss;
   }
   if (/traffic|door|people|occupancy|position swap|swapped/.test(q)) {
     const items = pack.events.filter((item) => ["door", "swap"].includes(item.kind));
-    const trafficClip = pack.clips.find((item) => item.id === "lc-traffic");
+    const trafficClip = pack.clips.find((item) => item.id.includes("traffic"));
     return items.length && trafficClip
       ? { answer: trafficClip.note, ids: [trafficClip.id] }
       : miss;
   }
   if (/critical view|cvs|cystic duct|cystic artery|calot|common bile|cbd|structure/.test(q)) {
-    const items = pack.events.filter((item) => item.id === "lc-cvs-undocumented");
-    return items.length
-      ? { answer: "CVS was not documented in the supplied record.", ids: items.map((item) => item.id) }
-      : miss;
+    return packAnswer(pack, "cvs") ?? miss;
   }
   if (/pacu|watch|handoff/.test(q)) {
     if (!pack.watchlist.length) return miss;

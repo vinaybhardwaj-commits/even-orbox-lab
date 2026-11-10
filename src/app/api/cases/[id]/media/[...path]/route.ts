@@ -1,0 +1,78 @@
+import { createReadStream } from "node:fs";
+import { realpath, stat } from "node:fs/promises";
+import { join, sep } from "node:path";
+import { Readable } from "node:stream";
+import { privateCaseBase } from "@/lib/read-case";
+
+export const runtime = "nodejs";
+
+const TYPES: Record<string, string> = {
+  ".mp4": "video/mp4",
+  ".m4v": "video/mp4",
+  ".webm": "video/webm",
+};
+
+function notFound() {
+  return new Response("Not found", { status: 404, headers: { "Cache-Control": "no-store" } });
+}
+
+/** Streams media of a private case pack (ORBOX_PRIVATE_CASES_DIR) with Range support. */
+export async function GET(
+  request: Request,
+  { params }: { params: Promise<{ id: string; path: string[] }> },
+) {
+  const { id, path } = await params;
+  const base = await privateCaseBase(id);
+  if (!base) return notFound();
+  // Reject traversal before touching the disk: no dot segments, separators or NULs.
+  if (!path.length || path.some((part) => !part || part === "." || part === ".." || /[\\/\0]/.test(part))) {
+    return notFound();
+  }
+  const type = TYPES[path[path.length - 1].slice(path[path.length - 1].lastIndexOf(".")).toLowerCase()];
+  if (!type) return notFound();
+
+  let file: string;
+  let size: number;
+  try {
+    const root = await realpath(join(base, "media"));
+    file = await realpath(join(root, ...path));
+    if (!file.startsWith(root + sep)) return notFound();
+    const info = await stat(file);
+    if (!info.isFile()) return notFound();
+    size = info.size;
+  } catch {
+    return notFound();
+  }
+
+  const headers: Record<string, string> = {
+    "Content-Type": type,
+    "Accept-Ranges": "bytes",
+    "Cache-Control": "private, no-store",
+  };
+  const range = request.headers.get("range");
+  if (range) {
+    const match = /^bytes=(\d*)-(\d*)$/.exec(range.trim());
+    if (!match || (!match[1] && !match[2])) {
+      return new Response(null, { status: 416, headers: { ...headers, "Content-Range": `bytes */${size}` } });
+    }
+    let start: number;
+    let end: number;
+    if (!match[1]) {
+      start = Math.max(0, size - Number(match[2]));
+      end = size - 1;
+    } else {
+      start = Number(match[1]);
+      end = match[2] ? Math.min(Number(match[2]), size - 1) : size - 1;
+    }
+    if (start >= size || start > end) {
+      return new Response(null, { status: 416, headers: { ...headers, "Content-Range": `bytes */${size}` } });
+    }
+    return new Response(Readable.toWeb(createReadStream(file, { start, end })) as ReadableStream, {
+      status: 206,
+      headers: { ...headers, "Content-Range": `bytes ${start}-${end}/${size}`, "Content-Length": String(end - start + 1) },
+    });
+  }
+  return new Response(Readable.toWeb(createReadStream(file)) as ReadableStream, {
+    headers: { ...headers, "Content-Length": String(size) },
+  });
+}

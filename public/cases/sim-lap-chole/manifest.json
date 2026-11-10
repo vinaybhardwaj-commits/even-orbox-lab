@@ -18,5 +18,18 @@
     "physio": 0,
     "transcript": 0,
     "environment": 0
+  },
+  "contract": "1.2",
+  "video": {
+    "kind": "lap",
+    "label": "Laparoscope",
+    "camera": "Laparoscope"
+  },
+  "overlays": [
+    "cvs"
+  ],
+  "note_agent": {
+    "case": "370124",
+    "sheet": "even-lap-chole-v0"
   }
 }

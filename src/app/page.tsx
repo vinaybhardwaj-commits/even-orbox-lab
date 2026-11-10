@@ -1,7 +1,9 @@
 import OrBox from "@/components/or-box";
-import { readCase } from "@/lib/read-case";
+import { listCases, readCase } from "@/lib/read-case";
+
+export const dynamic = "force-dynamic";
 
 export default async function Home() {
-  const initialPack = await readCase("sim-lap-chole");
-  return <OrBox initialPack={initialPack} />;
+  const [initialPack, cases] = await Promise.all([readCase("sim-lap-chole"), listCases()]);
+  return <OrBox initialPack={initialPack} cases={cases} />;
 }

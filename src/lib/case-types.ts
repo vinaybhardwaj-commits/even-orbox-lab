@@ -10,10 +10,22 @@ export type Citation = {
 export type CaseManifest = {
   case_id: string;
   clock: { t0: string; duration_ms: number };
-  flag: "simulated" | "pseudonymized";
+  flag: "simulated" | "pseudonymized" | "real";
   procedure: string;
   sources: string[];
   offsets: Record<string, number>;
+  contract?: string;
+  video?: VideoSpec;
+  overlays?: string[];
+  note_agent?: { case: string; sheet: string };
+};
+
+export type VideoKind = "none" | "lap" | "open";
+
+export type VideoSpec = {
+  kind: VideoKind;
+  label: string;
+  camera: string;
 };
 
 export type CaseMeta = {
@@ -69,6 +81,7 @@ export type CaptionCue = {
 export type CaptionTrack = {
   caseId: string;
   source: string;
+  model: string | null;
   cues: CaptionCue[];
 };
 
@@ -97,20 +110,45 @@ export type Phase = {
 export type TranscriptLine = {
   id: string;
   t_rel_ms: number;
+  t_end_ms?: number;
   role: string;
   text: string;
+  mic?: string;
+  lang?: string;
+  flags?: string[];
   source?: string;
   presented_as?: string;
 };
 
 export type PhysioSample = {
   t: number;
-  hr: number;
-  sys: number;
-  dia: number;
-  spo2: number;
-  etco2: number;
-  temp: number;
+  hr: number | null;
+  sys: number | null;
+  dia: number | null;
+  spo2: number | null;
+  etco2: number | null;
+  temp: number | null;
+  nibp_sys: number | null;
+  nibp_dia: number | null;
+  nibp_map: number | null;
+  rr: number | null;
+};
+
+export type RoleRow = { event_id: string; text: string; alert?: boolean };
+
+export type RoleData = {
+  orders_placed?: string[];
+  orders_now?: string[];
+  what_changed?: { event_id: string; text: string }[];
+  pacu_watch?: string[];
+  night_rail?: { orders: string; story: string };
+  room_record?: RoleRow[];
+  pac?: { asa: string; airway: string; allergies: string; comorbidities: string };
+  quick_questions?: string[];
+  /** One-line safety record for the header, e.g. "CVS not documented". */
+  safety_record?: string;
+  /** Lap-chole style fixed answers, keyed by assistant topic. Optional. */
+  answers?: Record<string, { answer: string; event_id?: string }>;
 };
 
 export type CasePack = {
@@ -126,6 +164,8 @@ export type CasePack = {
   physio: PhysioSample[];
   familySummary: string;
   captions: CaptionTrack | null;
+  role: RoleData | null;
+  video: VideoSpec;
   media: {
     fieldProxy: { available: boolean; url: string } | null;
     fieldClips: FieldMediaClip[];
@@ -143,4 +183,11 @@ export type AssistantAnswer = {
   answer: string;
   citations: Citation[];
   mode: "live" | "extractive";
+};
+
+export type CaseListItem = {
+  id: string;
+  label: string;
+  kind: VideoKind;
+  private: boolean;
 };

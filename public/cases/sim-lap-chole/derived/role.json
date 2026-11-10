@@ -1,0 +1,99 @@
+{
+  "orders_placed": [
+    "RT drain in situ — observe drain and wounds.",
+    "Peri-operative cefazolin was given.",
+    "Routine lap-chole analgesia and antiemetic.",
+    "Diet when awake."
+  ],
+  "orders_now": [
+    "Observe the RT drain and wounds.",
+    "Provide routine pain and nausea care.",
+    "Continue peri-operative antibiotic as given."
+  ],
+  "what_changed": [
+    {
+      "event_id": "lc-stump-suture",
+      "text": "Cystic stump sutured, not clipped."
+    },
+    {
+      "event_id": "lc-drain",
+      "text": "Right-sided drain left in situ."
+    },
+    {
+      "event_id": "lc-hypo",
+      "text": "Transient MAP dip recovered after anaesthetic adjustment."
+    }
+  ],
+  "pacu_watch": [
+    "Watch MAP after the intraoperative dip.",
+    "Observe drain output and wounds.",
+    "Watch nausea after adhesiolysis."
+  ],
+  "night_rail": {
+    "orders": "Routine pain/nausea care · RT drain in situ",
+    "story": "MAP dip recovered · RT drain left in situ"
+  },
+  "room_record": [
+    {
+      "event_id": "lc-adhesions",
+      "text": "Dense adhesions of stomach, omentum and colon to the gallbladder were recorded.",
+      "alert": false
+    },
+    {
+      "event_id": "lc-off-bed",
+      "text": "The gallbladder was dissected off the liver bed from body to neck.",
+      "alert": false
+    },
+    {
+      "event_id": "lc-cvs-undocumented",
+      "text": "Critical View of Safety criteria were not described in the supplied record.",
+      "alert": true
+    },
+    {
+      "event_id": "lc-stump-suture",
+      "text": "The cystic stump was secured with suture, not clips.",
+      "alert": false
+    },
+    {
+      "event_id": "lc-empty-bed",
+      "text": "The gallbladder was placed in an Endobag and removed.",
+      "alert": false
+    },
+    {
+      "event_id": "lc-drain",
+      "text": "A right-sided drain was left in situ.",
+      "alert": false
+    }
+  ],
+  "pac": {
+    "asa": "ASA 2",
+    "airway": "Not in this pack",
+    "allergies": "Not in this pack",
+    "comorbidities": "Not in this pack"
+  },
+  "quick_questions": [
+    "Is there a drain?",
+    "How was the cystic stump closed?",
+    "Any hypotension intra-op?",
+    "What antibiotics were given?",
+    "Any PAC allergies or airway issues?",
+    "Was CVS documented?",
+    "What are the post-op orders?",
+    "Can I give more opioid?"
+  ],
+  "answers": {
+    "stump": {
+      "answer": "The cystic stump was sutured, not clipped.",
+      "event_id": "lc-stump-suture"
+    },
+    "cvs": {
+      "answer": "CVS was not documented in the supplied record.",
+      "event_id": "lc-cvs-undocumented"
+    },
+    "orders": {
+      "answer": "Observe the RT drain and wounds. Provide routine pain and nausea care. Continue the peri-operative antibiotic as given. Diet when awake.",
+      "event_id": "lc-drain"
+    }
+  },
+  "safety_record": "CVS not documented"
+}

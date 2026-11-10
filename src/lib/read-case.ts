@@ -1,22 +1,92 @@
 import "server-only";
 
-import { access, readFile } from "node:fs/promises";
+import { access, readFile, readdir, stat } from "node:fs/promises";
 import { basename, join } from "node:path";
 import type {
   CaptionTrack,
   CaseEvent,
+  CaseListItem,
   CaseManifest,
   CaseMeta,
   CasePack,
   Clip,
   Phase,
   PhysioSample,
+  RoleData,
+  VideoSpec,
   TimelineSentence,
   TranscriptLine,
   WatchItem,
 } from "./case-types";
 
 const casesRoot = join(process.cwd(), "public", "cases");
+const SAFE_ID = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+
+/** Server-only, absolute path outside the repo. Never sent to the client. */
+export function privateCasesDir(): string | null {
+  const value = process.env.ORBOX_PRIVATE_CASES_DIR?.trim();
+  return value && value.startsWith("/") ? value : null;
+}
+
+
+async function privateCaseIds(): Promise<string[]> {
+  const dir = privateCasesDir();
+  if (!dir) return [];
+  try {
+    const names = await readdir(dir);
+    const ids: string[] = [];
+    for (const name of names.sort()) {
+      if (!SAFE_ID.test(name)) continue;
+      // stat follows symlinks, so a linked pack folder counts.
+      const info = await stat(join(dir, name)).catch(() => null);
+      if (info?.isDirectory() && (await exists(join(dir, name, "manifest.json")))) ids.push(name);
+    }
+    return ids;
+  } catch {
+    return [];
+  }
+}
+
+async function resolveCase(caseId: string): Promise<{ base: string; isPrivate: boolean }> {
+  const index = await json<{ cases: string[] }>(join(casesRoot, "index.json"));
+  if (index.cases.includes(caseId)) return { base: join(casesRoot, caseId), isPrivate: false };
+  const dir = privateCasesDir();
+  if (dir && SAFE_ID.test(caseId) && (await privateCaseIds()).includes(caseId)) {
+    return { base: join(dir, caseId), isPrivate: true };
+  }
+  throw new CaseNotFoundError(`Unknown case package: ${caseId}`);
+}
+
+/** Absolute base folder of a private case, or null. Used by the media route. */
+export async function privateCaseBase(caseId: string): Promise<string | null> {
+  const dir = privateCasesDir();
+  if (!dir || !SAFE_ID.test(caseId)) return null;
+  return (await privateCaseIds()).includes(caseId) ? join(dir, caseId) : null;
+}
+
+export function resolveVideo(manifest: CaseManifest, clips: Clip[]): VideoSpec {
+  const declared = manifest.video;
+  if (declared && (declared.kind === "none" || declared.kind === "lap" || declared.kind === "open")) {
+    return { kind: declared.kind, label: declared.label ?? "", camera: declared.camera ?? "" };
+  }
+  return clips.some((clip) => clip.media_filename)
+    ? { kind: "lap", label: "Laparoscope", camera: "" }
+    : { kind: "none", label: "No surgical video", camera: "" };
+}
+
+export async function listCases(): Promise<CaseListItem[]> {
+  const index = await json<{ cases: string[] }>(join(casesRoot, "index.json"));
+  const entries = [
+    ...index.cases.map((id) => ({ id, base: join(casesRoot, id), isPrivate: false })),
+    ...(await privateCaseIds()).filter((id) => !index.cases.includes(id)).map((id) => ({ id, base: join(privateCasesDir()!, id), isPrivate: true })),
+  ];
+  return Promise.all(entries.map(async ({ id, base, isPrivate }) => {
+    const manifest = await json<CaseManifest>(join(base, "manifest.json"));
+    const meta = await json<CaseMeta>(join(base, "meta.json"));
+    const clips = await json<Clip[]>(join(base, "derived", "clips.json")).catch(() => [] as Clip[]);
+    return { id, label: meta.case_label, kind: resolveVideo(manifest, clips).kind, private: isPrivate };
+  }));
+}
 
 async function json<T>(path: string): Promise<T> {
   return JSON.parse(await readFile(path, "utf8")) as T;
@@ -39,14 +109,44 @@ function parseJsonl<T>(value: string | null): T[] | null {
     .map((line) => JSON.parse(line) as T);
 }
 
-function parsePhysio(value: string): PhysioSample[] {
-  return value
-    .trim()
-    .split("\n")
-    .slice(1)
+const PHYSIO_COLUMNS: Record<string, keyof PhysioSample> = {
+  hr: "hr",
+  abp_sys: "sys",
+  sys: "sys",
+  abp_dia: "dia",
+  dia: "dia",
+  spo2: "spo2",
+  etco2: "etco2",
+  temp: "temp",
+  nibp_sys: "nibp_sys",
+  nibp_dia: "nibp_dia",
+  nibp_map: "nibp_map",
+  rr: "rr",
+};
+
+/** Parse by header name. An empty field is null, never 0. */
+export function parsePhysio(value: string): PhysioSample[] {
+  const [header, ...lines] = value.trim().split("\n");
+  if (!header) return [];
+  const names = header.split(",").map((name) => name.trim().toLowerCase());
+  const tIndex = names.indexOf("t_rel_ms") >= 0 ? names.indexOf("t_rel_ms") : names.indexOf("t");
+  if (tIndex < 0) return [];
+  return lines
     .map((line) => {
-      const [t, hr, sys, dia, spo2, etco2, temp] = line.split(",").map(Number);
-      return { t, hr, sys, dia, spo2, etco2, temp };
+      const cells = line.split(",");
+      const sample: PhysioSample = {
+        t: Number(cells[tIndex]),
+        hr: null, sys: null, dia: null, spo2: null, etco2: null, temp: null,
+        nibp_sys: null, nibp_dia: null, nibp_map: null, rr: null,
+      };
+      names.forEach((name, index) => {
+        const key = PHYSIO_COLUMNS[name];
+        const cell = cells[index]?.trim() ?? "";
+        if (!key || key === "t" || cell === "") return;
+        const number = Number(cell);
+        if (Number.isFinite(number)) sample[key] = number;
+      });
+      return sample;
     })
     .filter((sample) => Number.isFinite(sample.t))
     .sort((a, b) => a.t - b.t);
@@ -59,6 +159,7 @@ function parseCaptionTrack(value: string | null, clips: Clip[]): CaptionTrack | 
     const parsed = JSON.parse(value) as {
       caseId?: unknown;
       source?: unknown;
+      model?: unknown;
       clips?: unknown;
     };
     if (!Array.isArray(parsed.clips)) return null;
@@ -116,8 +217,29 @@ function parseCaptionTrack(value: string | null, clips: Clip[]): CaptionTrack | 
     return {
       caseId: typeof parsed.caseId === "string" ? parsed.caseId : "",
       source: typeof parsed.source === "string" ? parsed.source : "not specified",
+      model: typeof parsed.model === "string" && parsed.model.trim() ? parsed.model.trim() : null,
       cues,
     };
+  } catch {
+    return null;
+  }
+}
+
+async function derivedCaptionsFile(base: string): Promise<string | null> {
+  try {
+    const names = await readdir(join(base, "derived"));
+    const name = names.sort().find((item) => /-captions-demo-clips\.json$/.test(item));
+    return name ? await readFile(join(base, "derived", name), "utf8") : null;
+  } catch {
+    return null;
+  }
+}
+
+function parseRole(value: string | null): RoleData | null {
+  if (!value) return null;
+  try {
+    const parsed = JSON.parse(value) as unknown;
+    return parsed && typeof parsed === "object" ? (parsed as RoleData) : null;
   } catch {
     return null;
   }
@@ -148,10 +270,7 @@ function remoteFieldMediaBase() {
 }
 
 export async function readCase(caseId: string): Promise<CasePack> {
-  const index = await json<{ cases: string[] }>(join(casesRoot, "index.json"));
-  if (!index.cases.includes(caseId)) throw new CaseNotFoundError(`Unknown case package: ${caseId}`);
-
-  const base = join(casesRoot, caseId);
+  const { base, isPrivate } = await resolveCase(caseId);
   const manifest = await json<CaseManifest>(join(base, "manifest.json"));
   const [
     meta,
@@ -166,6 +285,7 @@ export async function readCase(caseId: string): Promise<CasePack> {
     familySummary,
     derivedCaptionsText,
     fallbackCaptionsText,
+    roleText,
   ] = await Promise.all([
     json<CaseMeta>(join(base, "meta.json")),
     json<CaseEvent[]>(join(base, "derived", "events.json")),
@@ -177,12 +297,11 @@ export async function readCase(caseId: string): Promise<CasePack> {
     manifest.sources.includes("transcript")
       ? readFile(join(base, "tracks", "transcript.jsonl"), "utf8")
       : Promise.resolve(null),
-    readFile(join(base, "tracks", "physio.csv"), "utf8"),
+    optionalText(join(base, "tracks", "physio.csv")).then((text) => text ?? ""),
     optionalText(join(base, "derived", "family_summary.md")),
-    caseId === "sim-lap-chole"
-      ? optionalText(join(base, "derived", "370124-captions-demo-clips.json"))
-      : Promise.resolve(null),
+    derivedCaptionsFile(base),
     optionalText(join(base, "captions.json")),
+    optionalText(join(base, "derived", "role.json")),
   ]);
 
   const transcript = parseJsonl<TranscriptLine>(transcriptText);
@@ -194,13 +313,15 @@ export async function readCase(caseId: string): Promise<CasePack> {
     clips.filter((clip) => clip.media_filename).map(async (clip) => {
       const filename = basename(clip.media_filename!);
       const localAvailable = await exists(join(mediaRoot, filename));
-      const localUrl = `/cases/${caseId}/media/field/${encodeURIComponent(filename)}`;
+      const localUrl = isPrivate
+        ? `/api/cases/${encodeURIComponent(caseId)}/media/field/${encodeURIComponent(filename)}`
+        : `/cases/${caseId}/media/field/${encodeURIComponent(filename)}`;
       return {
         filename,
         t_start: clip.t_start,
         t_end: clip.t_end,
-        available: localAvailable || Boolean(remoteMediaBase),
-        url: localAvailable || !remoteMediaBase
+        available: localAvailable || (Boolean(remoteMediaBase) && !isPrivate),
+        url: localAvailable || !remoteMediaBase || isPrivate
           ? localUrl
           : `${remoteMediaBase}/${encodeURIComponent(filename)}`,
       };
@@ -222,10 +343,14 @@ export async function readCase(caseId: string): Promise<CasePack> {
     physio: parsePhysio(physioText),
     familySummary: familySummary?.trim() ?? "Not in this record.",
     captions,
+    role: parseRole(roleText),
+    video: resolveVideo(manifest, clips),
     media: {
       fieldProxy: {
         available: proxyAvailable,
-        url: `/cases/${caseId}/media/${proxyFilename}`,
+        url: isPrivate
+          ? `/api/cases/${encodeURIComponent(caseId)}/media/${proxyFilename}`
+          : `/cases/${caseId}/media/${proxyFilename}`,
       },
       fieldClips,
     },

@@ -11,5 +11,12 @@
   ],
   "offsets": {
     "physio": 0
-  }
+  },
+  "contract": "1.2",
+  "video": {
+    "kind": "none",
+    "label": "No surgical video",
+    "camera": ""
+  },
+  "overlays": []
 }
