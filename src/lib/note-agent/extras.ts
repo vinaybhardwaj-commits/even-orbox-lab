@@ -54,7 +54,7 @@ type NabhFile = {
 const NABH = nabhJson as unknown as NabhFile;
 
 /** The sheet a manifest names. The sheets carry their own slots, spoken lines, never-ask list, order and cap. */
-export function resolveSheet(manifest: Pick<CaseManifest, "note_agent" | "flag" | "procedure" | "case_id">): { sheet: BeatSheet; noteCase: string } | null {
+export function resolveSheet(manifest: Pick<CaseManifest, "note_agent" | "flag" | "procedure" | "case_id">) {
   return resolveNoteSheet(manifest);
 }
 
@@ -259,7 +259,8 @@ export function insertCandidate(sheet: BeatSheet, state: NoteAgentState, candida
     cites: candidate.cites,
     from: candidate.id,
   };
-  return relayout(sheet, state, [...lineOf(state), line], { ...state.picks });
+  const placed = relayout(sheet, state, [...lineOf(state), line], { ...state.picks });
+  return candidate.id.startsWith("u") && state.unplaced ? { ...placed, unplaced: state.unplaced.filter((item) => item.id !== candidate.id) } : placed;
 }
 
 /** The place of a sentence by its id, or a refusal: a view that is out of date never hits another sentence. */
@@ -270,11 +271,13 @@ function placeOf(state: NoteAgentState, lineId: unknown): number {
 }
 
 /** New wording for a sentence, addressed by its id. Its source, time and citation ids stay. */
-export function editLine(sheet: BeatSheet, state: NoteAgentState, lineId: string, text: string): NoteAgentState {
+export function editLine(sheet: BeatSheet, state: NoteAgentState, lineId: string, text: string, expectedText: string): NoteAgentState {
   assertOpen(sheet, state);
   const clean = text.replace(/\s+/g, " ").trim();
   if (!clean || clean.length > MAX_LINE) throw new NoteEditError("A sentence needs 1 to 600 characters");
   const index = placeOf(state, lineId);
+  // The view the edit was made on must still be what the note holds: another tab may have changed this sentence since.
+  if (lineOf(state)[index].text !== expectedText) throw new NoteStaleError("That sentence was changed by someone else. Reload to see the current note.");
   return relayout(sheet, state, lineOf(state).map((line, at) => (at === index ? { ...line, text: clean } : line)), { ...state.picks });
 }
 
@@ -295,16 +298,65 @@ export function lineIndex(state: NoteAgentState, lineId: unknown): number {
   return placeOf(state, lineId);
 }
 
+const FILLER_PHRASES: RegExp[] = [
+  /\b(?:give|gimme) me (?:just )?(?:a|one|1) (?:second|sec|moment|minute|min)s?\b/gi,
+  /\b(?:just |wait |hold on |hang on )?(?:a|one|1) (?:second|sec|moment|minute|min)s?\b/gi,
+  /\b(?:hold on|hang on|bear with me|let me (?:think|see|check)|one sec|wait a bit|how do i put it)\b/gi,
+];
+const FILLER_WORDS = new Set(["okay", "ok", "hmm", "hm", "hmmm", "um", "umm", "uh", "er", "erm", "ah", "so", "well", "right", "alright", "all", "yes", "yeah", "yep", "yup", "sure", "then", "and", "just", "wait", "please", "sorry", "thanks", "thank", "you", "now", "oh", "like", "the", "a", "me", "give"]);
+const NAME_PREFIX = /\b(?:dr|doctor|prof|professor|mr|mrs|ms|sister|nurse)\.?\s+\p{L}{2,}/iu;
+const NEGATIVE = /\b(?:no|none|nil|nothing|nope|not|without|negative|absent|never)\b|n't\b/i;
+const VALUE = /\d|\b(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|twenty|thirty|forty|fifty|hundred|thousand|half|single|double)\b/i;
+
+/** The words with the filler phrases taken out ("Okay, give me one second." leaves "Okay"). */
+function withoutFillerPhrases(text: string) {
+  return FILLER_PHRASES.reduce((value, pattern) => value.replace(pattern, " "), text);
+}
+
+/** True when the words carry nothing for a note: "okay", "one second", "hmm". */
+export function isFiller(text: string): boolean {
+  const words = withoutFillerPhrases(text).toLowerCase().replace(/[^\p{L}\p{N}'\s]/gu, " ").split(/\s+/).filter(Boolean);
+  return words.every((word) => FILLER_WORDS.has(word));
+}
+
+/** A name (a title with a name, or a capitalised word inside the sentence), a value (a digit or a number word) or a negative ("no drain", "none"). */
+function holdsContent(text: string): boolean {
+  const residue = withoutFillerPhrases(text).trim();
+  if (NAME_PREFIX.test(residue) || VALUE.test(residue) || NEGATIVE.test(residue)) return true;
+  const words = residue.split(/\s+/).filter(Boolean);
+  const named = (word: string) => /^\p{Lu}\p{L}{2,}[.,;:!?]*$/u.test(word) && !FILLER_WORDS.has(word.toLowerCase().replace(/[^\p{L}]/gu, ""));
+  return words.slice(1).some(named);
+}
+
 /**
- * The surgeon's words while a question is waiting. They go in the slot it asked about, unless they plainly belong to another
- * section (that section's words and none of the asked slot's): then they are placed by their words and the question keeps waiting.
+ * What the surgeon's words are while a question is waiting for this person.
+ * "filler": nothing for a note ("okay", "one second"); dropped and the question keeps waiting.
+ * "answer": filed under the asked section, because the words hit that section's listen terms, or hold a name, a value or a negative
+ *           and belong to no other section.
+ * "dictation": placed by their content like any dictation, or kept in Not placed when they fit nothing; the question keeps waiting.
  */
-export function answersPending(sheet: BeatSheet, state: NoteAgentState, text: string): boolean {
+export function classifyReply(sheet: BeatSheet, state: NoteAgentState, text: string): "filler" | "answer" | "dictation" {
+  if (isFiller(text)) return "filler";
   const slot = sheet.slots.find((item) => item.id === state.pendingQuestionSlot);
-  if (!slot) return false;
-  if (termHits(slot, text) > 0) return true;
+  if (!slot) return "dictation";
+  if (termHits(slot, text) > 0) return "answer";
   const other = matchSlot(sheet, text);
-  return !other || other === slot.id;
+  if (other && other !== slot.id) return "dictation";
+  return holdsContent(text) ? "answer" : "dictation";
+}
+
+/** Dictated words that fit no section, kept in Not placed with an id of their own (the same counter as the sentences). */
+export function keepUnplaced(state: NoteAgentState, text: string): NoteAgentState {
+  const clean = sentenceCase(text).slice(0, MAX_LINE);
+  const list = state.unplaced ?? [];
+  if (!clean || list.length >= 40 || list.some((item) => item.text === clean)) return state;
+  const number = state.nextLineId ?? 1;
+  return { ...state, unplaced: [...list, { id: `u${number}`, text: clean }], nextLineId: number + 1 };
+}
+
+/** The pack's proposals plus the words kept apart, as one list of candidates. */
+export function withUnplaced(candidates: Candidate[], state: NoteAgentState): Candidate[] {
+  return [...candidates, ...(state.unplaced ?? []).map((item): Candidate => ({ id: item.id, slot: null, text: item.text, source: "none", t_rel_ms: null, cites: [] }))];
 }
 
 /** The surgeon's answer to the question that was asked: it goes in the slot it asked about. */

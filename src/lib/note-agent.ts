@@ -32,6 +32,8 @@ export type NoteAgentState = {
   pendingQuestionSlot: string | null;
   /** Next number for a sentence id. Never goes down, so a removed sentence's id is not reused. */
   nextLineId?: number;
+  /** Dictated words that fit no section and are not an answer: kept apart (the Not placed list) until the surgeon sends them to a section. */
+  unplaced?: { id: string; text: string }[];
   signed: boolean;
 };
 
@@ -100,16 +102,19 @@ const SHEET_BY_LABEL: [RegExp, string][] = [
  * A recorded case ("real") that declares none gets the sheet its procedure label matches, else the generic operative-note
  * sheet. Other packs get no note.
  */
-export function resolveNoteSheet(manifest: Pick<CaseManifest, "note_agent" | "flag" | "procedure" | "case_id">): { sheet: BeatSheet; noteCase: string } | null {
+export function resolveNoteSheet(manifest: Pick<CaseManifest, "note_agent" | "flag" | "procedure" | "case_id">): { sheet: BeatSheet; noteCase: string; storeKey: string; simulated: boolean } | null {
   const declared = manifest.note_agent;
+  // The note is stored under the pack's own case id, never under a declared alias: two packs share a note only if they are the same pack.
+  // A simulated public case (flag "simulated") gives each visitor session a note of its own; every other case shares one note per case.
+  const simulated = manifest.flag === "simulated";
   if (declared) {
     const sheet = sheetById(declared.sheet);
-    return sheet ? { sheet, noteCase: declared.case } : null;
+    return sheet ? { sheet, noteCase: declared.case, storeKey: manifest.case_id, simulated } : null;
   }
   if (manifest.flag !== "real") return null;
   const id = SHEET_BY_LABEL.find(([pattern]) => pattern.test(manifest.procedure ?? ""))?.[1] ?? GENERIC_SHEET_ID;
   const sheet = sheetById(id);
-  return sheet ? { sheet, noteCase: manifest.case_id } : null;
+  return sheet ? { sheet, noteCase: manifest.case_id, storeKey: manifest.case_id, simulated: false } : null;
 }
 
 export function bySlot(sheet: BeatSheet) {

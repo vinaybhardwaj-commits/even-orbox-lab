@@ -13,7 +13,8 @@ export function sentenceLabel(label: string): string {
 
 /** A numeric device code in brackets: "(150038)". Never shown; the alarm lane keeps it for the hover title only. */
 const CODE_IN_BRACKETS = /\s*\(\d{3,}\)/g;
-
+/** The device-code range the alarm labels carry: six digits starting 1 (IEEE 11073 alarm codes are 15xxxx). A clinical value such as "(500) mL" is not one. */
+const DEVICE_CODE_RANGE = /^1\d{5}$/;
 /**
  * A label that carries a bare numeric code, "NIBP high (150038)" or "150038", is shown without it ("NIBP high alarm");
  * the code goes to the hover title. A label that is only a code reads "Alarm".
@@ -27,9 +28,14 @@ export function alarmLabel(name: string, suffix = "alarm"): { label: string; cod
   return { label: base ? named(base) : "Alarm", code: match[2] ?? match[3] };
 }
 
-/** Pack prose that names an alarm ("NIBP high (150038) alarm, medium priority") loses the bracketed code, as the alarm lane's label does. */
+/**
+ * Pack prose that names an alarm ("NIBP high (150038) alarm, medium priority") loses the bracketed code, as the alarm lane's label does.
+ * Text that is not about an alarm loses a bracketed number only when it is in the device-code range: "Blood loss (500) mL" keeps its number.
+ */
 export function alarmProse<T>(text: T): T {
-  return (typeof text === "string" ? text.replace(CODE_IN_BRACKETS, "") : text) as T;
+  if (typeof text !== "string") return text;
+  const alarm = /\balarms?\b/i.test(text);
+  return text.replace(CODE_IN_BRACKETS, (match) => (alarm || DEVICE_CODE_RANGE.test(match.replace(/\D/g, "")) ? "" : match)) as T;
 }
 
 /** alarmProse over every string of a parsed JSON value. */

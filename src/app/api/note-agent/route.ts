@@ -18,7 +18,9 @@ import {
   NoteEditError,
   NoteStaleError,
   answerQuestion,
-  answersPending,
+  classifyReply,
+  keepUnplaced,
+  withUnplaced,
   dismissQuestion,
   lineIndex,
   buildCandidates,
@@ -36,6 +38,7 @@ import {
 import type { NoteSeed } from "@/lib/case-types";
 import { readCase, readNoteContext } from "@/lib/read-case";
 import { loadSession, saveSession } from "@/lib/note-agent-store";
+import { asksOf, splitView, viewFor } from "@/lib/note-agent/session";
 
 export const runtime = "nodejs";
 
@@ -47,12 +50,16 @@ const MAX_SESSION_ID = 100;
 const MAX_COMMITS = 200;
 
 /**
- * One note per case. The key is the note's case id alone: a second tab, a reload or a device that opens the case sees the same
- * note, and a signed note is signed for all of them. (The session id the page sends is checked for shape and no longer picks a note.)
- * Without DATABASE_URL the note lives in this server process's memory: a service restart starts every case again from its pack,
- * a signed note included. With DATABASE_URL the note survives a restart.
+ * The note belongs to the case; the conversation belongs to the person.
+ * A recorded case has one note, keyed by the pack's own case id (never a declared alias): a second tab, a reload or a device sees
+ * the same note, and a signed note is signed for all of them. The waiting question, the question count and the line cap belong to the
+ * session that pressed Talk (kept per session id inside the note), so one person's words are never filed under another's question.
+ * A simulated public case (the lap chole demo) gives each visitor session a fresh note of its own, as before.
+ * Without DATABASE_URL a note lives in this server's memory, and a recorded case's note also in a small file when ORBOX_NOTE_STORE_DIR is set;
+ * with neither, a service restart starts every note again from its pack. Every write is made against the version it read; a stale write is
+ * refused and redone from the fresh note, so a signature cannot be undone by a concurrent write.
  */
-const sessionKey = (context: Context) => context.noteCase;
+const sessionKey = (context: Context, sessionId: string) => (context.simulated ? `${context.storeKey}:${sessionId}` : context.storeKey);
 const bad = (error: string, status = 400) => Response.json({ error }, { status });
 
 type RequestBody = {
@@ -63,11 +70,13 @@ type RequestBody = {
   sessionId?: string;
   caseId?: string;
   text?: string;
+  /** For edit: the sentence as the sender saw it; a note that holds other words refuses the edit. */
+  expectedText?: string;
   slot?: string;
   currentState?: NoteAgentState;
 };
 
-type Context = { sheet: BeatSheet; noteCase: string; seed: NoteSeed | null; candidates: Candidate[] };
+type Context = { sheet: BeatSheet; noteCase: string; storeKey: string; simulated: boolean; seed: NoteSeed | null; candidates: Candidate[] };
 
 /** Proposals come from the pack (seed, transcript, events), never from the request. A pack that cannot be read gives the seed alone. */
 async function candidatesFor(caseId: string, sheet: BeatSheet, seed: NoteSeed | null, manifest: { procedure?: string }): Promise<Candidate[]> {
@@ -86,7 +95,7 @@ async function contextFor(caseId: string | null | undefined): Promise<Context | 
   const found = await readNoteContext(caseId);
   const resolved = found ? resolveSheet(found.manifest) : null;
   if (!found || !resolved) return null;
-  return { sheet: resolved.sheet, noteCase: resolved.noteCase, seed: found.seed, candidates: await candidatesFor(caseId, resolved.sheet, found.seed, found.manifest) };
+  return { sheet: resolved.sheet, noteCase: resolved.noteCase, storeKey: resolved.storeKey, simulated: resolved.simulated, seed: found.seed, candidates: await candidatesFor(caseId, resolved.sheet, found.seed, found.manifest) };
 }
 
 const startFor = (context: Context) => startState(context.noteCase, context.sheet, context.seed, context.candidates);
@@ -118,13 +127,14 @@ function safeClientState(context: Context, value: NoteAgentState | undefined): N
     lines = incoming.slice(0, 260).flatMap((line): NoteLineEx[] => {
       if (!line || typeof line.text !== "string" || !line.text.trim() || line.text.length > 600 || !known.has(line.slot)) return [];
       const text = line.text.trim();
-      if (line.from) {
+      if (line.from && !/^u\d+$/.test(line.from)) {
         const candidate = byId.get(line.from);
         if (!candidate || taken.has(candidate.id)) return [];
         taken.add(candidate.id);
         return [{ ...(keepId(line.id)), slot: line.slot, text, source: candidate.source, t_rel_ms: candidate.t_rel_ms, ...(candidate.cite ? { cite: candidate.cite } : {}), ...(candidate.value ? { value: candidate.value } : {}), cites: candidate.cites, from: candidate.id }];
       }
-      if (line.source !== "none" || line.t_rel_ms !== null) return [];
+      // A sentence sent from the Not placed list (u<number>) is typed words once its entry is gone.
+      if ((line.source !== "none" || line.t_rel_ms !== null)) return [];
       return [{ ...(keepId(line.id)), slot: line.slot, text, source: "none", t_rel_ms: null, ...(typeof line.value === "string" && line.value ? { value: line.value.slice(0, 600) } : {}) }];
     });
     picks = Object.fromEntries(Object.entries(value.picks ?? {}).filter(([slot, index]) => known.has(slot) && Number.isInteger(index) && index >= 0 && index < lines.length));
@@ -141,8 +151,8 @@ function safeClientState(context: Context, value: NoteAgentState | undefined): N
   return next;
 }
 
-async function stateFor(key: string, context: Context) {
-  const stored = await loadSession(key);
+async function stateFor(key: string, context: Context, durable: boolean) {
+  const stored = await loadSession(key, durable);
   const usable = stored && stored.state.caseId === context.noteCase && stored.state.sheetId === context.sheet.id ? stored : null;
   // A note stored before sentences had ids gets them now.
   return usable ? { ...usable, state: withIds(usable.state) } : null;
@@ -155,9 +165,10 @@ export async function GET(request: Request) {
   if (sessionId.length > MAX_SESSION_ID) return bad("sessionId is too long", 413);
   const context = await contextFor(params.get("caseId"));
   if (!context) return Response.json({ error: "This case has no note sheet" }, { status: 404 });
-  const stored = await stateFor(sessionKey(context), context);
+  const stored = await stateFor(sessionKey(context, sessionId), context, !context.simulated);
   return Response.json({
-    state: stored?.state ?? startFor(context),
+    // This session's view: its own waiting question and question count.
+    state: stored ? viewFor(stored.state, asksOf(stored, sessionId)) : startFor(context),
     speech: {
       realtime: Boolean(process.env.ELEVENLABS_API_KEY),
       tts: Boolean(process.env.ELEVENLABS_API_KEY),
@@ -178,7 +189,9 @@ export async function POST(request: Request) {
   if (typeof body.sessionId !== "string") return bad("sessionId must be text");
   if (body.caseId != null && typeof body.caseId !== "string") return bad("caseId must be text");
   if (body.text != null && typeof body.text !== "string") return bad("text must be text");
+  if (body.expectedText != null && typeof body.expectedText !== "string") return bad("expectedText must be text");
   if (body.action != null && !["commit", "sign", "pick", "insert", "edit", "remove", "ask", "dismiss"].includes(body.action)) return bad("Unknown action");
+  if (body.action === "edit" && typeof body.expectedText !== "string") return bad("expectedText is required to edit a sentence");
   if (body.slot != null && typeof body.slot !== "string") return bad("slot must be text");
   if (body.candidateId != null && typeof body.candidateId !== "string") return bad("candidateId must be text");
   if (body.lineId != null && typeof body.lineId !== "string") return bad("lineId must be text");
@@ -190,11 +203,29 @@ export async function POST(request: Request) {
 
   const context = await contextFor(body.caseId);
   if (!context) return Response.json({ error: "This case has no note sheet" }, { status: 404 });
+  // Every write is made against the version it read. A refused write means another request got in between: redo this one on the fresh note.
+  for (let attempt = 0; attempt < 8; attempt += 1) {
+    const response = await applyOnce(body, sessionId, context);
+    if (response) return response;
+  }
+  return bad("The note is being changed by someone else. Try again.", 409);
+}
+
+/** One try at the request against the note as it is now. Null: the note changed under it, nothing was written, try again. */
+async function applyOnce(body: RequestBody, sessionId: string, context: Context): Promise<Response | null> {
   const machineSheet = context.sheet;
-  const key = sessionKey(context);
-  const stored = await stateFor(key, context);
-  const baseState = stored?.state ?? safeClientState(context, body.currentState);
+  const durable = !context.simulated;
+  const key = sessionKey(context, sessionId);
+  const stored = await stateFor(key, context, durable);
+  const expected = stored ? (stored.version ?? 0) : null;
+  const mine = asksOf(stored, sessionId);
+  const baseState = stored ? viewFor(stored.state, mine) : safeClientState(context, body.currentState);
   const priorText = stored?.committedText ?? "";
+  /** Writes this session's view as the note (false: the note moved on, nothing written). */
+  const persist = (view: NoteAgentState, committedText: string, committed = 0) => {
+    const { state, asks } = splitView(view, stored, sessionId, committed);
+    return saveSession(key, { state, committedText, commits: (stored?.commits ?? 0) + committed, asks }, expected, durable);
+  };
 
   // A signed note is closed: nothing changes.
   if (baseState.signed && body.action !== "sign") return bad("This note is signed", 409);
@@ -212,7 +243,7 @@ export async function POST(request: Request) {
     if (!option || baseState.signed || typeof body.slot !== "string") return Response.json({ error: "That value cannot be picked" }, { status: 400 });
     const picked: NoteAgentState = { ...baseState, picks: { ...baseState.picks, [body.slot]: option.index } };
     picked.draftNote = layoutDraft(machineSheet, picked);
-    await saveSession(key, { state: picked, committedText: priorText, commits: stored?.commits ?? 0 });
+    if (!(await persist(picked, priorText))) return null;
     return Response.json({ state: picked, say: null, mode: "keyword" });
   }
 
@@ -226,7 +257,7 @@ export async function POST(request: Request) {
       pendingQuestionSlot: null,
       compiledVisualList: compileVisualList(machineSheet, baseState, priorText),
     };
-    await saveSession(key, { state: signed, committedText: priorText, commits: stored?.commits ?? 0 });
+    if (!(await persist(signed, priorText))) return null;
     return Response.json({ state: signed, say: null, mode: "signed" });
   }
 
@@ -236,15 +267,15 @@ export async function POST(request: Request) {
     try {
       let edited: NoteAgentState;
       if (body.action === "insert") {
-        const candidate = context.candidates.find((entry) => entry.id === body.candidateId);
+        const candidate = withUnplaced(context.candidates, baseState).find((entry) => entry.id === body.candidateId);
         if (!candidate) return bad("That sentence is not in this record");
         edited = insertCandidate(machineSheet, baseState, candidate, body.slot ?? null);
       } else if (body.action === "edit") {
-        edited = editLine(machineSheet, baseState, body.lineId ?? "", body.text ?? "");
+        edited = editLine(machineSheet, baseState, body.lineId ?? "", body.text ?? "", body.expectedText ?? "");
       } else {
         edited = removeLine(machineSheet, baseState, body.lineId ?? "");
       }
-      await saveSession(key, { state: edited, committedText: priorText, commits: stored?.commits ?? 0 });
+      if (!(await persist(edited, priorText))) return null;
       return Response.json({ state: edited, say: null, mode: "keyword" });
     } catch (error) {
       if (error instanceof NoteStaleError) return bad(error.message, 409);
@@ -256,7 +287,7 @@ export async function POST(request: Request) {
   if (body.action === "dismiss") {
     // Stop was pressed: a question nobody can answer any more is withdrawn, so no later sentence is filed under it.
     const dismissed = dismissQuestion(baseState);
-    if (dismissed !== baseState) await saveSession(key, { state: dismissed, committedText: priorText, commits: stored?.commits ?? 0 });
+    if (dismissed !== baseState && !(await persist(dismissed, priorText))) return null;
     return Response.json({ state: dismissed, say: null, mode: "keyword" });
   }
 
@@ -265,27 +296,35 @@ export async function POST(request: Request) {
     if (!slotQuestions) return Response.json({ state: baseState, say: null, mode: "keyword" });
     const waiting = baseState.pendingQuestionSlot ? machineSheet.slots.find((slot) => slot.id === baseState.pendingQuestionSlot) : null;
     if (waiting?.mouth.say) return Response.json({ state: baseState, say: waiting.mouth.say, mode: "keyword" });
-    const question = nextQuestion(machineSheet, baseState, context.candidates);
+    const question = nextQuestion(machineSheet, baseState, withUnplaced(context.candidates, baseState));
     if (!question?.mouth.say) return Response.json({ state: baseState, say: null, mode: "keyword" });
     const asked = markAsked(baseState, question);
-    await saveSession(key, { state: asked, committedText: priorText, commits: stored?.commits ?? 0 });
+    if (!(await persist(asked, priorText))) return null;
     return Response.json({ state: asked, say: question.mouth.say, mode: "keyword" });
   }
 
   const latestCommit = body.text?.trim();
   if (!latestCommit) return bad("A committed speech segment is required");
-  if (stored && stored.commits >= MAX_COMMITS) return bad("Too many lines in this session", 413);
+  // The cap is per session (per person), not per case.
+  if (mine.commits >= MAX_COMMITS) return bad("Too many lines in this session", 413);
+  // Filler ("okay", "one second") is nothing for a note: dropped, and a waiting question keeps waiting.
+  const kind = slotQuestions ? classifyReply(machineSheet, baseState, latestCommit) : "dictation";
+  if (kind === "filler") return Response.json({ state: baseState, say: null, mode: "keyword" });
   const committedText = [priorText, latestCommit].filter(Boolean).join(" ");
-  // On a slot sheet the words said after a question go in the slot it asked about, unless they plainly belong to another section;
-  // then they are placed by their words and the question keeps waiting.
-  const isAnswer = slotQuestions && Boolean(baseState.pendingQuestionSlot) && answersPending(machineSheet, baseState, latestCommit);
+  // On a slot sheet the words said after a question are filed under it only when they are an answer; any other words are placed by
+  // their content, or kept in Not placed when they fit nothing, and the question keeps waiting.
+  const isAnswer = kind === "answer";
   let nextState = isAnswer
     ? answerQuestion(machineSheet, baseState, latestCommit)
     : keywordUpdate(machineSheet, baseState, latestCommit, committedText);
+  if (slotQuestions && !isAnswer) {
+    const placed = nextState.lines.length !== baseState.lines.length || machineSheet.slots.some((slot) => nextState.slots[slot.id] !== baseState.slots[slot.id]);
+    if (!placed) nextState = keepUnplaced(nextState, latestCommit);
+  }
   // The lap sheet keeps its own gap rules; every other sheet asks for what its required elements still lack.
   // On a slot sheet a question is asked when the surgeon presses Talk and then follows each answer; free dictation is never interrupted.
   const fallbackGap = slotQuestions
-    ? (isAnswer ? nextQuestion(machineSheet, nextState, context.candidates) : null)
+    ? (isAnswer ? nextQuestion(machineSheet, nextState, withUnplaced(context.candidates, nextState)) : null)
     : allowedGap(machineSheet, nextState, committedText, machineSheet.id === LAP_SHEET_ID ? LAP_AGE : 0);
   let selectedGapId: string | null = fallbackGap?.id ?? null;
   let mode: "gateway" | "keyword" = "keyword";
@@ -366,6 +405,6 @@ export async function POST(request: Request) {
     nextState = { ...nextState, pendingQuestionSlot: null };
   }
 
-  await saveSession(key, { state: nextState, committedText, commits: (stored?.commits ?? 0) + 1 });
+  if (!(await persist(nextState, committedText, 1))) return null;
   return Response.json({ state: nextState, say, mode });
 }

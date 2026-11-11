@@ -16,7 +16,7 @@ import {
   type BeatSheet,
   type NoteAgentState,
 } from "@/lib/note-agent";
-import { buildCandidates, recordFacts, resolveSheet, startState, type NoteLineEx } from "@/lib/note-agent/extras";
+import { buildCandidates, recordFacts, resolveSheet, startState, withUnplaced, type NoteLineEx } from "@/lib/note-agent/extras";
 import { NoteNabh } from "@/components/note-nabh";
 import { NoteProposals } from "@/components/note-proposals";
 import { SourceMark } from "@/components/note-source-mark";
@@ -375,7 +375,11 @@ function Agent({ pack, sheet, noteCase, onSigned, onSeek }: Props & { sheet: Bea
       });
       const data = await response.json() as { state?: NoteAgentState; error?: string };
       if (!response.ok || !data.state) {
-        if (response.status === 409) await reload().catch(() => undefined);
+        if (response.status === 409) {
+          // The note on the server is not what this view showed: show the note as it is, and close an edit made on the old wording.
+          await reload().catch(() => undefined);
+          setEditing(null);
+        }
         throw new Error(data.error ?? "That change could not be made.");
       }
       stateRef.current = data.state;
@@ -432,7 +436,11 @@ function Agent({ pack, sheet, noteCase, onSigned, onSeek }: Props & { sheet: Bea
       });
       const data = await response.json() as { state?: NoteAgentState; error?: string };
       if (!response.ok || !data.state) {
-        if (response.status === 409) await reload().catch(() => undefined);
+        if (response.status === 409) {
+          // The note on the server is not what this view showed: show the note as it is, and close an edit made on the old wording.
+          await reload().catch(() => undefined);
+          setEditing(null);
+        }
         throw new Error(data.error ?? "That value could not be picked.");
       }
       stateRef.current = data.state;
@@ -536,7 +544,7 @@ function Agent({ pack, sheet, noteCase, onSigned, onSeek }: Props & { sheet: Bea
         {error ? <p role="alert" className="mt-3 text-xs text-red-700">{error}</p> : null}
 
         {layout && !state.signed ? (
-          <NoteProposals pack={pack} sheet={sheet} state={state} candidates={candidates} disabled={busy} onSeek={onSeek} onInsert={(candidateId, slot) => void act({ action: "insert", candidateId, ...(slot ? { slot } : {}) })} />
+          <NoteProposals pack={pack} sheet={sheet} state={state} candidates={withUnplaced(candidates, state)} disabled={busy} onSeek={onSeek} onInsert={(candidateId, slot) => void act({ action: "insert", candidateId, ...(slot ? { slot } : {}) })} />
         ) : null}
 
         {layout ? <NoteNabh sheet={sheet} state={state} onJump={jump} /> : null}
@@ -574,7 +582,7 @@ function Agent({ pack, sheet, noteCase, onSigned, onSeek }: Props & { sheet: Bea
                                 className="flex w-full flex-wrap items-end gap-2"
                                 onSubmit={(event) => {
                                   event.preventDefault();
-                                  void act({ action: "edit", lineId, text: editText }).then((ok) => { if (ok) setEditing(null); });
+                                  void act({ action: "edit", lineId, text: editText, expectedText: line.text }).then((ok) => { if (ok) setEditing(null); });
                                 }}
                               >
                                 <Textarea aria-label="Edit sentence" data-note-edit value={editText} onChange={(event) => setEditText(event.target.value)} className="min-h-16 flex-1 basis-56 rounded-sm border-zinc-300 text-xs" />

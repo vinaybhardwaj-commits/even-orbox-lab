@@ -5,7 +5,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { createServer } from "node:http";
-import { copyFileSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { copyFileSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { launch, lapRoleText, codecChrome, launchCodec } from "./ui-text.mjs";
@@ -130,6 +130,23 @@ npFixture("np-held", { seed: npSeed(GENERIC, [
 ]), team: [{ role: "Surgeon", name: "Test Surgeon" }, { role: "Anaesthetist", name: "Test Anaesthetist" }] });
 // the knee sheet (long section names) with a clinical line that fits no section: the Not placed list at 390
 npFixture("np-knee", { sheet: "even-tkr-v0", seed: JSON.stringify({ sheet: "even-tkr-v0", items: [{ slot: "drain", text: "No drain.", source: "none", t_rel_ms: null }] }), procedure: "Total knee replacement" });
+// noteprop-3: one fixture per check (a recorded case has one note for everybody)
+for (const id of ["np-n11", "np-n12", "np-n13", "np-n15", "np-n17", "np-n17ui", "np-n14", "np-n14b", "np-alias-a", "np-alias-b"]) npFixture(id);
+// two packs that declare the same note case: they are two cases and keep two notes
+for (const id of ["np-alias-a", "np-alias-b"]) {
+  const manifestPath = join(priv, id, "manifest.json");
+  const manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
+  manifest.note_agent = { case: "np-alias-shared", sheet: GENERIC };
+  writeFileSync(manifestPath, JSON.stringify(manifest));
+}
+// a simulated public case (like the lap chole demo): each visitor session has a note of its own
+notePack("np-sim", { sheet: "even-lap-chole-v0", seed: null });
+{
+  const manifestPath = join(priv, "np-sim/manifest.json");
+  const manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
+  manifest.flag = "simulated";
+  writeFileSync(manifestPath, JSON.stringify(manifest));
+}
 // pack prose that names an alarm with its device code
 pack(join(priv, "np-code-prose"));
 {
@@ -1660,24 +1677,23 @@ await check("UA3 Surgeon view of a recorded case with no sheet opens a usable no
       const packJson = await (await fetch(`${base}/api/cases/${encodeURIComponent(caseSelect)}`)).json();
       const clipAt = packJson.media.fieldClips.find((clip) => clip.available && 1800000 >= clip.t_start && 1800000 < clip.t_end);
       const wanted = clipAt ? (1800000 - clipAt.t_start) / 1000 : null;
-      await p.getByText("Transient MAP dip recovered after anaesthetic adjustment").first().click();
-      const start = Date.now();
-      let lit = null; let worstRunAhead = 0;
-      while (Date.now() - start < 3000) {
-        const l = await lum();
-        const s = await seconds();
-        if (l > 20) { lit = Date.now() - start; break; }
-        worstRunAhead = Math.max(worstRunAhead, s - 1800);
-        await p.waitForTimeout(150);
-      }
-      assert.ok(lit !== null, "the pane stayed dark for 3 s");
-      assert.ok(worstRunAhead <= 2, `the timecode ran ${worstRunAhead} s past 00:30:00 while the pane was dark`);
-      // A lit pane can be the old clip's frame while the seek waits. The new clip must be at the target, with a frame, soon after the click.
       assert.ok(wanted !== null, "a clip covers T+30:00");
-      const seen = await p.evaluate(() => { const v = document.querySelector("[data-film-pane] video"); return v ? { t: v.currentTime, ready: v.readyState } : null; });
-      assert.ok(seen, "the film pane holds a video");
-      const reached = await p.waitForFunction((target) => { const v = document.querySelector("[data-film-pane] video"); return Boolean(v) && Math.abs(v.currentTime - target) <= 1 && v.readyState >= 2; }, wanted, { timeout: Math.max(100, 1500 - (Date.now() - start)) }).then(() => true, () => false);
-      assert.ok(reached, `video.currentTime is not within 1 s of ${wanted} s with a frame 1.5 s after the click (it was ${JSON.stringify(seen)})`);
+      await p.getByText("Transient MAP dip recovered after anaesthetic adjustment").first().click();
+      // A direct timer from the click: the first moment the film's video is within 1 s of the target, holds a frame (readyState 2 or more)
+      // and is not seeking. A lit pane can be the old clip's frame, so "the pane is lit" is not the measure, and there is no later
+      // path that passes: when the moment comes after 1.5 s the check fails.
+      const start = Date.now();
+      let reachedAt = null; let worstRunAhead = 0; let seen = null;
+      while (Date.now() - start < 6000) {
+        seen = await p.evaluate(() => { const v = document.querySelector("[data-film-pane] video"); return v ? { t: v.currentTime, ready: v.readyState, seeking: v.seeking } : null; });
+        if (seen && Math.abs(seen.t - wanted) <= 1 && seen.ready >= 2 && !seen.seeking) { reachedAt = Date.now() - start; break; }
+        worstRunAhead = Math.max(worstRunAhead, (await seconds()) - 1800);
+        await p.waitForTimeout(40);
+      }
+      assert.ok(reachedAt !== null, `the video never got within 1 s of ${wanted} s with a frame in 6 s (last: ${JSON.stringify(seen)})`);
+      assert.ok(reachedAt <= 1500, `click to the correct frame took ${reachedAt} ms (limit 1500 ms)`);
+      assert.ok(worstRunAhead <= 2, `the timecode ran ${worstRunAhead} s past 00:30:00 while the clip was not at the target`);
+      assert.ok(await lum() > 20, "the film pane is not lit at the target");
     } finally { await b.close(); }
   });
 }
@@ -1699,13 +1715,13 @@ await check("NP1 proposals: insert puts the pack's sentence in the slot with its
   assert.equal(inserted.status, 200, JSON.stringify(inserted.json));
   const line = inserted.json.state.lines.find((entry) => entry.from === "lnp-2");
   assert.deepEqual([line.slot, line.source, line.t_rel_ms, line.cite, line.cites], ["specimens", "heard", 600000, "np-2", ["np-2"]]);
-  const edited = await npPost(id, { action: "edit", lineId: line.id, text: "Gallbladder sent for histopathology." });
+  const edited = await npPost(id, { action: "edit", lineId: line.id, text: "Gallbladder sent for histopathology.", expectedText: line.text });
   assert.equal(edited.status, 200);
   const after = edited.json.state.lines.find((entry) => entry.id === line.id);
   assert.deepEqual([after.text, after.source, after.t_rel_ms, after.cites, after.from], ["Gallbladder sent for histopathology.", "heard", 600000, ["np-2"], "lnp-2"]);
   assert.match(edited.json.state.draftNote, /Gallbladder sent for histopathology\./);
-  assert.equal((await npPost(id, { action: "edit", lineId: line.id, text: "  " })).status, 400);
-  assert.equal((await npPost(id, { action: "edit", lineId: "n999", text: "x" })).status, 409);
+  assert.equal((await npPost(id, { action: "edit", lineId: line.id, text: "  ", expectedText: "Gallbladder sent for histopathology." })).status, 400);
+  assert.equal((await npPost(id, { action: "edit", lineId: "n999", text: "x", expectedText: "x" })).status, 409);
   const removed = await npPost(id, { action: "remove", lineId: line.id });
   assert.equal(removed.status, 200);
   assert.ok(!removed.json.state.lines.some((entry) => entry.from === "lnp-2"));
@@ -1794,7 +1810,7 @@ await check("NP7 a signed note is closed: insert, edit, remove and ask change no
   assert.equal((await npPost(id, { action: "sign" })).status, 200, "Sign is not held back by empty required elements");
   const before = JSON.stringify(await npState(id));
   const lineId = JSON.parse(before).lines[0].id;
-  for (const body of [{ action: "insert", candidateId: "lnp-5" }, { action: "edit", lineId, text: "Changed." }, { action: "remove", lineId }, { action: "ask" }, { action: "dismiss" }, { text: "More words." }]) assert.equal((await npPost(id, body)).status, 409, JSON.stringify(body));
+  for (const body of [{ action: "insert", candidateId: "lnp-5" }, { action: "edit", lineId, text: "Changed.", expectedText: "x" }, { action: "remove", lineId }, { action: "ask" }, { action: "dismiss" }, { text: "More words." }]) assert.equal((await npPost(id, body)).status, 409, JSON.stringify(body));
   assert.equal(JSON.stringify(await npState(id)), before);
   assert.ok(JSON.parse(before).lines.find((line) => line.from === "lnp-2").cites.includes("np-2"), "the signed note keeps its citation ids");
 });
@@ -1802,11 +1818,12 @@ await check("N1 a question that is not on screen never takes the next sentence: 
   const id = NPC.reload;
   const asked = await npPost(id, { action: "ask" });
   assert.equal(asked.json.say, "Who assisted you?");
-  // a fresh load (another session id, as after a reload) still sees the waiting question
-  const loaded = (await noteGet(id, "after-reload")).state;
+  // a reload keeps the tab's session id and sees the waiting question; another session does not (the question is the asker's)
+  const loaded = (await noteGet(id, "np-session")).state;
   assert.equal(loaded.pendingQuestionSlot, "surgeon_assistants");
+  assert.equal((await noteGet(id, "after-reload")).state.pendingQuestionSlot, null, "another session was never asked");
   // the words are about blood loss and a drain: they are not the answer to "Who assisted you?"
-  const said = await npPost(id, { text: "Blood loss was about 50 ml and no drain was left." }, "after-reload");
+  const said = await npPost(id, { text: "Blood loss was about 50 ml and no drain was left." });
   assert.equal(said.status, 200);
   assert.ok(!said.json.state.lines.some((line) => line.slot === "surgeon_assistants"), "nothing was filed under the question");
   assert.ok(said.json.state.lines.some((line) => line.slot === "blood_loss" && /50 ml/.test(line.text)), "the words went to their own section");
@@ -1847,14 +1864,16 @@ await check("N1 Stop withdraws the waiting question: it leaves the screen and th
     await p.getByRole("button", { name: "Surgeon", exact: true }).click();
     await p.getByRole("button", { name: /Talk operative note/ }).click();
     await p.locator("[data-question]").waitFor();
-    assert.equal((await noteGet(NPC.stop, "x")).state.pendingQuestionSlot, "surgeon_assistants");
+    const tabId = await p.evaluate((key) => sessionStorage.getItem(key), `ot-note-agent:session:${NPC.stop}`);
+    assert.ok(tabId, "the tab has a session id");
+    assert.equal((await noteGet(NPC.stop, tabId)).state.pendingQuestionSlot, "surgeon_assistants");
     await p.getByRole("button", { name: /Stop listening/ }).click();
     await p.waitForFunction(() => !document.querySelector("[data-question]"));
-    const state = (await noteGet(NPC.stop, "x")).state;
+    const state = (await noteGet(NPC.stop, tabId)).state;
     assert.equal(state.pendingQuestionSlot, null, "no question waits on the server");
     assert.equal(state.questionsAsked, 0, "a withdrawn question is not counted");
     assert.equal(state.slots.surgeon_assistants, "empty");
-    const typed = await npPost(NPC.stop, { text: "Specimen sent for histopathology in formalin." });
+    const typed = await npPost(NPC.stop, { text: "Specimen sent for histopathology in formalin." }, tabId);
     assert.ok(!typed.json.state.lines.some((line) => line.slot === "surgeon_assistants"), "nothing is filed under a withdrawn question");
     await ctx.close();
   } finally { await b.close(); }
@@ -1871,7 +1890,7 @@ await check("N2 edit and remove address a sentence by a stable id: a stale view 
   const removed = await npPost(id, { action: "remove", lineId: specimens });
   assert.equal(removed.status, 200);
   const after = JSON.stringify(removed.json.state);
-  for (const body of [{ action: "remove", lineId: specimens }, { action: "edit", lineId: specimens, text: "Changed." }, { action: "remove", lineId: "n9999" }, { action: "remove", index: 1 }, { action: "edit", index: 1, text: "Changed." }, { action: "remove" }]) {
+  for (const body of [{ action: "remove", lineId: specimens }, { action: "edit", lineId: specimens, text: "Changed.", expectedText: "x" }, { action: "remove", lineId: "n9999" }, { action: "remove", index: 1 }, { action: "edit", index: 1, text: "Changed.", expectedText: "x" }, { action: "remove" }]) {
     assert.equal((await npPost(id, body)).status, 409, JSON.stringify(body));
   }
   assert.equal(JSON.stringify(await npState(id)), after, "a refused request changes nothing");
@@ -1882,7 +1901,7 @@ await check("N2 edit and remove address a sentence by a stable id: a stale view 
   assert.notEqual(reborn, specimens);
   assert.ok(![counts, specimens].includes(reborn));
   // a new tab's view of the note (a different session id) addresses the same sentences
-  assert.equal((await npPost(id, { action: "edit", lineId: counts, text: "Counts are correct." }, "second-tab")).status, 200);
+  assert.equal((await npPost(id, { action: "edit", lineId: counts, text: "Counts are correct.", expectedText: two.json.state.lines.find((line) => line.id === counts).text }, "second-tab")).status, 200);
 });
 await check("N2 on the screen: a view that is out of date is refused with a message, the note is reloaded, and no other sentence is removed", async () => {
   const id = NPC.uistale;
@@ -1909,7 +1928,7 @@ await check("N9 a signed note is closed for the case, not the tab: another sessi
   assert.equal(other.signed, true, "another session sees the signed note");
   assert.ok(other.lines.some((line) => line.from === "lnp-2"));
   const lineId = other.lines[0].id;
-  for (const body of [{ text: "More words." }, { action: "insert", candidateId: "lnp-5" }, { action: "edit", lineId, text: "x" }, { action: "remove", lineId }, { action: "ask" }]) assert.equal((await npPost(id, body, "tab-b")).status, 409, JSON.stringify(body));
+  for (const body of [{ text: "More words." }, { action: "insert", candidateId: "lnp-5" }, { action: "edit", lineId, text: "x", expectedText: "x" }, { action: "remove", lineId }, { action: "ask" }]) assert.equal((await npPost(id, body, "tab-b")).status, 409, JSON.stringify(body));
   const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
   try {
     const p = await ctx.newPage();
@@ -2114,6 +2133,199 @@ await check("G7 pack prose that names an alarm shows no device code on any role 
     rows += (text.match(/NIBP high alarm, medium priority/g) ?? []).length;
   }
   assert.ok(rows > 0, "the alarm prose was shown, without its code");
+});
+
+// ---- demo-noteprop addendum 3: N11-N17 (the reviewer's scenarios)
+const spawnServer = (extraPort, env) => spawn("npx", ["next", "start", "-p", String(extraPort), "-H", "127.0.0.1"], { cwd: root, env: { ...process.env, ORBOX_PRIVATE_CASES_DIR: priv, ...env }, stdio: "ignore", detached: true });
+const waitUp = async (base) => { for (let i = 0; i < 80; i += 1) { try { if ((await fetch(base)).ok) return; } catch {} await new Promise((r) => setTimeout(r, 500)); } throw new Error(`${base} did not start`); };
+const stopServer = (child) => new Promise((resolve) => { try { process.kill(-child.pid); } catch {} setTimeout(resolve, 800); });
+const lineIn = (state, slot) => state.lines.filter((line) => line.slot === slot);
+
+await check("N11 filler is not an answer: 'Okay, give me one second.' after a team question files nothing and the question keeps waiting; an answer with a name does fill the slot; words that fit no section wait in Not placed", async () => {
+  const id = "np-n11";
+  const asked = await npPost(id, { action: "ask" }, "surgeon-1");
+  assert.equal(asked.json.state.pendingQuestionSlot, "surgeon_assistants");
+  const count = asked.json.state.questionsAsked;
+  for (const filler of ["Okay, give me one second.", "Hmm.", "Okay.", "One second please", "um, yeah"]) {
+    const got = await npPost(id, { text: filler }, "surgeon-1");
+    assert.equal(got.status, 200, filler);
+    assert.equal(got.json.state.pendingQuestionSlot, "surgeon_assistants", `${filler}: the question keeps waiting`);
+    assert.equal(got.json.say, null, `${filler}: no next question`);
+    assert.equal(got.json.state.questionsAsked, count);
+    assert.ok(!got.json.state.lines.some((line) => /second|hmm|okay|yeah/i.test(line.text)), `${filler}: filler is not in the note`);
+    assert.equal(lineIn(got.json.state, "surgeon_assistants").length, 0, `${filler}: nothing under the team question`);
+  }
+  // words that belong to another section go there, and the question still waits
+  const other = await npPost(id, { text: "Specimen sent for histopathology in formalin." }, "surgeon-1");
+  assert.equal(other.json.state.pendingQuestionSlot, "surgeon_assistants");
+  assert.equal(lineIn(other.json.state, "surgeon_assistants").length, 0);
+  assert.equal(lineIn(other.json.state, "specimens").length, 1);
+  // words that fit no section and are no answer: kept in Not placed, not in the note
+  const none = await npPost(id, { text: "The weather outside is lovely today." }, "surgeon-1");
+  assert.equal(none.json.state.pendingQuestionSlot, "surgeon_assistants");
+  assert.equal(none.json.state.lines.length, other.json.state.lines.length, "nothing filed");
+  assert.equal(none.json.state.unplaced.length, 1);
+  assert.match(none.json.state.unplaced[0].text, /weather/);
+  // sent to a section from the Not placed list, it is a sentence of the note and leaves the list
+  const sent = await npPost(id, { action: "insert", candidateId: none.json.state.unplaced[0].id, slot: "findings" }, "surgeon-1");
+  assert.equal(sent.status, 200, JSON.stringify(sent.json));
+  assert.equal(sent.json.state.unplaced.length, 0);
+  assert.ok(lineIn(sent.json.state, "findings").some((line) => /weather/.test(line.text)));
+  // a name is an answer
+  const answer = await npPost(id, { text: "Dr Rao and Dr Mehta assisted me." }, "surgeon-1");
+  assert.equal(lineIn(answer.json.state, "surgeon_assistants").length, 1);
+  assert.match(lineIn(answer.json.state, "surgeon_assistants")[0].text, /Rao/);
+  assert.ok(answer.json.say, "the next question follows the answer");
+  // a negative is an answer to the next question; so is a value
+  const next = answer.json.state.pendingQuestionSlot;
+  const negative = await npPost(id, { text: "None." }, "surgeon-1");
+  assert.equal(lineIn(negative.json.state, next).length, 1, "a negative is filed under the asked section");
+});
+
+await check("N12 the waiting question belongs to the session that asked: another tab's words are not filed under it and do not trigger the next question; the asker's question and count are untouched", async () => {
+  const id = "np-n12";
+  const a = await npPost(id, { action: "ask" }, "tab-a");
+  assert.equal(a.json.state.pendingQuestionSlot, "surgeon_assistants");
+  const seenByB = (await noteGet(id, "tab-b")).state;
+  assert.equal(seenByB.pendingQuestionSlot, null, "tab B was never asked");
+  assert.equal(seenByB.questionsAsked, 0);
+  // B dictates a sentence that fits no section, and another that is a value
+  for (const words of ["The patient went to the recovery room and was stable.", "Blood loss about 150 mL."]) {
+    const b = await npPost(id, { text: words }, "tab-b");
+    assert.equal(b.status, 200);
+    assert.equal(b.json.say, null, "B's dictation does not trigger a question");
+    assert.equal(b.json.state.pendingQuestionSlot, null);
+    assert.equal(b.json.state.questionsAsked, 0);
+    assert.equal(lineIn(b.json.state, "surgeon_assistants").length, 0, "nothing of B's is filed under A's question");
+  }
+  // A's question is still waiting, with its count, and A's answer fills it
+  const stillA = (await noteGet(id, "tab-a")).state;
+  assert.equal(stillA.pendingQuestionSlot, "surgeon_assistants");
+  assert.equal(stillA.questionsAsked, 1);
+  const answer = await npPost(id, { text: "Dr Rao assisted me." }, "tab-a");
+  assert.equal(lineIn(answer.json.state, "surgeon_assistants").length, 1);
+  assert.equal(answer.json.state.questionsAsked, 2);
+  assert.equal((await noteGet(id, "tab-b")).state.questionsAsked, 0, "B's count is B's own");
+  // B can press Talk and gets a question of its own (cap is per session too)
+  assert.equal((await npPost(id, { action: "ask" }, "tab-b")).json.state.questionsAsked, 1);
+});
+
+await check("N13 a simulated public case keeps one fresh note per visitor; the line cap is per session; a recorded case shares one note", async () => {
+  // simulated: visitor 1 signs, visitor 2 opens an unsigned note with controls
+  assert.equal((await npPost("np-sim", { action: "sign" }, "visitor-1")).status, 200);
+  assert.equal((await noteGet("np-sim", "visitor-1")).state.signed, true);
+  const second = (await noteGet("np-sim", "visitor-2")).state;
+  assert.equal(second.signed, false, "a new visitor does not see another's signed note");
+  assert.equal((await npPost("np-sim", { text: "Calot's triangle was dissected." }, "visitor-2")).status, 200, "and can write");
+  // recorded: the cap is per session, not per case
+  const id = "np-n13";
+  const first = await npPost(id, { text: "Specimen sent for histopathology in formalin." }, "writer-0");
+  assert.equal(first.status, 200);
+  for (let i = 1; i < 200; i += 1) {
+    const got = await npPost(id, { text: `Specimen ${i} sent for histopathology in formalin.` }, "writer-0");
+    assert.equal(got.status, 200, `line ${i}`);
+  }
+  assert.equal((await npPost(id, { text: "One more specimen sent for histopathology." }, "writer-0")).status, 413, "writer-0 is at its own cap");
+  const fresh = await npPost(id, { text: "Counts are correct and the swabs match." }, "writer-1");
+  assert.equal(fresh.status, 200, "a new person on the same case is not at the cap");
+  assert.ok(fresh.json.state.lines.length > 1, "and writes into the one shared note");
+});
+
+await check("N16 the note is keyed by the pack's case id: two packs that declare one note case keep two notes", async () => {
+  assert.equal((await npPost("np-alias-a", { action: "sign" }, "s1")).status, 200);
+  assert.equal((await noteGet("np-alias-a", "s1")).state.signed, true);
+  const other = (await noteGet("np-alias-b", "s1")).state;
+  assert.equal(other.signed, false, "the other pack's note is not signed");
+  assert.equal((await npPost("np-alias-b", { text: "Specimen sent for histopathology in formalin." }, "s1")).status, 200);
+  assert.equal((await noteGet("np-alias-a", "s1")).state.lines.filter((line) => /histopathology/.test(line.text)).length, 0, "and it wrote nothing into the first");
+});
+
+await check("N17 two edits of one sentence: the second, made on a view that no longer matches, is refused (409) and the first stays; the screen reloads", async () => {
+  const id = "np-n17";
+  const inserted = await npPost(id, { action: "insert", candidateId: "lnp-2" }, "tab-a");
+  const line = inserted.json.state.lines.find((entry) => entry.from === "lnp-2");
+  const edit = (text, expectedText, sessionId) => npPost(id, { action: "edit", lineId: line.id, text, expectedText }, sessionId);
+  assert.equal((await edit("Gallbladder sent in formalin.", line.text, "tab-b")).status, 200);
+  const late = await edit("Specimen sent to the lab.", line.text, "tab-a");
+  assert.equal(late.status, 409, "the other tab's wording is not overwritten");
+  assert.match(late.json.error, /changed by someone else/);
+  assert.equal((await npState(id)).lines.find((entry) => entry.id === line.id).text, "Gallbladder sent in formalin.");
+  assert.equal((await edit("Specimen sent to the lab.", "Gallbladder sent in formalin.", "tab-a")).status, 200, "an edit made on the current wording goes through");
+  assert.equal((await npPost(id, { action: "edit", lineId: line.id, text: "x" }, "tab-a")).status, 400, "an edit with no expected text is refused");
+  // the screen
+  const ui = "np-n17ui";
+  await npPost(ui, { action: "insert", candidateId: "lnp-2" }, "tab-x");
+  await surgeon(ui, true);
+  await agent().locator("[data-note-slot=specimens] [data-note-edit-open]").first().click();
+  const shown = (await noteGet(ui, "tab-x")).state.lines.find((entry) => entry.from === "lnp-2");
+  assert.equal((await npPost(ui, { action: "edit", lineId: shown.id, text: "Changed by another tab.", expectedText: shown.text }, "tab-y")).status, 200);
+  await agent().locator("[data-note-edit]").fill("My wording.");
+  await agent().getByRole("button", { name: "Save" }).click();
+  await agent().locator("[role=alert]").waitFor();
+  await page.waitForFunction(() => document.body.innerText.includes("Changed by another tab."));
+  assert.ok(!(await agent().innerText()).includes("My wording."), "the screen shows the other tab's wording after the refusal");
+});
+
+await check("N15 Sign cannot be undone by a concurrent write: with a database-sized pause on every load and save, a sign among 14 commits stays signed and no accepted line is lost", async () => {
+  const id = "np-n15";
+  const extra = port + 3;
+  const base = `http://127.0.0.1:${extra}`;
+  const child = spawnServer(extra, { ORBOX_NOTE_STORE_LATENCY_MS: "70" });
+  try {
+    await waitUp(base);
+    const send = (body, sessionId) => fetch(`${base}/api/note-agent`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ sessionId, caseId: id, ...body }) }).then(async (r) => ({ status: r.status, json: await r.json().catch(() => null) }));
+    await send({ text: "Specimen 0 sent for histopathology in formalin." }, "warm");
+    const jobs = [];
+    jobs.push(send({ action: "sign" }, "signer"));
+    for (let i = 1; i <= 14; i += 1) jobs.push(new Promise((resolve) => setTimeout(resolve, i * 22)).then(() => send({ text: `Specimen ${i} sent for histopathology in formalin.` }, `writer-${i}`).then((got) => ({ ...got, i }))));
+    const results = await Promise.all(jobs);
+    assert.equal(results[0].status, 200, "the signature itself is accepted");
+    const final = (await (await fetch(`${base}/api/note-agent?caseId=${id}&sessionId=check`)).json()).state;
+    assert.equal(final.signed, true, "the signature survived the concurrent writes");
+    for (const got of results.slice(1)) {
+      assert.ok([200, 409].includes(got.status), `commit ${got.i}: ${got.status}`);
+      if (got.status === 200) assert.ok(final.lines.some((line) => line.text.includes(`Specimen ${got.i} `)), `an accepted line ${got.i} is in the note`);
+    }
+    assert.ok(results.slice(1).some((got) => got.status === 409), "writes made after the signature were refused");
+  } finally { await stopServer(child); }
+});
+
+await check("N14 notes survive a restart when ORBOX_NOTE_STORE_DIR is set (one 0600 JSON file per recorded case, written whole); without it a restart starts again, as today; a simulated visitor's note is not written", async () => {
+  const dir = join(work, "note-store");
+  const extra = port + 4;
+  const base = `http://127.0.0.1:${extra}`;
+  const send = (body, sessionId) => fetch(`${base}/api/note-agent`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ sessionId, ...body }) }).then(async (r) => ({ status: r.status, json: await r.json().catch(() => null) }));
+  const read = (caseId) => fetch(`${base}/api/note-agent?caseId=${caseId}&sessionId=after`).then((r) => r.json());
+  let child = spawnServer(extra, { ORBOX_NOTE_STORE_DIR: dir });
+  try {
+    await waitUp(base);
+    assert.equal((await send({ caseId: "np-n14", action: "insert", candidateId: "lnp-2" }, "before")).status, 200);
+    assert.equal((await send({ caseId: "np-n14", action: "sign" }, "before")).status, 200);
+    assert.equal((await send({ caseId: "np-sim", action: "sign" }, "visitor-a")).status, 200);
+    const files = readdirSync(dir);
+    assert.equal(files.length, 1, `one file for the recorded case, none for the simulated visitor (${files.join()})`);
+    assert.ok(files[0].endsWith(".json") && files[0].includes("np-n14"));
+    assert.equal(statSync(join(dir, files[0])).mode & 0o777, 0o600);
+    JSON.parse(readFileSync(join(dir, files[0]), "utf8"));
+    await stopServer(child);
+    child = spawnServer(extra, { ORBOX_NOTE_STORE_DIR: dir });
+    await waitUp(base);
+    const after = (await read("np-n14")).state;
+    assert.equal(after.signed, true, "the signature is still there after the restart");
+    assert.ok(after.lines.some((line) => line.from === "lnp-2"));
+    assert.equal((await send({ caseId: "np-n14", text: "More words." }, "after")).status, 409, "and the note is still closed");
+    assert.equal((await read("np-sim")).state.signed, false, "a simulated visitor's note starts again");
+    assert.ok(!readdirSync(dir).some((name) => name.includes(".tmp")), "no half-written file is left");
+    await stopServer(child);
+    // without the variable: today's behaviour
+    child = spawnServer(extra, {});
+    await waitUp(base);
+    assert.equal((await send({ caseId: "np-n14b", action: "sign" }, "before")).status, 200);
+    await stopServer(child);
+    child = spawnServer(extra, {});
+    await waitUp(base);
+    assert.equal((await read("np-n14b")).state.signed, false, "no store directory: a restart starts the note again");
+  } finally { await stopServer(child); }
 });
 
 // (a refused stale request is an HTTP 409 the browser logs; the check that causes it expects it)

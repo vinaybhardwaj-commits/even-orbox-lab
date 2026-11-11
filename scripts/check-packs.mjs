@@ -1333,11 +1333,15 @@ const proseRead = await readCase("code-prose");
 check("NP-6 G7: pack prose that names an alarm loses its bracketed device code, as the alarm lane's label does; no pack shows one in events, clips or the role prose", () => {
   assert.equal(alarmProse("NIBP high (150038) alarm, medium priority"), "NIBP high alarm, medium priority");
   assert.equal(alarmProse("Pressure 120 over 80 (stable)"), "Pressure 120 over 80 (stable)");
+  // N19: a clinical number in brackets is not a device code. Only alarm prose, or a number in the device-code range (six digits starting 1), loses it.
+  for (const kept of ["Blood loss (500) mL", "Estimated blood loss (1500) mL", "Swab count (120) correct", "Fluid (250) mL given"]) assert.equal(alarmProse(kept), kept, kept);
+  assert.equal(alarmProse("Alarm (900) acknowledged"), "Alarm acknowledged", "a bracketed number in alarm prose is a code");
+  assert.equal(alarmProse("Event code (150038) logged"), "Event code logged", "a number in the device-code range is a code even outside alarm prose");
   assert.deepEqual(alarmProseDeep({ a: ["ABP mean (150039) low"], b: 3 }), { a: ["ABP mean low"], b: 3 });
-  assert.ok(!JSON.stringify([proseRead.events, proseRead.clips, proseRead.role]).match(/\(\d{3,}\)/), "a code reached the pack the viewer reads");
+  assert.ok(!JSON.stringify([proseRead.events, proseRead.clips, proseRead.role]).match(/\(1\d{5}\)/), "a code reached the pack the viewer reads");
   assert.match(proseRead.role.what_changed[0].text, /^NIBP high alarm, medium priority/);
   assert.match(proseRead.events[0].note, /^NIBP high alarm, medium priority, lasted 12 s\./);
-  for (const [id, item] of Object.entries(all)) assert.ok(!JSON.stringify([item.events, item.clips, item.role]).match(/\(\d{3,}\)/), id);
+  for (const [id, item] of Object.entries(all)) assert.ok(!JSON.stringify([item.events, item.clips, item.role]).match(/\(1\d{5}\)/), id);
   rmSync(proseDir, { recursive: true, force: true });
 });
 check("NP-7 G11 G12: the film cards print no clip source and the film has no caption model line", () => {
