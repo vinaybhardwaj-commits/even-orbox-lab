@@ -884,7 +884,7 @@ await check("5 interim milestones.json (object shape) loads: no milestones, no e
 // ---- demo-ui-fix3
 const post = (path, body, raw = false) => fetch(`${url}${path}`, { method: "POST", headers: { "content-type": "application/json" }, body: raw ? body : JSON.stringify(body) }).then(async (r) => ({ status: r.status, json: await r.json().catch(() => null) }));
 const noteGet = (caseId, sessionId) => fetch(`${url}/api/note-agent?caseId=${caseId}&sessionId=${sessionId}`).then((r) => r.json());
-await check("F3 note-agent route: malformed JSON, empty body, null, wrong types give 400; over the limits 413 or 400", async () => {
+await check("R3-3 note-agent route: malformed JSON, empty body, null, wrong types give 400; over the limits 413 or 400", async () => {
   for (const [label, body, raw] of [["not json", "{", true], ["empty", "", true], ["null", "null", true], ["array", "[]", true], ["number sessionId", { sessionId: 7, caseId: "seeded-plain", text: "x" }], ["number text", { sessionId: "s", caseId: "seeded-plain", text: 5 }], ["object caseId", { sessionId: "s", caseId: {}, text: "x" }], ["bad action", { sessionId: "s", caseId: "seeded-plain", action: 3 }]]) {
     const got = await post("/api/note-agent", body, raw);
     assert.equal(got.status, 400, `${label}: ${got.status}`);
@@ -901,7 +901,7 @@ await check("F3 note-agent route: malformed JSON, empty body, null, wrong types 
   for (let n = 0; n < 201 && last === 200; n += 1) last = (await post("/api/note-agent", { sessionId: "s-many", caseId: "seeded-plain", text: `line ${n}` })).status;
   assert.ok([400, 413].includes(last), `201st commit: ${last}`);
 });
-await check("F3 assistant route: malformed JSON, empty body, null, wrong types give 400; over the limit 413 or 400", async () => {
+await check("R3-3 assistant route: malformed JSON, empty body, null, wrong types give 400; over the limit 413 or 400", async () => {
   const ok = { question: "Any alarms?", fallback: { answer: "x", citations: [] } };
   assert.equal((await post("/api/assistant", ok)).status, 200);
   for (const [label, body, raw] of [["not json", "{", true], ["empty", "", true], ["null", "null", true], ["array", "[]", true], ["number question", { ...ok, question: 5 }], ["no fallback", { question: "q" }], ["null fallback", { question: "q", fallback: null }], ["number answer", { question: "q", fallback: { answer: 3, citations: [] } }], ["citations not a list", { question: "q", fallback: { answer: "x", citations: {} } }]]) {
@@ -910,7 +910,7 @@ await check("F3 assistant route: malformed JSON, empty body, null, wrong types g
   }
   assert.ok([400, 413].includes((await post("/api/assistant", { ...ok, question: "q".repeat(4001) })).status));
 });
-await check("F4 a signed note is closed: commit and pick return 409 and change nothing", async () => {
+await check("R3-4 a signed note is closed: commit and pick return 409 and change nothing", async () => {
   const sessionId = "signed-1";
   assert.equal((await post("/api/note-agent", { sessionId, caseId: "seeded-plain", text: "Tourniquet 300 mmHg." })).status, 200);
   assert.equal((await post("/api/note-agent", { sessionId, caseId: "seeded-plain", action: "sign" })).status, 200);
@@ -923,7 +923,7 @@ await check("F4 a signed note is closed: commit and pick return 409 and change n
   assert.equal((await post("/api/note-agent", { sessionId, caseId: "seeded-plain", action: "sign" })).status, 200);
   assert.equal(JSON.stringify((await noteGet("seeded-plain", sessionId)).state), before, "signing twice changes nothing");
 });
-await check("F9 sessions are keyed by sessionId plus case: the same id in another case leaves the first note alone", async () => {
+await check("R3-9 sessions are keyed by sessionId plus case: the same id in another case leaves the first note alone", async () => {
   const sessionId = "shared-id";
   assert.equal((await post("/api/note-agent", { sessionId, caseId: "seeded-plain", text: "Tourniquet inflated at 300 mmHg for 70 minutes." })).status, 200);
   const before = JSON.stringify((await noteGet("seeded-plain", sessionId)).state);
@@ -932,7 +932,7 @@ await check("F9 sessions are keyed by sessionId plus case: the same id in anothe
   assert.equal(JSON.stringify((await noteGet("seeded-plain", sessionId)).state), before, "first case's note is unchanged");
   assert.ok(JSON.stringify((await noteGet("seeded-plain-b", sessionId)).state).includes("250 mmHg"));
 });
-await check("F5 milestones are drawn once: a process event of the same kind within 60 s is not drawn or listed again", async () => {
+await check("R3-5 milestones are drawn once: a process event of the same kind within 60 s is not drawn or listed again", async () => {
   await mock(FIX, (j) => {
     const mark = j.milestones[0];
     j.events.push({ id: "ev-dup-on", kind: "process", label: "Patient on the table", note: "Seen at the table.", t_start: mark.t_rel_ms + 20000, t_end: mark.t_rel_ms + 20000 });
@@ -950,7 +950,7 @@ await check("F5 milestones are drawn once: a process event of the same kind with
   assert.equal((text.match(/Patient on the table/g) ?? []).length, 1, "listed once");
   await unmock(FIX);
 });
-await check("F13 note header reads OT note: no 'agent', no 'live collector'", async () => {
+await check("R3-13 note header reads OT note: no 'agent', no 'live collector'", async () => {
   await load("sim-lap-chole");
   await page.getByRole("button", { name: "Surgeon", exact: true }).click();
   await page.waitForTimeout(400);

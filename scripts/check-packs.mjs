@@ -690,12 +690,12 @@ check("6 note seed builder: EMR whitelist, no clock time or duration from the EM
 // ---- demo-ui-fix3
 let isMilestoneEcho = () => { throw new Error("milestones module missing"); };
 try { ({ isMilestoneEcho } = require(join(build, "milestones.js"))); } catch {}
-check("F1 assistant: two topics answer the one the record has and say Not in this record for the other", () => {
+check("R3-1 assistant: two topics answer the one the record has and say Not in this record for the other", () => {
   const a = extractiveAnswer("What was the blood loss and what was the pathology?", packs.tkr).answer;
   assert.ok(/blood loss/i.test(a) && /Pathology: Not in this record\./.test(a), a);
   assert.equal(extractiveAnswer("What was the pathology?", packs.tkr).answer, MISS);
 });
-check("F2 assistant: after-operation questions never return the intra-op dose; orders now may answer", () => {
+check("R3-2 assistant: after-operation questions never return the intra-op dose; orders now may answer", () => {
   const ordersNow = packs.tkr.role.orders_now.filter((order) => /cef/i.test(order));
   assert.ok(ordersNow.length, "fixture pack has an antibiotic order now");
   for (const q of ["Post-op antibiotics?", "Is the patient still on antibiotics?", "Are antibiotics continued tonight?", "Antibiotics on the ward?", "Antibiotics after handover?"]) {
@@ -707,7 +707,7 @@ check("F2 assistant: after-operation questions never return the intra-op dose; o
   assert.equal(extractiveAnswer("Post-op antibiotics?", bare).answer, MISS);
   assert.ok(/1\.5 g/.test(extractiveAnswer("What antibiotics were given?", packs.tkr).answer), "the intra-op question still answers");
 });
-check("F3 assistant: no raw line ids and no provenance wording in any answer", () => {
+check("R3-3 assistant: no raw line ids and no provenance wording in any answer", () => {
   const leak = /\b(?:r-t\d+|sv-\d+|ev-[a-z]+-?\w*)\b|Based on|spoken line/;
   for (const key of ["tkr", "open", "lap", "trackA"]) {
     const pack = packs[key];
@@ -719,7 +719,7 @@ check("F3 assistant: no raw line ids and no provenance wording in any answer", (
   const cited = extractiveAnswer("What antibiotics were given?", packs.tkr);
   assert.ok(cited.citations.length >= 1, "citations stay");
 });
-check("F4 assistant: weak word overlap is Not in this record; a fault question gets the record and no judgement", () => {
+check("R3-4 assistant: weak word overlap is Not in this record; a fault question gets the record and no judgement", () => {
   const social = { id: "x1", t_rel_ms: 9000, role: "speaker_0", kind: "social", text: "what a lovely time we had at the wedding", flags: [] };
   const mk = (transcript) => ({ ...packs.tkr, role: null, alarms: [], events: [], clips: [], timeline: [], watchlist: [], handoff: { summary: "", actions: [] }, meta: { ...packs.tkr.meta, medications: [] }, transcript });
   assert.equal(extractiveAnswer("What was the tourniquet time?", mk([social])).answer, MISS);
@@ -730,7 +730,7 @@ check("F4 assistant: weak word overlap is Not in this record; a fault question g
   assert.ok(!/blame|fault|score|judg/i.test(fault.answer) && fault.answer !== MISS && fault.citations.length >= 1, fault.answer);
   assert.equal(extractiveAnswer("Rate the surgeon", packs.tkr).answer, MISS);
 });
-check("F5 milestones: a process event the milestones already draw (same kind, within 60 s) is an echo", () => {
+check("R3-5 milestones: a process event the milestones already draw (same kind, within 60 s) is an echo", () => {
   const pack = { milestones: [{ id: "m1", kind: "patient_on_table", t_rel_ms: 60000, label: "Patient on the table" }] };
   assert.equal(isMilestoneEcho(pack, { id: "ev-table-on", kind: "process", label: "Patient on the table", t_start: 90000 }), true);
   assert.equal(isMilestoneEcho(pack, { id: "ev-table-on", kind: "process", label: "Patient on the table", t_start: 130000 }), false, "61 s apart");
@@ -739,7 +739,7 @@ check("F5 milestones: a process event the milestones already draw (same kind, wi
   const withEvents = packs.tkr.events.filter((event) => isMilestoneEcho(packs.tkr, event));
   assert.ok(withEvents.length >= 2 || !packs.tkr.milestones.length, `${withEvents.length} echoes on the TKR pack`);
 });
-check("F6 seed read: a Heard item whose cite matches no line, or whose time is outside the case, is ignored", () => {
+check("R3-6 seed read: a Heard item whose cite matches no line, or whose time is outside the case, is ignored", () => {
   const text = JSON.stringify({ sheet: "even-tkr-v0", items: [
     { slot: "drain", text: "ok", source: "heard", t_rel_ms: 1000, cite: "L1" },
     { slot: "drain", text: "no line", source: "heard", t_rel_ms: 1000, cite: "L9" },
@@ -754,7 +754,7 @@ check("F6 seed read: a Heard item whose cite matches no line, or whose time is o
     for (const item of packs[key].noteSeed?.items ?? []) assert.ok(item.source !== "heard" || ids.has(item.cite), `${key}: ${item.cite}`);
   }
 });
-check("F7 seed build: said-vs-written value, citeOf, Heard validity, open film pairs and slots", () => {
+check("R3-7 seed build: said-vs-written value, citeOf, Heard validity, open film pairs and slots", () => {
   const dir = mkdtempSync(join(tmpdir(), "orbox-seed2-"));
   try {
     const put = (name, value) => { mkdirSync(join(dir, name, ".."), { recursive: true }); writeFileSync(join(dir, name), typeof value === "string" ? value : JSON.stringify(value)); };
@@ -799,7 +799,7 @@ check("F7 seed build: said-vs-written value, citeOf, Heard validity, open film p
     assert.ok(seed.items.every((item) => item.source !== "heard" || ["L2", "C2", "D2", "T1"].includes(item.cite)));
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
-check("F8 open seed build: one Film sentence per moment, captions file under the film event's slot", () => {
+check("R3-8 open seed build: one Film sentence per moment, captions file under the film event's slot", () => {
   const dir = mkdtempSync(join(tmpdir(), "orbox-seed3-"));
   try {
     const put = (name, value) => { mkdirSync(join(dir, name, ".."), { recursive: true }); writeFileSync(join(dir, name), typeof value === "string" ? value : JSON.stringify(value)); };
@@ -810,11 +810,10 @@ check("F8 open seed build: one Film sentence per moment, captions file under the
       { id: "ev-08", t_start: 20000, t_end: 30000, kind: "field", label: "Soft tissue dissection and elevation" },
       { id: "ev-10", t_start: 50000, t_end: 60000, kind: "field", label: "Mucosal repair" },
     ]);
-    put("derived/timeline.json", [{ id: "tl-08", t_start: 20000, t_end: 30000, text: "Forceps and suction work along the buccal mucosa." }]);
+    put("derived/timeline.json", [{ id: "tl-08", t_start: 20000, t_end: 30000, text: "Soft tissue is dissected along the buccal mucosa." }]);
     put("derived/clips.json", [{ id: "c1", t_start: 0, t_end: 100000, media_filename: "c1.mp4" }]);
     put("captions.json", { clips: [{ id: "c1", file: "c1.mp4", captions: [
-      { t_start_s: 20, t_end_s: 25, text: "Forceps and suction are used along the alveolar ridge." },
-      { t_start_s: 22, t_end_s: 26, text: "The tissue is dissected and elevated." },
+      { t_start_s: 20, t_end_s: 25, text: "The tissue is dissected and elevated." },
       { t_start_s: 52, t_end_s: 56, text: "The mucosa is repaired and closed." },
     ] }] });
     execFileSync("node", [join(root, "scripts/build-note-seed.mjs"), dir], { stdio: "pipe" });
@@ -822,12 +821,13 @@ check("F8 open seed build: one Film sentence per moment, captions file under the
     const film = seed.items.filter((item) => item.source === "film");
     const times = film.map((item) => Math.round(item.t_rel_ms / 1000));
     assert.equal(new Set(times).size, times.length, `two Film sentences at one time: ${times}`);
-    assert.ok(film.some((item) => item.text.startsWith("Forceps and suction work")), "the timeline sentence is kept");
-    assert.equal(film.find((item) => item.t_rel_ms === 22000)?.slot, "exploration", "a dissection caption files under the dissection event");
+    assert.ok(film.some((item) => item.text.startsWith("Soft tissue is dissected")), "the timeline sentence is kept");
+    assert.ok(!film.some((item) => item.text.startsWith("The tissue is dissected")), "the caption beside it is not added");
+    assert.equal(film.find((item) => item.t_rel_ms === 20000)?.slot, "exploration", "a dissection sentence files under the dissection event, not mucosal repair");
     assert.equal(film.find((item) => item.text.startsWith("The mucosa"))?.slot, "mucosal_repair");
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
-check("F9 seeded packs on disk: blood-loss reconcile value and Heard cites among the event's own lines", () => {
+check("R3-9 seeded packs on disk: blood-loss reconcile value and Heard cites among the event's own lines", () => {
   const tkr = packs.tkr;
   if (!tkr.noteSeed) return;
   const heardLoss = tkr.noteSeed.items.find((item) => item.slot === "blood_loss" && item.source === "heard");
