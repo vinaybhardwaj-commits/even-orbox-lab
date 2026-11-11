@@ -19,7 +19,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import NoteAgent from "@/components/note-agent";
-import { isMilestoneEcho } from "@/lib/milestones";
+import { isMilestoneEcho, roomClock } from "@/lib/milestones";
 import type {
   AssistantAnswer,
   CaseListItem,
@@ -771,17 +771,6 @@ function FilmPlayer({
 
 const NOT_IN_PACK = "Not in this pack";
 
-/** Wall-clock HH:MM of case time `ms`, in the offset t0 is written with. Null when t0 cannot be read. */
-function roomClock(pack: CasePack, ms: number): string | null {
-  const t0 = pack.manifest.clock.t0;
-  const start = Date.parse(t0);
-  if (!Number.isFinite(start)) return null;
-  const zone = /([+-])(\d\d):?(\d\d)$/.exec(t0);
-  const offset = zone ? (zone[1] === "-" ? -1 : 1) * (Number(zone[2]) * 60 + Number(zone[3])) * 60000 : 0;
-  const at = new Date(start + ms + offset);
-  return `${String(at.getUTCHours()).padStart(2, "0")}:${String(at.getUTCMinutes()).padStart(2, "0")}`;
-}
-
 function procedureTime(pack: CasePack) {
   const on = pack.milestones.find((item) => item.kind === "patient_on_table");
   const off = [...pack.milestones].reverse().find((item) => item.kind === "table_empty");
@@ -864,16 +853,18 @@ function Clips({
         {pack.clips.map((clip) => {
           const localMedia = pack.media.fieldClips.find((item) => item.filename === clip.media_filename);
           const mediaReady = Boolean(pack.media.fieldProxy?.available || localMedia?.available);
-          return <div key={clip.id} className="border border-zinc-200 p-3 hover:border-zinc-400">
-            <button onClick={() => onOpen(clip)} className="w-full py-1 text-left">
-              <div className="mb-2 flex items-center justify-between font-mono text-[9px] uppercase tracking-wider text-zinc-400">
-                <span>{clip.source}</span>
-                <span className={clip.media_filename ? mediaReady ? "text-emerald-700" : "text-amber-700" : ""}>{clip.media_filename ? mediaReady ? "film ready" : "film not in drop" : pack.video.kind === "none" ? "speech" : ""}</span>
-                <span>{timecode(clip.t_start, true)}</span>
-              </div>
-              <p className="text-xs font-semibold text-zinc-900">{clip.title}</p>
-              <p className="mt-1 line-clamp-2 text-[11px] leading-4 text-zinc-500">{clip.note}</p>
-            </button>
+          // A clip whose file is absent is shown as a plain card: no status word and nothing to play.
+          const absent = Boolean(clip.media_filename) && !mediaReady;
+          const head = <div className="mb-2 flex items-center justify-between font-mono text-[9px] uppercase tracking-wider text-zinc-400">
+            <span>{clip.source}</span>
+            <span>{!clip.media_filename && pack.video.kind === "none" ? "speech" : ""}</span>
+            <span>{timecode(clip.t_start, true)}</span>
+          </div>;
+          const body = <><p className="text-xs font-semibold text-zinc-900">{clip.title}</p><p className="mt-1 line-clamp-2 text-[11px] leading-4 text-zinc-500">{clip.note}</p></>;
+          return <div key={clip.id} className={`border border-zinc-200 p-3 ${absent ? "" : "hover:border-zinc-400"}`} data-film-card={absent ? "absent" : "playable"}>
+            {absent
+              ? <div className="w-full py-1 text-left">{head}{body}</div>
+              : <button onClick={() => onOpen(clip)} className="w-full py-1 text-left">{head}{body}</button>}
             {role === "Surgeon" && <Button variant="outline" size="sm" className="mt-2 min-h-11 w-full rounded-sm border-zinc-300 px-3 text-xs sm:min-h-0 sm:h-7 sm:w-auto sm:px-2 sm:text-[10px]" onClick={() => onPin(clip.id)}><Pin className={pins.includes(clip.id) ? "fill-current" : ""} />{pins.includes(clip.id) ? "Pinned" : "Pin clip"}</Button>}
           </div>
         })}

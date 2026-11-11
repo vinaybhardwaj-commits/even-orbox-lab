@@ -99,8 +99,15 @@ const items = [];
 const seen = new Set();
 const norm = (text) => text.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
 const capital = (text) => text.trim().replace(/^./, (c) => c.toUpperCase()).replace(/([^.!?])$/, "$1.");
+// Said before the operation as an expectation or a plan, not as a recorded value.
+const EXPECTATION = /\b(?:expected|expects?|expecting|anticipated|around|will be|should be|likely)\b/i;
+// ... unless the same clause says it already happened.
+const PAST = /\b(?:was|were|had been|lost|so far)\b/i;
+// "No expected or unexpected complications": a statement of what is not expected, not a complication.
+const NONE_EXPECTED = /\bno\b[^.]*\b(?:expected|anticipated|unexpected)\b[^.]*\bcomplications?\b|\bno complications? (?:are |were )?(?:expected|anticipated)\b/i;
 const add = (slot, text, source, t, value, cite) => {
   if (!slot || !slotIds.has(slot) || !text?.trim()) return;
+  if (slot === "complications" && source !== "monitor" && NONE_EXPECTED.test(text)) return;
   // A Heard item must cite a line the case holds, at a time inside the case.
   if (source === "heard" && (!cite || !lineById.has(cite) || !(t >= 0 && t <= (manifest.clock?.duration_ms ?? Infinity)))) return;
   const mark = `${slot}|${norm(text)}`;
@@ -195,9 +202,16 @@ if (role) {
     if (topic === "blood_loss" && (value || hasComplication)) {
       // The clause that names the quantity is the blood-loss statement; a complication clause goes to its own slot.
       const lossClause = clauses.find((clause) => value && clause.includes(value)) ?? clauses.find((clause) => /\bloss\b/i.test(clause));
+      // "Sign-out" is written only when the cited line is the sign-out.
+      const signOut = (id) => /sign[- ]?out/i.test(lineById.get(id)?.text_en ?? lineById.get(id)?.text ?? "");
       for (const clause of clauses) {
-        if (clause === lossClause && value) add("blood_loss", clause.replace(/^.*?(?=expected blood loss)/i, "").replace(/^expected blood loss of about/i, "Expected blood loss about") + (hasComplication ? ", as said at sign-out." : "."), src, at, value, spoken(event, clause)[2]);
-        else if (/complication/i.test(clause)) add("complications", clause.replace(/^The team stated /i, "Stated at sign-out: "), src, at, undefined, spoken(event, clause)[2]);
+        const clauseCite = spoken(event, clause)[2];
+        if (clause === lossClause && value) {
+          // A value said before the operation as an expectation is not a said value: no `value`, so nothing to reconcile.
+          const before = clause.slice(0, clause.indexOf(value));
+          if (EXPECTATION.test(before) && !PAST.test(before)) add("blood_loss", `Expected blood loss of ${value} was stated at the briefing.`, src, at, undefined, clauseCite);
+          else add("blood_loss", clause.replace(/^.*?(?=blood loss)/i, "") + (hasComplication && signOut(clauseCite) ? ", as said at sign-out." : "."), src, at, value, clauseCite);
+        } else if (/complication/i.test(clause)) add("complications", clause.replace(/^The team stated /i, signOut(clauseCite) ? "Stated at sign-out: " : ""), src, at, undefined, clauseCite);
       }
       if (!lossClause && value) add("blood_loss", `Blood loss ${value}.`, src, at, value, cite);
     } else {

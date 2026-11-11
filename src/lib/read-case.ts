@@ -1,4 +1,5 @@
 import "server-only";
+import { sentenceLabel } from "./label";
 
 import { access, readFile, readdir, stat } from "node:fs/promises";
 import { basename, join } from "node:path";
@@ -470,7 +471,7 @@ export async function readCase(caseId: string): Promise<CasePack> {
   return {
     manifest,
     meta,
-    events,
+    events: events.map((event) => ({ ...event, label: sentenceLabel(event.label) })),
     clips,
     timeline,
     watchlist,

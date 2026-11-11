@@ -68,9 +68,9 @@
   ],
   "pac": {
     "asa": "ASA 2",
-    "airway": "PAC · not in this pack",
-    "allergies": "PAC · not in this pack",
-    "comorbidities": "PAC · not in this pack"
+    "airway": "Not in this pack",
+    "allergies": "Not in this pack",
+    "comorbidities": "Not in this pack"
   },
   "quick_questions": [
     "Is there a drain?",

@@ -827,19 +827,27 @@ for (const [key, state] of [["tkr", tkrState], ["open", openState]]) {
   }
 }
 if (tkrState?.declared && tkrState.seeded) {
-  await check("N9 TKR Surgeon opens with a filled note: more than 8 sentences, none says Not yet stated, a reconcile row, pick then Sign", async () => {
+  await check("N9 TKR Surgeon opens with a filled note: more than 8 sentences, none says Not yet stated, the recorded blood loss with no reconcile row (an expectation is not a said value), Sign open", async () => {
     await surgeon(TKR);
     const lines = await agent().locator("[data-note-line]").count();
     assert.ok(lines > 8, `${lines} sentences`);
     assert.ok(!/not yet stated/i.test(await agent().innerText()));
     assert.ok(!REMOVED.test(await agent().innerText()));
-    assert.equal(await agent().locator("[data-note-slot=blood_loss] [data-reconcile]").count(), 1, "blood loss: said aloud vs written");
-    assert.ok(await agent().getByRole("button", { name: /^Sign$/ }).isDisabled());
-    await agent().locator("[data-note-slot=blood_loss] [data-pick]").first().click();
-    await page.waitForTimeout(500);
+    assert.equal(await agent().locator("[data-note-slot=blood_loss] [data-reconcile]").count(), 0, "no reconcile on an expectation");
+    assert.ok(await agent().getByRole("button", { name: /^Sign$/ }).isEnabled(), "Sign is never blocked by the expectation");
     await agent().getByRole("button", { name: /^Sign$/ }).click();
     await page.waitForTimeout(600);
     assert.equal(await agent().getByText("signed", { exact: true }).count(), 1);
+  });
+  await check("R4-UI1 F2/F7 TKR note: blood-loss slot shows the recorded value and a plain Heard expectation; no sign-out; Complications has no 'no complications expected'", async () => {
+    await surgeon(TKR, true);
+    const loss = flat(await agent().locator("[data-note-slot=blood_loss]").innerText());
+    assert.ok(/500 mL/.test(loss), loss);
+    assert.ok(/Expected blood loss of 250 to 300 mL per knee was stated at the briefing\./.test(loss), loss);
+    assert.ok(!/sign-out/i.test(await agent().innerText()), "sign-out wording");
+    const comp = flat(await agent().locator("[data-note-slot=complications]").innerText());
+    assert.ok(!/no expected|unexpected complications/i.test(comp), comp);
+    assert.ok(/ephedrine/i.test(comp), comp);
   });
   await check("N10 TKR: typing an answer for Tourniquet fills it; a Heard sentence moves the clock", async () => {
     await surgeon(TKR, true);
@@ -1053,6 +1061,82 @@ if (haveTkr) await check("RR-UI6 TKR: no EtCO2 tile (pack has none), RR tile and
   assert.ok(!labels.includes("EtCO₂"), labels.join(","));
   const hasRr = (await (await fetch(`${url}/api/cases/${TKR}`)).json()).physio.some((r) => r.rr !== null);
   if (hasRr) { assert.ok(labels.includes("RR"), labels.join(",")); assert.equal(await player().locator('[data-trace="rr"]').count(), 1); }
+});
+
+
+// ---- demo-ui-fix4
+const askNight = async (q) => {
+  await page.getByPlaceholder("Ask the case record…").fill(q);
+  await page.getByRole("button", { name: "Ask case record" }).click();
+  await page.waitForTimeout(250);
+  return flat(await page.locator("section:has-text('Night queries')").first().innerText());
+};
+if (haveTkr) await check("R4-UI2 F3/F4/F5/F9 TKR Night chat: pressure from what_changed, spinal from the block span, start and end from milestones, no item codes, sentence-case chip, gap wording", async () => {
+  await load(TKR);
+  await page.getByRole("button", { name: "Night", exact: true }).click();
+  let a = await askNight("What happened to the blood pressure after the spinal?");
+  assert.ok(/06:46/.test(a) && /06:54/.test(a) && /ephedrine/i.test(a) && !/next cycle/i.test(a), a.slice(0, 400));
+  a = await askNight("When was the spinal given?");
+  assert.ok(/06:19/.test(a) && /06:34/.test(a) && !/07:10|proceeded/.test(a), a.slice(0, 400));
+  a = await askNight("What time did the operation start?");
+  assert.ok(/06:08/.test(a) && /patient on the table/i.test(a) && !/Not in this record\./.test(a), a.slice(0, 400));
+  a = await askNight("When did surgery end?");
+  assert.ok(/11:25/.test(a) && /table empty/i.test(a), a.slice(0, 400));
+  assert.ok(/Not in this record\./.test(await askNight("What was the tourniquet time?")));
+  a = await askNight("Was the Time Out completed?");
+  assert.ok(!/\bT[1-7]\b/.test(a) && /5 of 7 items heard/.test(a), a.slice(0, 400));
+  const chips = await page.locator("section:has-text('Night queries') button").allInnerTexts();
+  assert.ok(chips.every((t) => !/\b[A-Z]{4,}\b/.test(t.replace(/\b(?:NIBP|PACU|PICO|Ask|OT)\b/g, ""))), chips.join("|"));
+  a = await askNight("Any capture gaps?");
+  assert.ok(!/gap\(s\)/.test(a) && /\b1 (?:[a-z]+ ){0,2}gap\b/.test(a), a.slice(0, 300));
+});
+if (haveTkr) await check("R4-UI3 F3 TKR: no checklist item code T1..T7 and no all-caps event label on any role view at 1440 and 390", async () => {
+  for (const width of [1440, 390]) {
+    await page.setViewportSize({ width, height: 900 });
+    await load(TKR);
+    for (const role of ["Surgeon", "PACU", "Night"]) {
+      await page.getByRole("button", { name: role, exact: true }).click();
+      await page.waitForTimeout(200);
+      const texts = await page.evaluate(() => [document.body.innerText, ...[...document.querySelectorAll("[title],[aria-label]")].map((n) => `${n.getAttribute("title") ?? ""} ${n.getAttribute("aria-label") ?? ""}`)].join("\n"));
+      assert.ok(!/\bT[1-7]\b/.test(texts), `${width}/${role}: ${texts.match(/.{20}\bT[1-7]\b.{20}/)?.[0]}`);
+      assert.ok(!/Time Out INCOMPLETE/.test(texts), `${width}/${role}: all-caps label`);
+    }
+  }
+  await page.setViewportSize({ width: 1440, height: 900 });
+});
+await check("R4-UI4 F8 lap film cards: absent film shows the card with no status word and no button; present film shows no 'film ready'; lap note has no 'Not yet stated', PAC reads Not in this pack", async () => {
+  await mock("sim-lap-chole", noFilm);
+  await load();
+  await page.getByRole("button", { name: "Night", exact: true }).click();
+  await page.waitForTimeout(200);
+  const absent = page.locator('[data-film-card="absent"]');
+  assert.ok(await absent.count() >= 1, "absent film cards");
+  assert.equal(await absent.locator("button:not(:has-text('Pin'))").count(), 0, "no play affordance on an absent clip");
+  for (const role of ["Surgeon", "PACU", "Night"]) {
+    await page.getByRole("button", { name: role, exact: true }).click();
+    await page.waitForTimeout(200);
+    const body = await page.locator("body").innerText();
+    assert.ok(!/film not in drop|film ready|not yet stated|PAC · not in this pack/i.test(body), `${role}: ${body.match(/film not in drop|film ready|not yet stated|PAC · not in this pack/i)?.[0]}`);
+  }
+  await page.getByRole("button", { name: "PACU", exact: true }).click();
+  assert.ok(/Not in this pack/.test(await page.locator("body").innerText()));
+  await unmock("sim-lap-chole");
+  await mock("sim-lap-chole", withFilm);
+  await load();
+  await page.waitForSelector("video");
+  await page.getByRole("button", { name: "Night", exact: true }).click();
+  assert.equal(await page.locator('[data-film-card="absent"]').count(), 0);
+  assert.ok(!/film ready|film not in drop/i.test(await page.locator("body").innerText()));
+  await unmock("sim-lap-chole");
+});
+if (haveOpen) await check("R4-UI5 F8 open pack: no 'FILM READY' on any card", async () => {
+  await page.route(`**/api/cases/${OPEN}/media/**`, (route) => route.fulfill({ status: 200, contentType: "video/mp4", body: readFileSync(tiny) }));
+  await load(OPEN);
+  for (const role of ["Surgeon", "PACU", "Night"]) {
+    await page.getByRole("button", { name: role, exact: true }).click();
+    await page.waitForTimeout(200);
+    assert.ok(!/film ready/i.test(await page.locator("body").innerText()), role);
+  }
 });
 
 await check("0 console errors", async () => assert.deepEqual(consoleErrors, []));

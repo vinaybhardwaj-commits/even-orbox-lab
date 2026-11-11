@@ -124,7 +124,7 @@ for (const key of ["tkr", "open"]) {
     if (key === "tkr") {
       assert.ok(seed.items.length > 8);
       const values = new Set(seed.items.filter((item) => item.slot === "blood_loss" && item.value).map((item) => item.value.toLowerCase()));
-      assert.ok(values.size >= 2, "blood loss carries two differing values");
+      assert.equal(values.size, 1, "blood loss carries the recorded value only; an expectation is not a value (the two-value reconcile is kept in its fixture, N3)");
       assert.ok(seed.items.some((item) => item.source === "heard") && seed.items.some((item) => item.source === "ot_note"));
     } else {
       assert.ok(seed.items.filter((item) => item.source === "film").length >= 5, "film sentences");
@@ -288,7 +288,7 @@ check("F4 lap role.json carries the three role-reductions strings; other packs s
   const role = packs.lap.role;
   assert.equal(role.night_rail.pac, "ASA 2 · airway, allergies, comorbidities not in pack");
   assert.equal(role.what_changed_subtitle, "Three source-linked changes for receive");
-  for (const k of ["airway", "allergies", "comorbidities"]) assert.equal(role.pac[k], "PAC · not in this pack");
+  for (const k of ["airway", "allergies", "comorbidities"]) assert.equal(role.pac[k], "Not in this pack");
   for (const key of ["trackA"]) {
     assert.ok(!packs[key].role?.what_changed_subtitle && !packs[key].role?.night_rail?.pac, key);
   }
@@ -787,10 +787,10 @@ check("R3-7 seed build: said-vs-written value, citeOf, Heard validity, open film
     execFileSync("node", [join(root, "scripts/build-note-seed.mjs"), dir], { stdio: "pipe" });
     const seed = JSON.parse(readFileSync(join(dir, "derived/note_seed.json"), "utf8"));
     const find = (text) => seed.items.find((item) => item.text.includes(text));
-    assert.equal(find("lose about 300")?.value, "300 ml", "structured value is read");
+    assert.equal(find("300 ml")?.value, undefined, "an expectation (expects to lose) carries no value");
     assert.equal(find("400 cc")?.value, "400 cc", "no value field: a quantity near 'blood loss'");
-    assert.equal(find("150 to 200")?.value, "150 to 200 ml", "no topic, no value: a quantity near 'loss'");
-    assert.equal(find("lose about 300").cite, "L2", "the event's own line inside the span wins over one that touches the edge");
+    assert.equal(find("150 to 200")?.value, undefined, "no topic, no value: 'Loss expected' is an expectation, no value");
+    assert.equal(find("300 ml").cite, "L2", "the event's own line inside the span wins over one that touches the edge");
     assert.equal(find("400 cc").cite, "C2", "inside beats a line that only touches the edge");
     assert.equal(find("150 to 200").cite, "D2", "no line inside: the largest overlap");
     assert.equal(find("Compression dressing applied.").cite, "T1");
@@ -830,9 +830,8 @@ check("R3-8 open seed build: one Film sentence per moment, captions file under t
 check("R3-9 seeded packs on disk: blood-loss reconcile value and Heard cites among the event's own lines", () => {
   const tkr = packs.tkr;
   if (!tkr.noteSeed) return;
-  const heardLoss = tkr.noteSeed.items.find((item) => item.slot === "blood_loss" && item.source === "heard");
   const written = tkr.noteSeed.items.find((item) => item.slot === "blood_loss" && item.source === "ot_note");
-  assert.ok(heardLoss?.value && written?.value && heardLoss.value.toLowerCase() !== written.value.toLowerCase(), "said and written values both present and different");
+  assert.ok(written?.value, "the recorded blood-loss value is present");
   for (const item of tkr.noteSeed.items.filter((entry) => entry.source === "heard")) {
     const owners = tkr.events.filter((event) => Array.isArray(event.lines) && event.lines.includes(item.cite));
     assert.ok(owners.length, `${item.cite} is not cited by any event`);
@@ -870,6 +869,91 @@ check("RR4 on disk: TKR and open packs carry rr values and answer from them; tra
   }
   const d = tracePath(rrRows([[0, 14], [10, 15], [20, 16]]), "rr", xy);
   assert.equal((d.match(/L/g) ?? []).length, 2);
+});
+
+// ---- demo-ui-fix4
+const seedDir = (put) => {
+  const dir = mkdtempSync(join(tmpdir(), "orbox-seed4-"));
+  const write = (name, value) => { mkdirSync(join(dir, name, ".."), { recursive: true }); writeFileSync(join(dir, name), typeof value === "string" ? value : JSON.stringify(value)); };
+  put(write);
+  execFileSync("node", [join(root, "scripts/build-note-seed.mjs"), dir], { stdio: "pipe" });
+  const seed = JSON.parse(readFileSync(join(dir, "derived/note_seed.json"), "utf8"));
+  rmSync(dir, { recursive: true, force: true });
+  return seed;
+};
+check("R4-1 F2 seed build: an expected blood loss is a plain Heard sentence with no value; no sign-out wording unless the cited line says it", () => {
+  const seed = seedDir((put) => {
+    put("manifest.json", { case_id: "seedfx4", procedure: "Total knee replacement", clock: { duration_ms: 100000 } });
+    put("meta.json", { procedure: "Total knee replacement" });
+    put("derived/events.json", [{ id: "sv-1", t_start: 10000, t_end: 20000, kind: "x", label: "a", lines: ["B1"] }, { id: "sv-2", t_start: 30000, t_end: 40000, kind: "x", label: "b", lines: ["B2"] }]);
+    put("derived/timeline.json", []);
+    put("derived/role.json", { room_record: [
+      { event_id: "sv-1", text: "The nurse stated no expected or unexpected complications, expected blood loss of 250 to 300 ml per knee.", topic: "blood_loss", value: "250 to 300 mL per knee" },
+      { event_id: "sv-2", text: "Estimated blood loss was around 400 cc.", topic: "blood_loss", value: "400 cc" },
+    ] });
+    const line = (id, a, b, text) => JSON.stringify({ id, t_rel_ms: a, t_end_ms: b, role: "nurse", text });
+    put("tracks/transcript.jsonl", `${line("B1", 11000, 15000, "no complications expected, blood loss expected 250 to 300 per knee")}\n${line("B2", 31000, 35000, "estimated blood loss around 400 cc")}\n`);
+  });
+  const loss = seed.items.filter((item) => item.slot === "blood_loss");
+  const expected = loss.find((item) => /Expected blood loss/.test(item.text));
+  assert.equal(expected?.text, "Expected blood loss of 250 to 300 mL per knee was stated at the briefing.");
+  assert.equal(expected.source, "heard");
+  assert.equal(expected.value, undefined, "an expectation is not a said value");
+  assert.equal(loss.find((item) => item.text.includes("400 cc"))?.value, "400 cc", "a past estimate keeps its value");
+  assert.ok(!seed.items.some((item) => /sign-out/i.test(item.text)), "no sign-out wording");
+  assert.ok(!seed.items.some((item) => item.slot === "complications"), "no expected complications is not a complication");
+});
+check("R4-2 F2/F7 seeded TKR on disk: blood-loss slot shows the recorded value, no reconcile, no sign-out, no 'no complications expected'", () => {
+  const tkr = packs.tkr;
+  if (!tkr.noteSeed) throw new Error("TKR pack has no note seed");
+  const loss = tkr.noteSeed.items.filter((item) => item.slot === "blood_loss");
+  assert.ok(loss.some((item) => item.source === "ot_note" && item.value), "recorded value present");
+  assert.equal(loss.filter((item) => item.value).length, 1, "only the recorded value carries a value");
+  assert.ok(loss.some((item) => /^Expected blood loss of .+ was stated at the briefing\.$/.test(item.text) && item.source === "heard"));
+  assert.ok(!tkr.noteSeed.items.some((item) => /sign-out/i.test(item.text)), "sign-out");
+  assert.ok(!tkr.noteSeed.items.some((item) => item.slot === "complications" && /\bno\b.*\bcomplications?\b/i.test(item.text)), "complications slot");
+  assert.ok(tkr.noteSeed.items.some((item) => item.slot === "complications"), "real complications stay");
+});
+check("R4-3 F4 TKR: blood pressure after the spinal answers from what_changed (time, ephedrine), not 'next cycle'", () => {
+  const a = extractiveAnswer("What happened to the blood pressure after the spinal?", packs.tkr);
+  assert.ok(/06:46/.test(a.answer) && /06:54/.test(a.answer) && /ephedrine/i.test(a.answer), a.answer);
+  assert.ok(!/next cycle/i.test(a.answer), a.answer);
+  assert.ok(a.citations.some((c) => c.artefact_id === "ev-nibp-low-1"));
+});
+check("R4-4 F5 TKR: 'When was the spinal given?' answers from the block event and its time span", () => {
+  const a = extractiveAnswer("When was the spinal given?", packs.tkr);
+  assert.ok(/06:19/.test(a.answer) && /06:34/.test(a.answer), a.answer);
+  assert.ok(!/07:10|proceeded|CSE/.test(a.answer), a.answer);
+  assert.deepEqual(a.citations.map((c) => c.artefact_id), ["ev-block-1"]);
+});
+check("R4-5 F9 TKR: operation start and end answer from the milestones and say which they are", () => {
+  const start = extractiveAnswer("What time did the operation start?", packs.tkr).answer;
+  const end = extractiveAnswer("When did surgery end?", packs.tkr).answer;
+  assert.ok(/06:08/.test(start) && /patient on the table/i.test(start), start);
+  assert.ok(/11:25/.test(end) && /table empty/i.test(end), end);
+  assert.equal(extractiveAnswer("What was the tourniquet time?", packs.tkr).answer, MISS);
+});
+check("R4-6 F9 'gap(s)' is worded by count; with no milestones start and end fall back to the case record or Not in this record.", () => {
+  const one = extractiveAnswer("Any capture gaps?", packs.tkr).answer;
+  assert.ok(!/gap\(s\)/.test(one) && /\b1 (?:[a-z]+ ){0,2}gap\b/.test(one), one);
+  const many = extractiveAnswer("Any capture gaps?", { ...packs.tkr, role: { ...packs.tkr.role, answers: { capture_gaps: { answer: "3 speech capture gap(s) in the pack record.", event_ids: [] } } } }).answer;
+  assert.ok(/3 speech capture gaps /.test(many), many);
+  const none = extractiveAnswer("What time did the operation start?", { ...packs.tkr, milestones: [], meta: { ...packs.tkr.meta, start: "Not in this pack", end: "Not in this pack" } }).answer;
+  assert.equal(none, MISS);
+});
+check("R4-7 F3 viewer: item codes T1..T7 never shown (count only); event labels in sentence case", () => {
+  const a = extractiveAnswer("Was the Time Out completed?", packs.tkr);
+  assert.ok(!/\bT[1-7]\b/.test(a.answer), a.answer);
+  assert.ok(/5 of 7 items heard/.test(a.answer), a.answer);
+  for (const key of ["tkr", "lap", "open", "trackA"]) for (const event of packs[key].events) assert.ok(!/\b[A-Z]{4,}\b/.test(event.label.replace(/\b(?:NIBP|PACU|PICO)\b/g, "")), `${key}: ${event.label}`);
+  assert.ok(extractiveAnswer("Was the Time Out completed?", packs.tkr).citations.every((c) => !/\b[A-Z]{4,}\b/.test(c.label ?? "")));
+  const note = { ...packs.tkr, role: { ...packs.tkr.role, answers: {} }, events: packs.tkr.events.map((e) => (e.id === "ev-timeout-1" ? { ...e, note: "Per-item result: T1 PARTIAL; T2 DONE; T3 DONE; T4 DONE; T5 DONE; T6 NOT HEARD; T7 NOT HEARD. Scored by rule." } : e)) };
+  const b = extractiveAnswer("Was the Time Out completed?", note).answer;
+  assert.ok(!/\bT[1-7]\b/.test(b) && /5 of 7 items heard/.test(b), b);
+});
+check("R4-8 F8 lap pack: PAC fields read 'Not in this pack'; the draft has no 'Not yet stated.'", () => {
+  for (const k of ["airway", "allergies", "comorbidities"]) assert.equal(packs.lap.role.pac[k], "Not in this pack");
+  assert.ok(!/Not yet stated/.test(readFileSync(join(root, "src/lib/note-agent.ts"), "utf8")), "the lap draft leaves an empty line, not Not yet stated (browser check N8b covers the page)");
 });
 
 console.log(failures ? `\n${failures} check(s) FAILED` : "\nall checks passed");

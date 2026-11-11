@@ -1,4 +1,6 @@
 import { englishText, hasEnglish, speakerPrefix } from "./transcript";
+import { processKind, MILESTONE_WINDOW_MS, roomClock } from "./milestones";
+import { sentenceLabel } from "./label";
 import type { AssistantAnswer, CasePack, Citation, PackAnswer } from "./case-types";
 
 /** Shown in the Night chat when a pack carries no quick_questions of its own. */
@@ -46,7 +48,7 @@ const cite = (pack: CasePack, id: string): Citation | null => {
 /** The drain event is the one whose label is the recorded drain status. */
 function drainEvent(pack: CasePack) {
   return pack.meta.drain && pack.meta.drain !== "Not in this pack"
-    ? pack.events.find((item) => item.label === pack.meta.drain)
+    ? pack.events.find((item) => item.label === pack.meta.drain || item.label === sentenceLabel(pack.meta.drain))
     : undefined;
 }
 
@@ -171,6 +173,59 @@ function respiratoryAnswer(pack: CasePack): Found {
   return { answer: shown.length ? `${range} Changed by 2 or more and stayed: ${shown.join("; ")}${more}.` : `${range} No change of 2 or more that stayed.`, ids: [] };
 }
 
+
+/** A time on the room clock, or the case clock when the pack has no room clock. */
+const at = (pack: CasePack, ms: number) => roomClock(pack, ms) ?? clock(ms);
+
+const BP_Q = /blood pressure|hypoten|\bbp\b|\bmap\b|pressure drop|low pressure/;
+const PRESSURE_ROW = /pressure|hypotens|nibp|\bbp\b|\bmap\b/i;
+
+/** Blood pressure after the block: the pack's own what_changed row (times, treatment), not the alarm event note. */
+function pressureAfterBlock(pack: CasePack, q: string): Found | null {
+  if (!BP_Q.test(q) || !/spinal|epidural|block|\bcse\b|anaesthe/.test(q)) return null;
+  const row = (pack.role?.what_changed ?? []).find((item) => PRESSURE_ROW.test(item.text) && pack.events.some((event) => event.id === item.event_id && event.kind === "physio"));
+  return row ? { answer: row.text, ids: [row.event_id] } : null;
+}
+
+/** When the spinal (or block) was given: the block event and its time span, never a later report line. */
+function blockTime(pack: CasePack, q: string): Found | null {
+  const asked = /\bwhen\b|what time|\btime\b/.test(q) && /spinal|epidural|\bblock\b|\bcse\b/.test(q) && /given|done|performed|placed|put|administered|inserted|started|\bwas\b/.test(q);
+  if (!asked) return null;
+  const events = pack.events.filter((item) => !/^sv-/.test(item.id) && !/physio|device|gap/i.test(item.kind) && /spinal|epidural|\bblock\b|\bcse\b/i.test(item.label));
+  const event = events.find((item) => item.t_end > item.t_start) ?? events[0];
+  if (!event) return null;
+  const label = event.label.replace(/\.$/, "");
+  return { answer: event.t_end > event.t_start ? `${label}, from ${at(pack, event.t_start)} to ${at(pack, event.t_end)}.` : `${label} at ${at(pack, event.t_start)}.`, ids: [event.id] };
+}
+
+/** Operation start and end: the milestones (patient on table, table empty), said as what they are. */
+function operationTimes(pack: CasePack, q: string): Found | null {
+  if (!/\b(operation|surgery|procedure|case)\b/.test(q) || /tourniquet|anaesth|spinal|block|antibiotic|incision|drain|alarm/.test(q)) return null;
+  const wantStart = /\b(start|started|begin|began|commence\w*)\b/.test(q);
+  const wantEnd = /\b(end|ended|finish\w*|over|complete[d]?)\b/.test(q);
+  if (!wantStart && !wantEnd) return null;
+  const mark = (kind: string) => pack.milestones.find((item) => item.kind === kind);
+  const echo = (kind: string, ms: number) => pack.events.find((event) => processKind(event) === kind && Math.abs(event.t_start - ms) <= MILESTONE_WINDOW_MS)?.id;
+  const parts: string[] = [];
+  const ids: string[] = [];
+  if (wantStart) {
+    const on = mark("patient_on_table");
+    const draped = mark("draped");
+    if (on) {
+      parts.push(`The record marks patient on the table at ${at(pack, on.t_rel_ms)}${draped ? ` and draped at ${at(pack, draped.t_rel_ms)}` : ""}, not the first incision.`);
+      ids.push(...[echo("patient_on_table", on.t_rel_ms)].filter((id): id is string => Boolean(id)));
+    } else if (pack.meta.start && pack.meta.start !== "Not in this pack") parts.push(`The case record gives a start of ${pack.meta.start}.`);
+  }
+  if (wantEnd) {
+    const off = [...pack.milestones].reverse().find((item) => item.kind === "table_empty");
+    if (off) {
+      parts.push(`The record marks table empty at ${at(pack, off.t_rel_ms)}, not the end of closure.`);
+      ids.push(...[echo("table_empty", off.t_rel_ms)].filter((id): id is string => Boolean(id)));
+    } else if (pack.meta.end && pack.meta.end !== "Not in this pack") parts.push(`The case record gives an end of ${pack.meta.end}.`);
+  }
+  return parts.length ? { answer: parts.join(" "), ids } : null;
+}
+
 function answerFor(question: string, pack: CasePack): Found {
   const q = question.toLowerCase().trim();
   if (blame.test(q)) {
@@ -198,6 +253,8 @@ function answerFor(question: string, pack: CasePack): Found {
   if (RESP_Q.test(q)) return respiratoryAnswer(pack);
   const authored = questionAnswer(pack, question) ?? topicAnswers(pack, question);
   if (authored) return authored;
+  const derived = pressureAfterBlock(pack, q) ?? blockTime(pack, q) ?? operationTimes(pack, q);
+  if (derived) return derived;
   if (/capture gaps?|gaps? in (the )?(capture|record)/.test(q)) {
     const gaps = pack.events.filter((item) => /gap/i.test(item.kind)).slice(0, 4);
     return gaps.length ? { answer: gaps.map((item) => item.note || item.label).join(" "), ids: gaps.map((item) => item.id) } : miss;
@@ -342,9 +399,32 @@ function clock(ms: number): string {
   return `T+${Math.floor(seconds / 3600)}:${pad(Math.floor((seconds % 3600) / 60))}:${pad(seconds % 60)}`;
 }
 
+/**
+ * Checklist item codes (T1..T7) are never shown. A run like "item T1 partial, T2 to T5 done, and T6 and T7 not heard" becomes
+ * "5 of 7 items heard" (done and partial count as heard); the pack gives no item names.
+ */
+function itemCodes(text: string): string {
+  const entry = /\bT(\d+)(?:\s*(?:to|-|–)\s*T(\d+))?((?:\s*(?:,|;|and)\s*T\d+)*)\s+(partial(?:ly)?|done|not heard|not done|heard|missed)\b/gi;
+  const matches = [...text.matchAll(entry)];
+  if (!matches.length) return text.replace(/\b(?:items?\s+)?T[1-9]\b/g, "").replace(/\s{2,}/g, " ");
+  let total = 0;
+  let heard = 0;
+  for (const match of matches) {
+    const first = Number(match[1]);
+    const count = (match[2] ? Math.max(0, Number(match[2]) - first) + 1 : 1) + (match[3]?.match(/T\d+/gi)?.length ?? 0);
+    total += count;
+    if (!/not|missed/i.test(match[4])) heard += count;
+  }
+  const start = text.slice(0, matches[0].index).replace(/(?:per-item result:\s*)?(?:items?\s+)?$/i, "");
+  const end = text.slice(matches[matches.length - 1].index! + matches[matches.length - 1][0].length);
+  return `${start}${heard} of ${total} items heard${end}`;
+}
+
 /** No raw line ids and no provenance wording in an answer; the citations carry the source. */
 function clean(text: string): string {
-  return text
+  return itemCodes(text)
+    .replace(/(\b\d+\s+(?:[a-z-]+\s+){0,2}?)gap\(s\)/gi, (_all, lead: string) => `${lead}${/^1\s/.test(lead) ? "gap" : "gaps"}`)
+    .replace(/\bgap\(s\)/gi, "gaps")
     .replace(/\s*Based on [^.]*\./g, "")
     .replace(/\s*\((?:[^)]*\b)?(?:r-t\d+|sv-\d+|ev-[a-z0-9-]+)\b[^)]*\)/gi, "")
     .replace(/\b(?:spoken )?lines? (?:r-t\d+|sv-\d+)\b[,]?/gi, "")

@@ -255,13 +255,13 @@ function formatDraft(parts: { findings?: string; procedure?: string; postop?: st
     "Laparoscopic cholecystectomy",
     "",
     "Findings",
-    findings || "Not yet stated.",
+    findings || "",
     "",
     "Procedure",
-    procedure || "Not yet stated.",
+    procedure || "",
     "",
     "Postop",
-    postop || "Not yet stated.",
+    postop || "",
   ].join("\n");
 }
 
