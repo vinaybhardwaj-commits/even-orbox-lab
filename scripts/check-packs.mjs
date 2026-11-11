@@ -29,10 +29,11 @@ for (const name of existsSync(privateBase) ? readdirSync(privateBase) : []) syml
 if (existsSync(MONITOR_SRC)) symlinkSync(MONITOR_SRC, join(linked, "test-monitor-20261110"));
 process.env.ORBOX_PRIVATE_CASES_DIR = linked;
 
-const { readCase, listCases, parsePhysio } = require(join(build, "read-case.js"));
+const { readCase, listCases, parsePhysio, parseAlarms } = require(join(build, "read-case.js"));
 const { extractiveAnswer, GENERIC_QUESTIONS } = require(join(build, "assistant.js"));
 const { latestVital, latestArterial, tracePath } = require(join(build, "physio.js"));
 const { captionModelLine } = require(join(build, "captions.js"));
+const { hasKinds, isClinical, kindWord, topicLabel } = require(join(build, "transcript.js"));
 
 let failures = 0;
 const check = (name, fn) => {
@@ -64,9 +65,10 @@ check("note_agent declared only on lap", () => {
   assert.deepEqual(packs.lap.manifest.note_agent, { case: "370124", sheet: "even-lap-chole-v0" });
   for (const key of ["tkr", "open", "trackA"]) assert.equal(packs[key].manifest.note_agent, undefined, key);
 });
-check("TKR is flag real, no vitals, transcript has diarizer roles", () => {
+check("TKR is flag real, monitor rows and alarms from the device log, transcript has diarizer roles", () => {
   assert.equal(packs.tkr.manifest.flag, "real");
-  assert.equal(packs.tkr.physio.length, 0);
+  assert.ok(packs.tkr.physio.length > 1000);
+  assert.ok(packs.tkr.alarms.length >= 2);
   assert.ok(packs.tkr.transcript.length > 0);
   assert.ok(packs.tkr.transcript.every((line) => typeof line.t_end_ms === "number" || line.t_end_ms === undefined));
 });
@@ -221,7 +223,7 @@ check("F4 lap role.json carries the three role-reductions strings; other packs s
   assert.equal(role.night_rail.pac, "ASA 2 · airway, allergies, comorbidities not in pack");
   assert.equal(role.what_changed_subtitle, "Three source-linked changes for receive");
   for (const k of ["airway", "allergies", "comorbidities"]) assert.equal(role.pac[k], "PAC · not in this pack");
-  for (const key of ["tkr", "open", "trackA"]) {
+  for (const key of ["open", "trackA"]) {
     assert.ok(!packs[key].role?.what_changed_subtitle && !packs[key].role?.night_rail?.pac, key);
   }
 });
@@ -274,6 +276,8 @@ check("O2 source: a clip that failed to load is no film", () => {
 const MISS = "Not in this record.";
 const rich = {
   ...packs.tkr,
+  role: null,
+  alarms: [],
   meta: { ...packs.tkr.meta, drain: "Not in this pack", medications: [] },
   events: [
     { id: "p1", t_start: 1000, t_end: 2000, kind: "process", label: "Surgical Time Out", note: "Time out recorded." },
@@ -310,10 +314,129 @@ for (const key of ["tkr", "monitor"]) {
     if (!packs[key]) { console.log("  (monitor pack not on this machine; skipped)"); return; }
     for (const q of GENERIC_QUESTIONS) {
       const a = extractiveAnswer(q, packs[key]);
-      assert.ok(a.answer === MISS ? a.citations.length === 0 : a.answer.length > 0 && a.citations.length > 0, `${key}: ${q}`);
+      // A pack-authored answer may carry no citation (a fact from the operation note); anything else must.
+      const authored = Object.keys(packs[key].role?.answers ?? {}).length > 0;
+      assert.ok(a.answer === MISS ? a.citations.length === 0 : a.answer.length > 0 && (authored || a.citations.length > 0), `${key}: ${q}`);
     }
   });
 }
+
+// ---- clinical view: A transcript tags, B role data, C monitor rows and alarms, D verdict items
+check("A TKR transcript: every line tagged; clinical lines counted; helpers agree", () => {
+  const lines = packs.tkr.transcript;
+  assert.ok(hasKinds(lines));
+  const kinds = new Set(["clinical", "coordination", "teaching", "social", "noise", "untagged"]);
+  assert.ok(lines.every((line) => kinds.has(line.kind)), "every line carries a known kind");
+  const clinical = lines.filter((line) => line.kind === "clinical");
+  assert.ok(clinical.length > 0 && clinical.length < lines.length);
+  assert.equal(lines.filter(isClinical).length, clinical.length);
+  assert.ok(clinical.every((line) => kindWord(line) === null));
+  assert.equal(kindWord({ kind: "social" }), "social");
+  assert.equal(kindWord({ kind: "untagged" }), null);
+  assert.equal(kindWord({}), null);
+  assert.ok(!hasKinds(packs.trackA.transcript ?? []) || packs.trackA.transcript.every((line) => line.kind), "track-a is either untagged or fully tagged");
+  assert.equal(topicLabel("positioning_prep"), "positioning prep");
+});
+check("A packs with no kind field are not tagged", () => {
+  assert.equal(hasKinds([{ id: "a" }, { id: "b" }]), false);
+  assert.equal(hasKinds([{ id: "a" }, { id: "b", kind: "noise" }]), true);
+});
+check("B TKR role.json: every section the views draw is present and resolves to events", () => {
+  const { role, events } = packs.tkr;
+  for (const key of ["orders_placed", "orders_now", "pacu_watch", "what_changed", "room_record", "quick_questions"]) assert.ok(role[key]?.length > 0, key);
+  for (const key of ["pac", "night_rail", "what_changed_subtitle", "safety_record"]) assert.ok(role[key], key);
+  const ids = new Set(events.map((item) => item.id));
+  for (const row of [...role.what_changed, ...role.room_record]) assert.ok(ids.has(row.event_id), row.event_id);
+  for (const id of role.pacu_watch_event_ids ?? []) assert.ok(ids.has(id), id);
+  assert.ok(packs.tkr.clips.length > 0 && packs.tkr.clips.every((clip) => !clip.media_filename));
+});
+check("B pack-authored answers: by question text, by topic, before the generic rules", () => {
+  const base = { ...packs.tkr, events: [{ id: "e1", t_start: 1000, t_end: 2000, kind: "process", label: "Step", note: "n" }], clips: [], timeline: [], watchlist: [], alarms: [], transcript: [], handoff: { summary: "", actions: [] },
+    role: { answers: { "Why was the case long?": { text: "Two knees.", citations: ["e1"] }, "Another one?": { text: "From elsewhere.", citations: [{ t_start: 5, t_end: 9, artefact_id: "ext-1", label: "elsewhere" }] }, blood_loss: { answer: "About 500 mL.", event_ids: [] } } } };
+  const a = extractiveAnswer("why was the case LONG?", base);
+  assert.equal(a.answer, "Two knees.");
+  assert.deepEqual(a.citations.map((c) => c.artefact_id), ["e1"]);
+  const b = extractiveAnswer("Another one?", base);
+  assert.deepEqual(b.citations.map((c) => c.artefact_id), ["ext-1"]);
+  assert.equal(extractiveAnswer("What was said about blood loss?", base).answer, "About 500 mL.");
+  const dangling = { ...base, role: { answers: { "Ghost?": { text: "x", citations: ["nope"] } } } };
+  assert.equal(extractiveAnswer("Ghost?", dangling).answer, MISS);
+  const tkrOrders = extractiveAnswer("What are the orders for tonight?", packs.tkr);
+  assert.ok(/^Orders now: /.test(tkrOrders.answer), tkrOrders.answer);
+  const both = extractiveAnswer("How much blood was lost and was a drain placed?", packs.tkr).answer;
+  assert.ok(/500/.test(both) && /drain/i.test(both), both);
+});
+check("C TKR: 10 s monitor rows and cuff readings; alarm spans from the device log", () => {
+  const rows = packs.tkr.physio;
+  assert.equal(rows.length, 1405);
+  assert.equal(rows[0].t, 4260000);
+  assert.ok(rows.filter((row) => row.nibp_sys !== null).length > 40);
+  const hr = tracePath(rows, "hr", xy);
+  assert.ok(starts(hr) <= 3, `10 s rows stay one line (${starts(hr)} runs)`);
+  const alarms = packs.tkr.alarms;
+  assert.equal(alarms.length, 2);
+  assert.ok(alarms.every((item) => item.t_end > item.t_start && /alarm$/.test(item.label)));
+  const text = extractiveAnswer("Any alarms?", { ...packs.tkr, role: null }).answer;
+  assert.ok(/Monitor alarms: /.test(text), text);
+  assert.deepEqual(extractiveAnswer("Any alarms?", { ...packs.tkr, role: null }).citations.map((c) => c.artefact_id), alarms.map((item) => item.id));
+});
+check("C parseAlarms: pairs onset and end by alarm_key; unmatched onset is a point", () => {
+  const spans = parseAlarms('{"t_rel_ms":1000,"event":"alarm onset: HR HIGH","alarm_key":"A"}\n{"t_rel_ms":2000,"event":"alarm onset: SpO2 LOW","alarm_key":"B"}\n{"t_rel_ms":5000,"event":"alarm end: HR HIGH","alarm_key":"A"}\n');
+  assert.deepEqual(spans.map((item) => [item.label, item.t_start, item.t_end]), [["HR HIGH alarm", 1000, 5000], ["SpO2 LOW alarm", 2000, 2000]]);
+  assert.deepEqual(parseAlarms(null), []);
+});
+check("D1 trace limit: median of spacings that did not lift, capped at 120 s", () => {
+  const rows = [];
+  for (let t = 0; t <= 120000; t += 1000) rows.push(sample(t, { hr: 70 }));
+  for (const t of [300000, 500000, 700000, 900000, 1100000]) rows.push(sample(t, { hr: 70 }));
+  for (let t = 1101000; t <= 1110000; t += 1000) rows.push(sample(t, { hr: 70 }));
+  const d = tracePath(rows, "hr", xy);
+  assert.equal(starts(d), 1 + 5 + 0, `each 200 s hole lifts the pen (${starts(d)} runs): ${d.slice(0, 40)}`);
+  assert.ok((d.match(/h0/g) ?? []).length >= 4, "lone samples are dots");
+  const slow = [];
+  for (let t = 0; t <= 900000; t += 60000) slow.push(sample(t, { hr: 70 }));
+  assert.ok(starts(tracePath(slow, "hr", xy)) <= 2, "a steady 60 s cadence is not all dots");
+  const wide = [];
+  for (let t = 0; t <= 1000000; t += 150000) wide.push(sample(t, { hr: 70 }));
+  assert.equal(starts(tracePath(wide, "hr", xy)), wide.length, "150 s spacing exceeds the 120 s cap");
+});
+check("D1 rows empty for every vital lift the pen; a cuff-only row does not", () => {
+  const rows = [];
+  for (let t = 0; t <= 25000; t += 1000) rows.push(sample(t, t >= 10000 && t < 20000 ? {} : { hr: 70, spo2: 97 }));
+  assert.equal(starts(tracePath(rows, "hr", xy)), 2);
+  assert.equal(starts(tracePath(rows, "spo2", xy)), 2);
+  const cuff = rows.map((row) => (row.hr === null ? { ...row, nibp_sys: 120, nibp_dia: 80 } : row));
+  assert.equal(starts(tracePath(cuff, "hr", xy)), 1, "cuff-only rows are not empty rows");
+});
+check("D2 antibiotic question: only antibiotic medications or spoken lines, always with the basis", () => {
+  const mk = (medications, transcript = [], role = null) => ({ ...packs.tkr, role, alarms: [], events: [], clips: [], timeline: [], watchlist: [], handoff: { summary: "", actions: [] }, meta: { ...packs.tkr.meta, medications }, transcript });
+  const q = "What antibiotics were mentioned?";
+  assert.equal(extractiveAnswer(q, mk(["Paracetamol"])).answer, MISS);
+  const lap = extractiveAnswer(q, mk(["Paracetamol", "Cefazolin"]));
+  assert.ok(/^Cefazolin was given/.test(lap.answer) && !/Paracetamol/.test(lap.answer) && /from the case medication list/.test(lap.answer), lap.answer);
+  for (const name of ["Ceftriaxone", "Amoxicillin", "Azithromycin", "Gentamicin", "Ciprofloxacin", "Meropenem", "Vancomycin", "Metronidazole", "Amikacin", "Linezolid", "Doxycycline", "Cotrimoxazole", "Cefuroxime 1.5 g IV"]) {
+    assert.ok(!extractiveAnswer(q, mk([name])).answer.startsWith("Not in"), name);
+  }
+  const dosed = extractiveAnswer(q, mk(["Cefuroxime 1.5 g IV prophylaxis"])).answer;
+  assert.ok(!/No dose is recorded/.test(dosed), dosed);
+  const said = extractiveAnswer(q, mk(["Paracetamol"], [{ id: "s1", t_rel_ms: 9000, role: "speaker_0", text: "give amoxicillin now", flags: [] }, { id: "s2", t_rel_ms: 9500, role: "speaker_0", text: "give paracetamol", flags: [] }]));
+  assert.ok(/^Named in spoken lines: /.test(said.answer) && /amoxicillin/.test(said.answer) && !/paracetamol/i.test(said.answer), said.answer);
+  assert.deepEqual(said.citations.map((c) => c.artefact_id), ["s1"]);
+  const authored = extractiveAnswer(q, mk([], [], { answers: { antibiotics: { answer: "Cefuroxime 1.5 g.", event_ids: [], derived_by: "operation note" } } })).answer;
+  assert.equal(authored, "Cefuroxime 1.5 g. Based on operation note.");
+});
+check("D3 time out and alarm patterns are word-bounded", () => {
+  const mk = (text) => ({ ...packs.tkr, role: null, alarms: [], events: [], clips: [], timeline: [], watchlist: [], handoff: { summary: "", actions: [] }, meta: { ...packs.tkr.meta, medications: [] }, transcript: [{ id: "w1", t_rel_ms: 9000, role: "speaker_0", text, flags: [] }] });
+  assert.equal(extractiveAnswer("Any alarms?", mk("Nothing alarming here")).answer, MISS);
+  assert.equal(extractiveAnswer("Was a Time Out done?", mk("lifetime outcome was fine")).answer, MISS);
+  assert.equal(extractiveAnswer("Was a Time Out done?", mk("time output is low")).answer, MISS);
+  for (const spoken of ["we did the time out", "time-out done", "timeout done"]) assert.ok(extractiveAnswer("Was a Time Out done?", mk(spoken)).answer.includes(spoken), spoken);
+  assert.ok(extractiveAnswer("Any alarms?", mk("the alarm went off")).answer.includes("alarm went off"));
+});
+check("D7 Night heading keys on film available", () => {
+  const source = readFileSync(join(root, "src/components/or-box.tsx"), "utf8");
+  assert.ok(/pack\.video\.kind === "none" \|\| !pack\.availability\.mediaField \? "Case timeline and case record chat"/.test(source));
+});
 
 console.log(failures ? `\n${failures} check(s) FAILED` : "\nall checks passed");
 process.exit(failures ? 1 : 0);

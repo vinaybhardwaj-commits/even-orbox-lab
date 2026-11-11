@@ -36,7 +36,7 @@
   "mode": "extractive"
  },
  "What antibiotics were given?": {
-  "answer": "Cefazolin was given peri-operatively. No dose is recorded in this case record.",
+  "answer": "Cefazolin was given peri-operatively, from the case medication list. No dose is recorded in this case record.",
   "citations": [],
   "mode": "extractive"
  },

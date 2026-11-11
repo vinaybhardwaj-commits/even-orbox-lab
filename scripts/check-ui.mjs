@@ -4,8 +4,8 @@
 // Needs the Playwright install from ~/.cache/eta-browser-check (see scripts/ui-text.mjs).
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { copyFileSync, cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { launch, lapRoleText } from "./ui-text.mjs";
 
@@ -36,6 +36,12 @@ symlinkSync(outside, join(priv, "evil-dir/media"));
 pack(join(priv, "evil-file"));                       // a file inside media/ is a symlink out of the pack
 mkdirSync(join(priv, "evil-file/media/field"), { recursive: true });
 symlinkSync(join(outside, "secret.mp4"), join(priv, "evil-file/media/field/leak.mp4"));
+
+// The composed TKR pack, when this machine has it: linked into the private folder, never copied.
+const TKR = "x7TDbyB4H9FOgRwUZDWl";
+const tkrDir = join(process.env.ORBOX_PRIVATE_CASES_DIR ?? join(homedir(), "eta-data/orbox-private-cases"), TKR);
+const haveTkr = existsSync(join(tkrDir, "manifest.json"));
+if (haveTkr) symlinkSync(tkrDir, join(priv, TKR));
 
 if (await fetch(url).then(() => true, () => false)) throw new Error(`port ${port} is already in use; set PORT`);
 const server = spawn("npx", ["next", "start", "-p", String(port)], { cwd: root, env: { ...process.env, ORBOX_PRIVATE_CASES_DIR: priv }, stdio: "ignore", detached: true });
@@ -286,8 +292,135 @@ await check("O4 + Night: heading follows film; generic questions when the pack h
   await load();
   await page.getByRole("button", { name: "Night", exact: true }).click();
   await page.waitForTimeout(300);
+  await mock("sim-lap-chole", withFilm);
+  await load();
+  await page.getByRole("button", { name: "Night", exact: true }).click();
+  await page.waitForTimeout(300);
   assert.equal((await page.locator("main h1").first().innerText()).trim(), "Operation film and grounded assistant");
+  await unmock("sim-lap-chole");
+  // D7: a film pack whose film is not available reads like a timeline
+  await mock("sim-lap-chole", noFilm);
+  await load();
+  await page.getByRole("button", { name: "Night", exact: true }).click();
+  await page.waitForTimeout(300);
+  assert.equal((await page.locator("main h1").first().innerText()).trim(), "Case timeline and case record chat");
+  await unmock("sim-lap-chole");
 });
+
+// ---- clinical view
+const tagged = [
+  ["c1", 10000, "clinical", "consent", "consent line one"],
+  ["n1", 20000, "social", "other", "chat about lunch"],
+  ["c2", 30000, "clinical", "consent", "consent line two"],
+  ["k1", 40000, "coordination", "other", "pass the tray"],
+  ["c3", 50000, "clinical", "counts", "counts are correct"],
+  ["z1", 60000, "noise", "other", "static"],
+  ["c4", 70000, "clinical", "consent", "back to consent"],
+  ["u1", 80000, "untagged", "other", "unsure words"],
+  ["t1", 90000, "teaching", "other", "teaching aside"],
+].map(([id, t, kind, topic, text]) => ({ id, t_rel_ms: t, t_end_ms: t + 3000, role: "speaker_0", text, kind, clinical_topic: topic, flags: [] }));
+await check("A tagged transcript: Clinical by default with topic headings; All speech shows every line", async () => {
+  await mock("track-a", (j) => { j.availability.transcript = true; j.transcript = tagged; });
+  await load("track-a");
+  const pane = page.locator("[data-transcript-pane]");
+  const control = page.locator("[data-speech-control]");
+  assert.equal((await control.locator('[data-view="clinical"]').innerText()).replace(/\s+/g, " "), "Clinical · 4");
+  assert.equal((await control.locator('[data-view="all"]').innerText()).replace(/\s+/g, " "), "All speech · 9");
+  assert.equal(await control.locator('[data-view="clinical"]').getAttribute("aria-pressed"), "true");
+  assert.equal(await pane.locator("[data-line]").count(), 4, "default shows the 4 clinical lines");
+  assert.deepEqual(await pane.locator("[data-line]").evaluateAll((n) => n.map((e) => e.getAttribute("data-line"))), ["c1", "c2", "c3", "c4"]);
+  assert.deepEqual((await pane.locator("[data-topic]").allInnerTexts()).map((t) => t.toLowerCase()), ["consent", "counts", "consent"], "one heading per topic run");
+  assert.equal(await pane.locator("[data-kind-word]").count(), 0);
+  await control.locator('[data-view="all"]').click();
+  assert.equal(await pane.locator("[data-line]").count(), 9);
+  assert.equal(await pane.locator("[data-topic]").count(), 0);
+  assert.deepEqual((await pane.locator("[data-kind-word]").allInnerTexts()).map((t) => t.trim().toLowerCase()), ["social", "coordination", "noise", "teaching"], "muted kind word on non-clinical lines, none on clinical or untagged");
+  assert.equal(await pane.locator("[data-line=c1] [data-kind-word]").count(), 0);
+  await control.locator('[data-view="clinical"]').click();
+  await pane.locator("[data-line=c3]").click();
+  assert.equal(await page.locator('input[aria-label="Case time"]').first().inputValue(), "50000", "a clinical line seeks");
+  await unmock("track-a");
+});
+await check("A speech lane draws clinical lines brighter in both views; the Scribe line follows the view", async () => {
+  await mock("track-a", (j) => { j.availability.transcript = true; j.transcript = tagged; });
+  await load("track-a");
+  const lane = page.locator("[data-lane=SPEECH]");
+  for (const view of ["clinical", "all"]) {
+    await page.locator(`[data-speech-control] [data-view="${view}"]`).click();
+    assert.equal(await lane.locator('button[data-clinical="true"].bg-emerald-200').count(), 4, view);
+    assert.equal(await lane.locator('button[data-clinical="false"].bg-emerald-900').count(), 5, view);
+  }
+  await page.locator('input[aria-label="Case time"]').first().fill("22000");
+  await page.waitForTimeout(150);
+  await page.locator('[data-speech-control] [data-view="clinical"]').click();
+  const scribe = async () => (await page.locator("text=Even Scribe").first().locator("..").innerText()).replace(/\s+/g, " ");
+  assert.ok((await scribe()).includes("counts are correct") && !(await scribe()).includes("static"), `clinical: ${await scribe()}`);
+  await page.locator('[data-speech-control] [data-view="all"]').click();
+  assert.ok((await scribe()).includes("static"), `all: ${await scribe()}`);
+  await unmock("track-a");
+});
+await check("A an untagged transcript has no control and behaves as before", async () => {
+  await mock("track-a", (j) => { j.availability.transcript = true; j.transcript = tagged.map((line) => ({ id: line.id, t_rel_ms: line.t_rel_ms, t_end_ms: line.t_end_ms, role: line.role, text: line.text, flags: [] })); });
+  await load("track-a");
+  assert.equal(await page.locator("[data-speech-control]").count(), 0);
+  assert.equal(await page.locator("[data-transcript-pane] [data-line]").count(), 9);
+  assert.equal(await page.locator("[data-lane=SPEECH] button[data-clinical]").count(), 0);
+  await unmock("track-a");
+});
+
+if (haveTkr) {
+  const api = await (await fetch(`${url}/api/cases/${TKR}`)).json();
+  const flat = (text) => text.replace(/\s+/g, " ");
+  await check("B TKR: PACU, Surgeon and Night views draw every section the pack carries; nothing says Not in this pack", async () => {
+    await load(TKR);
+    const role = api.role;
+    const need = {
+      Surgeon: [...role.orders_placed, ...role.room_record.map((r) => r.text), role.pac.airway, role.pac.allergies, role.pac.comorbidities, role.safety_record, "Spoken spans", ...api.clips.slice(0, 2).map((c) => c.title)],
+      PACU: [...role.orders_now, ...role.pacu_watch, ...role.what_changed.map((r) => r.text), role.what_changed_subtitle, role.pac.airway, "Spoken spans"],
+      Night: [role.night_rail.orders, role.night_rail.story, role.night_rail.pac, ...role.quick_questions, ...api.clips.slice(0, 2).map((c) => c.title)],
+    };
+    for (const [name, strings] of Object.entries(need)) {
+      await page.getByRole("button", { name, exact: true }).click();
+      await page.waitForTimeout(400);
+      const body = flat(await page.locator("main").innerText());
+      assert.ok(!/Not in this pack/i.test(body), `${name} reads Not in this pack`);
+      for (const text of strings) assert.ok(body.includes(flat(text)), `${name} is missing: ${text.slice(0, 40)}`);
+    }
+  });
+  await check("A TKR: default clinical lines equal the tagged clinical count; All speech shows every line", async () => {
+    await load(TKR);
+    const clinical = api.transcript.filter((l) => l.kind === "clinical").length;
+    assert.ok(clinical > 0 && clinical < api.transcript.length);
+    const pane = page.locator("[data-transcript-pane]");
+    assert.equal(await pane.locator("[data-line]").count(), clinical);
+    assert.equal(flat(await page.locator('[data-view="clinical"]').innerText()), `Clinical · ${clinical}`);
+    assert.equal(flat(await page.locator('[data-view="all"]').innerText()), `All speech · ${api.transcript.length}`);
+    await page.locator('[data-view="all"]').click();
+    assert.equal(await pane.locator("[data-line]").count(), api.transcript.length);
+    await page.locator('[data-view="clinical"]').click();
+    const first = api.transcript.find((l) => l.kind === "clinical");
+    await pane.locator(`[data-line="${first.id}"]`).click();
+    assert.equal(Number(await page.locator('input[aria-label="Case time"]').first().inputValue()), Math.floor(first.t_rel_ms / 1000) * 1000, "seeks (slider steps are 1 s)");
+  });
+  await check("C TKR no-film vitals: trace runs on 10 s rows, tiles read, alarms lane seeks", async () => {
+    await load(TKR);
+    assert.equal(api.alarms.length, 2);
+    const lane = page.locator("[data-lane=ALARMS]");
+    assert.equal(await lane.locator("button").count(), api.alarms.length);
+    for (const alarm of api.alarms) {
+      await lane.locator(`button[aria-label^="Seek to"]`).nth(api.alarms.indexOf(alarm)).click();
+      await page.waitForTimeout(200);
+      assert.equal(Number(await page.locator('input[aria-label="Case time"]').first().inputValue()), Math.floor(alarm.t_start / 1000) * 1000);
+      const tiles = flat(await player().locator(".grid-cols-4").innerText());
+      assert.match(tiles, /HR \d+/, tiles);
+      assert.match(tiles, /SpO₂ \d+%/, tiles);
+      const green = await player().locator('path[stroke="#68d391"]').first().getAttribute("d");
+      assert.ok((green.match(/L/g) ?? []).length > 20, "HR drawn as a line across 10 s rows");
+      assert.equal((green.match(/M/g) ?? []).length, 1, "one run");
+    }
+    assert.ok((await page.locator("body").innerText()).includes("NIBP"), "cuff label");
+  });
+}
 
 await check("0 console errors", async () => assert.deepEqual(consoleErrors, []));
 if (process.env.UI_DEBUG) console.log(consoleErrors.slice(0, 5));

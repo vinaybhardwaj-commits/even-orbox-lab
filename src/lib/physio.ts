@@ -32,6 +32,8 @@ export function latestArterial(physio: PhysioSample[], t: number): { sys: number
 
 /** Smallest gap that can lift the trace pen. */
 export const MIN_TRACE_GAP_MS = 30000;
+/** Largest gap the pen ever bridges. */
+export const MAX_TRACE_GAP_MS = 120000;
 
 function median(values: number[]): number {
   const sorted = [...values].sort((a, b) => a - b);
@@ -39,10 +41,19 @@ function median(values: number[]): number {
   return sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
 }
 
+const VITAL_KEYS: (keyof PhysioSample)[] = ["hr", "sys", "dia", "spo2", "etco2", "temp", "rr", "nibp_sys", "nibp_dia", "nibp_map"];
+
+/** A row with no value for any vital (lead off written as rows). */
+function emptyRow(sample: PhysioSample): boolean {
+  return VITAL_KEYS.every((key) => sample[key] === null);
+}
+
 /**
  * SVG path of one trace. Only samples that carry a value for the key are joined: a row empty for this
- * vital (for example a cuff-only row) does not lift the pen. The pen lifts between two consecutive valid
- * samples when their gap exceeds max(30 s, 3x the median of the 5 spacings before it). A sample with no
+ * vital (for example a cuff-only row) does not lift the pen, but a row empty for every vital does.
+ * The pen lifts between two consecutive valid samples when their gap exceeds
+ * min(120 s, max(30 s, 3x the median of the last 5 spacings that did not lift)); until one has not lifted,
+ * the last 5 spacings of any kind stand in. A sample with no
  * neighbour within that limit on either side is drawn as a dot (zero-length segment, round cap).
  */
 export function tracePath(
@@ -50,16 +61,25 @@ export function tracePath(
   key: "hr" | "sys" | "dia" | "spo2",
   point: (t: number, value: number) => [number, number],
 ): string {
-  const valid = samples.filter((sample) => sample[key] !== null);
+  const valid: PhysioSample[] = [];
   const lifted: boolean[] = []; // lifted[i]: pen lifts between valid[i-1] and valid[i]
-  for (let i = 1; i < valid.length; i += 1) {
-    const before: number[] = [];
-    for (let j = i - 1; j >= 1 && before.length < 5; j -= 1) {
-      const d = valid[j].t - valid[j - 1].t;
-      if (d > 0) before.push(d);
+  const kept: number[] = []; // recent spacings that did not lift
+  const recent: number[] = []; // recent spacings of any kind: the fallback until one has not lifted
+  let broken = false;
+  for (const sample of samples) {
+    if (emptyRow(sample)) { broken = true; continue; }
+    if (sample[key] === null) continue;
+    if (valid.length) {
+      const gap = sample.t - valid[valid.length - 1].t;
+      const basis = kept.length ? kept : recent;
+      const limit = Math.min(MAX_TRACE_GAP_MS, Math.max(MIN_TRACE_GAP_MS, basis.length ? 3 * median(basis) : 0));
+      const lift = broken || gap > limit;
+      lifted[valid.length] = lift;
+      if (gap > 0) { recent.push(gap); if (recent.length > 5) recent.shift(); }
+      if (!lift && gap > 0) { kept.push(gap); if (kept.length > 5) kept.shift(); }
     }
-    const limit = Math.max(MIN_TRACE_GAP_MS, before.length ? 3 * median(before) : 0);
-    lifted[i] = valid[i].t - valid[i - 1].t > limit;
+    broken = false;
+    valid.push(sample);
   }
   const parts: string[] = [];
   valid.forEach((sample, i) => {

@@ -120,7 +120,13 @@ export type TranscriptLine = {
   text_en?: string;
   source?: string;
   presented_as?: string;
+  /** Pipeline tag. Absent on packs that were never tagged. */
+  kind?: TranscriptKind;
+  /** Topic of a clinical line, for example "anaesthesia". */
+  clinical_topic?: string;
 };
+
+export type TranscriptKind = "clinical" | "coordination" | "teaching" | "social" | "noise" | "untagged";
 
 export type PhysioSample = {
   t: number;
@@ -143,6 +149,8 @@ export type RoleData = {
   orders_now?: string[];
   what_changed?: { event_id: string; text: string }[];
   pacu_watch?: string[];
+  /** One event id per pacu_watch item, same order. */
+  pacu_watch_event_ids?: string[];
   night_rail?: { orders: string; story: string; pac?: string };
   /** Subtitle under "What changed in the room". */
   what_changed_subtitle?: string;
@@ -151,9 +159,26 @@ export type RoleData = {
   quick_questions?: string[];
   /** One-line safety record for the header, e.g. "CVS not documented". */
   safety_record?: string;
-  /** Lap-chole style fixed answers, keyed by assistant topic. Optional. */
-  answers?: Record<string, { answer: string; event_id?: string }>;
+  /**
+   * Pack-authored answers. The key is a question (any wording, case-insensitive) or an assistant topic
+   * (orders, stump, cvs, time_out, alarms, capture_gaps, blood_loss, drain, antibiotics).
+   */
+  answers?: Record<string, PackAnswer>;
 };
+
+export type PackAnswer = {
+  /** The answer text; `answer` is the older spelling. */
+  text?: string;
+  answer?: string;
+  event_id?: string | null;
+  event_ids?: string[];
+  /** Artefact ids, or full citations. */
+  citations?: (string | Citation)[];
+  derived_by?: string;
+};
+
+/** One alarm span from the device log (onset to end). */
+export type AlarmSpan = { id: string; t_start: number; t_end: number; label: string };
 
 export type CasePack = {
   manifest: CaseManifest;
@@ -166,6 +191,7 @@ export type CasePack = {
   phases: Phase[];
   transcript: TranscriptLine[] | null;
   physio: PhysioSample[];
+  alarms: AlarmSpan[];
   familySummary: string;
   captions: CaptionTrack | null;
   role: RoleData | null;

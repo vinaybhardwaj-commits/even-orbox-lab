@@ -3,6 +3,7 @@ import "server-only";
 import { access, readFile, readdir, stat } from "node:fs/promises";
 import { basename, join } from "node:path";
 import type {
+  AlarmSpan,
   CaptionTrack,
   CaseEvent,
   CaseListItem,
@@ -155,6 +156,33 @@ export function parsePhysio(value: string): PhysioSample[] {
     .sort((a, b) => a.t - b.t);
 }
 
+/** Pair "alarm onset: X" with the next "alarm end: X" of the same alarm_key. An onset with no end ends where it began. */
+export function parseAlarms(value: string | null): AlarmSpan[] {
+  const rows = (parseJsonl<{ t_rel_ms?: unknown; event?: unknown; alarm_key?: unknown }>(value) ?? [])
+    .filter((row) => Number.isFinite(row.t_rel_ms) && typeof row.event === "string")
+    .sort((a, b) => Number(a.t_rel_ms) - Number(b.t_rel_ms));
+  const open = new Map<string, AlarmSpan>();
+  const spans: AlarmSpan[] = [];
+  for (const row of rows) {
+    const text = String(row.event);
+    const onset = /^alarm onset:\s*(.+)$/i.exec(text);
+    const end = /^alarm end:\s*(.+)$/i.exec(text);
+    const name = (onset ?? end)?.[1].trim();
+    if (!name) continue;
+    const key = typeof row.alarm_key === "string" && row.alarm_key ? row.alarm_key : name;
+    const t = Number(row.t_rel_ms);
+    if (onset) {
+      const span = { id: `alarm-${spans.length + 1}`, t_start: t, t_end: t, label: `${name.replace(/^MDC_EVT_/, "").replace(/_/g, " ")} alarm` };
+      open.set(key, span);
+      spans.push(span);
+    } else {
+      const span = open.get(key);
+      if (span) { span.t_end = Math.max(span.t_end, t); open.delete(key); }
+    }
+  }
+  return spans;
+}
+
 function parseCaptionTrack(value: string | null, clips: Clip[]): CaptionTrack | null {
   if (!value) return null;
 
@@ -289,6 +317,7 @@ export async function readCase(caseId: string): Promise<CasePack> {
     derivedCaptionsText,
     fallbackCaptionsText,
     roleText,
+    devicesText,
   ] = await Promise.all([
     json<CaseMeta>(join(base, "meta.json")),
     json<CaseEvent[]>(join(base, "derived", "events.json")),
@@ -305,6 +334,7 @@ export async function readCase(caseId: string): Promise<CasePack> {
     derivedCaptionsFile(base),
     optionalText(join(base, "captions.json")),
     optionalText(join(base, "derived", "role.json")),
+    optionalText(join(base, "tracks", "devices.jsonl")),
   ]);
 
   const transcript = parseJsonl<TranscriptLine>(transcriptText);
@@ -344,6 +374,7 @@ export async function readCase(caseId: string): Promise<CasePack> {
     phases,
     transcript,
     physio: parsePhysio(physioText),
+    alarms: parseAlarms(devicesText),
     familySummary: familySummary?.trim() ?? "Not in this record.",
     captions,
     role: parseRole(roleText),
