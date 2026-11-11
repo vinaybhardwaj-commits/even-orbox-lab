@@ -65,6 +65,8 @@ const ROUTES = {
   tkr: [
     [null, /\b(?:time out|identity|shifted to the operation|positioned appropriately|prepared and draped|history was|history given|hand (?:pad|protection)|pillows?)\b/i],
     ["blood_loss", /\bblood loss\b/i],
+    ["specimens", /\b(?:specimens?|histopath\w*)\b/i],
+    ["counts", /\b(?:swab|sponge|needle|instrument)s? counts?\b|\bcounts? (?:is|are|was|were) (?:correct|tallied)\b/i],
     ["postop_plan", /\b(?:epidural infusion|continuous spo2|bp every)\b/i],
     ["complications", /\bcomplication|hypotension|pressure (?:fell|dipped)|saturation|spo2|nibp|ephedrine\b/i],
     ["antibiotic_txa", /\b(?:cefuroxime|cefazolin|antibiotic|tranexamic)\b/i],
@@ -79,6 +81,9 @@ const ROUTES = {
     ["indication_side", /\b(?:bilateral|right knee (?:first|was operated)|sign-out)\b/i],
   ],
   open: [
+    ["specimens", /\b(?:specimens?|histopath\w*)\b/i],
+    ["counts", /\b(?:swab|sponge|needle|instrument)s? counts?\b|\bcounts? (?:is|are|was|were) (?:correct|tallied)\b/i],
+    ["implants", /\b(?:implants?|mini-?plates?|screws?|mesh)\b/i],
     ["bone_dental", /\b(?:drill|rotary|alveolar bone)\b/i],
     ["mucosal_repair", /\bintraoral (?:mucosal )?(?:repair|closure)/i],
     ["debridement_irrigation", /\b(?:irrigat|debrid|cleans|syringe)/i],

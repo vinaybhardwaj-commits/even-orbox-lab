@@ -43,6 +43,8 @@ const { hasVentilator, modeRuns, modeAt, differingPulse, lastRecorded, ventAtEnd
 const { extractiveAnswer, GENERIC_QUESTIONS } = require(join(build, "assistant.js"));
 const { latestVital, latestArterial, tracePath } = require(join(build, "physio.js"));
 const { captionModelLine } = require(join(build, "captions.js"));
+const { speechBase } = require(join(build, "speech-base.js"));
+const { alarmProse, alarmProseDeep } = require(join(build, "label.js"));
 const { hasKinds, isClinical, kindWord, topicLabel, speakerLabel, speakerPrefix, nowLine } = require(join(build, "transcript.js"));
 
 let failures = 0;
@@ -102,10 +104,10 @@ check("note_agent: lap declares its sheet; track-a none; TKR and open declare th
     }
   }
 });
-check("new beat sheets: slot lists from the brief, same schema as the lap sheet, no spoken gaps", () => {
+check("new beat sheets: slot lists from the brief plus the slots the required elements need, same schema as the lap sheet; a question only where the sheet says it", () => {
   for (const [file, id, want] of [
-    ["tkr-beat-sheet.json", "even-tkr-v0", ["indication_side", "anaesthesia", "antibiotic_txa", "tourniquet", "approach", "findings", "bone_cuts", "implant", "cement", "extra_procedures", "blood_loss", "drain", "closure", "dressing", "complications", "postop_plan"]],
-    ["open-facial-repair-beat-sheet.json", "even-open-facial-repair-v0", ["indication_wound", "anaesthesia_airway", "antibiotic", "exploration", "debridement_irrigation", "bone_dental", "mucosal_repair", "deep_repair", "skin_closure", "packing_drain", "blood_loss", "complications", "postop_plan"]],
+    ["tkr-beat-sheet.json", "even-tkr-v0", ["indication_side", "anaesthesia", "antibiotic_txa", "tourniquet", "approach", "findings", "bone_cuts", "implant", "cement", "extra_procedures", "blood_loss", "drain", "closure", "dressing", "complications", "postop_plan", "surgeon_assistants", "postop_diagnosis", "specimens", "counts"]],
+    ["open-facial-repair-beat-sheet.json", "even-open-facial-repair-v0", ["indication_wound", "anaesthesia_airway", "antibiotic", "exploration", "debridement_irrigation", "bone_dental", "mucosal_repair", "deep_repair", "skin_closure", "packing_drain", "blood_loss", "complications", "postop_plan", "surgeon_assistants", "procedure_performed", "postop_diagnosis", "specimens", "implants", "counts"]],
   ]) {
     const sheet = JSON.parse(readFileSync(join(root, "lib/note-agent", file), "utf8"));
     assert.equal(sheet.id, id);
@@ -113,9 +115,9 @@ check("new beat sheets: slot lists from the brief, same schema as the lap sheet,
     for (const slot of sheet.slots) {
       assert.ok(slot.label && slot.open_q && Array.isArray(slot.listen) && slot.listen.length, slot.id);
       assert.equal(typeof slot.vlp, "boolean");
-      assert.equal(slot.mouth.say, null, "open questions are listed, never spoken");
+      assert.ok(slot.mouth.say === null || (slot.mouth.say.endsWith("?") && slot.mouth.allowed_if !== "never"), `${slot.id}: a question and its allowance go together`);
     }
-    assert.ok(Array.isArray(sheet.stt_keyterms) && sheet.policy.max_gap_questions_per_session === 0);
+    assert.ok(Array.isArray(sheet.stt_keyterms) && sheet.policy.max_gap_questions_per_session === 3);
   }
 });
 check("note seed: a missing or malformed file is no seed; a bad item is dropped; the case still loads", () => {
@@ -492,10 +494,10 @@ check("F8 residue: no film status word anywhere in the viewer source; track-a ca
 check("N-G sheet by procedure label; the generic operative-note sheet with the NABH headings when none matches; recorded cases only", () => {
   const generic = JSON.parse(readFileSync(join(root, "lib/note-agent/generic-operative-note-sheet.json"), "utf8"));
   assert.equal(generic.id, "generic-operative-note-v0");
-  assert.deepEqual(generic.slots.map((slot) => slot.id), ["pre_op_diagnosis", "procedure_performed", "surgeon_assistants", "anaesthesia", "findings", "steps", "implants", "specimens", "blood_loss", "complications", "counts", "postop_plan"]);
-  assert.deepEqual(generic.slots.map((slot) => slot.label), ["Pre-operative diagnosis", "Procedure performed", "Surgeon and assistants", "Anaesthesia", "Findings", "Steps of the operation", "Implants", "Specimens", "Blood loss", "Complications", "Counts", "Post-operative plan"]);
+  assert.deepEqual(generic.slots.map((slot) => slot.id), ["pre_op_diagnosis", "procedure_performed", "surgeon_assistants", "anaesthesia", "findings", "steps", "implants", "specimens", "blood_loss", "complications", "counts", "postop_plan", "postop_diagnosis", "drains"]);
+  assert.deepEqual(generic.slots.map((slot) => slot.label).slice(0, 12), ["Pre-operative diagnosis", "Procedure performed", "Surgeon and assistants", "Anaesthesia", "Findings", "Steps of the operation", "Implants", "Specimens", "Blood loss", "Complications", "Counts", "Post-operative plan"]);
   assert.equal(generic.layout, "by_slot");
-  for (const slot of generic.slots) assert.ok(slot.open_q && slot.listen.length && slot.mouth.say === null, slot.id);
+  for (const slot of generic.slots) assert.ok(slot.open_q && slot.listen.length, slot.id);
   const src = readFileSync(join(root, "src/lib/note-agent.ts"), "utf8");
   assert.ok(/generic-operative-note-sheet\.json/.test(src) && /resolveNoteSheet/.test(src));
 });
@@ -1229,45 +1231,119 @@ check("V9 the viewer reads no pack id: no id in src (except the public default l
   assert.ok(!/const IDS\s*=/.test(self) && !/readCase\("(x7TD|open-max|sim-lap|track-a)/.test(self));
 });
 
-check("NP-1 sheet extras: every sheet has a NABH list over real slots; every spoken question sits on a real slot, is short, ends in a question mark, and is never on the never-ask list; lap keeps its own lines", () => {
-  const extras = JSON.parse(readFileSync(join(root, "src/lib/note-agent/sheet-extras.json"), "utf8"));
-  const files = { "even-tkr-v0": "tkr-beat-sheet.json", "even-open-facial-repair-v0": "open-facial-repair-beat-sheet.json", "generic-operative-note-v0": "generic-operative-note-sheet.json", "even-lap-chole-v0": "lap-chole-beat-sheet.json" };
+const NOTE_FILES = { "even-tkr-v0": "tkr-beat-sheet.json", "even-open-facial-repair-v0": "open-facial-repair-beat-sheet.json", "generic-operative-note-v0": "generic-operative-note-sheet.json", "even-lap-chole-v0": "lap-chole-beat-sheet.json" };
+const readSheet = (file) => JSON.parse(readFileSync(join(root, "lib/note-agent", file), "utf8"));
+check("NP-1 sheets are complete in lib/note-agent: extra slots, spoken lines, never-ask list, dictation order and cap live in each sheet file; every spoken question sits on a real slot, is short, ends in a question mark and is not on the never-ask list", () => {
+  assert.ok(!existsSync(join(root, "src/lib/note-agent/sheet-extras.json")), "no second source of truth for the sheets");
   const REQUIRED = ["Surgeon and assistants", "Anaesthetist and type of anaesthesia", "Pre-operative diagnosis", "Post-operative diagnosis", "Procedure performed", "Findings", "Specimens sent", "Implants with identifiers", "Estimated blood loss", "Complications", "Counts correct", "Drains", "Post-operative instructions", "Date and time", "Signature"];
-  assert.deepEqual(Object.keys(extras.sheets).sort(), Object.keys(files).sort());
-  assert.equal(extras.cap_per_session, 3);
-  for (const [id, file] of Object.entries(files)) {
-    const sheet = JSON.parse(readFileSync(join(root, "lib/note-agent", file), "utf8"));
-    const extra = extras.sheets[id];
-    const slots = new Set([...sheet.slots.map((slot) => slot.id), ...extra.extra_slots.map((slot) => slot.id)]);
-    assert.equal(slots.size, sheet.slots.length + extra.extra_slots.length, `${id}: extra slots do not repeat a slot`);
-    const names = extra.nabh.map((item) => item.element);
-    for (const name of REQUIRED) assert.ok(names.includes(name) || (extra.not_on_sheet ?? []).includes(name), `${id}: ${name}`);
-    assert.equal(new Set(names).size, names.length, `${id}: no element twice`);
-    for (const item of extra.nabh) {
-      assert.ok(item.by ? !item.slots : item.slots?.length, `${id}/${item.id}`);
-      for (const slot of item.slots ?? []) assert.ok(slots.has(slot), `${id}: ${item.id} names ${slot}`);
-      if (item.match) new RegExp(item.match, "i");
+  for (const [id, file] of Object.entries(NOTE_FILES)) {
+    const sheet = readSheet(file);
+    assert.equal(sheet.id, id);
+    const ids = sheet.slots.map((slot) => slot.id);
+    assert.equal(new Set(ids).size, ids.length, `${id}: a slot twice`);
+    if (id === "even-lap-chole-v0") { assert.ok(sheet.slots.filter((slot) => slot.mouth.say).length >= 10); continue; }
+    assert.equal(sheet.policy.max_gap_questions_per_session, 3, `${id}: the cap`);
+    const spoken = sheet.slots.filter((slot) => slot.mouth.say);
+    assert.ok(spoken.length >= 8, `${id}: questions`);
+    for (const slot of spoken) {
+      assert.ok(slot.mouth.say.length <= 70 && slot.mouth.say.endsWith("?"), `${id}/${slot.id}: ${slot.mouth.say}`);
+      assert.ok(!sheet.policy.never_mouth.includes(slot.id), `${id}: ${slot.id} is never asked`);
+      assert.ok(!/\b(?:patient|name|uhid|phone)\b/i.test(slot.mouth.say), slot.mouth.say);
+      assert.ok(sheet.policy.mouth_priority.includes(slot.id), `${id}: ${slot.id} has a place in the dictation order`);
     }
-    for (const [slot, say] of Object.entries(extra.say)) {
-      assert.ok(slots.has(slot), `${id}: say on ${slot}`);
-      assert.ok(say.length <= 70 && say.endsWith("?"), `${id}/${slot}: ${say}`);
-      assert.ok(!extra.never_ask.includes(slot), `${id}: ${slot} is never asked`);
-      assert.ok(extra.nabh.some((item) => item.slots?.includes(slot)), `${id}: ${slot} is asked only for a required element`);
-      assert.ok(!/\b(?:patient|name|uhid|phone)\b/i.test(say), say);
-    }
-    for (const slot of extra.never_ask) assert.ok(slots.has(slot), `${id}: never_ask ${slot}`);
-    if (id !== "even-lap-chole-v0") assert.ok(Object.keys(extra.say).length >= 8, `${id}: questions`);
+    for (const slot of sheet.slots.filter((item) => !item.mouth.say)) assert.equal(slot.mouth.allowed_if, "never", `${id}/${slot.id}: no question, no allowance`);
+    for (const slotId of [...sheet.policy.never_mouth, ...sheet.policy.mouth_priority]) assert.ok(ids.includes(slotId), `${id}: ${slotId}`);
+    assert.equal(new Set(sheet.policy.mouth_priority).size, sheet.policy.mouth_priority.length);
+    // The order a surgeon dictates: team and anaesthesia first, instructions last.
+    const order = sheet.policy.mouth_priority;
+    assert.equal(order[0], "surgeon_assistants", `${id}: team first`);
+    assert.ok(/^anaesthesia/.test(order[1]), `${id}: anaesthesia second`);
+    assert.equal(order.at(-1), "postop_plan", `${id}: instructions last`);
+    assert.ok(order.indexOf("postop_diagnosis") > order.indexOf("complications"), `${id}: post-operative diagnosis late`);
+    for (const need of ["surgeon_assistants", "postop_diagnosis", "specimens", "counts"]) assert.ok(ids.includes(need), `${id}: ${need}`);
   }
-  // The shipped sheets stay untouched: the spoken lines come from the extras, not from edits to lib/note-agent.
-  const lap = JSON.parse(readFileSync(join(root, "lib/note-agent/lap-chole-beat-sheet.json"), "utf8"));
-  assert.ok(lap.slots.filter((slot) => slot.mouth.say).length >= 10);
+  // The required elements: one file, mapped to slots per sheet, marked unsourced; the screen never says where the names come from.
+  const nabh = JSON.parse(readFileSync(join(root, "lib/note-agent/nabh-elements.json"), "utf8"));
+  assert.equal(nabh.source, "unsourced");
+  assert.deepEqual(nabh.elements.map((item) => item.element).sort(), [...REQUIRED].sort());
+  assert.deepEqual(Object.keys(nabh.sheets).sort(), Object.keys(NOTE_FILES).sort());
+  for (const [id, file] of Object.entries(NOTE_FILES)) {
+    const ids = new Set(readSheet(file).slots.map((slot) => slot.id));
+    for (const [element, cover] of Object.entries(nabh.sheets[id])) {
+      assert.ok(nabh.elements.some((item) => item.id === element && !item.by), `${id}: ${element}`);
+      assert.ok(cover.slots.length, `${id}/${element}`);
+      for (const slot of cover.slots) assert.ok(ids.has(slot), `${id}: ${element} names ${slot}`);
+      if (cover.match) new RegExp(cover.match, "i");
+    }
+    if (id !== "even-lap-chole-v0") for (const item of nabh.elements.filter((entry) => !entry.by)) assert.ok(nabh.sheets[id][item.id], `${id}: ${item.element} is covered`);
+  }
+  assert.ok(["Surgeon and assistants", "Post-operative diagnosis", "Counts correct"].every((name) => nabh.elements.some((item) => item.element === name && !nabh.sheets["even-lap-chole-v0"][item.id])), "lap has no slot for these; they are reported, never listed empty");
 });
 check("NP-2 speech route voices only the say lines of the sheets, refuses the rest before it looks at the key; the route takes the lines from one list", () => {
   const route = readFileSync(join(root, "src/app/api/note-agent/speech/route.ts"), "utf8");
   assert.ok(/speakableLines\(\)\.has\(text\)/.test(route) && !/beat-sheet\.json/.test(route));
   assert.ok(route.indexOf("speakableLines") < route.indexOf("ELEVENLABS_API_KEY"), "the text is checked before the key");
   const extras = readFileSync(join(root, "src/lib/note-agent/extras.ts"), "utf8");
-  assert.ok(/lap-chole-beat-sheet\.json/.test(extras) && /sheet-extras\.json/.test(extras));
+  assert.ok(/allSheets\(\)/.test(extras) && !/sheet-extras/.test(extras) && !/lap-chole-beat-sheet/.test(extras), "the lines come from the sheets themselves");
+});
+check("NP-3 the stale copy src/lib/note-agent/lap-chole-beat-sheet.json is gone and nothing names it; the viewer and the checks read the sheets from lib/note-agent", () => {
+  assert.ok(!existsSync(join(root, "src/lib/note-agent/lap-chole-beat-sheet.json")));
+  const walk = (dir) => readdirSync(dir, { withFileTypes: true }).flatMap((entry) => entry.isDirectory() ? (entry.name === "node_modules" || entry.name === ".next" ? [] : walk(join(dir, entry.name))) : [join(dir, entry.name)]);
+  for (const file of [...walk(join(root, "src")), ...walk(join(root, "scripts")).filter((name) => !name.endsWith("check-packs.mjs"))].filter((name) => /\.(?:tsx?|mjs|json)$/.test(name))) {
+    assert.ok(!/src\/lib\/note-agent\/lap-chole|\.\/lap-chole-beat-sheet/.test(readFileSync(file, "utf8")), file);
+  }
+});
+check("NP-4 build-note-seed can seed the added slots (specimens, counts) because it reads the complete sheets", () => {
+  const dir = mkdtempSync(join(tmpdir(), "orbox-seed-"));
+  mkdirSync(join(dir, "derived"), { recursive: true });
+  writeFileSync(join(dir, "manifest.json"), JSON.stringify({ case_id: "seed-fixture", clock: { t0: "2026-11-11T08:00:00Z", duration_ms: 3600000 }, flag: "simulated", procedure: "Total knee replacement", sources: [], offsets: {} }));
+  writeFileSync(join(dir, "meta.json"), JSON.stringify({ procedure: "Total knee replacement" }));
+  writeFileSync(join(dir, "derived/role.json"), JSON.stringify({ orders_placed: ["Specimen sent for histopathology.", "Swab and needle counts are correct."] }));
+  execFileSync("node", ["scripts/build-note-seed.mjs", dir], { cwd: root, stdio: "pipe" });
+  const seed = JSON.parse(readFileSync(join(dir, "derived/note_seed.json"), "utf8"));
+  const slots = seed.items.map((item) => item.slot);
+  assert.ok(slots.includes("specimens") && slots.includes("counts"), slots.join());
+  rmSync(dir, { recursive: true, force: true });
+});
+check("NP-5 N8: ELEVENLABS_BASE_URL is honoured only for 127.0.0.1 or outside production, in both speech routes", () => {
+  const was = [process.env.ELEVENLABS_BASE_URL, process.env.NODE_ENV];
+  const base = (url, mode) => { process.env.ELEVENLABS_BASE_URL = url; process.env.NODE_ENV = mode; return speechBase(); };
+  try {
+    assert.equal(base("http://127.0.0.1:43931/", "production"), "http://127.0.0.1:43931");
+    for (const stray of ["https://example.org", "http://localhost:43931", "http://127.0.0.1.evil.example", "http://[::1]:1", "ftp://127.0.0.1", "not a url", "http://user@evil.example/"]) assert.equal(base(stray, "production"), "https://api.elevenlabs.io", stray);
+    assert.equal(base("https://stand-in.example", "development"), "https://stand-in.example");
+    assert.equal(base("", "production"), "https://api.elevenlabs.io");
+  } finally { [process.env.ELEVENLABS_BASE_URL, process.env.NODE_ENV] = was; if (was[0] === undefined) delete process.env.ELEVENLABS_BASE_URL; }
+  for (const route of ["speech", "speech-token"]) {
+    const source = readFileSync(join(root, `src/app/api/note-agent/${route}/route.ts`), "utf8");
+    assert.ok(/speechBase\(\)/.test(source) && !/process\.env\.ELEVENLABS_BASE_URL/.test(source), route);
+  }
+});
+const proseDir = mkdtempSync(join(tmpdir(), "orbox-prose-"));
+{
+  const pack = join(proseDir, "code-prose");
+  execFileSync("cp", ["-r", join(root, "scripts/fixtures/role-pack"), pack]);
+  const events = JSON.parse(readFileSync(join(pack, "derived/events.json"), "utf8"));
+  events[0].note = "NIBP high (150038) alarm, medium priority, lasted 12 s.";
+  writeFileSync(join(pack, "derived/events.json"), JSON.stringify(events));
+  writeFileSync(join(pack, "derived/role.json"), JSON.stringify({ what_changed: [{ event_id: events[0].id, text: "NIBP high (150038) alarm, medium priority, at 12:04." }] }));
+  symlinkSync(pack, join(linked, "code-prose"));
+}
+const proseRead = await readCase("code-prose");
+check("NP-6 G7: pack prose that names an alarm loses its bracketed device code, as the alarm lane's label does; no pack shows one in events, clips or the role prose", () => {
+  assert.equal(alarmProse("NIBP high (150038) alarm, medium priority"), "NIBP high alarm, medium priority");
+  assert.equal(alarmProse("Pressure 120 over 80 (stable)"), "Pressure 120 over 80 (stable)");
+  assert.deepEqual(alarmProseDeep({ a: ["ABP mean (150039) low"], b: 3 }), { a: ["ABP mean low"], b: 3 });
+  assert.ok(!JSON.stringify([proseRead.events, proseRead.clips, proseRead.role]).match(/\(\d{3,}\)/), "a code reached the pack the viewer reads");
+  assert.match(proseRead.role.what_changed[0].text, /^NIBP high alarm, medium priority/);
+  assert.match(proseRead.events[0].note, /^NIBP high alarm, medium priority, lasted 12 s\./);
+  for (const [id, item] of Object.entries(all)) assert.ok(!JSON.stringify([item.events, item.clips, item.role]).match(/\(\d{3,}\)/), id);
+  rmSync(proseDir, { recursive: true, force: true });
+});
+check("NP-7 G11 G12: the film cards print no clip source and the film has no caption model line", () => {
+  const src = readFileSync(join(root, "src/components/or-box.tsx"), "utf8");
+  assert.ok(!/\{clip\.source\}/.test(src), "a clip's source id is not printed");
+  assert.ok(!/captionModelLine|data-caption-model/.test(src), "no caption model line");
 });
 
 console.log(failures ? `\n${failures} check(s) FAILED` : "\nall checks passed");

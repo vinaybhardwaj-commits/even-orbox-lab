@@ -1,4 +1,5 @@
 import { speakableLines } from "@/lib/note-agent/extras";
+import { speechBase } from "@/lib/speech-base";
 
 export const runtime = "nodejs";
 
@@ -18,8 +19,8 @@ export async function POST(request: Request) {
   }
 
   const voiceId = process.env.ELEVENLABS_VOICE_ID ?? "21m00Tcm4TlvDq8ikWAM";
-  // ELEVENLABS_BASE_URL exists so a local check can point this call at a stand-in; the service never sets it.
-  const base = (process.env.ELEVENLABS_BASE_URL ?? "https://api.elevenlabs.io").replace(/\/+$/, "");
+  // ELEVENLABS_BASE_URL exists so a local check can point this call at a stand-in; speechBase() honours it only for 127.0.0.1 or outside production.
+  const base = speechBase();
   const response = await fetch(`${base}/v1/text-to-speech/${voiceId}/stream?output_format=mp3_22050_32`, {
     method: "POST",
     headers: {

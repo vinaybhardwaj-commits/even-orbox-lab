@@ -21,3 +21,22 @@ New checks NP1-NP12: insert/edit/remove, citation ids kept through edit and into
 Element names: the owner brief's list (15 items). NABH standard text, clause numbers and exact wording: UNVERIFIED, not quoted; the lists need a check against the standard by someone who has it. Question wording is mine.
 ## Untested
 Real microphone, ElevenLabs Scribe and real audio, https secure-context capture, a real ElevenLabs reply. Drag tested in Chromium only; touch drag not (the menu is the touch path).
+
+## Addendum 2 (Sonnet 5.5, global.anthropic.claude-sonnet-5-5). 11 Nov 2026
+Verify: typecheck 0, lint 0, build --webpack pass. check-packs (oref packs + public) 0 FAIL. check-ui (ports 43930-32): 99 PASS / 2 FAIL (VU6, VU10: need coded-alarm and no-speech film packs, not on this machine; same on 351d4c9) / 1 SKIP (FV1, no FILM_URL). Same script on a 351d4c9 build: 25 FAIL, every check below among them.
+- N1 fixed: waiting question is derived from the server's pending slot (back after reload); Stop sends `dismiss` (slot reopened, not counted); words that fit another section go there and the question keeps waiting. Checks: N1 (api), N1 on the screen, N1 Stop.
+- N2 fixed: sentences carry stable ids (n1.., counter never reused, kept in Neon extra); edit/remove/pick take `lineId`; unknown id = 409, view reloads. Checks: N2, N2 on the screen.
+- N3 fixed: questions walk policy.mouth_priority (team, anaesthesia, pre-op, procedure, findings, ... post-op diagnosis, instructions last); NABH only filters. Check: NP3.
+- N4 fixed: meta/manifest procedure and named team become waiting sentences (`mprocedure`, `mteam`, source OT note) so they are not asked. Check: NP3b.
+- N5 fixed: every section is a drop target (slim row where it holds a sentence). Check: NP9.
+- N6 fixed: proposal row and Send to menu shrink to the screen; NP8 opens the knee's Not placed list at 390.
+- N7 fixed: lap keeps "One gap" and n/3; slot sheets read "Question". Check: N7. Lap baseline fixture lost the printed clip source (G11).
+- N8 fixed: src/lib/speech-base.ts, used by both speech routes. Check: check-packs NP-5.
+- Sheet split done: slots, say, never-ask, order (policy.mouth_priority), cap in each lib/note-agent/*.json; nabh-elements.json (source "unsourced"); sheet-extras.json and the stale src copy of the lap sheet removed (nothing read it). build-note-seed routes specimens/counts/implants. Checks: NP-1, NP-3, NP-4.
+- N9 fixed: one note per case id (session id no longer picks the note), second tab/reload sees the signed note. Check: N9. On service restart without DATABASE_URL every note, signed ones too, starts again from its pack; with DATABASE_URL it survives.
+- G5: FV1 now needs currentTime within 1 s of the clip target and readyState >= 2 within 1.5 s of the click (not run here).
+- G6 fixed: snapshot hidden when no clip is active. Check: G6.
+- G11/G12 fixed: card source and caption model line removed. Checks: G11 G12, F3, NP-7.
+- G13 fixed: first pack's mount fetch no longer seeks (initial playhead = first clip). Check: G13.
+- G7 fixed: bracketed device codes stripped from event/clip/role prose at read time (same family as alarmLabel). Checks: G7, NP-6.
+Decisions: one-note-per-case needed separate packs for the shared-case checks; team seeded only where meta names people; FESS-style meta procedure shown as typed (e.g. "FESS.").

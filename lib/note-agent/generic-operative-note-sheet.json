@@ -1,240 +1,284 @@
 {
- "id": "generic-operative-note-v0",
- "procedure": "operative note",
- "version": "0.1",
- "role": "machine artefact for the OT note agent: a generic operative note with the NABH headings, used when no sheet matches the procedure label",
- "layout": "by_slot",
- "policy": {
-  "max_gap_questions_per_session": 0,
-  "mouth_on": "never: open questions are listed under the note, not spoken",
-  "never_invent": [
-   "blood_loss_total",
-   "counts",
-   "specimens"
-  ],
-  "never_mouth": [],
-  "mouth_priority": []
- },
- "stt_keyterms": [
-  "operative note",
-  "specimen",
-  "swab count",
-  "blood loss",
-  "implant"
- ],
- "slots": [
-  {
-   "id": "pre_op_diagnosis",
-   "label": "Pre-operative diagnosis",
-   "open_q": "Pre-operative diagnosis?",
-   "listen": [
-    "diagnosis",
-    "indication",
-    "pre-operative",
-    "preop",
-    "presenting"
-   ],
-   "vlp": false,
-   "mouth": {
-    "allowed_if": "never",
-    "say": null
-   }
+  "id": "generic-operative-note-v0",
+  "procedure": "operative note",
+  "version": "0.1",
+  "role": "machine artefact for the OT note agent: a generic operative note with the NABH headings, used when no sheet matches the procedure label",
+  "layout": "by_slot",
+  "policy": {
+    "max_gap_questions_per_session": 3,
+    "mouth_on": "the Talk button: one question at a time for a required element the note and the record leave empty, in the order a surgeon dictates; free dictation is never interrupted",
+    "never_invent": [
+      "blood_loss_total",
+      "counts",
+      "specimens"
+    ],
+    "never_mouth": [
+      "steps"
+    ],
+    "mouth_priority": [
+      "surgeon_assistants",
+      "anaesthesia",
+      "pre_op_diagnosis",
+      "procedure_performed",
+      "findings",
+      "implants",
+      "specimens",
+      "drains",
+      "blood_loss",
+      "counts",
+      "complications",
+      "postop_diagnosis",
+      "postop_plan"
+    ]
   },
-  {
-   "id": "procedure_performed",
-   "label": "Procedure performed",
-   "open_q": "Procedure performed?",
-   "listen": [
-    "procedure",
-    "operation",
-    "performed",
-    "surgery"
-   ],
-   "vlp": false,
-   "mouth": {
-    "allowed_if": "never",
-    "say": null
-   }
-  },
-  {
-   "id": "surgeon_assistants",
-   "label": "Surgeon and assistants",
-   "open_q": "Surgeon and assistants?",
-   "listen": [
-    "surgeon",
-    "assistant",
-    "scrub",
-    "team"
-   ],
-   "vlp": false,
-   "mouth": {
-    "allowed_if": "never",
-    "say": null
-   }
-  },
-  {
-   "id": "anaesthesia",
-   "label": "Anaesthesia",
-   "open_q": "Anaesthesia and airway?",
-   "listen": [
-    "anaesthesia",
-    "anesthesia",
-    "general",
-    "spinal",
-    "local",
-    "airway",
-    "intubat"
-   ],
-   "vlp": false,
-   "mouth": {
-    "allowed_if": "never",
-    "say": null
-   }
-  },
-  {
-   "id": "findings",
-   "label": "Findings",
-   "open_q": "Operative findings?",
-   "listen": [
-    "finding",
-    "found",
-    "noted",
-    "seen",
-    "appearance"
-   ],
-   "vlp": false,
-   "mouth": {
-    "allowed_if": "never",
-    "say": null
-   }
-  },
-  {
-   "id": "steps",
-   "label": "Steps of the operation",
-   "open_q": "Steps of the operation?",
-   "listen": [
-    "incision",
-    "dissect",
-    "approach",
-    "excis",
-    "repair",
-    "clos",
-    "suture",
-    "haemostasis",
-    "hemostasis"
-   ],
-   "vlp": false,
-   "mouth": {
-    "allowed_if": "never",
-    "say": null
-   }
-  },
-  {
-   "id": "implants",
-   "label": "Implants",
-   "open_q": "Implants used?",
-   "listen": [
-    "implant",
-    "prosthesis",
-    "screw",
-    "plate",
-    "mesh",
-    "graft"
-   ],
-   "vlp": false,
-   "mouth": {
-    "allowed_if": "never",
-    "say": null
-   }
-  },
-  {
-   "id": "specimens",
-   "label": "Specimens",
-   "open_q": "Specimens sent?",
-   "listen": [
+  "stt_keyterms": [
+    "operative note",
     "specimen",
-    "histopath",
-    "pathology",
-    "biopsy",
-    "sent for"
-   ],
-   "vlp": false,
-   "mouth": {
-    "allowed_if": "never",
-    "say": null
-   }
-  },
-  {
-   "id": "blood_loss",
-   "label": "Blood loss",
-   "open_q": "Blood loss?",
-   "listen": [
+    "swab count",
     "blood loss",
-    "ebl",
-    "bleeding",
-    "mL",
-    "ml"
-   ],
-   "vlp": false,
-   "mouth": {
-    "allowed_if": "never",
-    "say": null
-   }
-  },
-  {
-   "id": "complications",
-   "label": "Complications",
-   "open_q": "Complications?",
-   "listen": [
-    "complication",
-    "event",
-    "hypotension",
-    "bradycardia",
-    "desaturation",
-    "bleed"
-   ],
-   "vlp": false,
-   "mouth": {
-    "allowed_if": "never",
-    "say": null
-   }
-  },
-  {
-   "id": "counts",
-   "label": "Counts",
-   "open_q": "Instrument, swab and needle counts?",
-   "listen": [
-    "count",
-    "swab",
-    "sponge",
-    "needle",
-    "instrument"
-   ],
-   "vlp": false,
-   "mouth": {
-    "allowed_if": "never",
-    "say": null
-   }
-  },
-  {
-   "id": "postop_plan",
-   "label": "Post-operative plan",
-   "open_q": "Post-operative plan?",
-   "listen": [
-    "post-operative",
-    "postop",
-    "plan",
-    "analgesia",
-    "antibiotic",
-    "review",
-    "ward",
-    "icu"
-   ],
-   "vlp": false,
-   "mouth": {
-    "allowed_if": "never",
-    "say": null
-   }
-  }
- ]
+    "implant"
+  ],
+  "slots": [
+    {
+      "id": "pre_op_diagnosis",
+      "label": "Pre-operative diagnosis",
+      "open_q": "Pre-operative diagnosis?",
+      "listen": [
+        "diagnosis",
+        "indication",
+        "pre-operative",
+        "preop",
+        "presenting"
+      ],
+      "vlp": false,
+      "mouth": {
+        "allowed_if": "record and proposals hold nothing for this required element",
+        "say": "What was the pre-operative diagnosis?"
+      }
+    },
+    {
+      "id": "procedure_performed",
+      "label": "Procedure performed",
+      "open_q": "Procedure performed?",
+      "listen": [
+        "procedure",
+        "operation",
+        "performed",
+        "surgery"
+      ],
+      "vlp": false,
+      "mouth": {
+        "allowed_if": "record and proposals hold nothing for this required element",
+        "say": "What procedure did you perform?"
+      }
+    },
+    {
+      "id": "surgeon_assistants",
+      "label": "Surgeon and assistants",
+      "open_q": "Surgeon and assistants?",
+      "listen": [
+        "surgeon",
+        "assistant",
+        "scrub",
+        "team"
+      ],
+      "vlp": false,
+      "mouth": {
+        "allowed_if": "record and proposals hold nothing for this required element",
+        "say": "Who assisted you?"
+      }
+    },
+    {
+      "id": "anaesthesia",
+      "label": "Anaesthesia",
+      "open_q": "Anaesthesia and airway?",
+      "listen": [
+        "anaesthesia",
+        "anesthesia",
+        "general",
+        "spinal",
+        "local",
+        "airway",
+        "intubat"
+      ],
+      "vlp": false,
+      "mouth": {
+        "allowed_if": "record and proposals hold nothing for this required element",
+        "say": "What anaesthesia was used?"
+      }
+    },
+    {
+      "id": "findings",
+      "label": "Findings",
+      "open_q": "Operative findings?",
+      "listen": [
+        "finding",
+        "found",
+        "noted",
+        "seen",
+        "appearance"
+      ],
+      "vlp": false,
+      "mouth": {
+        "allowed_if": "record and proposals hold nothing for this required element",
+        "say": "What did you find?"
+      }
+    },
+    {
+      "id": "steps",
+      "label": "Steps of the operation",
+      "open_q": "Steps of the operation?",
+      "listen": [
+        "incision",
+        "dissect",
+        "approach",
+        "excis",
+        "repair",
+        "clos",
+        "suture",
+        "haemostasis",
+        "hemostasis"
+      ],
+      "vlp": false,
+      "mouth": {
+        "allowed_if": "never",
+        "say": null
+      }
+    },
+    {
+      "id": "implants",
+      "label": "Implants",
+      "open_q": "Implants used?",
+      "listen": [
+        "implant",
+        "prosthesis",
+        "screw",
+        "plate",
+        "mesh",
+        "graft"
+      ],
+      "vlp": false,
+      "mouth": {
+        "allowed_if": "record and proposals hold nothing for this required element",
+        "say": "Any implant left in?"
+      }
+    },
+    {
+      "id": "specimens",
+      "label": "Specimens",
+      "open_q": "Specimens sent?",
+      "listen": [
+        "specimen",
+        "histopath",
+        "pathology",
+        "biopsy",
+        "sent for"
+      ],
+      "vlp": false,
+      "mouth": {
+        "allowed_if": "record and proposals hold nothing for this required element",
+        "say": "Any specimen sent?"
+      }
+    },
+    {
+      "id": "blood_loss",
+      "label": "Blood loss",
+      "open_q": "Blood loss?",
+      "listen": [
+        "blood loss",
+        "ebl",
+        "bleeding",
+        "mL",
+        "ml"
+      ],
+      "vlp": false,
+      "mouth": {
+        "allowed_if": "record and proposals hold nothing for this required element",
+        "say": "What was the blood loss?"
+      }
+    },
+    {
+      "id": "complications",
+      "label": "Complications",
+      "open_q": "Complications?",
+      "listen": [
+        "complication",
+        "event",
+        "hypotension",
+        "bradycardia",
+        "desaturation",
+        "bleed"
+      ],
+      "vlp": false,
+      "mouth": {
+        "allowed_if": "record and proposals hold nothing for this required element",
+        "say": "Any complication?"
+      }
+    },
+    {
+      "id": "counts",
+      "label": "Counts",
+      "open_q": "Instrument, swab and needle counts?",
+      "listen": [
+        "count",
+        "swab",
+        "sponge",
+        "needle",
+        "instrument"
+      ],
+      "vlp": false,
+      "mouth": {
+        "allowed_if": "record and proposals hold nothing for this required element",
+        "say": "Were the counts correct?"
+      }
+    },
+    {
+      "id": "postop_plan",
+      "label": "Post-operative plan",
+      "open_q": "Post-operative plan?",
+      "listen": [
+        "post-operative",
+        "postop",
+        "plan",
+        "analgesia",
+        "antibiotic",
+        "review",
+        "ward",
+        "icu"
+      ],
+      "vlp": false,
+      "mouth": {
+        "allowed_if": "record and proposals hold nothing for this required element",
+        "say": "What is the post-operative plan?"
+      }
+    },
+    {
+      "id": "postop_diagnosis",
+      "label": "Post-operative diagnosis",
+      "open_q": "Post-operative diagnosis?",
+      "listen": [
+        "post-operative diagnosis",
+        "postoperative diagnosis",
+        "final diagnosis"
+      ],
+      "vlp": false,
+      "mouth": {
+        "allowed_if": "record and proposals hold nothing for this required element",
+        "say": "Post-operative diagnosis?"
+      }
+    },
+    {
+      "id": "drains",
+      "label": "Drains",
+      "open_q": "Drains?",
+      "listen": [
+        "drain"
+      ],
+      "vlp": false,
+      "mouth": {
+        "allowed_if": "record and proposals hold nothing for this required element",
+        "say": "Did you leave a drain?"
+      }
+    }
+  ]
 }

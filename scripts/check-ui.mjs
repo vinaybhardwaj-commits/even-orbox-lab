@@ -74,7 +74,7 @@ const notePack = (id, { sheet, seed }) => {
   if (sheet) manifest.note_agent = { case: id, sheet };
   writeFileSync(manifestPath, JSON.stringify(manifest));
   if (seed !== null) writeFileSync(join(dir, "derived/note_seed.json"), seed);
-  if (id === "seeded-note") {
+  if (id.startsWith("seeded-note")) {
     // The Heard items of the fixture cite these lines; a Heard item whose cite is not in the case is ignored.
     mkdirSync(join(dir, "tracks"), { recursive: true });
     const lines = [["fx-1", 120000, "Spinal anaesthesia was given before positioning."], ["fx-2", 180000, "Cefuroxime and tranexamic acid before incision."], ["fx-3", 1500000, "Blood loss about 500 ml."], ["fx-4", 1560000, "Compression dressing applied."]];
@@ -83,12 +83,16 @@ const notePack = (id, { sheet, seed }) => {
     writeFileSync(manifestPath, JSON.stringify(manifest));
   }
 };
-notePack("seeded-note", { sheet: "even-tkr-v0", seed: seedFixture });
+const plainSeed0 = JSON.stringify({ sheet: "even-tkr-v0", items: [{ slot: "drain", text: "No drain.", source: "none", t_rel_ms: null }] });
+for (const id of ["seeded-note", "seeded-note-b", "seeded-note-c", "seeded-note-d", "seeded-note-e"]) notePack(id, { sheet: "even-tkr-v0", seed: seedFixture }); // a note is kept once per case: a check that changes one has its own
+notePack("seeded-many", { sheet: "even-tkr-v0", seed: plainSeed0 });
 const plainSeed = JSON.stringify({ sheet: "even-tkr-v0", items: [{ slot: "drain", text: "No drain.", source: "none", t_rel_ms: null }] });
 notePack("seeded-plain", { sheet: "even-tkr-v0", seed: plainSeed });
 notePack("seeded-plain-b", { sheet: "even-tkr-v0", seed: plainSeed });
+notePack("seeded-plain-c", { sheet: "even-tkr-v0", seed: plainSeed });
 notePack("seed-no-sheet", { sheet: null, seed: seedFixture });
-// noteprop: a generic-sheet pack with clinical lines that fit a section (specimens, counts), one that fits none, and a non-clinical line.
+// noteprop: generic-sheet packs with clinical lines that fit a section (specimens, counts), one that fits none, and a non-clinical line.
+// A note is kept once per case on the server, so every check that changes a note has a pack of its own.
 const NP_LINES = [
   ["np-1", 300000, "clinical", "The gallbladder was inflamed and adherent to the omentum."],
   ["np-2", 600000, "clinical", "Specimen sent for histopathology in formalin."],
@@ -96,18 +100,41 @@ const NP_LINES = [
   ["np-4", 1000000, "coordination", "Pass me the long scissors please."],
   ["np-5", 1200000, "clinical", "Swab and needle counts are correct."],
 ];
-notePack("noteprop-g", { sheet: "generic-operative-note-v0", seed: JSON.stringify({ sheet: "generic-operative-note-v0", items: [
+const GENERIC = "generic-operative-note-v0";
+const npSeed = (sheet, extra = []) => JSON.stringify({ sheet, items: [
   { slot: "findings", text: "The gallbladder was inflamed and adherent to the omentum.", source: "heard", t_rel_ms: 300000, cite: "np-1" },
   { slot: "postop_plan", text: "Continue antibiotics and review in the morning.", source: "none", t_rel_ms: null },
-] }) });
-{
-  const dir = join(priv, "noteprop-g");
+  ...extra,
+] });
+const npFixture = (id, { sheet = GENERIC, seed = npSeed(sheet), procedure = "Laparoscopic cholecystectomy", team } = {}) => {
+  notePack(id, { sheet, seed });
+  const dir = join(priv, id);
   mkdirSync(join(dir, "tracks"), { recursive: true });
-  writeFileSync(join(dir, "tracks/transcript.jsonl"), `${NP_LINES.map(([id, t, kind, text]) => JSON.stringify({ id, t_rel_ms: t, t_end_ms: t + 4000, role: "surgeon", text, text_en: text, lang: "en", kind, clinical_topic: "other" })).join("\n")}\n`);
+  writeFileSync(join(dir, "tracks/transcript.jsonl"), `${NP_LINES.map(([lineId, t, kind, text]) => JSON.stringify({ id: lineId, t_rel_ms: t, t_end_ms: t + 4000, role: "surgeon", text, text_en: text, lang: "en", kind, clinical_topic: "other" })).join("\n")}\n`);
   const manifestPath = join(dir, "manifest.json");
   const manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
   manifest.sources = [...new Set([...(manifest.sources ?? []), "transcript"])];
   writeFileSync(manifestPath, JSON.stringify(manifest));
+  const metaPath = join(dir, "meta.json");
+  const meta = JSON.parse(readFileSync(metaPath, "utf8"));
+  if (procedure) meta.procedure = procedure;
+  if (team) meta.team = team;
+  writeFileSync(metaPath, JSON.stringify(meta));
+};
+const NPC = Object.fromEntries(["ins", "place", "ask", "ask2", "sign", "view", "act", "nabh", "type", "keyed", "reload", "stale", "uistale", "tab", "stop", "voice"].map((name) => [name, `np-${name}`]));
+for (const id of Object.values(NPC)) npFixture(id);
+// the held-by-the-record fixture: team, anaesthesia, pre-op diagnosis and findings are in the seed, the procedure and the team are in meta
+npFixture("np-held", { seed: npSeed(GENERIC, [
+  { slot: "anaesthesia", text: "General anaesthesia with an endotracheal tube.", source: "none", t_rel_ms: null },
+  { slot: "pre_op_diagnosis", text: "Symptomatic gallstones.", source: "none", t_rel_ms: null },
+]), team: [{ role: "Surgeon", name: "Test Surgeon" }, { role: "Anaesthetist", name: "Test Anaesthetist" }] });
+// the knee sheet (long section names) with a clinical line that fits no section: the Not placed list at 390
+npFixture("np-knee", { sheet: "even-tkr-v0", seed: JSON.stringify({ sheet: "even-tkr-v0", items: [{ slot: "drain", text: "No drain.", source: "none", t_rel_ms: null }] }), procedure: "Total knee replacement" });
+// pack prose that names an alarm with its device code
+pack(join(priv, "np-code-prose"));
+{
+  const events = JSON.parse(readFileSync(join(priv, "np-code-prose/derived/events.json"), "utf8"));
+  writeFileSync(join(priv, "np-code-prose/derived/role.json"), JSON.stringify({ what_changed: [{ event_id: events[0].id, text: "NIBP high (150038) alarm, medium priority, lasted 12 s." }] }));
 }
 notePack("seed-broken", { sheet: "even-tkr-v0", seed: '{"sheet": "even-tkr-v0", "items": [' });
 // milestones.json in the interim (wrong) shape: the case must load with no milestones and no error.
@@ -223,14 +250,14 @@ await check("F5 no status labels or hedges on any surface, whatever manifest.fla
   }
 });
 
-await check("F3 captions need film: none without film; model line with film; placeholder never shown", async () => {
+await check("F3 captions need film: none without film; no model line with film; placeholder never shown", async () => {
   await mock("sim-lap-chole", noFilm);
   await load();
   assert.equal(await page.locator('button:has-text("CC")').first().isDisabled(), true, "CC disabled without film");
   assert.equal(await page.locator("[data-caption-model]").count(), 0);
   assert.ok(!(await page.locator("body").innerText()).includes("Film read by"));
   await unmock("sim-lap-chole");
-  for (const [model, line] of [
+  for (const [model] of [
     ["Gemini 3.8 Flash", "Captions · Gemini 3.8 Flash"],
     [null, null],
     ["placeholder-demo", null],
@@ -241,8 +268,9 @@ await check("F3 captions need film: none without film; model line with film; pla
     const cc = page.locator('button:has-text("CC")').first();
     assert.equal(await cc.isDisabled(), false, "CC enabled with film");
     await cc.click();
-    if (line) assert.equal((await page.locator("[data-caption-model]").innerText()).trim(), line);
-    else assert.equal(await page.locator("[data-caption-model]").count(), 0, "no model => no line");
+    // The model that wrote the captions is not named on screen, whatever the pack says.
+    assert.equal(await page.locator("[data-caption-model]").count(), 0, "no model line");
+    assert.ok(!(await page.locator("body").innerText()).includes("Captions ·"), "no model line in the text");
     assert.ok(await page.getByText(/Dissecting dense omental/).first().isVisible(), "caption shown over film");
     assert.ok(!(await page.locator("body").innerText()).includes("placeholder-demo"));
     await unmock("sim-lap-chole");
@@ -804,11 +832,11 @@ await check("N3 two differing values show on one reconcile row; Sign is blocked 
   assert.equal(await agent().getByText("signed", { exact: true }).count(), 1, "signed badge after signing");
   assert.equal(await page.locator("#note-pause").count(), 0);
   // the server refuses a sign with an unpicked row
-  const refused = await fetch(`${url}/api/note-agent`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "sign", sessionId: "check-fresh-session", caseId: "seeded-note" }) });
+  const refused = await fetch(`${url}/api/note-agent`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "sign", sessionId: "check-fresh-session", caseId: "seeded-note-e" }) });
   assert.equal(refused.status, 409);
 });
 await check("N4 open questions list the empty slots; typing an answer fills one", async () => {
-  await surgeon("seeded-note", true);
+  await surgeon("seeded-note-b", true);
   const open = agent().locator("[data-open-question]");
   assert.ok(await open.count() >= 3);
   assert.equal(await agent().locator("[data-open-question=tourniquet]").innerText(), "Tourniquet time?");
@@ -826,7 +854,7 @@ await check("N4 open questions list the empty slots; typing an answer fills one"
   assert.equal(await agent().locator("[data-note-slot=drain] [data-note-line]").count(), before + 1);
 });
 await check("N5 a session is kept per case: reload keeps the typed answer and the pick", async () => {
-  await surgeon("seeded-note");
+  await surgeon("seeded-note-b");
   assert.equal(await agent().locator("[data-note-slot=tourniquet]").count(), 1, "answer survives a reload of the case");
 });
 await check("N6 a seed with no sheet and a sheet with a broken seed load without error", async () => {
@@ -846,6 +874,26 @@ await check("N7 a pack with neither seed nor sheet renders no agent block and no
     const body = await page.locator("body").innerText();
     assert.ok(!/OT note agent|beat sheet|data-note-agent/i.test(body), id);
   }
+});
+// (before N8, which signs the lap note: a signed note is closed for the case)
+const npOpen = async (id, fresh = true) => { await surgeon(id, fresh); await agent().waitFor(); };
+await check("N7 lap chole keeps its gap box as on 143dfd4: the label reads One gap and the counter reads n/3; other sheets read Question with no counter", async () => {
+  const lapUrl = `${url}`;
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto(lapUrl, { waitUntil: "networkidle" });
+  await page.getByRole("button", { name: "Surgeon", exact: true }).click();
+  await page.waitForTimeout(1200);
+  await page.locator("#note-pause").fill("Dense adhesions to an inflamed gallbladder with a frozen Calot.");
+  await page.getByRole("button", { name: "Commit pause" }).click();
+  await agent().locator("[data-question]").waitFor({ timeout: 8000 });
+  const box = await agent().locator("[data-question]").evaluate((el) => el.parentElement.parentElement.innerText);
+  assert.match(box, /one gap/i);
+  assert.match(box, /\b[1-3]\/3\b/);
+  await npOpen(NPC.keyed, true);
+  await page.getByRole("button", { name: /Talk operative note/ }).click();
+  await agent().locator("[data-question]").waitFor();
+  const slotBox = await agent().locator("[data-question]").evaluate((el) => el.parentElement.parentElement.innerText);
+  assert.ok(/question/i.test(slotBox) && !/one gap|\d\/3/i.test(slotBox), slotBox);
 });
 await check("N8 lap chole still works: same sections and controls, typed sentence lands in the draft, no removed labels, no draft badge", async () => {
   await mock("sim-lap-chole", noFilm);
@@ -891,9 +939,7 @@ if (tkrState?.declared && tkrState.seeded) {
     assert.ok(!REMOVED.test(await agent().innerText()));
     assert.equal(await agent().locator("[data-note-slot=blood_loss] [data-reconcile]").count(), 0, "no reconcile on an expectation");
     assert.ok(await agent().getByRole("button", { name: /^Sign$/ }).isEnabled(), "Sign is never blocked by the expectation");
-    await agent().getByRole("button", { name: /^Sign$/ }).click();
-    await page.waitForTimeout(600);
-    assert.equal(await agent().getByText("signed", { exact: true }).count(), 1);
+    // (Signing is checked on the packs made for it: a note is kept once per case, and the real packs' notes are shared by later checks.)
   });
   await check("R4-UI1 F2/F7 TKR note: blood-loss slot shows the recorded value and a plain Heard expectation; no sign-out; Complications has no 'no complications expected'", async () => {
     await surgeon(TKR, true);
@@ -962,7 +1008,7 @@ await check("R3-3 note-agent route: malformed JSON, empty body, null, wrong type
   assert.ok([400, 413].includes(id.status), `101-char sessionId: ${id.status}`);
   assert.equal((await post("/api/note-agent", { sessionId: "i".repeat(100), caseId: "seeded-plain", text: "x" })).status, 200);
   let last = 200;
-  for (let n = 0; n < 201 && last === 200; n += 1) last = (await post("/api/note-agent", { sessionId: "s-many", caseId: "seeded-plain", text: `line ${n}` })).status;
+  for (let n = 0; n < 201 && last === 200; n += 1) last = (await post("/api/note-agent", { sessionId: "s-many", caseId: "seeded-many", text: `line ${n}` })).status;
   assert.ok([400, 413].includes(last), `201st commit: ${last}`);
 });
 await check("R3-3 assistant route: malformed JSON, empty body, null, wrong types give 400; over the limit 413 or 400", async () => {
@@ -989,12 +1035,12 @@ await check("R3-4 a signed note is closed: commit and pick return 409 and change
 });
 await check("R3-9 sessions are keyed by sessionId plus case: the same id in another case leaves the first note alone", async () => {
   const sessionId = "shared-id";
-  assert.equal((await post("/api/note-agent", { sessionId, caseId: "seeded-plain", text: "Tourniquet inflated at 300 mmHg for 70 minutes." })).status, 200);
-  const before = JSON.stringify((await noteGet("seeded-plain", sessionId)).state);
+  assert.equal((await post("/api/note-agent", { sessionId, caseId: "seeded-plain-b", text: "Tourniquet inflated at 300 mmHg for 70 minutes." })).status, 200);
+  const before = JSON.stringify((await noteGet("seeded-plain-b", sessionId)).state);
   assert.ok(before.includes("Tourniquet inflated"));
-  assert.equal((await post("/api/note-agent", { sessionId, caseId: "seeded-plain-b", text: "Tourniquet inflated at 250 mmHg." })).status, 200);
-  assert.equal(JSON.stringify((await noteGet("seeded-plain", sessionId)).state), before, "first case's note is unchanged");
-  assert.ok(JSON.stringify((await noteGet("seeded-plain-b", sessionId)).state).includes("250 mmHg"));
+  assert.equal((await post("/api/note-agent", { sessionId, caseId: "seeded-plain-c", text: "Tourniquet inflated at 250 mmHg." })).status, 200);
+  assert.equal(JSON.stringify((await noteGet("seeded-plain-b", sessionId)).state), before, "first case's note is unchanged");
+  assert.ok(JSON.stringify((await noteGet("seeded-plain-c", sessionId)).state).includes("250 mmHg"));
 });
 await check("R3-5 milestones are drawn once: a process event of the same kind within 60 s is not drawn or listed again", async () => {
   await mock(FIX, (j) => {
@@ -1593,7 +1639,7 @@ await check("UA3 Surgeon view of a recorded case with no sheet opens a usable no
 
 // ---- demo-ui-vent addendum 3: the film after a clip change (needs a Chrome that plays H.264 and a build that serves the lap clips)
 {
-  const name = "FV1 PACU, click the T+30:00 row: the film pane is lit (mean luminance above 20) within 3 s and the timecode does not run ahead while it is dark";
+  const name = "FV1 PACU, click the T+30:00 row: the film pane is lit within 3 s, the timecode does not run ahead while it is dark, and the new clip is at the target (within 1 s, readyState 2 or more) within 1.5 s";
   const exe = codecChrome();
   const base = process.env.FILM_URL;
   if (!exe || !base) skip(name, !exe ? "no codec-capable Chrome (~/.cache/cft or CHROME_PATH)" : "FILM_URL not set (base URL of a build that serves the lap clips)");
@@ -1610,6 +1656,10 @@ await check("UA3 Surgeon view of a recorded case with no sheet opens a usable no
         return p.evaluate(async (b64) => { const img = new Image(); img.src = `data:image/png;base64,${b64}`; await img.decode(); const c = document.createElement("canvas"); c.width = img.width; c.height = img.height; const g = c.getContext("2d"); g.drawImage(img, 0, 0); const d = g.getImageData(0, 0, c.width, c.height).data; let sum = 0; for (let i = 0; i < d.length; i += 4) sum += 0.2126 * d[i] + 0.7152 * d[i + 1] + 0.0722 * d[i + 2]; return sum / (d.length / 4); }, buf.toString("base64"));
       };
       const seconds = async () => { const m = /(\d\d):(\d\d):(\d\d)/.exec(await p.locator("[data-player] .ml-auto").first().innerText()); return Number(m[1]) * 3600 + Number(m[2]) * 60 + Number(m[3]); };
+      const caseSelect = await p.locator("#case-select").inputValue();
+      const packJson = await (await fetch(`${base}/api/cases/${encodeURIComponent(caseSelect)}`)).json();
+      const clipAt = packJson.media.fieldClips.find((clip) => clip.available && 1800000 >= clip.t_start && 1800000 < clip.t_end);
+      const wanted = clipAt ? (1800000 - clipAt.t_start) / 1000 : null;
       await p.getByText("Transient MAP dip recovered after anaesthetic adjustment").first().click();
       const start = Date.now();
       let lit = null; let worstRunAhead = 0;
@@ -1622,36 +1672,41 @@ await check("UA3 Surgeon view of a recorded case with no sheet opens a usable no
       }
       assert.ok(lit !== null, "the pane stayed dark for 3 s");
       assert.ok(worstRunAhead <= 2, `the timecode ran ${worstRunAhead} s past 00:30:00 while the pane was dark`);
+      // A lit pane can be the old clip's frame while the seek waits. The new clip must be at the target, with a frame, soon after the click.
+      assert.ok(wanted !== null, "a clip covers T+30:00");
+      const seen = await p.evaluate(() => { const v = document.querySelector("[data-film-pane] video"); return v ? { t: v.currentTime, ready: v.readyState } : null; });
+      assert.ok(seen, "the film pane holds a video");
+      const reached = await p.waitForFunction((target) => { const v = document.querySelector("[data-film-pane] video"); return Boolean(v) && Math.abs(v.currentTime - target) <= 1 && v.readyState >= 2; }, wanted, { timeout: Math.max(100, 1500 - (Date.now() - start)) }).then(() => true, () => false);
+      assert.ok(reached, `video.currentTime is not within 1 s of ${wanted} s with a frame 1.5 s after the click (it was ${JSON.stringify(seen)})`);
     } finally { await b.close(); }
   });
 }
 // ---- demo-noteprop: proposals, spoken questions on every sheet, NABH list, voice loop
-const NP = "noteprop-g";
-const npState = async (sessionId) => (await noteGet(NP, sessionId)).state;
-const npPost = (sessionId, body) => post("/api/note-agent", { sessionId, caseId: NP, ...body });
+const npState = async (caseId) => (await noteGet(caseId, "any-session")).state;
+const npPost = (caseId, body, sessionId = "np-session") => post("/api/note-agent", { sessionId, caseId, ...body });
 const SAYS = (() => {
-  const lap = JSON.parse(readFileSync(join(root, "lib/note-agent/lap-chole-beat-sheet.json"), "utf8")).slots.flatMap((slot) => (slot.mouth.say ? [slot.mouth.say] : []));
-  const extras = JSON.parse(readFileSync(join(root, "src/lib/note-agent/sheet-extras.json"), "utf8")).sheets;
-  return [...new Set([...lap, ...Object.values(extras).flatMap((sheet) => Object.values(sheet.say))])];
+  const files = ["lap-chole-beat-sheet.json", "tkr-beat-sheet.json", "open-facial-repair-beat-sheet.json", "generic-operative-note-sheet.json"];
+  const lines = files.flatMap((file) => JSON.parse(readFileSync(join(root, "lib/note-agent", file), "utf8")).slots.flatMap((slot) => (slot.mouth.say ? [slot.mouth.say] : [])));
+  return [...new Set(lines)];
 })();
+const lineIdOf = (state, from) => state.lines.find((line) => line.from === from).id;
 
 await check("NP1 proposals: insert puts the pack's sentence in the slot with its source, time and citation ids; edit keeps them; remove offers it again", async () => {
-  const id = "np-insert";
+  const id = NPC.ins;
   const before = await npState(id);
   assert.ok(!before.lines.some((line) => line.slot === "specimens"), "nothing is inserted without an action");
   const inserted = await npPost(id, { action: "insert", candidateId: "lnp-2" });
   assert.equal(inserted.status, 200, JSON.stringify(inserted.json));
   const line = inserted.json.state.lines.find((entry) => entry.from === "lnp-2");
   assert.deepEqual([line.slot, line.source, line.t_rel_ms, line.cite, line.cites], ["specimens", "heard", 600000, "np-2", ["np-2"]]);
-  const index = inserted.json.state.lines.indexOf(line);
-  const edited = await npPost(id, { action: "edit", index, text: "Gallbladder sent for histopathology." });
+  const edited = await npPost(id, { action: "edit", lineId: line.id, text: "Gallbladder sent for histopathology." });
   assert.equal(edited.status, 200);
-  const after = edited.json.state.lines[index];
+  const after = edited.json.state.lines.find((entry) => entry.id === line.id);
   assert.deepEqual([after.text, after.source, after.t_rel_ms, after.cites, after.from], ["Gallbladder sent for histopathology.", "heard", 600000, ["np-2"], "lnp-2"]);
   assert.match(edited.json.state.draftNote, /Gallbladder sent for histopathology\./);
-  assert.equal((await npPost(id, { action: "edit", index, text: "  " })).status, 400);
-  assert.equal((await npPost(id, { action: "edit", index: 99, text: "x" })).status, 400);
-  const removed = await npPost(id, { action: "remove", index });
+  assert.equal((await npPost(id, { action: "edit", lineId: line.id, text: "  " })).status, 400);
+  assert.equal((await npPost(id, { action: "edit", lineId: "n999", text: "x" })).status, 409);
+  const removed = await npPost(id, { action: "remove", lineId: line.id });
   assert.equal(removed.status, 200);
   assert.ok(!removed.json.state.lines.some((entry) => entry.from === "lnp-2"));
   assert.equal(removed.json.state.slots.specimens, "empty");
@@ -1660,7 +1715,7 @@ await check("NP1 proposals: insert puts the pack's sentence in the slot with its
   assert.equal((await npPost(id, { action: "insert", candidateId: "lnp-4" })).status, 400, "a non-clinical line is not a proposal");
 });
 await check("NP2 not placed: a clinical line that fits no section needs a section; it can be sent to any section", async () => {
-  const id = "np-place";
+  const id = NPC.place;
   assert.equal((await npPost(id, { action: "insert", candidateId: "lnp-3" })).status, 400, "no section named");
   assert.equal((await npPost(id, { action: "insert", candidateId: "lnp-3", slot: "no_such_slot" })).status, 400);
   const placed = await npPost(id, { action: "insert", candidateId: "lnp-3", slot: "complications" });
@@ -1668,8 +1723,8 @@ await check("NP2 not placed: a clinical line that fits no section needs a sectio
   const line = placed.json.state.lines.find((entry) => entry.from === "lnp-3");
   assert.deepEqual([line.slot, line.cites], ["complications", ["np-3"]]);
 });
-await check("NP3 questions: only for required elements the note and the record leave empty, in dictation order, three at most; the answer goes in the slot asked about", async () => {
-  const id = "np-ask";
+await check("NP3 N3 N4 questions: only for required elements the note and the record leave empty, in the order a surgeon dictates (team and anaesthesia first), three at most; the answer goes in the slot asked about", async () => {
+  const id = NPC.ask;
   const asked = [];
   let res = await npPost(id, { action: "ask" });
   assert.equal(res.status, 200);
@@ -1680,18 +1735,32 @@ await check("NP3 questions: only for required elements the note and the record l
     assert.ok(SAYS.includes(res.json.say));
     res = await npPost(id, { text: `Answer ${n + 1} for the note.` });
     assert.equal(res.status, 200);
-    const state = res.json.state;
-    assert.ok(state.lines.some((line) => line.slot === asked[n][0] && line.text === `Answer ${n + 1} for the note.`), "the answer is in the slot it asked about");
+    assert.ok(res.json.state.lines.some((line) => line.slot === asked[n][0] && line.text === `Answer ${n + 1} for the note.`), "the answer is in the slot it asked about");
   }
-  assert.deepEqual(asked.map(([slot]) => slot), ["pre_op_diagnosis", "procedure_performed", "implants"], "dictation order, 3 at most");
+  assert.deepEqual(asked.map(([slot]) => slot), ["surgeon_assistants", "anaesthesia", "pre_op_diagnosis"], "dictation order, 3 at most");
   assert.equal(res.json.say, null, "the cap holds");
   assert.equal(res.json.state.questionsAsked, 3);
-  // The record holds findings (seed), specimens and counts (waiting sentences), the post-operative plan (seed): never asked.
-  for (const slot of ["findings", "specimens", "counts", "postop_plan"]) assert.ok(!asked.some(([asked_]) => asked_ === slot), slot);
-  assert.equal((await npPost("np-ask-2", { action: "ask" })).json.say, "What was the pre-operative diagnosis?");
-  const again = await npPost("np-ask-2", { action: "ask" });
-  assert.equal(again.json.say, "What was the pre-operative diagnosis?", "a waiting question is repeated");
+  // The record holds findings and the post-operative plan (seed), specimens and counts (waiting sentences), the procedure (meta): never asked.
+  for (const slot of ["findings", "specimens", "counts", "postop_plan", "procedure_performed"]) assert.ok(!asked.some(([asked_]) => asked_ === slot), slot);
+  const first = await npPost(NPC.ask2, { action: "ask" });
+  assert.equal(first.json.say, "Who assisted you?");
+  const again = await npPost(NPC.ask2, { action: "ask" });
+  assert.equal(again.json.say, "Who assisted you?", "a waiting question is repeated");
   assert.equal(again.json.state.questionsAsked, 1, "and not counted twice");
+});
+await check("NP3b N4 what meta and the manifest hold is never asked: the procedure and the named team are offered as sentences to confirm", async () => {
+  const id = "np-held";
+  const res = await npPost(id, { action: "ask" });
+  assert.equal(res.status, 200);
+  // team (meta), anaesthesia and pre-operative diagnosis (seed), procedure (meta) and findings (seed) are held: the first question is the implants
+  assert.equal(res.json.state.pendingQuestionSlot, "implants", `asked ${res.json.state.pendingQuestionSlot}`);
+  const procedure = await npPost(id, { action: "insert", candidateId: "mprocedure" });
+  assert.equal(procedure.status, 200, JSON.stringify(procedure.json));
+  const line = procedure.json.state.lines.find((entry) => entry.from === "mprocedure");
+  assert.deepEqual([line.slot, line.text, line.source, line.t_rel_ms], ["procedure_performed", "Laparoscopic cholecystectomy.", "ot_note", null]);
+  const team = await npPost(id, { action: "insert", candidateId: "mteam" });
+  assert.equal(team.status, 200, JSON.stringify(team.json));
+  assert.equal(team.json.state.lines.find((entry) => entry.from === "mteam").text, "Surgeon: Test Surgeon; Anaesthetist: Test Anaesthetist.");
 });
 await check("NP4 every sheet speaks: the knee, open facial and generic sheets ask for what they lack; no question on a slot the record holds", async () => {
   const asked = async (caseId) => {
@@ -1699,7 +1768,7 @@ await check("NP4 every sheet speaks: the knee, open facial and generic sheets as
     assert.equal(res.status, 200, caseId);
     return res.json;
   };
-  const knee = await asked("seeded-note");
+  const knee = await asked("seeded-note-d");
   assert.ok(knee.say && SAYS.includes(knee.say), `knee: ${knee.say}`);
   assert.notEqual(knee.state.pendingQuestionSlot, "anaesthesia", "the record holds anaesthesia");
   if (haveOpen) { const open = await asked(OPEN); assert.ok(open.say && SAYS.includes(open.say), `open: ${open.say}`); }
@@ -1720,23 +1789,147 @@ await check("NP6 speech route (key present, upstream stood in): every say line o
   assert.equal(stubCalls.length - before, SAYS.length, "a refused text never reaches the upstream");
 });
 await check("NP7 a signed note is closed: insert, edit, remove and ask change nothing", async () => {
-  const id = "np-signed";
+  const id = NPC.sign;
   assert.equal((await npPost(id, { action: "insert", candidateId: "lnp-2" })).status, 200);
   assert.equal((await npPost(id, { action: "sign" })).status, 200, "Sign is not held back by empty required elements");
   const before = JSON.stringify(await npState(id));
-  for (const body of [{ action: "insert", candidateId: "lnp-5" }, { action: "edit", index: 0, text: "Changed." }, { action: "remove", index: 0 }, { action: "ask" }, { text: "More words." }]) assert.equal((await npPost(id, body)).status, 409, JSON.stringify(body));
+  const lineId = JSON.parse(before).lines[0].id;
+  for (const body of [{ action: "insert", candidateId: "lnp-5" }, { action: "edit", lineId, text: "Changed." }, { action: "remove", lineId }, { action: "ask" }, { action: "dismiss" }, { text: "More words." }]) assert.equal((await npPost(id, body)).status, 409, JSON.stringify(body));
   assert.equal(JSON.stringify(await npState(id)), before);
   assert.ok(JSON.parse(before).lines.find((line) => line.from === "lnp-2").cites.includes("np-2"), "the signed note keeps its citation ids");
 });
+await check("N1 a question that is not on screen never takes the next sentence: the waiting question comes back after a reload; words that belong to another section go there and the question keeps waiting", async () => {
+  const id = NPC.reload;
+  const asked = await npPost(id, { action: "ask" });
+  assert.equal(asked.json.say, "Who assisted you?");
+  // a fresh load (another session id, as after a reload) still sees the waiting question
+  const loaded = (await noteGet(id, "after-reload")).state;
+  assert.equal(loaded.pendingQuestionSlot, "surgeon_assistants");
+  // the words are about blood loss and a drain: they are not the answer to "Who assisted you?"
+  const said = await npPost(id, { text: "Blood loss was about 50 ml and no drain was left." }, "after-reload");
+  assert.equal(said.status, 200);
+  assert.ok(!said.json.state.lines.some((line) => line.slot === "surgeon_assistants"), "nothing was filed under the question");
+  assert.ok(said.json.state.lines.some((line) => line.slot === "blood_loss" && /50 ml/.test(line.text)), "the words went to their own section");
+  assert.equal(said.json.state.pendingQuestionSlot, "surgeon_assistants", "the question keeps waiting");
+  const answered = await npPost(id, { text: "Dr Rao assisted me with a scrub nurse." });
+  assert.ok(answered.json.state.lines.some((line) => line.slot === "surgeon_assistants" && /Rao/.test(line.text)), "the answer is filed under its question");
+  assert.equal(answered.json.say, "What anaesthesia was used?", "the next question follows the answer");
+});
+await check("N1 on the screen: Talk shows the question; after a reload the same question is still shown; typing the answer files it under that question", async () => {
+  const id = NPC.type;
+  await surgeon(id, true);
+  await agent().waitFor();
+  await page.getByRole("button", { name: /Talk operative note/ }).click();
+  await agent().locator("[data-question]").waitFor();
+  assert.equal(await agent().locator("[data-question]").innerText(), "Who assisted you?");
+  await surgeon(id);
+  await agent().waitFor();
+  await agent().locator("[data-question]").waitFor({ timeout: 4000 });
+  assert.equal(await agent().locator("[data-question]").innerText(), "Who assisted you?", "the waiting question is shown after a reload");
+  await page.locator("#note-pause").fill("Dr Rao assisted me with a scrub nurse.");
+  await page.getByRole("button", { name: "Commit pause" }).click();
+  await page.waitForSelector("[data-note-slot=surgeon_assistants]");
+  assert.match(await agent().locator("[data-note-slot=surgeon_assistants]").innerText(), /Rao/);
+});
+await check("N1 Stop withdraws the waiting question: it leaves the screen and the server, is not counted, and the next sentence is placed by its words", async () => {
+  const b = await launch();
+  try {
+    const ctx = await b.newContext({ viewport: { width: 1440, height: 900 } });
+    await ctx.addInitScript(() => {
+      // a recogniser that listens to nothing: Talk turns into Stop
+      class Fake { constructor() { this.continuous = false; this.interimResults = false; } start() {} stop() {} }
+      window.webkitSpeechRecognition = Fake;
+      window.SpeechRecognition = Fake;
+    });
+    const p = await ctx.newPage();
+    await p.goto(url, { waitUntil: "networkidle" });
+    await p.selectOption("#case-select", NPC.stop);
+    await p.getByRole("button", { name: "Surgeon", exact: true }).click();
+    await p.getByRole("button", { name: /Talk operative note/ }).click();
+    await p.locator("[data-question]").waitFor();
+    assert.equal((await noteGet(NPC.stop, "x")).state.pendingQuestionSlot, "surgeon_assistants");
+    await p.getByRole("button", { name: /Stop listening/ }).click();
+    await p.waitForFunction(() => !document.querySelector("[data-question]"));
+    const state = (await noteGet(NPC.stop, "x")).state;
+    assert.equal(state.pendingQuestionSlot, null, "no question waits on the server");
+    assert.equal(state.questionsAsked, 0, "a withdrawn question is not counted");
+    assert.equal(state.slots.surgeon_assistants, "empty");
+    const typed = await npPost(NPC.stop, { text: "Specimen sent for histopathology in formalin." });
+    assert.ok(!typed.json.state.lines.some((line) => line.slot === "surgeon_assistants"), "nothing is filed under a withdrawn question");
+    await ctx.close();
+  } finally { await b.close(); }
+});
+await check("N2 edit and remove address a sentence by a stable id: a stale view is refused and nothing else changes; an id is never reused; a position is not an address", async () => {
+  const id = NPC.stale;
+  assert.equal((await npPost(id, { action: "insert", candidateId: "lnp-2" })).status, 200);
+  const two = await npPost(id, { action: "insert", candidateId: "lnp-5" });
+  const ids = two.json.state.lines.map((line) => line.id);
+  assert.ok(ids.every((value) => /^n\d+$/.test(value)) && new Set(ids).size === ids.length, ids.join());
+  const specimens = lineIdOf(two.json.state, "lnp-2");
+  const counts = lineIdOf(two.json.state, "lnp-5");
+  // tab B removes the specimens sentence; tab A (stale) then acts on it
+  const removed = await npPost(id, { action: "remove", lineId: specimens });
+  assert.equal(removed.status, 200);
+  const after = JSON.stringify(removed.json.state);
+  for (const body of [{ action: "remove", lineId: specimens }, { action: "edit", lineId: specimens, text: "Changed." }, { action: "remove", lineId: "n9999" }, { action: "remove", index: 1 }, { action: "edit", index: 1, text: "Changed." }, { action: "remove" }]) {
+    assert.equal((await npPost(id, body)).status, 409, JSON.stringify(body));
+  }
+  assert.equal(JSON.stringify(await npState(id)), after, "a refused request changes nothing");
+  assert.equal(lineIdOf(await npState(id), "lnp-5"), counts, "the other sentence keeps its id");
+  // an id is not reused after a removal
+  const again = await npPost(id, { action: "insert", candidateId: "lnp-2" });
+  const reborn = lineIdOf(again.json.state, "lnp-2");
+  assert.notEqual(reborn, specimens);
+  assert.ok(![counts, specimens].includes(reborn));
+  // a new tab's view of the note (a different session id) addresses the same sentences
+  assert.equal((await npPost(id, { action: "edit", lineId: counts, text: "Counts are correct." }, "second-tab")).status, 200);
+});
+await check("N2 on the screen: a view that is out of date is refused with a message, the note is reloaded, and no other sentence is removed", async () => {
+  const id = NPC.uistale;
+  assert.equal((await npPost(id, { action: "insert", candidateId: "lnp-2" })).status, 200);
+  const both = await npPost(id, { action: "insert", candidateId: "lnp-5" });
+  await surgeon(id, true);
+  await agent().waitFor();
+  await agent().locator("[data-note-slot=specimens] [data-note-remove]").waitFor();
+  // another tab removes the specimens sentence
+  assert.equal((await npPost(id, { action: "remove", lineId: lineIdOf(both.json.state, "lnp-2") })).status, 200);
+  await agent().locator("[data-note-slot=specimens] [data-note-remove]").click();
+  await agent().locator('[role=alert]').waitFor();
+  assert.match(await agent().locator('[role=alert]').innerText(), /no longer in the note/);
+  const state = await npState(id);
+  assert.ok(state.lines.some((line) => line.from === "lnp-5"), "the counts sentence is still in the note");
+  await page.waitForFunction(() => !document.querySelector("[data-note-slot=specimens]"));
+  assert.equal(await agent().locator("[data-note-slot=counts] [data-note-line]").count(), 1, "the screen shows the note as it is");
+});
+await check("N9 a signed note is closed for the case, not the tab: another session sees it signed, every route refuses it, and a second tab shows no edit controls", async () => {
+  const id = NPC.tab;
+  assert.equal((await npPost(id, { action: "insert", candidateId: "lnp-2" }, "tab-a")).status, 200);
+  assert.equal((await npPost(id, { action: "sign" }, "tab-a")).status, 200);
+  const other = (await noteGet(id, "tab-b")).state;
+  assert.equal(other.signed, true, "another session sees the signed note");
+  assert.ok(other.lines.some((line) => line.from === "lnp-2"));
+  const lineId = other.lines[0].id;
+  for (const body of [{ text: "More words." }, { action: "insert", candidateId: "lnp-5" }, { action: "edit", lineId, text: "x" }, { action: "remove", lineId }, { action: "ask" }]) assert.equal((await npPost(id, body, "tab-b")).status, 409, JSON.stringify(body));
+  const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  try {
+    const p = await ctx.newPage();
+    await p.goto(url, { waitUntil: "networkidle" });
+    await p.selectOption("#case-select", id);
+    await p.getByRole("button", { name: "Surgeon", exact: true }).click();
+    await p.locator("[data-note-agent]").waitFor();
+    await p.getByRole("button", { name: "Signed" }).waitFor({ timeout: 5000 });
+    assert.equal(await p.locator("[data-note-remove],[data-note-edit-open],#note-pause").count(), 0, "a second tab has no edit controls");
+    assert.equal(await p.getByRole("button", { name: "Signed" }).isDisabled(), true);
+  } finally { await ctx.close(); }
+});
 
-const npOpen = async (fresh = true) => { await surgeon(NP, fresh); await agent().waitFor(); };
-await check("NP8 the screen: proposals per section with source and room-clock time, sections with nothing marked, not placed list, no ids or status words, no overflow at 1440 and 390", async () => {
+await check("NP8 N6 the screen: proposals per section with source and room-clock time, sections with nothing marked, not placed list, no ids or status words, no overflow at 1440 and 390 (the knee's Not placed list open too)", async () => {
   for (const size of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) {
     await page.setViewportSize(size);
-    await npOpen();
+    await npOpen(NPC.view);
     const text = await agent().innerText();
     const attrs = await agent().evaluate((el) => [...el.querySelectorAll("[title],[aria-label],[placeholder]")].map((n) => [n.title, n.getAttribute("aria-label"), n.getAttribute("placeholder")].join(" ")).join(" "));
-    assert.ok(!/\b(?:draft|suggest|AI)\b|\bnp-\d|\b[rt]-t?\d{4,}|\bundefined\b|\bnull\b|\bNaN\b/i.test(`${text} ${attrs}`), `${text.match(/\b(?:draft|suggest|AI)\b|\bnp-\d|\bundefined\b|\bnull\b|\bNaN\b/i)?.[0]}`);
+    assert.ok(!/\b(?:draft|suggest|AI)\b|\bnp-\d|\b[rt]-t?\d{4,}|\bundefined\b|\bnull\b|\bNaN\b|\bmprocedure\b/i.test(`${text} ${attrs}`), `${text.match(/\b(?:draft|suggest|AI)\b|\bnp-\d|\bundefined\b|\bnull\b|\bNaN\b/i)?.[0]}`);
     const spec = agent().locator("[data-proposal-slot=specimens]");
     assert.equal(await spec.locator("[data-proposal]").count(), 1);
     assert.equal(await spec.locator("[data-source-mark=heard]").count(), 1);
@@ -1748,10 +1941,20 @@ await check("NP8 the screen: proposals per section with source and room-clock ti
     const wide = await agent().evaluate((el) => el.scrollWidth <= el.clientWidth + 1);
     assert.ok(wide, `note block overflows at ${size.width}`);
   }
+  // N6: the knee's Not placed list open at 390: every row's Send to menu ends inside the screen
+  await page.setViewportSize({ width: 390, height: 844 });
+  await npOpen("np-knee");
+  await agent().locator("[data-not-placed] summary").click();
+  await agent().locator("[data-proposal-menu]").first().waitFor();
+  assert.ok((await agent().locator("[data-proposal-menu]").count()) >= 1, "a row with a menu is on screen");
+  const over = await page.evaluate(() => [...document.querySelectorAll("[data-note-agent] *")].filter((el) => el.getBoundingClientRect().right > window.innerWidth + 0.5 && el.getClientRects().length).map((el) => el.tagName + (el.getAttribute("data-proposal-menu") ? "[menu]" : "")).slice(0, 5));
+  assert.deepEqual(over, [], "elements past the right edge");
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true);
+  assert.ok(await agent().evaluate((el) => el.scrollWidth <= el.clientWidth + 1), "note block overflows with the list open");
   await page.setViewportSize({ width: 1440, height: 900 });
 });
-await check("NP9 insert, edit, remove on the screen; the time seeks; a not-placed line goes to a section by the menu and by drag; the list shrinks", async () => {
-  await npOpen();
+await check("NP9 N5 insert, edit, remove on the screen; the time seeks; a not-placed line goes to a section by the menu and by drag; a drag reaches every section the menu does; the list shrinks", async () => {
+  await npOpen(NPC.act);
   await agent().locator("[data-proposal-insert=lnp-2]").click();
   await agent().locator("[data-note-slot=specimens] [data-note-line]").waitFor();
   assert.equal(await agent().locator("[data-proposal=lnp-2]").count(), 0, "an inserted sentence leaves the waiting list");
@@ -1774,15 +1977,24 @@ await check("NP9 insert, edit, remove on the screen; the time seeks; a not-place
   await agent().locator("[data-note-slot=complications] [data-note-line]").waitFor();
   assert.match(await agent().locator("[data-note-slot=complications]").innerText(), /Pressure is holding/);
   assert.match(await agent().locator("[data-not-placed] summary").innerText(), /Not placed · 0$/);
-  // a waiting sentence dragged to another section
+  // a waiting sentence dragged to a section that has nothing
   await agent().locator("[data-proposal=lnp-5]").dragTo(agent().locator("[data-proposal-slot=steps]"));
   await agent().locator("[data-note-slot=steps] [data-note-line]").waitFor();
   assert.match(await agent().locator("[data-note-slot=steps]").innerText(), /counts are correct/);
+  // N5: the Send to menu offers every section; so does a drag. Findings already holds a sentence and has none waiting.
+  const menu = await agent().locator("[data-proposal-menu]").count();
+  const sections = await agent().evaluate((el) => el.querySelectorAll("[data-proposal-slot]").length);
+  assert.ok(menu === 0 || sections >= 12, `${sections} drop targets`);
+  assert.equal(await agent().locator("[data-proposal-slot=findings] [data-proposal]").count(), 0, "findings has nothing waiting");
+  await agent().locator("[data-proposal=lnp-2]").dragTo(agent().locator("[data-proposal-slot=findings]"));
+  await page.waitForFunction(() => [...document.querySelectorAll("[data-note-slot=findings] [data-note-line]")].some((n) => /histopathology/.test(n.textContent)));
+  assert.equal(await agent().locator("[data-proposal=lnp-2]").count(), 0);
 });
 await check("NP10 NABH: the list names exactly the required elements that are empty; a tap jumps to the section; Sign stays open; signing closes the list and the controls", async () => {
-  await npOpen();
+  await npOpen(NPC.nabh);
   const listed = async () => (await agent().locator("[data-nabh-missing]").evaluateAll((nodes) => nodes.map((node) => node.getAttribute("data-nabh-missing")))).sort();
   assert.deepEqual(await listed(), ["anaesthesia", "complications", "counts", "drains", "ebl", "implants", "postop_diagnosis", "preop_diagnosis", "procedure", "specimens", "team"]);
+  assert.ok(!/NABH|complian|standard|clause/i.test(await agent().innerText()), "the screen never names a standard");
   await agent().locator("[data-proposal=lnp-2]").locator("[data-proposal-insert]").click();
   await agent().locator("[data-note-slot=specimens]").waitFor();
   assert.ok(!(await listed()).includes("specimens"), "an inserted sentence takes the element off the list");
@@ -1798,15 +2010,15 @@ await check("NP10 NABH: the list names exactly the required elements that are em
   assert.equal(await agent().locator("[data-note-line][data-source=heard]").first().isVisible(), true);
 });
 await check("NP11 voice loop, typed fallback (plain http, no key): Talk shows the first question; the typed answer goes in its slot; the next question follows; three at most", async () => {
-  await npOpen();
+  await npOpen(NPC.voice);
   await page.getByRole("button", { name: /Talk operative note/ }).click();
   await agent().locator("[data-question]").waitFor();
-  assert.equal(await agent().locator("[data-question]").innerText(), "What was the pre-operative diagnosis?");
-  await page.locator("#note-pause").fill("Acute calculous cholecystitis.");
+  assert.equal(await agent().locator("[data-question]").innerText(), "Who assisted you?");
+  await page.locator("#note-pause").fill("Dr Rao assisted me with a scrub nurse.");
   await page.getByRole("button", { name: "Commit pause" }).click();
-  await page.waitForSelector("[data-note-slot=pre_op_diagnosis]");
-  assert.match(await agent().locator("[data-note-slot=pre_op_diagnosis]").innerText(), /Acute calculous cholecystitis\./);
-  await page.waitForFunction(() => document.querySelector("[data-question]")?.textContent === "What procedure did you perform?");
+  await page.waitForSelector("[data-note-slot=surgeon_assistants]");
+  assert.match(await agent().locator("[data-note-slot=surgeon_assistants]").innerText(), /Dr Rao assisted/);
+  await page.waitForFunction(() => document.querySelector("[data-question]")?.textContent === "What anaesthesia was used?");
 });
 await check("NP12 voice loop, key present: Talk asks, the question is voiced through the speech route, then listening is attempted; the answer lands in its slot", async () => {
   const b = await launch();
@@ -1817,24 +2029,94 @@ await check("NP12 voice loop, key present: Talk asks, the question is voiced thr
     p.on("request", (r) => { const u = new URL(r.url()); if (u.pathname.startsWith("/api/note-agent")) order.push(`${r.method()} ${u.pathname}${r.postData()?.includes('"action":"ask"') ? " ask" : ""}`); });
     await p.route("**/api/note-agent/speech-token", (route) => route.fulfill({ status: 503, json: { available: false } }));
     await p.goto(keyedUrl, { waitUntil: "networkidle" });
-    await p.selectOption("#case-select", NP);
+    await p.selectOption("#case-select", NPC.keyed);
     await p.getByRole("button", { name: "Surgeon", exact: true }).click();
     await p.waitForTimeout(600);
     await p.getByRole("button", { name: /Talk operative note/ }).click();
     await p.locator("[data-question]").waitFor();
-    await p.waitForFunction(() => document.querySelector("[data-question]")?.textContent === "What was the pre-operative diagnosis?");
+    await p.waitForFunction(() => document.querySelector("[data-question]")?.textContent === "Who assisted you?");
     await p.waitForTimeout(800);
     const iAsk = order.findIndex((entry) => entry.endsWith(" ask"));
     const iSpeech = order.findIndex((entry) => entry === "POST /api/note-agent/speech");
     const iToken = order.findIndex((entry) => entry === "POST /api/note-agent/speech-token");
     assert.ok(iAsk >= 0 && iSpeech > iAsk && iToken > iSpeech, `ask, then speech, then listening: ${order.join(" | ")}`);
-    await p.locator("#note-pause").fill("Acute calculous cholecystitis.");
+    await p.locator("#note-pause").fill("Dr Rao assisted me with a scrub nurse.");
     await p.getByRole("button", { name: "Commit pause" }).click();
-    await p.waitForSelector("[data-note-slot=pre_op_diagnosis]");
+    await p.waitForSelector("[data-note-slot=surgeon_assistants]");
     await ctx.close();
   } finally { await b.close(); }
 });
 
-await check("0 console errors", async () => assert.deepEqual(consoleErrors, []));
+// ---- demo-noteprop addendum 2: the lap chole wording, the film, the pack prose
+await check("G13 the page's first pack is not sought again when its fetch returns late: a seek the user made stays", async () => {
+  const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+  try {
+    const p = await ctx.newPage();
+    await p.route("**/api/cases/sim-lap-chole", async (route) => { await new Promise((resolve) => setTimeout(resolve, 2500)); await route.continue(); });
+    await p.goto(url, { waitUntil: "domcontentloaded" });
+    const range = p.locator('input[aria-label="Case time"]').first();
+    await range.waitFor();
+    const first = (await (await fetch(`${url}/api/cases/sim-lap-chole`)).json()).clips[0].t_start;
+    const target = first === 1500000 ? 1560000 : 1500000;
+    await range.fill(String(target));
+    await p.waitForTimeout(300);
+    assert.equal(Number(await range.inputValue()), target, "the seek took");
+    await p.waitForTimeout(3500);
+    assert.equal(Number(await range.inputValue()), target, "the late fetch did not move the clock back");
+  } finally { await ctx.close(); }
+});
+await check("G6 the snapshot canvas is hidden when the playhead leaves every clip", async () => {
+  await mock("sim-lap-chole", (j) => {
+    j.media.fieldProxy = { available: false, url: "" };
+    j.media.fieldClips = [{ filename: "gap.mp4", t_start: 600000, t_end: 603000, available: true, url: "/fake/tiny.mp4" }];
+    j.availability.mediaField = true; j.availability.field = true;
+  });
+  try {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await load();
+    const range = page.locator('input[aria-label="Case time"]').first();
+    await range.fill("601000");
+    await page.locator("[data-film-pane] video").waitFor();
+    // the state a replaced clip leaves behind: the last picture shown on the canvas
+    await page.locator("[data-film-snapshot]").evaluate((el) => { el.style.visibility = "visible"; });
+    await range.fill("900000");
+    await page.waitForFunction(() => !document.querySelector("[data-film-pane] video"));
+    await page.waitForTimeout(200);
+    assert.equal(await page.locator("[data-film-snapshot]").evaluate((el) => getComputedStyle(el).visibility), "hidden");
+  } finally { await unmock("sim-lap-chole"); }
+});
+await check("G11 G12 film cards print no clip source and the film has no caption model line", async () => {
+  await mock("sim-lap-chole", (j) => { withFilm(j); j.clips.forEach((clip) => { clip.source = "FIELD-MEDIA-DROP"; }); j.captions.model = "Gemini 3.8 Flash"; });
+  try {
+    await page.setViewportSize({ width: 1440, height: 900 });
+    let cards = 0;
+    for (const role of ["Surgeon", "PACU", "Night"]) {
+      await load();
+      await page.getByRole("button", { name: role, exact: true }).click();
+      await page.waitForTimeout(400);
+      cards += await page.locator("[data-film-card]").count();
+      const text = await page.locator("body").innerText();
+      assert.ok(!/FIELD-MEDIA-DROP/.test(text), `${role}: a clip source id is on screen`);
+      assert.ok(!/Captions ·|Gemini/.test(text) && (await page.locator("[data-caption-model]").count()) === 0, `${role}: a caption model line`);
+    }
+    assert.ok(cards > 0, "film cards were on screen");
+  } finally { await unmock("sim-lap-chole"); }
+});
+await check("G7 pack prose that names an alarm shows no device code on any role screen", async () => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  let rows = 0;
+  for (const role of ["Surgeon", "PACU", "Night"]) {
+    await load("np-code-prose");
+    await page.getByRole("button", { name: role, exact: true }).click();
+    await page.waitForTimeout(400);
+    const text = await page.locator("body").innerText();
+    assert.ok(!/150038/.test(text), `${role}: a device code is on screen`);
+    rows += (text.match(/NIBP high alarm, medium priority/g) ?? []).length;
+  }
+  assert.ok(rows > 0, "the alarm prose was shown, without its code");
+});
+
+// (a refused stale request is an HTTP 409 the browser logs; the check that causes it expects it)
+await check("0 console errors", async () => assert.deepEqual(consoleErrors.filter((text) => !/status of 409/.test(text)), []));
 if (process.env.UI_DEBUG) console.log(consoleErrors.slice(0, 5));
 await finish(browser);

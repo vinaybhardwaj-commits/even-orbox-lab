@@ -16,7 +16,7 @@ import {
   type BeatSheet,
   type NoteAgentState,
 } from "@/lib/note-agent";
-import { buildCandidates, resolveSheet, startState, type NoteLineEx } from "@/lib/note-agent/extras";
+import { buildCandidates, recordFacts, resolveSheet, startState, type NoteLineEx } from "@/lib/note-agent/extras";
 import { NoteNabh } from "@/components/note-nabh";
 import { NoteProposals } from "@/components/note-proposals";
 import { SourceMark } from "@/components/note-source-mark";
@@ -91,9 +91,9 @@ export default function NoteAgent(props: Props) {
 function Agent({ pack, sheet, noteCase, onSigned, onSeek }: Props & { sheet: BeatSheet; noteCase: string }) {
   const caseId = pack.manifest.case_id;
   const layout = bySlot(sheet);
-  const candidates = useMemo(() => (layout ? buildCandidates(sheet, pack.noteSeed, pack.transcript, pack.events) : []), [layout, sheet, pack.noteSeed, pack.transcript, pack.events]);
+  const candidates = useMemo(() => (layout ? buildCandidates(sheet, pack.noteSeed, pack.transcript, pack.events, recordFacts(pack.manifest, pack.meta)) : []), [layout, sheet, pack.noteSeed, pack.transcript, pack.events, pack.manifest, pack.meta]);
   const [state, setState] = useState<NoteAgentState>(() => startState(noteCase, sheet, pack.noteSeed, candidates));
-  const [editing, setEditing] = useState<number | null>(null);
+  const [editing, setEditing] = useState<string | null>(null);
   const [editText, setEditText] = useState("");
   const rootRef = useRef<HTMLElement | null>(null);
   const speakingRef = useRef(false);
@@ -101,7 +101,6 @@ function Agent({ pack, sheet, noteCase, onSigned, onSeek }: Props & { sheet: Bea
   const who = (cite?: string) => speakerLabel(cite ? pack.transcript?.find((entry) => entry.id === cite)?.role : undefined);
   const [input, setInput] = useState("");
   const [liveText, setLiveText] = useState("");
-  const [gap, setGap] = useState<string | null>(null);
   const [listening, setListening] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -110,14 +109,15 @@ function Agent({ pack, sheet, noteCase, onSigned, onSeek }: Props & { sheet: Bea
   const realtimeRef = useRef<{ close: () => void } | null>(null);
   const browserRef = useRef<BrowserRecognition | null>(null);
   const lastTranscriptRef = useRef("");
+  // The question on screen is the one the server is waiting on: it comes back after a reload and goes when the question is withdrawn.
+  const gap = state.signed ? null : (sheet.slots.find((slot) => slot.id === state.pendingQuestionSlot)?.mouth.say ?? null);
   const stateRef = useRef(state);
   const queueRef = useRef<string[]>([]);
   const drainingRef = useRef(false);
 
-  useEffect(() => {
-    const sessionId = getSessionId(caseId);
-    sessionIdRef.current = sessionId;
-    fetch(`/api/note-agent?sessionId=${encodeURIComponent(sessionId)}&caseId=${encodeURIComponent(caseId)}`)
+  /** The server's copy of the note. A refusal for an out-of-date view ends here too, so the next tap hits what is really there. */
+  const reload = useCallback(() => {
+    return fetch(`/api/note-agent?sessionId=${encodeURIComponent(sessionIdRef.current)}&caseId=${encodeURIComponent(caseId)}`)
       .then(async (response) => {
         if (!response.ok) throw new Error("The note session could not be loaded.");
         return response.json();
@@ -126,13 +126,17 @@ function Agent({ pack, sheet, noteCase, onSigned, onSeek }: Props & { sheet: Bea
         stateRef.current = data.state;
         setState(data.state);
         setSpeechAvailable(data.speech.realtime);
-      })
-      .catch((reason: Error) => setError(reason.message));
+      });
+  }, [caseId]);
+
+  useEffect(() => {
+    sessionIdRef.current = getSessionId(caseId);
+    reload().catch((reason: Error) => setError(reason.message));
     return () => {
       realtimeRef.current?.close();
       browserRef.current?.stop();
     };
-  }, [caseId]);
+  }, [caseId, reload]);
 
   // Resolves when the question has been played (or could not be), so listening starts after it, not over it.
   const speakGap = useCallback(async (text: string) => {
@@ -185,12 +189,7 @@ function Agent({ pack, sheet, noteCase, onSigned, onSeek }: Props & { sheet: Bea
       setState(data.state);
       setInput("");
       setLiveText("");
-      if (data.say) {
-        setGap(data.say);
-        void speakGap(data.say);
-      } else if (!data.state.pendingQuestionSlot) {
-        setGap(null);
-      }
+      if (data.say) void speakGap(data.say);
       return true;
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "This pause could not be committed.");
@@ -280,10 +279,7 @@ function Agent({ pack, sheet, noteCase, onSigned, onSeek }: Props & { sheet: Bea
       if (!response.ok || !data.state) return;
       stateRef.current = data.state;
       setState(data.state);
-      if (data.say) {
-        setGap(data.say);
-        await speakGap(data.say);
-      }
+      if (data.say) await speakGap(data.say);
     } catch {
       // Listening goes on without a question.
     }
@@ -350,6 +346,23 @@ function Agent({ pack, sheet, noteCase, onSigned, onSeek }: Props & { sheet: Bea
     setListening(false);
   };
 
+  /** Stop: a question nobody can answer any more is withdrawn on the server, so no later sentence is filed under it. */
+  const stopAndWithdraw = async () => {
+    stopListening();
+    if (!layout || !stateRef.current.pendingQuestionSlot) return;
+    try {
+      const response = await fetch("/api/note-agent", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ action: "dismiss", sessionId: sessionIdRef.current, caseId, currentState: stateRef.current }),
+      });
+      const data = await response.json() as { state?: NoteAgentState };
+      if (response.ok && data.state) { stateRef.current = data.state; setState(data.state); }
+    } catch {
+      // The question stays on screen and can still be answered.
+    }
+  };
+
   /** One edit of the note on the server (insert, edit, remove). The server's copy comes back and replaces ours. */
   const act = async (body: Record<string, unknown>) => {
     setBusy(true);
@@ -361,7 +374,10 @@ function Agent({ pack, sheet, noteCase, onSigned, onSeek }: Props & { sheet: Bea
         body: JSON.stringify({ sessionId: sessionIdRef.current, caseId, currentState: stateRef.current, ...body }),
       });
       const data = await response.json() as { state?: NoteAgentState; error?: string };
-      if (!response.ok || !data.state) throw new Error(data.error ?? "That change could not be made.");
+      if (!response.ok || !data.state) {
+        if (response.status === 409) await reload().catch(() => undefined);
+        throw new Error(data.error ?? "That change could not be made.");
+      }
       stateRef.current = data.state;
       setState(data.state);
       return true;
@@ -394,7 +410,6 @@ function Agent({ pack, sheet, noteCase, onSigned, onSeek }: Props & { sheet: Bea
       const data = await response.json() as { state?: NoteAgentState; error?: string };
       if (!response.ok || !data.state) throw new Error(data.error ?? "The note could not be signed.");
       stopListening();
-      setGap(null);
       queueRef.current = [];
       stateRef.current = data.state;
       setState(data.state);
@@ -406,17 +421,20 @@ function Agent({ pack, sheet, noteCase, onSigned, onSeek }: Props & { sheet: Bea
     }
   };
 
-  const pick = async (slot: string, index: number) => {
+  const pick = async (slot: string, lineId: string) => {
     setBusy(true);
     setError("");
     try {
       const response = await fetch("/api/note-agent", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ action: "pick", sessionId: sessionIdRef.current, caseId, slot, index, currentState: stateRef.current }),
+        body: JSON.stringify({ action: "pick", sessionId: sessionIdRef.current, caseId, slot, lineId, currentState: stateRef.current }),
       });
       const data = await response.json() as { state?: NoteAgentState; error?: string };
-      if (!response.ok || !data.state) throw new Error(data.error ?? "That value could not be picked.");
+      if (!response.ok || !data.state) {
+        if (response.status === 409) await reload().catch(() => undefined);
+        throw new Error(data.error ?? "That value could not be picked.");
+      }
       stateRef.current = data.state;
       setState(data.state);
     } catch (reason) {
@@ -447,7 +465,7 @@ function Agent({ pack, sheet, noteCase, onSigned, onSeek }: Props & { sheet: Bea
           </div>
         </div>
         <Button
-          onClick={listening ? stopListening : startListening}
+          onClick={listening ? () => void stopAndWithdraw() : startListening}
           disabled={busy || state.signed}
           className={`mt-4 h-12 w-full rounded-sm text-sm font-semibold ${listening ? "bg-red-500 text-white hover:bg-red-400" : "bg-emerald-300 text-zinc-950 hover:bg-emerald-200"}`}
         >
@@ -484,9 +502,10 @@ function Agent({ pack, sheet, noteCase, onSigned, onSeek }: Props & { sheet: Bea
           <div className="mt-4 flex items-start gap-2 border border-sky-200 bg-sky-50 px-3 py-2.5 text-sm text-sky-950">
             {speechAvailable ? <Volume2 className="mt-0.5 size-4 shrink-0 text-sky-700" /> : <Mic className="mt-0.5 size-4 shrink-0 text-sky-700" />}
             <div>
-              <p className="font-mono text-[9px] font-bold uppercase tracking-wider text-sky-700">Question</p>
+              <p className="font-mono text-[9px] font-bold uppercase tracking-wider text-sky-700">{layout ? "Question" : "One gap"}</p>
               <p data-question className="mt-0.5">{gap}</p>
             </div>
+            {layout ? null : <Badge className="ml-auto rounded-full bg-white text-sky-800">{state.questionsAsked}/3</Badge>}
           </div>
         ) : null}
 
@@ -540,7 +559,8 @@ function Agent({ pack, sheet, noteCase, onSigned, onSeek }: Props & { sheet: Bea
                   return (
                     <div key={slot.id} data-note-slot={slot.id}>
                       <p className="font-mono text-[9px] font-bold uppercase tracking-wider text-zinc-500">{slotLabel(slot)}</p>
-                      {shown.filter((entry) => picked || !entry.line.value).map(({ line, index }) => {
+                      {shown.filter((entry) => picked || !entry.line.value).map(({ line }) => {
+                        const lineId = line.id ?? "";
                         const seekable = line.t_rel_ms !== null && line.source !== "ot_note" && line.source !== "none";
                         const cites = (line as NoteLineEx).cites;
                         const body = <>{line.text}<SourceMark source={line.source} who={who(line.cite)} /></>;
@@ -548,13 +568,13 @@ function Agent({ pack, sheet, noteCase, onSigned, onSeek }: Props & { sheet: Bea
                         const at = seekable ? roomClock(pack, line.t_rel_ms as number) : null;
                         const citeAttr = cites?.length ? { "data-cites": cites.join(" ") } : {};
                         return (
-                          <div key={index} data-note-line-row className="mt-0.5 flex items-start gap-1">
-                            {editing === index ? (
+                          <div key={lineId} data-note-line-row className="mt-0.5 flex items-start gap-1">
+                            {editing === lineId ? (
                               <form
                                 className="flex w-full flex-wrap items-end gap-2"
                                 onSubmit={(event) => {
                                   event.preventDefault();
-                                  void act({ action: "edit", index, text: editText }).then((ok) => { if (ok) setEditing(null); });
+                                  void act({ action: "edit", lineId, text: editText }).then((ok) => { if (ok) setEditing(null); });
                                 }}
                               >
                                 <Textarea aria-label="Edit sentence" data-note-edit value={editText} onChange={(event) => setEditText(event.target.value)} className="min-h-16 flex-1 basis-56 rounded-sm border-zinc-300 text-xs" />
@@ -568,10 +588,10 @@ function Agent({ pack, sheet, noteCase, onSigned, onSeek }: Props & { sheet: Bea
                             ) : (
                               <p data-note-line={slot.id} data-source={line.source} {...citeAttr} className="min-w-0 flex-1 text-xs leading-5 text-zinc-800">{body}</p>
                             )}
-                            {layout && !state.signed && editing !== index ? (
+                            {layout && !state.signed && editing !== lineId ? (
                               <span className="flex shrink-0 items-center">
-                                <button type="button" data-note-edit-open={index} aria-label="Edit sentence" disabled={busy} onClick={() => { setEditing(index); setEditText(line.text); }} className="inline-flex size-11 items-center justify-center text-zinc-500 hover:text-zinc-900 disabled:opacity-50 @lg:size-7"><Pencil className="size-3.5" aria-hidden /></button>
-                                <button type="button" data-note-remove={index} aria-label="Remove sentence" disabled={busy} onClick={() => void act({ action: "remove", index })} className="inline-flex size-11 items-center justify-center text-zinc-500 hover:text-zinc-900 disabled:opacity-50 @lg:size-7"><X className="size-3.5" aria-hidden /></button>
+                                <button type="button" data-note-edit-open={lineId} aria-label="Edit sentence" disabled={busy} onClick={() => { setEditing(lineId); setEditText(line.text); }} className="inline-flex size-11 items-center justify-center text-zinc-500 hover:text-zinc-900 disabled:opacity-50 @lg:size-7"><Pencil className="size-3.5" aria-hidden /></button>
+                                <button type="button" data-note-remove={lineId} aria-label="Remove sentence" disabled={busy} onClick={() => void act({ action: "remove", lineId })} className="inline-flex size-11 items-center justify-center text-zinc-500 hover:text-zinc-900 disabled:opacity-50 @lg:size-7"><X className="size-3.5" aria-hidden /></button>
                               </span>
                             ) : null}
                           </div>
@@ -580,7 +600,7 @@ function Agent({ pack, sheet, noteCase, onSigned, onSeek }: Props & { sheet: Bea
                       {row && !picked ? (
                         <div data-reconcile={slot.id} className="mt-1 grid gap-1.5 @lg:grid-cols-2">
                           {row.options.map(({ line, index }) => (
-                            <button key={index} type="button" data-pick={index} disabled={busy || state.signed} onClick={() => void pick(slot.id, index)} className="min-h-11 border border-amber-300 bg-amber-50 px-3 py-2 text-left text-xs leading-5 text-amber-950 hover:bg-amber-100 disabled:opacity-60">
+                            <button key={index} type="button" data-pick={index} disabled={busy || state.signed} onClick={() => void pick(slot.id, line.id ?? "")} className="min-h-11 border border-amber-300 bg-amber-50 px-3 py-2 text-left text-xs leading-5 text-amber-950 hover:bg-amber-100 disabled:opacity-60">
                               <span className="text-xs leading-5">{line.text}<SourceMark source={line.source} who={who(line.cite)} /></span>
                             </button>
                           ))}

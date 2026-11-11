@@ -1,5 +1,7 @@
 import "server-only";
-import { sentenceLabel } from "./label";
+import { alarmLabel, alarmProse, alarmProseDeep, sentenceLabel } from "./label";
+
+export { alarmLabel };
 
 import { access, readFile, readdir, stat } from "node:fs/promises";
 import { basename, join } from "node:path";
@@ -205,19 +207,6 @@ export function parsePhysio(value: string): PhysioSample[] {
 }
 
 const PRIORITIES = new Set(["high", "medium", "low", "none"]);
-
-/**
- * A label that carries a bare numeric code, "NIBP high (150038)" or "150038", is shown without it ("NIBP high alarm");
- * the code goes to the hover title. A label that is only a code reads "Alarm".
- */
-export function alarmLabel(name: string, suffix = "alarm"): { label: string; code?: string } {
-  const text = name.replace(/^MDC_EVT_/, "").replace(/_/g, " ").trim();
-  const match = /^(.*?)\s*(?:\((\d{3,})\)|\b(\d{4,}))$/.exec(text);
-  const named = (base: string) => (suffix && !/\balarm$/i.test(base) ? `${base} ${suffix}` : base);
-  if (!match) return { label: named(text) };
-  const base = match[1].trim();
-  return { label: base ? named(base) : "Alarm", code: match[2] ?? match[3] };
-}
 
 type DeviceRow = { t_rel_ms?: unknown; event?: unknown; alarm_key?: unknown; kind?: unknown; label?: unknown; priority?: unknown; device?: unknown; from?: unknown; to?: unknown };
 
@@ -565,8 +554,8 @@ export async function readCase(caseId: string): Promise<CasePack> {
   return {
     manifest,
     meta,
-    events: events.map((event) => ({ ...event, label: sentenceLabel(event.label) })),
-    clips,
+    events: events.map((event) => ({ ...event, label: alarmProse(sentenceLabel(event.label)), note: alarmProse(event.note) })),
+    clips: clips.map((clip) => ({ ...clip, title: alarmProse(clip.title), note: alarmProse(clip.note) })),
     timeline,
     watchlist,
     handoff,
@@ -580,7 +569,7 @@ export async function readCase(caseId: string): Promise<CasePack> {
     noteSeed: parseNoteSeed(noteSeedText, { lineIds: new Set((transcript ?? []).map((line) => line.id)), durationMs: manifest.clock.duration_ms }),
     familySummary: familySummary?.trim() ?? "Not in this record.",
     captions,
-    role: parseRole(roleText),
+    role: alarmProseDeep(parseRole(roleText)),
     video: resolveVideo(manifest, clips),
     media: {
       fieldProxy: {

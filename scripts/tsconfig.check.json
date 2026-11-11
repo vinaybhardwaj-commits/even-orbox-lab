@@ -16,6 +16,8 @@
     "../src/lib/assistant.ts",
     "../src/lib/physio.ts",
     "../src/lib/captions.ts",
+    "../src/lib/speech-base.ts",
+    "../src/lib/label.ts",
     "../src/lib/milestones.ts"
   ]
 }

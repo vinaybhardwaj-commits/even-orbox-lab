@@ -3,6 +3,7 @@ import { z } from "zod";
 import {
   LAP_SHEET_ID,
   allowedGap,
+  withIds,
   bySlot,
   compileVisualList,
   conflicts,
@@ -15,13 +16,18 @@ import {
 } from "@/lib/note-agent";
 import {
   NoteEditError,
+  NoteStaleError,
   answerQuestion,
+  answersPending,
+  dismissQuestion,
+  lineIndex,
   buildCandidates,
   editLine,
   insertCandidate,
   markAsked,
   nextQuestion,
   removeLine,
+  recordFacts,
   resolveSheet,
   startState,
   type Candidate,
@@ -40,31 +46,37 @@ const MAX_TEXT = 4000;
 const MAX_SESSION_ID = 100;
 const MAX_COMMITS = 200;
 
-/** Sessions are keyed by session id plus case, so one id cannot reach another case's note. */
-const sessionKey = (context: Context, sessionId: string) => `${context.noteCase}::${sessionId}`;
+/**
+ * One note per case. The key is the note's case id alone: a second tab, a reload or a device that opens the case sees the same
+ * note, and a signed note is signed for all of them. (The session id the page sends is checked for shape and no longer picks a note.)
+ * Without DATABASE_URL the note lives in this server process's memory: a service restart starts every case again from its pack,
+ * a signed note included. With DATABASE_URL the note survives a restart.
+ */
+const sessionKey = (context: Context) => context.noteCase;
 const bad = (error: string, status = 400) => Response.json({ error }, { status });
 
 type RequestBody = {
-  action?: "commit" | "sign" | "pick" | "insert" | "edit" | "remove" | "ask";
+  action?: "commit" | "sign" | "pick" | "insert" | "edit" | "remove" | "ask" | "dismiss";
   candidateId?: string;
+  /** The stable id of a sentence of the note: edit, remove and pick address a sentence by it. */
+  lineId?: string;
   sessionId?: string;
   caseId?: string;
   text?: string;
   slot?: string;
-  index?: number;
   currentState?: NoteAgentState;
 };
 
 type Context = { sheet: BeatSheet; noteCase: string; seed: NoteSeed | null; candidates: Candidate[] };
 
 /** Proposals come from the pack (seed, transcript, events), never from the request. A pack that cannot be read gives the seed alone. */
-async function candidatesFor(caseId: string, sheet: BeatSheet, seed: NoteSeed | null): Promise<Candidate[]> {
+async function candidatesFor(caseId: string, sheet: BeatSheet, seed: NoteSeed | null, manifest: { procedure?: string }): Promise<Candidate[]> {
   if (!bySlot(sheet)) return [];
   try {
     const pack = await readCase(caseId);
-    return buildCandidates(sheet, seed, pack.transcript, pack.events);
+    return buildCandidates(sheet, seed, pack.transcript, pack.events, recordFacts(manifest, pack.meta));
   } catch {
-    return buildCandidates(sheet, seed, null, null);
+    return buildCandidates(sheet, seed, null, null, recordFacts(manifest, null));
   }
 }
 
@@ -74,7 +86,7 @@ async function contextFor(caseId: string | null | undefined): Promise<Context | 
   const found = await readNoteContext(caseId);
   const resolved = found ? resolveSheet(found.manifest) : null;
   if (!found || !resolved) return null;
-  return { sheet: resolved.sheet, noteCase: resolved.noteCase, seed: found.seed, candidates: await candidatesFor(caseId, resolved.sheet, found.seed) };
+  return { sheet: resolved.sheet, noteCase: resolved.noteCase, seed: found.seed, candidates: await candidatesFor(caseId, resolved.sheet, found.seed, found.manifest) };
 }
 
 const startFor = (context: Context) => startState(context.noteCase, context.sheet, context.seed, context.candidates);
@@ -89,6 +101,13 @@ function safeClientState(context: Context, value: NoteAgentState | undefined): N
     return [slot.id, VALID_STATUSES.has(status) ? status : base.slots[slot.id]];
   })) as NoteAgentState["slots"];
   let lines: NoteLineEx[] = base.lines;
+  // A sentence id the client sent is kept when it has the shape the server hands out and is used once.
+  const usedIds = new Set<string>();
+  const keepId = (id: unknown): { id?: string } => {
+    if (typeof id !== "string" || !/^n\d{1,6}$/.test(id) || usedIds.has(id)) return {};
+    usedIds.add(id);
+    return { id };
+  };
   let picks: NoteAgentState["picks"] = {};
   if (bySlot(context.sheet)) {
     const byId = new Map(context.candidates.map((candidate) => [candidate.id, candidate]));
@@ -103,29 +122,30 @@ function safeClientState(context: Context, value: NoteAgentState | undefined): N
         const candidate = byId.get(line.from);
         if (!candidate || taken.has(candidate.id)) return [];
         taken.add(candidate.id);
-        return [{ slot: line.slot, text, source: candidate.source, t_rel_ms: candidate.t_rel_ms, ...(candidate.cite ? { cite: candidate.cite } : {}), ...(candidate.value ? { value: candidate.value } : {}), cites: candidate.cites, from: candidate.id }];
+        return [{ ...(keepId(line.id)), slot: line.slot, text, source: candidate.source, t_rel_ms: candidate.t_rel_ms, ...(candidate.cite ? { cite: candidate.cite } : {}), ...(candidate.value ? { value: candidate.value } : {}), cites: candidate.cites, from: candidate.id }];
       }
       if (line.source !== "none" || line.t_rel_ms !== null) return [];
-      return [{ slot: line.slot, text, source: "none", t_rel_ms: null, ...(typeof line.value === "string" && line.value ? { value: line.value.slice(0, 600) } : {}) }];
+      return [{ ...(keepId(line.id)), slot: line.slot, text, source: "none", t_rel_ms: null, ...(typeof line.value === "string" && line.value ? { value: line.value.slice(0, 600) } : {}) }];
     });
     picks = Object.fromEntries(Object.entries(value.picks ?? {}).filter(([slot, index]) => known.has(slot) && Number.isInteger(index) && index >= 0 && index < lines.length));
   }
-  const next: NoteAgentState = {
+  const next: NoteAgentState = withIds({
     ...base,
     slots,
     lines,
     picks,
     questionsAsked: Math.min(context.sheet.policy.max_gap_questions_per_session, Math.max(0, Number(value.questionsAsked) || 0)),
     pendingQuestionSlot: typeof value.pendingQuestionSlot === "string" && known.has(value.pendingQuestionSlot) ? value.pendingQuestionSlot : null,
-  };
+  });
   if (bySlot(context.sheet)) next.draftNote = layoutDraft(context.sheet, next);
   return next;
 }
 
-async function stateFor(sessionId: string, context: Context) {
-  const stored = await loadSession(sessionId);
+async function stateFor(key: string, context: Context) {
+  const stored = await loadSession(key);
   const usable = stored && stored.state.caseId === context.noteCase && stored.state.sheetId === context.sheet.id ? stored : null;
-  return usable;
+  // A note stored before sentences had ids gets them now.
+  return usable ? { ...usable, state: withIds(usable.state) } : null;
 }
 
 export async function GET(request: Request) {
@@ -135,7 +155,7 @@ export async function GET(request: Request) {
   if (sessionId.length > MAX_SESSION_ID) return bad("sessionId is too long", 413);
   const context = await contextFor(params.get("caseId"));
   if (!context) return Response.json({ error: "This case has no note sheet" }, { status: 404 });
-  const stored = await stateFor(sessionKey(context, sessionId), context);
+  const stored = await stateFor(sessionKey(context), context);
   return Response.json({
     state: stored?.state ?? startFor(context),
     speech: {
@@ -158,10 +178,10 @@ export async function POST(request: Request) {
   if (typeof body.sessionId !== "string") return bad("sessionId must be text");
   if (body.caseId != null && typeof body.caseId !== "string") return bad("caseId must be text");
   if (body.text != null && typeof body.text !== "string") return bad("text must be text");
-  if (body.action != null && !["commit", "sign", "pick", "insert", "edit", "remove", "ask"].includes(body.action)) return bad("Unknown action");
+  if (body.action != null && !["commit", "sign", "pick", "insert", "edit", "remove", "ask", "dismiss"].includes(body.action)) return bad("Unknown action");
   if (body.slot != null && typeof body.slot !== "string") return bad("slot must be text");
   if (body.candidateId != null && typeof body.candidateId !== "string") return bad("candidateId must be text");
-  if (body.index != null && !Number.isInteger(body.index)) return bad("index must be a whole number");
+  if (body.lineId != null && typeof body.lineId !== "string") return bad("lineId must be text");
   if (body.currentState != null && (typeof body.currentState !== "object" || Array.isArray(body.currentState))) return bad("currentState must be an object");
   const sessionId = body.sessionId.trim();
   if (!sessionId) return bad("sessionId is required");
@@ -171,7 +191,7 @@ export async function POST(request: Request) {
   const context = await contextFor(body.caseId);
   if (!context) return Response.json({ error: "This case has no note sheet" }, { status: 404 });
   const machineSheet = context.sheet;
-  const key = sessionKey(context, sessionId);
+  const key = sessionKey(context);
   const stored = await stateFor(key, context);
   const baseState = stored?.state ?? safeClientState(context, body.currentState);
   const priorText = stored?.committedText ?? "";
@@ -181,7 +201,14 @@ export async function POST(request: Request) {
   if (baseState.signed) return Response.json({ state: baseState, say: null, mode: "signed" });
 
   if (body.action === "pick") {
-    const option = conflicts(baseState).find((entry) => entry.slot === body.slot)?.options.find((item) => item.index === body.index);
+    let index = -1;
+    try {
+      index = lineIndex(baseState, body.lineId);
+    } catch (error) {
+      if (error instanceof NoteStaleError) return bad(error.message, 409);
+      throw error;
+    }
+    const option = conflicts(baseState).find((entry) => entry.slot === body.slot)?.options.find((item) => item.index === index);
     if (!option || baseState.signed || typeof body.slot !== "string") return Response.json({ error: "That value cannot be picked" }, { status: 400 });
     const picked: NoteAgentState = { ...baseState, picks: { ...baseState.picks, [body.slot]: option.index } };
     picked.draftNote = layoutDraft(machineSheet, picked);
@@ -213,16 +240,24 @@ export async function POST(request: Request) {
         if (!candidate) return bad("That sentence is not in this record");
         edited = insertCandidate(machineSheet, baseState, candidate, body.slot ?? null);
       } else if (body.action === "edit") {
-        edited = editLine(machineSheet, baseState, Number(body.index), body.text ?? "");
+        edited = editLine(machineSheet, baseState, body.lineId ?? "", body.text ?? "");
       } else {
-        edited = removeLine(machineSheet, baseState, Number(body.index));
+        edited = removeLine(machineSheet, baseState, body.lineId ?? "");
       }
       await saveSession(key, { state: edited, committedText: priorText, commits: stored?.commits ?? 0 });
       return Response.json({ state: edited, say: null, mode: "keyword" });
     } catch (error) {
+      if (error instanceof NoteStaleError) return bad(error.message, 409);
       if (error instanceof NoteEditError) return bad(error.message);
       throw error;
     }
+  }
+
+  if (body.action === "dismiss") {
+    // Stop was pressed: a question nobody can answer any more is withdrawn, so no later sentence is filed under it.
+    const dismissed = dismissQuestion(baseState);
+    if (dismissed !== baseState) await saveSession(key, { state: dismissed, committedText: priorText, commits: stored?.commits ?? 0 });
+    return Response.json({ state: dismissed, say: null, mode: "keyword" });
   }
 
   if (body.action === "ask") {
@@ -241,8 +276,9 @@ export async function POST(request: Request) {
   if (!latestCommit) return bad("A committed speech segment is required");
   if (stored && stored.commits >= MAX_COMMITS) return bad("Too many lines in this session", 413);
   const committedText = [priorText, latestCommit].filter(Boolean).join(" ");
-  // On a slot sheet the words said after a question go in the slot it asked about; otherwise they are placed by their words.
-  const isAnswer = slotQuestions && Boolean(baseState.pendingQuestionSlot);
+  // On a slot sheet the words said after a question go in the slot it asked about, unless they plainly belong to another section;
+  // then they are placed by their words and the question keeps waiting.
+  const isAnswer = slotQuestions && Boolean(baseState.pendingQuestionSlot) && answersPending(machineSheet, baseState, latestCommit);
   let nextState = isAnswer
     ? answerQuestion(machineSheet, baseState, latestCommit)
     : keywordUpdate(machineSheet, baseState, latestCommit, committedText);

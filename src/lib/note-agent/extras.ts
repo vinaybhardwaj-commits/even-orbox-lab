@@ -1,13 +1,14 @@
-import lapSheet from "../../../lib/note-agent/lap-chole-beat-sheet.json";
-import extrasJson from "./sheet-extras.json";
+import nabhJson from "../../../lib/note-agent/nabh-elements.json";
 import type { CaseEvent, CaseManifest, NoteSeed, NoteSeedSource, TranscriptLine } from "@/lib/case-types";
 import { englishText, hasEnglish, isClinical } from "@/lib/transcript";
 import {
   LAP_SHEET_ID,
+  allSheets,
   bySlot,
   emptyState,
   layoutDraft,
   resolveNoteSheet,
+  withIds,
   type BeatSheet,
   type BeatSlot,
   type NoteAgentState,
@@ -36,65 +37,53 @@ export type Candidate = {
   role?: string;
 };
 
-type Extra = {
-  extra_slots: { id: string; label: string; open_q: string; listen: string[] }[];
-  say: Record<string, string>;
-  never_ask: string[];
-  nabh: NabhElement[];
-  not_on_sheet?: string[];
-};
-export type NabhElement = { id: string; element: string; slots?: string[]; by?: "record" | "sign"; match?: string };
+/** What the pack's own record (meta, manifest) already says; asked for never, offered as a sentence to confirm. */
+export type RecordFacts = { procedure?: string | null; team?: { role: string; name?: string }[] | null };
 
-const EXTRAS = extrasJson.sheets as unknown as Record<string, Extra>;
-export const QUESTION_CAP = extrasJson.cap_per_session;
-
-/** The sheet with its extra slots, its spoken questions and its question policy. The lap sheet keeps its own gap policy. */
-export function mergedSheet(sheet: BeatSheet): BeatSheet {
-  const extra = EXTRAS[sheet.id];
-  if (!extra || sheet.id === LAP_SHEET_ID) return sheet;
-  const slots: BeatSlot[] = [
-    ...sheet.slots,
-    ...extra.extra_slots.filter((add) => !sheet.slots.some((slot) => slot.id === add.id)).map((add): BeatSlot => ({
-      id: add.id,
-      label: add.label,
-      open_q: add.open_q,
-      listen: add.listen,
-      vlp: false,
-      mouth: { allowed_if: "never", say: null },
-    })),
-  ].map((slot) => {
-    const say = extra.say[slot.id] ?? null;
-    return say ? { ...slot, mouth: { allowed_if: "record and proposals hold nothing for this required element", say } } : slot;
-  });
-  const order = (extra.nabh ?? []).flatMap((element) => element.slots ?? []).filter((id, index, all) => all.indexOf(id) === index);
-  return {
-    ...sheet,
-    slots,
-    policy: { ...sheet.policy, max_gap_questions_per_session: QUESTION_CAP, mouth_priority: order, never_mouth: extra.never_ask },
-  };
+/** The facts the manifest and meta already hold, in the shape the proposals take them. */
+export function recordFacts(manifest: { procedure?: string }, meta?: { procedure?: string; team?: { role: string; name?: string }[] } | null): RecordFacts {
+  return { procedure: meta?.procedure?.trim() || manifest.procedure?.trim() || null, team: meta?.team ?? null };
 }
 
-/** The sheet a manifest names, with the extras applied. */
+export type NabhElement = { id: string; element: string; slots?: string[]; by?: "record" | "sign"; match?: string };
+
+type NabhFile = {
+  elements: { id: string; element: string; by?: "record" | "sign" }[];
+  sheets: Record<string, Record<string, { slots: string[]; match?: string }>>;
+};
+const NABH = nabhJson as unknown as NabhFile;
+
+/** The sheet a manifest names. The sheets carry their own slots, spoken lines, never-ask list, order and cap. */
 export function resolveSheet(manifest: Pick<CaseManifest, "note_agent" | "flag" | "procedure" | "case_id">): { sheet: BeatSheet; noteCase: string } | null {
-  const found = resolveNoteSheet(manifest);
-  return found ? { sheet: mergedSheet(found.sheet), noteCase: found.noteCase } : null;
+  return resolveNoteSheet(manifest);
 }
 
 /** Every line any sheet may speak, and nothing else. */
 export function speakableLines(): Set<string> {
   const lines = new Set<string>();
-  for (const slot of (lapSheet as BeatSheet).slots) if (slot.mouth.say) lines.add(slot.mouth.say);
-  for (const extra of Object.values(EXTRAS)) for (const say of Object.values(extra.say)) lines.add(say);
+  for (const sheet of allSheets()) for (const slot of sheet.slots) if (slot.mouth.say) lines.add(slot.mouth.say);
   return lines;
 }
 
+/** The required elements as this sheet covers them, in the list's own order. An element the sheet has no slot for is left out. */
 export function nabhList(sheet: BeatSheet): NabhElement[] {
-  return EXTRAS[sheet.id]?.nabh ?? [];
+  const mapped = NABH.sheets[sheet.id] ?? {};
+  return NABH.elements.flatMap((element): NabhElement[] => {
+    if (element.by) return [{ ...element }];
+    const cover = mapped[element.id];
+    return cover ? [{ id: element.id, element: element.element, slots: cover.slots, ...(cover.match ? { match: cover.match } : {}) }] : [];
+  });
 }
 
-/** NABH elements the lap beat sheet has no slot for (reported, never listed as empty). */
+/** Required elements the sheet has no slot for (reported, never listed as empty). */
 export function notOnSheet(sheet: BeatSheet): string[] {
-  return EXTRAS[sheet.id]?.not_on_sheet ?? [];
+  const mapped = NABH.sheets[sheet.id] ?? {};
+  return NABH.elements.filter((element) => !element.by && !mapped[element.id]).map((element) => element.element);
+}
+
+/** Every required element name, once. */
+export function nabhElementNames(): string[] {
+  return NABH.elements.map((element) => element.element);
 }
 
 const lineOf = (state: NoteAgentState) => state.lines as NoteLineEx[];
@@ -153,6 +142,7 @@ export function buildCandidates(
   seed: NoteSeed | null | undefined,
   transcript: TranscriptLine[] | null | undefined,
   events: CaseEvent[] | null | undefined,
+  record?: RecordFacts | null,
 ): Candidate[] {
   const known = new Set(sheet.slots.map((slot) => slot.id));
   const out: Candidate[] = [];
@@ -174,6 +164,16 @@ export function buildCandidates(
         ...(item.value ? { value: item.value } : {}),
       });
     });
+  }
+  // What the pack's own record already says is offered as a sentence to confirm, so it is never asked for.
+  const seededSlots = new Set(out.map((candidate) => candidate.slot));
+  const procedure = record?.procedure?.trim();
+  if (procedure && known.has("procedure_performed") && !seededSlots.has("procedure_performed")) {
+    out.push({ id: "mprocedure", slot: "procedure_performed", text: `${sentenceCase(procedure).replace(/[.!?]+$/, "")}.`, source: "ot_note", t_rel_ms: null, cites: [] });
+  }
+  const named = (record?.team ?? []).filter((member) => member.name?.trim());
+  if (named.length && known.has("surgeon_assistants") && !seededSlots.has("surgeon_assistants")) {
+    out.push({ id: "mteam", slot: "surgeon_assistants", text: `${named.map((member) => `${member.role}: ${member.name!.trim()}`).join("; ")}.`, source: "ot_note", t_rel_ms: null, cites: [] });
   }
   for (const line of transcript ?? []) {
     if (!isClinical(line) || citedLines.has(line.id)) continue;
@@ -223,6 +223,8 @@ export function startState(caseId: string, sheet: BeatSheet, seed: NoteSeed | nu
 
 const MAX_LINE = 600;
 export class NoteEditError extends Error {}
+/** The sentence the caller meant is no longer in the note (another tab or a voice line changed it). The note is left alone. */
+export class NoteStaleError extends NoteEditError {}
 
 function relayout(sheet: BeatSheet, state: NoteAgentState, lines: NoteLineEx[], picks: Record<string, number>): NoteAgentState {
   const slots = { ...state.slots };
@@ -233,7 +235,7 @@ function relayout(sheet: BeatSheet, state: NoteAgentState, lines: NoteLineEx[], 
   }
   const next: NoteAgentState = { ...state, slots, lines, picks };
   next.draftNote = layoutDraft(sheet, next);
-  return next;
+  return withIds(next);
 }
 
 function assertOpen(sheet: BeatSheet, state: NoteAgentState) {
@@ -260,27 +262,49 @@ export function insertCandidate(sheet: BeatSheet, state: NoteAgentState, candida
   return relayout(sheet, state, [...lineOf(state), line], { ...state.picks });
 }
 
-/** New wording for a sentence. Its source, time and citation ids stay. */
-export function editLine(sheet: BeatSheet, state: NoteAgentState, index: number, text: string): NoteAgentState {
+/** The place of a sentence by its id, or a refusal: a view that is out of date never hits another sentence. */
+function placeOf(state: NoteAgentState, lineId: unknown): number {
+  const at = typeof lineId === "string" && lineId ? lineOf(state).findIndex((line) => line.id === lineId) : -1;
+  if (at < 0) throw new NoteStaleError("That sentence is no longer in the note. Reload to see the current note.");
+  return at;
+}
+
+/** New wording for a sentence, addressed by its id. Its source, time and citation ids stay. */
+export function editLine(sheet: BeatSheet, state: NoteAgentState, lineId: string, text: string): NoteAgentState {
   assertOpen(sheet, state);
   const clean = text.replace(/\s+/g, " ").trim();
   if (!clean || clean.length > MAX_LINE) throw new NoteEditError("A sentence needs 1 to 600 characters");
-  const lines = lineOf(state);
-  if (!Number.isInteger(index) || index < 0 || index >= lines.length) throw new NoteEditError("No such sentence");
-  return relayout(sheet, state, lines.map((line, at) => (at === index ? { ...line, text: clean } : line)), { ...state.picks });
+  const index = placeOf(state, lineId);
+  return relayout(sheet, state, lineOf(state).map((line, at) => (at === index ? { ...line, text: clean } : line)), { ...state.picks });
 }
 
-/** Take a sentence out. Its proposal is offered again. */
-export function removeLine(sheet: BeatSheet, state: NoteAgentState, index: number): NoteAgentState {
+/** Take a sentence out, addressed by its id. Its proposal is offered again. */
+export function removeLine(sheet: BeatSheet, state: NoteAgentState, lineId: string): NoteAgentState {
   assertOpen(sheet, state);
-  const lines = lineOf(state);
-  if (!Number.isInteger(index) || index < 0 || index >= lines.length) throw new NoteEditError("No such sentence");
+  const index = placeOf(state, lineId);
   const picks: Record<string, number> = {};
   for (const [slot, at] of Object.entries(state.picks)) {
     if (at === index) continue;
     picks[slot] = at > index ? at - 1 : at;
   }
-  return relayout(sheet, state, lines.filter((_, at) => at !== index), picks);
+  return relayout(sheet, state, lineOf(state).filter((_, at) => at !== index), picks);
+}
+
+/** The index of the sentence with this id, for a pick; a refusal when it is gone. */
+export function lineIndex(state: NoteAgentState, lineId: unknown): number {
+  return placeOf(state, lineId);
+}
+
+/**
+ * The surgeon's words while a question is waiting. They go in the slot it asked about, unless they plainly belong to another
+ * section (that section's words and none of the asked slot's): then they are placed by their words and the question keeps waiting.
+ */
+export function answersPending(sheet: BeatSheet, state: NoteAgentState, text: string): boolean {
+  const slot = sheet.slots.find((item) => item.id === state.pendingQuestionSlot);
+  if (!slot) return false;
+  if (termHits(slot, text) > 0) return true;
+  const other = matchSlot(sheet, text);
+  return !other || other === slot.id;
 }
 
 /** The surgeon's answer to the question that was asked: it goes in the slot it asked about. */
@@ -294,25 +318,36 @@ export function answerQuestion(sheet: BeatSheet, state: NoteAgentState, text: st
   return { ...next, pendingQuestionSlot: null, slots: { ...next.slots, [slot]: "heard" } };
 }
 
+/** The waiting question is withdrawn (Stop): the slot is open again and the question is not counted. */
+export function dismissQuestion(state: NoteAgentState): NoteAgentState {
+  const slot = state.pendingQuestionSlot;
+  if (!slot) return state;
+  return { ...state, pendingQuestionSlot: null, questionsAsked: Math.max(0, state.questionsAsked - 1), slots: { ...state.slots, [slot]: state.slots[slot] === "asked" ? "empty" : state.slots[slot] } };
+}
+
 // ---- Questions --------------------------------------------------------------------------------------------------
 
 /**
- * The next question to speak on a slot sheet: the first required element, in dictation order, that the note does not cover
- * and the record does not hold a proposal for. One question per slot, none past the cap, none while one is waiting.
+ * The next question to speak on a slot sheet. Which slots may be asked is decided by the required elements: the note does not cover
+ * the element and the record holds no proposal for it. The order is the order a surgeon dictates (the sheet's own list, team and
+ * anaesthesia first, instructions last), not the order of the element list. One question per slot, none past the cap, none while one is waiting.
  */
 export function nextQuestion(sheet: BeatSheet, state: NoteAgentState, candidates: Candidate[]): BeatSlot | null {
   if (!bySlot(sheet) || sheet.id === LAP_SHEET_ID || state.signed || state.pendingQuestionSlot) return null;
   if (state.questionsAsked >= sheet.policy.max_gap_questions_per_session) return null;
   const { bySlot: waiting } = openProposals(candidates, state);
+  const askable = new Set<string>();
   for (const element of nabhList(sheet)) {
     if (element.by || !element.slots || elementMet(sheet, state, element)) continue;
     const pattern = element.match ? new RegExp(element.match, "i") : null;
     const held = element.slots.some((id) => (waiting[id] ?? []).some((candidate) => !pattern || pattern.test(candidate.text)));
     if (held) continue;
     const slot = element.slots.map((id) => sheet.slots.find((item) => item.id === id)).find((item) => item?.mouth.say && !sheet.policy.never_mouth.includes(item.id) && state.slots[item.id] !== "asked");
-    if (slot) return slot;
+    if (slot) askable.add(slot.id);
   }
-  return null;
+  const order = [...sheet.policy.mouth_priority, ...sheet.slots.map((slot) => slot.id)];
+  const id = order.find((candidate) => askable.has(candidate));
+  return sheet.slots.find((slot) => slot.id === id) ?? null;
 }
 
 /** Mark the slot as asked and count the question. */

@@ -5,26 +5,395 @@
   "role": "machine artefact for the OT note agent: slots, listen terms and open questions for an open facial wound repair with intraoral work",
   "layout": "by_slot",
   "policy": {
-    "max_gap_questions_per_session": 0,
-    "mouth_on": "never: open questions are listed under the note, not spoken",
-    "never_invent": ["wound_length", "blood_loss_total", "antibiotic_dose"],
-    "never_mouth": [],
-    "mouth_priority": []
+    "max_gap_questions_per_session": 3,
+    "mouth_on": "the Talk button: one question at a time for a required element the note and the record leave empty, in the order a surgeon dictates; free dictation is never interrupted",
+    "never_invent": [
+      "wound_length",
+      "blood_loss_total",
+      "antibiotic_dose"
+    ],
+    "never_mouth": [
+      "antibiotic",
+      "debridement_irrigation",
+      "bone_dental",
+      "mucosal_repair",
+      "deep_repair",
+      "skin_closure"
+    ],
+    "mouth_priority": [
+      "surgeon_assistants",
+      "anaesthesia_airway",
+      "indication_wound",
+      "procedure_performed",
+      "exploration",
+      "implants",
+      "specimens",
+      "packing_drain",
+      "blood_loss",
+      "counts",
+      "complications",
+      "postop_diagnosis",
+      "postop_plan"
+    ]
   },
-  "stt_keyterms": ["commissure", "mucosa", "orbicularis", "vermilion", "alveolar", "debridement", "irrigation", "haemostasis", "gauze packing", "intraoral", "interrupted", "Vicryl", "nylon", "intubation"],
+  "stt_keyterms": [
+    "commissure",
+    "mucosa",
+    "orbicularis",
+    "vermilion",
+    "alveolar",
+    "debridement",
+    "irrigation",
+    "haemostasis",
+    "gauze packing",
+    "intraoral",
+    "interrupted",
+    "Vicryl",
+    "nylon",
+    "intubation"
+  ],
   "slots": [
-    {"id": "indication_wound", "label": "Indication and wound", "open_q": "Indication and wound description?", "listen": ["indication", "laceration", "avulsion", "trauma", "assault", "bite", "road traffic", "wound description"], "vlp": false, "mouth": {"allowed_if": "never", "say": null}},
-    {"id": "anaesthesia_airway", "label": "Anaesthesia and airway", "open_q": "Anaesthesia and airway?", "listen": ["anaesthesia", "anesthesia", "intubat", "airway", "local anaesthetic", "lignocaine", "tracheostomy", "sedation"], "vlp": false, "mouth": {"allowed_if": "never", "say": null}},
-    {"id": "antibiotic", "label": "Antibiotic", "open_q": "Antibiotic?", "listen": ["antibiotic", "cefuroxime", "amoxicillin", "augmentin", "ceftriaxone", "metronidazole", "tetanus"], "vlp": false, "mouth": {"allowed_if": "never", "say": null}},
-    {"id": "exploration", "label": "Exploration findings", "open_q": "Exploration findings?", "listen": ["explor", "foreign body", "glass", "tooth fragment", "nerve", "parotid", "facial nerve", "commissure", "dissect", "exposure"], "vlp": true, "mouth": {"allowed_if": "never", "say": null}},
-    {"id": "debridement_irrigation", "label": "Debridement and irrigation", "open_q": "Debridement and irrigation?", "listen": ["debrid", "irrigat", "saline", "washout", "povidone", "cleans"], "vlp": true, "mouth": {"allowed_if": "never", "say": null}},
-    {"id": "bone_dental", "label": "Bone or dental work", "open_q": "Bone or dental work?", "listen": ["mandible", "maxilla", "tooth", "teeth", "dental", "alveolar", "splint", "arch bar", "plate", "screw", "fixation", "extraction", "drill"], "vlp": true, "mouth": {"allowed_if": "never", "say": null}},
-    {"id": "mucosal_repair", "label": "Mucosal repair", "open_q": "Mucosal repair?", "listen": ["mucosa", "mucosal", "intraoral", "oral mucosa", "chromic"], "vlp": true, "mouth": {"allowed_if": "never", "say": null}},
-    {"id": "deep_repair", "label": "Muscle and deep layer repair", "open_q": "Muscle and deep layer repair?", "listen": ["muscle", "orbicularis", "deep layer", "layered", "subcutaneous", "fascia", "deep tissue"], "vlp": true, "mouth": {"allowed_if": "never", "say": null}},
-    {"id": "skin_closure", "label": "Skin closure", "open_q": "Skin closure?", "listen": ["skin", "cutaneous", "nylon", "prolene", "ethilon", "vermilion", "subcuticular"], "vlp": true, "mouth": {"allowed_if": "never", "say": null}},
-    {"id": "packing_drain", "label": "Packing or drain", "open_q": "Packing or drain?", "listen": ["packing", "gauze", "drain", "haemostatic", "hemostatic", "haemostasis", "hemostasis"], "vlp": true, "mouth": {"allowed_if": "never", "say": null}},
-    {"id": "blood_loss", "label": "Blood loss", "open_q": "Blood loss?", "listen": ["blood loss", "ebl", "bled"], "vlp": false, "mouth": {"allowed_if": "never", "say": null}},
-    {"id": "complications", "label": "Complications", "open_q": "Complications?", "listen": ["complication", "uneventful", "hypotension"], "vlp": false, "mouth": {"allowed_if": "never", "say": null}},
-    {"id": "postop_plan", "label": "Postop plan", "open_q": "Postop plan?", "listen": ["postop", "post-op", "soft diet", "analgesia", "suture removal", "oral hygiene", "chlorhexidine", "nil by mouth", "npo", "review in"], "vlp": false, "mouth": {"allowed_if": "never", "say": null}}
+    {
+      "id": "indication_wound",
+      "label": "Indication and wound",
+      "open_q": "Indication and wound description?",
+      "listen": [
+        "indication",
+        "laceration",
+        "avulsion",
+        "trauma",
+        "assault",
+        "bite",
+        "road traffic",
+        "wound description"
+      ],
+      "vlp": false,
+      "mouth": {
+        "allowed_if": "record and proposals hold nothing for this required element",
+        "say": "What was the injury, and where were the wounds?"
+      }
+    },
+    {
+      "id": "anaesthesia_airway",
+      "label": "Anaesthesia and airway",
+      "open_q": "Anaesthesia and airway?",
+      "listen": [
+        "anaesthesia",
+        "anesthesia",
+        "intubat",
+        "airway",
+        "local anaesthetic",
+        "lignocaine",
+        "tracheostomy",
+        "sedation"
+      ],
+      "vlp": false,
+      "mouth": {
+        "allowed_if": "record and proposals hold nothing for this required element",
+        "say": "What anaesthesia and airway?"
+      }
+    },
+    {
+      "id": "antibiotic",
+      "label": "Antibiotic",
+      "open_q": "Antibiotic?",
+      "listen": [
+        "antibiotic",
+        "cefuroxime",
+        "amoxicillin",
+        "augmentin",
+        "ceftriaxone",
+        "metronidazole",
+        "tetanus"
+      ],
+      "vlp": false,
+      "mouth": {
+        "allowed_if": "never",
+        "say": null
+      }
+    },
+    {
+      "id": "exploration",
+      "label": "Exploration findings",
+      "open_q": "Exploration findings?",
+      "listen": [
+        "explor",
+        "foreign body",
+        "glass",
+        "tooth fragment",
+        "nerve",
+        "parotid",
+        "facial nerve",
+        "commissure",
+        "dissect",
+        "exposure"
+      ],
+      "vlp": true,
+      "mouth": {
+        "allowed_if": "record and proposals hold nothing for this required element",
+        "say": "What did you find on exploration?"
+      }
+    },
+    {
+      "id": "debridement_irrigation",
+      "label": "Debridement and irrigation",
+      "open_q": "Debridement and irrigation?",
+      "listen": [
+        "debrid",
+        "irrigat",
+        "saline",
+        "washout",
+        "povidone",
+        "cleans"
+      ],
+      "vlp": true,
+      "mouth": {
+        "allowed_if": "never",
+        "say": null
+      }
+    },
+    {
+      "id": "bone_dental",
+      "label": "Bone or dental work",
+      "open_q": "Bone or dental work?",
+      "listen": [
+        "mandible",
+        "maxilla",
+        "tooth",
+        "teeth",
+        "dental",
+        "alveolar",
+        "splint",
+        "arch bar",
+        "plate",
+        "screw",
+        "fixation",
+        "extraction",
+        "drill"
+      ],
+      "vlp": true,
+      "mouth": {
+        "allowed_if": "never",
+        "say": null
+      }
+    },
+    {
+      "id": "mucosal_repair",
+      "label": "Mucosal repair",
+      "open_q": "Mucosal repair?",
+      "listen": [
+        "mucosa",
+        "mucosal",
+        "intraoral",
+        "oral mucosa",
+        "chromic"
+      ],
+      "vlp": true,
+      "mouth": {
+        "allowed_if": "never",
+        "say": null
+      }
+    },
+    {
+      "id": "deep_repair",
+      "label": "Muscle and deep layer repair",
+      "open_q": "Muscle and deep layer repair?",
+      "listen": [
+        "muscle",
+        "orbicularis",
+        "deep layer",
+        "layered",
+        "subcutaneous",
+        "fascia",
+        "deep tissue"
+      ],
+      "vlp": true,
+      "mouth": {
+        "allowed_if": "never",
+        "say": null
+      }
+    },
+    {
+      "id": "skin_closure",
+      "label": "Skin closure",
+      "open_q": "Skin closure?",
+      "listen": [
+        "skin",
+        "cutaneous",
+        "nylon",
+        "prolene",
+        "ethilon",
+        "vermilion",
+        "subcuticular"
+      ],
+      "vlp": true,
+      "mouth": {
+        "allowed_if": "never",
+        "say": null
+      }
+    },
+    {
+      "id": "packing_drain",
+      "label": "Packing or drain",
+      "open_q": "Packing or drain?",
+      "listen": [
+        "packing",
+        "gauze",
+        "drain",
+        "haemostatic",
+        "hemostatic",
+        "haemostasis",
+        "hemostasis"
+      ],
+      "vlp": true,
+      "mouth": {
+        "allowed_if": "record and proposals hold nothing for this required element",
+        "say": "Did you leave a drain?"
+      }
+    },
+    {
+      "id": "blood_loss",
+      "label": "Blood loss",
+      "open_q": "Blood loss?",
+      "listen": [
+        "blood loss",
+        "ebl",
+        "bled"
+      ],
+      "vlp": false,
+      "mouth": {
+        "allowed_if": "record and proposals hold nothing for this required element",
+        "say": "What was the blood loss?"
+      }
+    },
+    {
+      "id": "complications",
+      "label": "Complications",
+      "open_q": "Complications?",
+      "listen": [
+        "complication",
+        "uneventful",
+        "hypotension"
+      ],
+      "vlp": false,
+      "mouth": {
+        "allowed_if": "record and proposals hold nothing for this required element",
+        "say": "Any complication?"
+      }
+    },
+    {
+      "id": "postop_plan",
+      "label": "Postop plan",
+      "open_q": "Postop plan?",
+      "listen": [
+        "postop",
+        "post-op",
+        "soft diet",
+        "analgesia",
+        "suture removal",
+        "oral hygiene",
+        "chlorhexidine",
+        "nil by mouth",
+        "npo",
+        "review in"
+      ],
+      "vlp": false,
+      "mouth": {
+        "allowed_if": "record and proposals hold nothing for this required element",
+        "say": "What is the post-operative plan?"
+      }
+    },
+    {
+      "id": "surgeon_assistants",
+      "label": "Surgeon and assistants",
+      "open_q": "Surgeon and assistants?",
+      "listen": [
+        "surgeon",
+        "assistant",
+        "scrub"
+      ],
+      "vlp": false,
+      "mouth": {
+        "allowed_if": "record and proposals hold nothing for this required element",
+        "say": "Who assisted you?"
+      }
+    },
+    {
+      "id": "procedure_performed",
+      "label": "Procedure performed",
+      "open_q": "Procedure performed?",
+      "listen": [
+        "procedure performed",
+        "operation performed"
+      ],
+      "vlp": false,
+      "mouth": {
+        "allowed_if": "record and proposals hold nothing for this required element",
+        "say": "What procedure did you perform?"
+      }
+    },
+    {
+      "id": "postop_diagnosis",
+      "label": "Post-operative diagnosis",
+      "open_q": "Post-operative diagnosis?",
+      "listen": [
+        "post-operative diagnosis",
+        "postoperative diagnosis",
+        "final diagnosis"
+      ],
+      "vlp": false,
+      "mouth": {
+        "allowed_if": "record and proposals hold nothing for this required element",
+        "say": "Post-operative diagnosis?"
+      }
+    },
+    {
+      "id": "specimens",
+      "label": "Specimens",
+      "open_q": "Specimens sent?",
+      "listen": [
+        "specimen",
+        "histopath",
+        "sent for"
+      ],
+      "vlp": false,
+      "mouth": {
+        "allowed_if": "record and proposals hold nothing for this required element",
+        "say": "Any specimen sent?"
+      }
+    },
+    {
+      "id": "implants",
+      "label": "Implants",
+      "open_q": "Plates, screws or other implants used?",
+      "listen": [
+        "implant",
+        "plate",
+        "screw",
+        "mesh",
+        "graft"
+      ],
+      "vlp": false,
+      "mouth": {
+        "allowed_if": "record and proposals hold nothing for this required element",
+        "say": "Any plate, screw or other implant left in?"
+      }
+    },
+    {
+      "id": "counts",
+      "label": "Counts",
+      "open_q": "Instrument, swab and needle counts?",
+      "listen": [
+        "count",
+        "swab",
+        "sponge",
+        "needle"
+      ],
+      "vlp": false,
+      "mouth": {
+        "allowed_if": "record and proposals hold nothing for this required element",
+        "say": "Were the counts correct?"
+      }
+    }
   ]
 }

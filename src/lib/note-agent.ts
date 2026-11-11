@@ -8,6 +8,8 @@ export type SlotStatus = "empty" | "asked" | "heard" | "affirmed" | "denied";
 
 /** One sentence of a note that is laid out slot by slot. */
 export type NoteLine = {
+  /** Stable for the life of the note: edit and remove address a sentence by this, never by its position. */
+  id?: string;
   slot: string;
   text: string;
   source: NoteSeedSource;
@@ -28,6 +30,8 @@ export type NoteAgentState = {
   compiledVisualList: string[];
   questionsAsked: number;
   pendingQuestionSlot: string | null;
+  /** Next number for a sentence id. Never goes down, so a removed sentence's id is not reused. */
+  nextLineId?: number;
   signed: boolean;
 };
 
@@ -58,9 +62,24 @@ export type BeatSheet = {
 
 export const LAP_SHEET_ID = "even-lap-chole-v0";
 
-const SHEETS: Record<string, BeatSheet> = Object.fromEntries(
-  ([lapCholeSheet, tkrSheet, openFacialSheet, genericSheet] as BeatSheet[]).map((sheet) => [sheet.id, sheet]),
-);
+// Every sheet is complete in its own file under lib/note-agent: slots (extra ones too), spoken lines, never-ask list,
+// dictation order (policy.mouth_priority) and question cap. Nothing is merged in from elsewhere.
+const SHEET_LIST = [lapCholeSheet, tkrSheet, openFacialSheet, genericSheet] as BeatSheet[];
+const SHEETS: Record<string, BeatSheet> = Object.fromEntries(SHEET_LIST.map((sheet) => [sheet.id, sheet]));
+
+/** Every sheet the app knows. */
+export function allSheets(): BeatSheet[] {
+  return SHEET_LIST;
+}
+
+const lineNumber = (id: string | undefined) => (id && /^n\d+$/.test(id) ? Number(id.slice(1)) : 0);
+
+/** Give every sentence without an id the next one. Ids already there are kept. */
+export function withIds<T extends { lines: NoteLine[]; nextLineId?: number }>(state: T): T {
+  let next = Math.max(state.nextLineId ?? 1, ...state.lines.map((line) => lineNumber(line.id) + 1));
+  const lines = state.lines.map((line) => (line.id ? line : { ...line, id: `n${next++}` }));
+  return { ...state, lines, nextLineId: next };
+}
 
 /** The sheet a manifest names, or null. */
 export function sheetById(id: string | undefined | null): BeatSheet | null {
@@ -127,7 +146,7 @@ export function emptyState(caseId: string, sheet: BeatSheet, seed?: NoteSeed | n
     signed: false,
   };
   if (bySlot(sheet)) state.draftNote = layoutDraft(sheet, state);
-  return state;
+  return withIds(state);
 }
 
 function valueKey(value: string) {
@@ -270,7 +289,7 @@ export function keywordUpdate(
   next.draftNote = layout ? layoutDraft(sheet, next) : buildDraft(committedText);
   next.compiledVisualList = [];
   next.signed = false;
-  return next;
+  return withIds(next);
 }
 
 function formatDraft(parts: { findings?: string; procedure?: string; postop?: string }[]) {

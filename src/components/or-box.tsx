@@ -33,7 +33,6 @@ import type {
 } from "@/lib/case-types";
 import { extractiveAnswer, GENERIC_QUESTIONS } from "@/lib/assistant";
 import { loadCase } from "@/lib/load-case";
-import { captionModelLine } from "@/lib/captions";
 import { englishText, hasEnglish, hasKinds, isClinical, kindWord, nowLine, speakerLabel, topicLabel } from "@/lib/transcript";
 import { latestArterial, latestVital, tracePath, VENT_KEYS } from "@/lib/physio";
 import { clusterAlarms, differingPulse, hasVentilator, isAlarmEcho, lastRecorded, modeAt, modeRuns, topPriority, ventAtEnd, type AlarmCluster } from "@/lib/vent";
@@ -361,7 +360,12 @@ function useFilmVideo({
   // The case clock waits while the video seeks or has no frame; the picture stays (no label, no spinner).
   useEffect(() => {
     const video = videoRef.current;
-    if (!video || !activeUrl) { onHold(false); return; }
+    if (!video || !activeUrl) {
+      onHold(false);
+      // No clip at this minute: the last picture of an earlier clip is not shown at a time it does not belong to.
+      if (snapshotRef.current) snapshotRef.current.style.visibility = "hidden";
+      return;
+    }
     const update = () => {
       const hold = video.seeking || video.readyState < 2;
       onHold(hold);
@@ -990,9 +994,6 @@ function FilmPlayer({
               CC
             </Button>
           )}
-          {captionsAvailable && captionModelLine(pack.captions?.model) && (
-            <span className="text-[10px] leading-4 text-zinc-500" data-caption-model>{captionModelLine(pack.captions?.model)}</span>
-          )}
           <span className="ml-auto font-mono text-[11px] font-semibold text-zinc-500 sm:hidden">{timecode(playhead)}</span>
         </div>
         <input aria-label="Case time" type="range" min="0" max={duration} step="1000" value={Math.round(playhead)} onChange={(event) => onSeek(Number(event.target.value))} className="timeline-range w-full sm:flex-1" />
@@ -1114,7 +1115,7 @@ function Clips({
           // A clip whose file is absent is shown as a plain card: no status word and nothing to play.
           const absent = Boolean(clip.media_filename) && !mediaReady;
           const head = <div className="mb-2 flex items-center justify-between font-mono text-[9px] uppercase tracking-wider text-zinc-400">
-            <span>{clip.source}</span>
+            <span />
             <span>{!clip.media_filename && pack.video.kind === "none" ? "speech" : ""}</span>
             <span>{timecode(clip.t_start, true)}</span>
           </div>;
@@ -1407,7 +1408,7 @@ export default function OrBox({ initialPack, cases }: { initialPack: CasePack; c
   const [role, setRole] = useState<Role>("PACU");
   const [pack, setPack] = useState<CasePack | null>(initialPack);
   const [loadError, setLoadError] = useState("");
-  const [playhead, setPlayhead] = useState(1860000);
+  const [playhead, setPlayhead] = useState(initialPack.clips[0]?.t_start ?? 0);
   const [playing, setPlaying] = useState(false);
   const [spanEnd, setSpanEnd] = useState<number | null>(null);
   // null = default: the player sits beside the reduction on desktop and is closed on phones.
@@ -1435,13 +1436,19 @@ export default function OrBox({ initialPack, cases }: { initialPack: CasePack; c
     filmRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
   }, [revealToken]);
 
+  // The first pack is the one the page already holds: loading it again must not move the clock (a slow link would land the
+  // seek seconds after the user's first one and throw the clock back to the first clip).
+  const heldCase = useRef<string | null>(initialPack.manifest.case_id);
   useEffect(() => {
     let active = true;
+    const held = heldCase.current;
+    heldCase.current = null;
+    const isInitial = held !== null && held === caseId;
     loadCase(caseId).then((next) => {
       if (!active) return;
       setPack(next);
       setLoadError("");
-      seek(next.clips[0]?.t_start ?? 0);
+      if (!isInitial) seek(next.clips[0]?.t_start ?? 0);
       try {
         const state = JSON.parse(localStorage.getItem(`orbox:${caseId}`) ?? "{}");
         setPins(Array.isArray(state.pins) ? state.pins : []);
@@ -1453,7 +1460,7 @@ export default function OrBox({ initialPack, cases }: { initialPack: CasePack; c
       setLoadError(error instanceof Error ? error.message : "This case package could not be loaded.");
     });
     return () => { active = false; };
-  }, [caseId, seek]);
+  }, [caseId, seek, initialPack.manifest.case_id]);
 
   useEffect(() => {
     if (!pack) return;

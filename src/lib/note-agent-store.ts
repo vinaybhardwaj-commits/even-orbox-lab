@@ -8,6 +8,7 @@ type StoredSession = {
   commits: number;
 };
 
+// Keyed by the note's case id (one note per case). In memory only without DATABASE_URL: a restart of the server forgets every note.
 const memory = new Map<string, StoredSession>();
 let tableReady: Promise<void> | null = null;
 
@@ -21,7 +22,7 @@ async function ensureTable() {
   tableReady ??= (async () => {
     await sql`
       CREATE TABLE IF NOT EXISTS ot_note_agent_sessions (
-        session_id TEXT PRIMARY KEY,
+        session_id TEXT PRIMARY KEY, 
         case_id TEXT NOT NULL,
         slot_states JSONB NOT NULL,
         draft_note_text TEXT NOT NULL,
@@ -53,7 +54,7 @@ export async function loadSession(sessionId: string): Promise<StoredSession | nu
   `;
   const row = rows[0];
   if (!row) return null;
-  const extra = (row.extra ?? {}) as { lines?: unknown; picks?: unknown; commits?: unknown };
+  const extra = (row.extra ?? {}) as { lines?: unknown; picks?: unknown; commits?: unknown; nextLineId?: unknown };
   return {
     state: {
       caseId: String(row.case_id),
@@ -65,6 +66,7 @@ export async function loadSession(sessionId: string): Promise<StoredSession | nu
       compiledVisualList: row.compiled_visual_list as string[],
       questionsAsked: Number(row.questions_asked),
       pendingQuestionSlot: row.pending_question_slot ? String(row.pending_question_slot) : null,
+      ...(Number.isInteger(extra.nextLineId) ? { nextLineId: Number(extra.nextLineId) } : {}),
       signed: Boolean(row.signed),
     },
     committedText: String(row.committed_text),
@@ -85,7 +87,7 @@ export async function saveSession(sessionId: string, session: StoredSession) {
       session_id, case_id, sheet_id, extra, slot_states, draft_note_text, compiled_visual_list,
       questions_asked, pending_question_slot, committed_text, signed, updated_at
     ) VALUES (
-      ${sessionId}, ${state.caseId}, ${state.sheetId}, ${JSON.stringify({ lines: state.lines, picks: state.picks, commits })}::jsonb,
+      ${sessionId}, ${state.caseId}, ${state.sheetId}, ${JSON.stringify({ lines: state.lines, picks: state.picks, commits, nextLineId: state.nextLineId })}::jsonb,
       ${JSON.stringify(state.slots)}::jsonb,
       ${state.draftNote}, ${JSON.stringify(state.compiledVisualList)}::jsonb,
       ${state.questionsAsked}, ${state.pendingQuestionSlot}, ${committedText},
