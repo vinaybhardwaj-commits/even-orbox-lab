@@ -34,9 +34,12 @@ export async function GET(
   let file: string;
   let size: number;
   try {
-    const root = await realpath(join(base, "media"));
-    file = await realpath(join(root, ...path));
-    if (!file.startsWith(root + sep)) return notFound();
+    // The pack folder itself may be a symlink (the TKR pack is). Everything else must stay
+    // inside <real pack>/media: a symlinked media/ dir or file that leaves the pack is refused.
+    const pack = await realpath(base);
+    const root = join(pack, "media") + sep;
+    file = await realpath(join(base, "media", ...path));
+    if (!file.startsWith(root)) return notFound();
     const info = await stat(file);
     if (!info.isFile()) return notFound();
     size = info.size;

@@ -61,6 +61,9 @@ async function resolveCase(caseId: string): Promise<{ base: string; isPrivate: b
 export async function privateCaseBase(caseId: string): Promise<string | null> {
   const dir = privateCasesDir();
   if (!dir || !SAFE_ID.test(caseId)) return null;
+  // Same precedence as resolveCase: a public pack shadows a private folder of the same name.
+  const index = await json<{ cases: string[] }>(join(casesRoot, "index.json"));
+  if (index.cases.includes(caseId)) return null;
   return (await privateCaseIds()).includes(caseId) ? join(dir, caseId) : null;
 }
 

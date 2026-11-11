@@ -116,6 +116,8 @@ export type TranscriptLine = {
   mic?: string;
   lang?: string;
   flags?: string[];
+  /** English rendering of `text` when the original is in another script. */
+  text_en?: string;
   source?: string;
   presented_as?: string;
 };
@@ -141,7 +143,9 @@ export type RoleData = {
   orders_now?: string[];
   what_changed?: { event_id: string; text: string }[];
   pacu_watch?: string[];
-  night_rail?: { orders: string; story: string };
+  night_rail?: { orders: string; story: string; pac?: string };
+  /** Subtitle under "What changed in the room". */
+  what_changed_subtitle?: string;
   room_record?: RoleRow[];
   pac?: { asa: string; airway: string; allergies: string; comorbidities: string };
   quick_questions?: string[];

@@ -31,7 +31,8 @@
   ],
   "night_rail": {
     "orders": "Routine pain/nausea care · RT drain in situ",
-    "story": "MAP dip recovered · RT drain left in situ"
+    "story": "MAP dip recovered · RT drain left in situ",
+    "pac": "ASA 2 · airway, allergies, comorbidities not in pack"
   },
   "room_record": [
     {
@@ -67,9 +68,9 @@
   ],
   "pac": {
     "asa": "ASA 2",
-    "airway": "Not in this pack",
-    "allergies": "Not in this pack",
-    "comorbidities": "Not in this pack"
+    "airway": "PAC · not in this pack",
+    "allergies": "PAC · not in this pack",
+    "comorbidities": "PAC · not in this pack"
   },
   "quick_questions": [
     "Is there a drain?",
@@ -95,5 +96,6 @@
       "event_id": "lc-drain"
     }
   },
-  "safety_record": "CVS not documented"
+  "safety_record": "CVS not documented",
+  "what_changed_subtitle": "Three source-linked changes for receive"
 }

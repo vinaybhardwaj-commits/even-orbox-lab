@@ -1,7 +1,7 @@
 {
   "caseId": "370124",
   "source": "gemini-3.8-flash",
-  "model": "placeholder-demo",
+  "model": "Gemini 3.8 Flash",
   "location": "global",
   "conditioned_on": "ot-note-370124-deid operative body",
   "clips": [

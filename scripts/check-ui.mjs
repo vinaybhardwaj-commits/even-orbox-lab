@@ -1,0 +1,219 @@
+#!/usr/bin/env node
+// Browser + HTTP checks against a production build (npm run build first).
+// Starts its own `next start` on PORT (default 43391) with a temporary private-cases dir.
+// Needs the Playwright install from ~/.cache/eta-browser-check (see scripts/ui-text.mjs).
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { copyFileSync, cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { launch, lapRoleText } from "./ui-text.mjs";
+
+const root = process.cwd();
+const port = Number(process.env.PORT ?? 43391);
+const url = `http://localhost:${port}`;
+const work = mkdtempSync(join(tmpdir(), "orbox-ui-"));
+const priv = join(work, "private");
+const store = join(work, "store");
+const outside = join(work, "outside");
+for (const dir of [priv, store, outside]) mkdirSync(dir, { recursive: true });
+
+// A tiny valid mp4 for the media route and for the film pane.
+const tiny = join(work, "tiny.mp4");
+await new Promise((resolve, reject) => spawn("ffmpeg", ["-loglevel", "error", "-y", "-f", "lavfi", "-i", "color=c=gray:s=160x90:d=3", "-pix_fmt", "yuv420p", tiny]).on("exit", (c) => (c === 0 ? resolve() : reject(new Error("ffmpeg")))));
+const template = join(root, "public/cases/track-a");
+const pack = (dir, mediaFile) => {
+  cpSync(template, dir, { recursive: true });
+  if (mediaFile) { mkdirSync(join(dir, "media/field"), { recursive: true }); copyFileSync(tiny, join(dir, "media/field", mediaFile)); }
+};
+pack(join(store, "linked"), "ok.mp4");               // symlinked pack dir (like TKR): must keep working
+symlinkSync(join(store, "linked"), join(priv, "linked"));
+pack(join(priv, "plain"), "ok.mp4");                 // ordinary private pack
+pack(join(priv, "sim-lap-chole"), "shadow.mp4");     // private folder shadowed by the public lap pack
+pack(join(priv, "evil-dir"));                        // media/ is a symlink out of the pack
+copyFileSync(tiny, join(outside, "secret.mp4"));
+symlinkSync(outside, join(priv, "evil-dir/media"));
+pack(join(priv, "evil-file"));                       // a file inside media/ is a symlink out of the pack
+mkdirSync(join(priv, "evil-file/media/field"), { recursive: true });
+symlinkSync(join(outside, "secret.mp4"), join(priv, "evil-file/media/field/leak.mp4"));
+
+if (await fetch(url).then(() => true, () => false)) throw new Error(`port ${port} is already in use; set PORT`);
+const server = spawn("npx", ["next", "start", "-p", String(port)], { cwd: root, env: { ...process.env, ORBOX_PRIVATE_CASES_DIR: priv }, stdio: "ignore", detached: true });
+let failures = 0;
+const check = async (name, fn) => {
+  try { await fn(); console.log(`PASS ${name}`); } catch (error) { failures += 1; console.log(`FAIL ${name}: ${error.message.split("\n")[0]}`); }
+};
+const finish = async (browser) => {
+  await browser?.close().catch(() => undefined);
+  try { process.kill(-server.pid); } catch {}
+  rmSync(work, { recursive: true, force: true });
+  console.log(failures ? `\n${failures} check(s) FAILED` : "\nall UI checks passed");
+  process.exit(failures ? 1 : 0);
+};
+for (let i = 0; i < 60; i += 1) {
+  try { if ((await fetch(url)).ok) break; } catch {}
+  await new Promise((r) => setTimeout(r, 500));
+}
+
+// ---- F6 / F7 media route
+const get = (path, headers) => fetch(`${url}/api/cases/${path}`, { headers }).then(async (r) => ({ status: r.status, size: (await r.arrayBuffer()).byteLength }));
+await check("F6 media route: pack dir may be a symlink; plain private pack serves", async () => {
+  for (const [path, headers, status] of [["linked/media/field/ok.mp4", undefined, 200], ["plain/media/field/ok.mp4", undefined, 200], ["plain/media/field/ok.mp4", { Range: "bytes=0-9" }, 206]]) {
+    const got = (await get(path, headers)).status; assert.ok(got === status, `${path} ${JSON.stringify(headers)} got ${got} want ${status}`);
+  }
+});
+await check("F6 media route: media/ symlinked out of the pack is refused", async () => {
+  assert.equal((await get("evil-dir/media/secret.mp4")).status, 404);
+});
+await check("F6 media route: file symlink out of media/ and traversal are refused", async () => {
+  assert.equal((await get("evil-file/media/field/leak.mp4")).status, 404);
+  for (const bad of ["plain/media/..%2f..%2fplain/media/field/ok.mp4", "plain/media/field/..%2fok.mp4", "plain/media/%2e%2e/manifest.json"]) assert.equal((await get(bad)).status, 404, bad);
+});
+await check("F7 media route: ids shadowed by a public pack are not served", async () => {
+  assert.equal((await get("sim-lap-chole/media/field/shadow.mp4")).status, 404);
+  assert.equal((await get("track-a/media/field/ok.mp4")).status, 404);
+});
+
+// ---- browser
+const browser = await launch();
+const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
+const page = await context.newPage();
+const consoleErrors = [];
+page.on("console", (m) => { if (m.type() === "error") consoleErrors.push(m.text()); });
+page.on("pageerror", (e) => consoleErrors.push(String(e)));
+await page.route("**/fake/tiny.mp4", (route) => route.fulfill({ status: 200, contentType: "video/mp4", body: readFileSync(tiny) }));
+const mock = (id, fn) => page.route(`**/api/cases/${id}`, async (route) => {
+  const json = await (await route.fetch()).json();
+  fn(json);
+  await route.fulfill({ json });
+});
+const unmock = (id) => page.unroute(`**/api/cases/${id}`);
+const noFilm = (j) => { j.media.fieldProxy = { available: false, url: "" }; j.media.fieldClips.forEach((c) => { c.available = false; }); j.availability.mediaField = false; j.availability.field = false; };
+const withFilm = (j) => { j.media.fieldProxy = { available: true, url: "/fake/tiny.mp4" }; j.availability.mediaField = true; j.availability.field = true; };
+const load = async (id = "sim-lap-chole") => {
+  await page.goto(url, { waitUntil: "networkidle" });
+  if (id !== "sim-lap-chole") await page.selectOption("#case-select", id);
+  await page.waitForTimeout(700);
+};
+const banner = () => page.locator("main > div").first().innerText();
+const player = () => page.locator("[data-player]").first();
+
+await check("F4 lap text of all three role views equals the role-reductions baseline", async () => {
+  await mock("sim-lap-chole", noFilm);
+  const got = await lapRoleText(page, url);
+  const base = JSON.parse(readFileSync(join(root, "scripts/fixtures/lap-role-text.json"), "utf8"));
+  for (const role of Object.keys(base)) assert.deepEqual(got[role], base[role], `${role} view differs`);
+  await unmock("sim-lap-chole");
+});
+
+await check("F5 banner and film tag follow manifest.flag only", async () => {
+  await mock("sim-lap-chole", (j) => { noFilm(j); });
+  await load();
+  assert.match(await banner(), /^SIMULATED$/i);
+  await unmock("sim-lap-chole");
+  for (const [flag, word, film] of [["simulated", "SIMULATED", "SIMULATED FILM"], ["pseudonymized", "PSEUDONYMIZED", "PSEUDONYMIZED FILM"], ["real", "REAL CASE · INTERNAL", "REAL FILM"]]) {
+    await mock("sim-lap-chole", (j) => { withFilm(j); j.manifest.flag = flag; });
+    await load();
+    await page.waitForSelector("video");
+    assert.equal((await banner()).trim().toUpperCase(), word, flag);
+    assert.ok((await player().innerText()).includes(film), `${flag}: ${film}`);
+    await unmock("sim-lap-chole");
+  }
+  await mock("sim-lap-chole", (j) => { noFilm(j); j.manifest.flag = "pseudonymized"; });
+  await load();
+  assert.equal((await banner()).trim(), "PSEUDONYMIZED", "no film, pseudonymized");
+  await unmock("sim-lap-chole");
+});
+
+await check("F3 captions need film: none without film; model line with film; placeholder never shown", async () => {
+  await mock("sim-lap-chole", noFilm);
+  await load();
+  assert.equal(await page.locator('button:has-text("CC")').first().isDisabled(), true, "CC disabled without film");
+  assert.equal(await page.locator("[data-caption-model]").count(), 0);
+  assert.ok(!(await page.locator("body").innerText()).includes("Film read by"));
+  await unmock("sim-lap-chole");
+  for (const [model, line] of [
+    ["Gemini 3.8 Flash", "Film read by Gemini 3.8 Flash · not verified by a surgeon"],
+    [null, "Film read by an unnamed model · not verified by a surgeon"],
+    ["placeholder-demo", "Placeholder captions · no model read this film"],
+  ]) {
+    await mock("sim-lap-chole", (j) => { withFilm(j); j.captions.model = model; });
+    await load();
+    await page.waitForSelector("video");
+    const cc = page.locator('button:has-text("CC")').first();
+    assert.equal(await cc.isDisabled(), false, "CC enabled with film");
+    await cc.click();
+    assert.equal((await page.locator("[data-caption-model]").innerText()).trim(), line);
+    assert.ok(await page.getByText(/Dissecting dense omental/).first().isVisible(), "caption shown over film");
+    assert.ok(!(await page.locator("body").innerText()).includes("placeholder-demo"));
+    await unmock("sim-lap-chole");
+  }
+  // lap with its real captions file and no film: nothing says "placeholder-demo" in any role
+  await mock("sim-lap-chole", noFilm);
+  await load();
+  for (const role of ["Surgeon", "PACU", "Night"]) {
+    await page.getByRole("button", { name: role, exact: true }).click();
+    assert.ok(!(await page.locator("body").innerText()).includes("placeholder-demo"), role);
+  }
+  await unmock("sim-lap-chole");
+});
+
+await check("F1 vitals tiles: em dash in a hole and ahead of the first sample, never a future value", async () => {
+  const rows = [];
+  for (let t = 0; t <= 15 * 60000; t += 5000) rows.push({ t, hr: 70, sys: null, dia: null, spo2: 98, etco2: 35, temp: null, nibp_sys: null, nibp_dia: null, nibp_map: null, rr: null });
+  for (let t = 35 * 60000; t <= 36 * 60000; t += 5000) rows.push({ t, hr: 72, sys: null, dia: null, spo2: 97, etco2: 34, temp: null, nibp_sys: null, nibp_dia: null, nibp_map: null, rr: null });
+  await mock("sim-lap-chole", (j) => { noFilm(j); j.physio = rows; });
+  await load();
+  const tiles = async (ms) => {
+    await page.locator('input[aria-label="Case time"]').first().fill(String(ms));
+    await page.waitForTimeout(150);
+    return (await player().locator(".grid-cols-4").innerText()).replace(/\s+/g, " ");
+  };
+  assert.match(await tiles(25 * 60000), /HR — .*SpO₂ — EtCO₂ —/, "mid-hole");
+  assert.match(await tiles(35 * 60000 - 1000), /HR — .*SpO₂ — EtCO₂ —/, "1 s before the next sample");
+  assert.match(await tiles(35 * 60000), /HR 72 .*SpO₂ 97% EtCO₂ 34/, "at the sample");
+  assert.match(await tiles(15 * 60000 + 20000), /HR 70 .*SpO₂ 98% EtCO₂ 35/, "20 s after the last sample");
+  assert.match(await tiles(15 * 60000 + 31000), /HR — .*SpO₂ — EtCO₂ —/, "31 s after");
+  await unmock("sim-lap-chole");
+});
+
+await check("F2 trace path is broken across a gap with no rows", async () => {
+  const rows = [];
+  for (let t = 0; t <= 100000; t += 2000) rows.push({ t, hr: 70, sys: null, dia: null, spo2: 98, etco2: 35, temp: null, nibp_sys: null, nibp_dia: null, nibp_map: null, rr: null });
+  for (let t = 200000; t <= 300000; t += 2000) rows.push({ t, hr: 72, sys: null, dia: null, spo2: 97, etco2: 34, temp: null, nibp_sys: null, nibp_dia: null, nibp_map: null, rr: null });
+  await mock("sim-lap-chole", (j) => { noFilm(j); j.physio = rows; });
+  await load();
+  await page.locator('input[aria-label="Case time"]').first().fill("150000");
+  await page.waitForTimeout(150);
+  const green = await player().locator('path[stroke="#68d391"]').first().getAttribute("d");
+  assert.equal((green.match(/M/g) ?? []).length, 2, green.slice(0, 80));
+  await unmock("sim-lap-chole");
+});
+
+await check("F10 + text_en: flags in words or a dot; English main line with original beneath", async () => {
+  await mock("track-a", (j) => {
+    j.availability.transcript = true;
+    j.transcript = [
+      { id: "a1", t_rel_ms: 0, role: "speaker_0", text: "नमस्ते घाव", text_en: "hello wound", lang: "hi", flags: ["roof_empty", "low_conf_vad", "run_collapsed"] },
+      { id: "a2", t_rel_ms: 5000, role: "speaker_1", text: "plain english line", flags: ["loop"] },
+      { id: "a3", t_rel_ms: 9000, role: "unknown", text: "last line" },
+    ];
+  });
+  await load("track-a");
+  const pane = page.locator("[data-transcript-pane]");
+  const text = await pane.innerText();
+  for (const raw of ["roof_empty", "low_conf_vad", "run_collapsed", "roof empty"]) assert.ok(!text.includes(raw), raw);
+  assert.ok(/low confidence/i.test(text) && /loop/i.test(text));
+  assert.equal(await pane.locator('[data-flag="hidden"]').count(), 1);
+  assert.ok(await pane.locator('[data-flag="hidden"]').getAttribute("title"));
+  const first = pane.locator("[data-line=a1]");
+  assert.ok((await first.innerText()).startsWith("T+0:00") && (await first.innerText()).includes("hello wound"));
+  assert.equal(await first.locator("[data-original]").innerText(), "नमस्ते घाव");
+  assert.equal(await pane.locator("[data-line=a2] [data-original]").count(), 0, "no text_en: original only");
+  assert.ok((await pane.locator("[data-line=a2]").innerText()).includes("plain english line"));
+  await unmock("track-a");
+});
+
+await check("0 console errors", async () => assert.deepEqual(consoleErrors, []));
+if (process.env.UI_DEBUG) console.log(consoleErrors.slice(0, 5));
+await finish(browser);

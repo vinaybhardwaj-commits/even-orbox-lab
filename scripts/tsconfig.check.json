@@ -7,7 +7,14 @@
     "skipLibCheck": true,
     "strict": true,
     "rootDir": "../src/lib",
-    "types": ["node"]
+    "types": [
+      "node"
+    ]
   },
-  "files": ["../src/lib/read-case.ts", "../src/lib/assistant.ts"]
+  "files": [
+    "../src/lib/read-case.ts",
+    "../src/lib/assistant.ts",
+    "../src/lib/physio.ts",
+    "../src/lib/captions.ts"
+  ]
 }

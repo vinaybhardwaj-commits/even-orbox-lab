@@ -31,6 +31,8 @@ import type {
 } from "@/lib/case-types";
 import { extractiveAnswer } from "@/lib/assistant";
 import { loadCase } from "@/lib/load-case";
+import { captionModelLine } from "@/lib/captions";
+import { gapLimitMs, latestArterial, latestVital, tracePath } from "@/lib/physio";
 
 const KIND_TAG = { none: "No video", lap: "Lap", open: "Open field" } as const;
 const ROLES: Role[] = ["Surgeon", "PACU", "Night"];
@@ -46,9 +48,11 @@ function timecode(ms: number, compact = false) {
 }
 
 function Banner({ pack }: { pack: CasePack }) {
-  const real = pack.manifest.flag === "real";
-  const pseudo = pack.manifest.flag === "pseudonymized" || pack.availability.mediaField;
-  const label = real ? "REAL CASE · INTERNAL" : pseudo ? "PSEUDONYMIZED" : "CASE PACKAGE";
+  // The word follows manifest.flag only; film presence never changes it.
+  const flag = pack.manifest.flag;
+  const real = flag === "real";
+  const pseudo = flag === "pseudonymized";
+  const label = real ? "REAL CASE · INTERNAL" : pseudo ? "PSEUDONYMIZED" : flag === "simulated" ? "SIMULATED" : "CASE PACKAGE";
   return (
     <div className={`flex items-center justify-center gap-2 px-3 py-1.5 text-[10px] font-bold uppercase tracking-[0.24em] ${real ? "bg-red-900 text-red-50" : pseudo ? "bg-sky-950 text-sky-200" : "bg-amber-300 text-amber-950"}`}>
       <ShieldCheck className="size-3" />
@@ -101,20 +105,6 @@ function LoadingSurface() {
       </div>
     </div>
   );
-}
-
-function sampleAt(physio: PhysioSample[], t: number): PhysioSample | null {
-  if (physio.length === 0) return null;
-  let low = 0;
-  let high = physio.length - 1;
-  while (low < high) {
-    const mid = (low + high) >> 1;
-    if (physio[mid].t < t) low = mid + 1;
-    else high = mid;
-  }
-  const after = physio[low];
-  const before = physio[Math.max(0, low - 1)];
-  return Math.abs(after.t - t) <= Math.abs(t - before.t) ? after : before;
 }
 
 /** Last NIBP cuff reading at or before t within 20 minutes; shown with its age, never stored. */
@@ -171,17 +161,10 @@ function Trace({
   const x = (t: number) => ((t - from) / span) * width;
   const yOf = (value: number, min: number, max: number, bandY: number, bandHeight: number) =>
     Math.max(bandY, Math.min(bandY + bandHeight, bandY + bandHeight - ((value - min) / (max - min)) * bandHeight));
-  // A null value lifts the pen: the line stops and restarts after the gap.
-  const points = (key: "hr" | "sys" | "dia" | "spo2", min: number, max: number, bandY: number, bandHeight: number) => {
-    let pen = false;
-    return samples.map((sample) => {
-      const value = sample[key];
-      if (value === null) { pen = false; return ""; }
-      const command = pen ? "L" : "M";
-      pen = true;
-      return `${command}${x(sample.t).toFixed(1)},${yOf(value, min, max, bandY, bandHeight).toFixed(1)}`;
-    }).filter(Boolean).join(" ");
-  };
+  // The pen lifts at nulls and across any gap longer than 3x the median sample spacing.
+  const gapMs = gapLimitMs(pack.physio);
+  const points = (key: "hr" | "sys" | "dia" | "spo2", min: number, max: number, bandY: number, bandHeight: number) =>
+    tracePath(samples, key, gapMs, (t, value) => [x(t), yOf(value, min, max, bandY, bandHeight)]);
   const nibp = samples.filter((sample) => sample.nibp_sys !== null && sample.nibp_dia !== null);
   const cursorX = x(playhead);
   const noVitals = pack.physio.length === 0;
@@ -221,6 +204,14 @@ function Trace({
       </div>
     </div>
   );
+}
+
+/** The film that would play at the playhead, or null. Captions follow this, never the clip schedule alone. */
+function filmAt(pack: CasePack, playhead: number) {
+  if (pack.video.kind === "none") return null;
+  if (pack.media.fieldProxy?.available) return pack.media.fieldProxy;
+  const scheduled = pack.media.fieldClips.find((clip) => playhead >= clip.t_start && playhead < clip.t_end);
+  return scheduled?.available ? scheduled : null;
 }
 
 /** Shared by the lap and open-field panes: which clip/proxy is playing and how it drives the case clock. */
@@ -304,7 +295,7 @@ function FilmPane({
   const showCvs = !open && Boolean(pack.manifest.overlays?.includes("cvs")) && Boolean(activeMedia);
   const obstructed = open && pack.events.some((item) => item.kind === "obstructed" && playhead >= item.t_start && playhead < item.t_end);
   const label = open ? `Open field · light camera${pack.video.camera ? ` · ${pack.video.camera}` : ""}` : "Lap · scope";
-  const filmWord = pack.manifest.flag === "real" ? "REAL FILM" : "PSEUDONYMIZED FILM";
+  const filmWord = pack.manifest.flag === "real" ? "REAL FILM" : pack.manifest.flag === "pseudonymized" ? "PSEUDONYMIZED FILM" : pack.manifest.flag === "simulated" ? "SIMULATED FILM" : "FILM";
   return (
     <div className="relative aspect-video overflow-hidden border border-zinc-700 bg-black" data-film-pane={pack.video.kind}>
       {activeMedia ? (
@@ -348,7 +339,7 @@ function FilmPane({
       {obstructed && (
         <div className="absolute left-2 top-10 bg-black/80 px-2 py-1 font-mono text-[9px] font-bold uppercase tracking-[0.14em] text-amber-300 sm:left-3 sm:top-12">view obstructed</div>
       )}
-      {caption && (
+      {caption && activeMedia && (
         <div
           aria-live="off"
           className="pointer-events-none absolute bottom-12 left-1/2 z-10 w-[92%] max-w-[52ch] -translate-x-1/2 bg-black/88 px-3 py-2 text-center text-[13px] font-medium leading-5 text-white shadow-lg sm:bottom-4 sm:w-fit sm:max-w-[78%] sm:py-1.5 sm:text-sm"
@@ -456,9 +447,24 @@ function BlendedTimeline({ pack, playhead, onSeek, tall = false }: { pack: CaseP
       <div className="flex min-h-9 items-center gap-2 border-t border-zinc-800 px-3 py-2">
         <Mic2 className={`size-3 ${activeTranscript ? "text-emerald-300" : "text-zinc-700"}`} />
         <span className="font-mono text-[8px] font-bold uppercase tracking-widest text-zinc-600">Even Scribe</span>
-        {activeTranscript ? <p className="truncate text-[10px] text-zinc-300"><span className="mr-2 font-mono font-bold text-emerald-300">{speakerLabel(activeTranscript.role)} NOW</span>{activeTranscript.text}</p> : <p className="text-[10px] text-zinc-700">No speaker at this minute</p>}
+        {activeTranscript ? <p className="truncate text-[10px] text-zinc-300"><span className="mr-2 font-mono font-bold text-emerald-300">{speakerLabel(activeTranscript.role)} NOW</span>{activeTranscript.text_en ?? activeTranscript.text}</p> : <p className="text-[10px] text-zinc-700">No speaker at this minute</p>}
       </div>
     </div>
+  );
+}
+
+const FLAG_WORDS: Record<string, string> = { loop: "loop", low_conf_vad: "low confidence", low_confidence: "low confidence" };
+
+/** Known diarizer flags in plain words; the rest sit behind a small dot with a title. Never raw flag text. */
+function Flags({ flags }: { flags?: string[] }) {
+  if (!flags?.length) return null;
+  const known = [...new Set(flags.filter((flag) => FLAG_WORDS[flag]).map((flag) => FLAG_WORDS[flag]))];
+  const other = flags.filter((flag) => !FLAG_WORDS[flag]);
+  return (
+    <>
+      {known.map((word) => <span key={word} className="ml-2 font-mono text-[8px] uppercase text-amber-400" data-flag="known">{word}</span>)}
+      {other.length > 0 && <span className="ml-2 inline-block size-1.5 rounded-full bg-zinc-600 align-middle" title={`Capture note: ${other.map((flag) => flag.replace(/_/g, " ")).join(", ")}`} data-flag="hidden" />}
+    </>
   );
 }
 
@@ -491,7 +497,11 @@ function TranscriptPane({ pack, playhead, onSeek }: { pack: CasePack; playhead: 
         >
           <span className="pt-px font-mono text-[9px] font-bold text-sky-300">{timecode(line.t_rel_ms, true)}</span>
           <span className="pt-px font-mono text-[9px] font-bold uppercase tracking-wide text-emerald-300">{speakerLabel(line.role)}</span>
-          <span>{line.text}{line.flags?.length ? <span className="ml-2 font-mono text-[8px] uppercase text-amber-400">{line.flags.join(" · ")}</span> : null}</span>
+          <span>
+            {line.text_en ?? line.text}
+            <Flags flags={line.flags} />
+            {line.text_en && line.text_en !== line.text && <span className="mt-0.5 block text-[10px] leading-4 text-zinc-500" lang={line.lang} data-original>{line.text}</span>}
+          </span>
         </button>
       ))}
     </div>
@@ -530,8 +540,8 @@ function FilmPlayer({
   const videoClock = useRef(false);
   const [captionsOn, setCaptionsOn] = useState(false);
   const onDriving = useCallback((driving: boolean) => { videoClock.current = driving; }, []);
-  const captionsAvailable = !timelineOnly && Boolean(pack.captions?.cues.length);
-  const currentCaption = captionsOn
+  const captionsAvailable = !timelineOnly && Boolean(pack.captions?.cues.length) && filmAt(pack, playhead) !== null;
+  const currentCaption = captionsOn && captionsAvailable
     ? pack.captions?.cues.find((cue) => playhead >= cue.t_start && playhead < cue.t_end)?.text ?? null
     : null;
 
@@ -571,12 +581,14 @@ function FilmPlayer({
     return () => window.removeEventListener("keydown", key);
   }, [duration, playing, onSeek, setPlaying]);
 
-  const currentSample = sampleAt(pack.physio, playhead);
+  // Continuous tiles: latest sample at or before the playhead, no older than 30 s, never from the future.
   const arterial = hasArterial(pack.physio);
   const cuff = arterial ? null : lastNibp(pack.physio, playhead);
   const show = (value: number | null | undefined, suffix = "") => (value === null || value === undefined ? "—" : `${value}${suffix}`);
+  const abp = arterial ? latestArterial(pack.physio, playhead) : null;
+  const spo2 = latestVital(pack.physio, playhead, "spo2");
   const pressure = arterial
-    ? currentSample && currentSample.sys !== null && currentSample.dia !== null ? `${currentSample.sys}/${currentSample.dia}` : "—"
+    ? abp ? `${abp.sys}/${abp.dia}` : "—"
     : cuff ? `${cuff.sample.nibp_sys}/${cuff.sample.nibp_dia}` : "—";
   return (
     <section className="overflow-hidden bg-[#0c0f10] text-zinc-100 shadow-2xl" data-player={timelineOnly ? "timeline" : pack.video.kind}>
@@ -594,10 +606,10 @@ function FilmPlayer({
       )}
       <div className="grid grid-cols-4 divide-x divide-zinc-800 border-y border-zinc-800 bg-[#111416]">
         {[
-          ["HR", show(currentSample?.hr), "text-emerald-300"],
+          ["HR", show(latestVital(pack.physio, playhead, "hr")), "text-emerald-300"],
           [arterial ? "ABP" : "NIBP", pressure, "text-red-300"],
-          ["SpO₂", show(currentSample?.spo2, currentSample?.spo2 === null || currentSample?.spo2 === undefined ? "" : "%"), "text-cyan-300"],
-          ["EtCO₂", show(currentSample?.etco2), "text-zinc-200"],
+          ["SpO₂", show(spo2, "%"), "text-cyan-300"],
+          ["EtCO₂", show(latestVital(pack.physio, playhead, "etco2")), "text-zinc-200"],
         ].map(([label, value, color]) => (
           <div key={label} className="px-2 py-2 sm:px-3"><p className="font-mono text-[9px] text-zinc-600">{label}{label === "NIBP" && cuff ? ` · ${Math.max(1, Math.round(cuff.ageMs / 60000))}m ago` : ""}</p><p className={`font-mono text-sm font-semibold ${color}`}>{value}</p></div>
         ))}
@@ -622,8 +634,8 @@ function FilmPlayer({
               CC
             </Button>
           )}
-          {captionsAvailable && pack.captions?.model && (
-            <span className="text-[10px] leading-4 text-zinc-500" data-caption-model>Film read by {pack.captions.model} · not verified by a surgeon</span>
+          {captionsAvailable && (
+            <span className="text-[10px] leading-4 text-zinc-500" data-caption-model>{captionModelLine(pack.captions?.model)}</span>
           )}
           <span className="ml-auto font-mono text-[11px] font-semibold text-zinc-500 sm:hidden">{timecode(playhead)}</span>
         </div>
@@ -894,7 +906,7 @@ function WhatChanged({ pack, onOpen }: { pack: CasePack; onOpen: (clip: Clip) =>
   const rows = (pack.role?.what_changed ?? []).map((row) => eventRow(pack, row.event_id, row.text)).filter((row): row is ReductionRow => Boolean(row));
   return (
     <section className="border border-zinc-300 bg-white">
-      <div className="border-b border-zinc-200 px-4 py-3"><p className="text-sm font-semibold text-zinc-900">What changed in the room</p><p className="mt-0.5 text-[11px] text-zinc-500">Source-linked changes for receive</p></div>
+      <div className="border-b border-zinc-200 px-4 py-3"><p className="text-sm font-semibold text-zinc-900">What changed in the room</p><p className="mt-0.5 text-[11px] text-zinc-500">{pack.role?.what_changed_subtitle ?? "Source-linked changes for receive"}</p></div>
       {rows.length ? <SeekRows rows={rows} onOpen={onOpen} /> : <NotInPack />}
     </section>
   );
@@ -917,7 +929,7 @@ function PacuWatch({ pack }: { pack: CasePack }) {
 function NightRail({ pack }: { pack: CasePack }) {
   const none = "Not in this pack";
   const pac = pack.role?.pac;
-  const pacLine = pac ? `${pac.asa} · airway ${pac.airway}, allergies ${pac.allergies}, comorbidities ${pac.comorbidities}` : none;
+  const pacLine = pack.role?.night_rail?.pac ?? (pac ? `${pac.asa} · airway ${pac.airway}, allergies ${pac.allergies}, comorbidities ${pac.comorbidities}` : none);
   return (
     <section className="mb-3 grid border border-zinc-700 bg-[#111416] text-zinc-200 md:grid-cols-3 md:divide-x md:divide-zinc-700">
       <div className="px-4 py-3"><p className="font-mono text-[9px] uppercase tracking-widest text-zinc-500">Active orders</p><p className="mt-1 text-xs leading-5">{pack.role?.night_rail?.orders ?? none}</p></div>

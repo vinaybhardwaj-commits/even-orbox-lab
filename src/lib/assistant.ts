@@ -19,7 +19,7 @@ const cite = (pack: CasePack, id: string): Citation | null => {
     t_start: Math.max(0, turn.t_rel_ms - 5000),
     t_end: Math.min(pack.manifest.clock.duration_ms, turn.t_rel_ms + 10000),
     artefact_id: turn.id,
-    label: `${turn.role}: ${turn.text}`,
+    label: `${turn.role}: ${turn.text_en ?? turn.text}`,
   } : null;
 };
 
@@ -139,7 +139,7 @@ function answerFor(question: string, pack: CasePack): { answer: string; ids: str
     ...pack.events.map((item) => ({ answer: item.note, id: item.id, text: `${item.label} ${item.note}` })),
     ...pack.clips.map((item) => ({ answer: item.note, id: item.id, text: `${item.title} ${item.note}` })),
     ...pack.timeline.map((item) => ({ answer: item.text, id: item.id, text: item.text })),
-    ...(pack.transcript ?? []).map((item) => ({ answer: `${item.role}: ${item.text}`, id: item.id, text: item.text })),
+    ...(pack.transcript ?? []).map((item) => ({ answer: `${item.role}: ${item.text_en ?? item.text}`, id: item.id, text: `${item.text_en ?? ""} ${item.text}` })),
     ...pack.watchlist.map((item) => ({ answer: item.detail, id: item.source, text: `${item.title} ${item.detail}` })),
     ...pack.handoff.actions.map((answer) => ({ answer, id: "", text: answer })),
     ...pack.meta.medications.map((medication) => ({ answer: `${medication} was given.`, id: "", text: medication })),
