@@ -1,6 +1,6 @@
 import { neon } from "@neondatabase/serverless";
 import { createHash } from "node:crypto";
-import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { chmod, mkdir, readFile, readdir, rename, stat, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import type { NoteAgentState } from "@/lib/note-agent";
 
@@ -45,22 +45,94 @@ function exclusive<T>(key: string, step: () => Promise<T>): Promise<T> {
 const storeDir = () => (process.env.DATABASE_URL ? null : process.env.ORBOX_NOTE_STORE_DIR?.trim() || null);
 const fileFor = (dir: string, key: string) => join(dir, `${key.replace(/[^A-Za-z0-9._-]/g, "_").slice(0, 80)}-${createHash("sha1").update(key).digest("hex").slice(0, 10)}.json`);
 
+/**
+ * A note file that exists but cannot be read or parsed. Nothing is overwritten and no empty note is started in its place: the bad file is
+ * kept aside, a marker file closes the case's note to writing, and the request fails with words the screen can show.
+ */
+export class NoteFileError extends Error {
+  readonly status = 500;
+}
+const CLOSED_WORDS = "This note could not be opened because its saved copy is damaged or cannot be read. Nothing was changed and the saved copy has been kept. Ask whoever runs the system to restore it.";
+
+const markerFor = (target: string) => `${target}.closed`;
+
+/** Missing = a new note. Any other failure to read or parse closes the note (see NoteFileError). */
 async function readFileNote(dir: string, key: string): Promise<StoredSession | null> {
+  await prepareDir(dir);
+  const target = fileFor(dir, key);
+  const marker = markerFor(target);
+  let text: string;
   try {
-    const parsed = JSON.parse(await readFile(fileFor(dir, key), "utf8")) as StoredSession;
-    return parsed && typeof parsed === "object" && parsed.state && typeof parsed.state === "object" && typeof parsed.committedText === "string" ? parsed : null;
-  } catch {
-    return null;
+    text = await readFile(target, "utf8");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") {
+      // A closed note stays closed until an operator restores the file or removes the marker.
+      if (await stat(marker).then(() => true, () => false)) {
+        console.error(`Note store: the note for ${key} is closed (marker present, no readable file).`);
+        throw new NoteFileError(CLOSED_WORDS);
+      }
+      return null;
+    }
+    await closeBad(target, marker, key, `cannot be read (${(error as NodeJS.ErrnoException).code ?? "error"})`);
+    throw new NoteFileError(CLOSED_WORDS);
   }
+  let parsed: StoredSession | null = null;
+  try {
+    const value = JSON.parse(text) as StoredSession;
+    if (value && typeof value === "object" && value.state && typeof value.state === "object" && typeof value.committedText === "string") parsed = value;
+  } catch {
+    parsed = null;
+  }
+  if (!parsed) {
+    await closeBad(target, marker, key, "cannot be parsed");
+    throw new NoteFileError(CLOSED_WORDS);
+  }
+  // A good file is back (restored by an operator): the note opens again.
+  await unlink(marker).catch(() => undefined);
+  return parsed;
+}
+
+/** Keep the bad file under a new name with the time, and leave a marker so the case's note stays closed. */
+async function closeBad(target: string, marker: string, key: string, why: string) {
+  const aside = `${target}.bad-${new Date().toISOString().replace(/[:.]/g, "-")}`;
+  console.error(`Note store: the saved note for ${key} ${why}; kept as ${aside}; the note is closed to writing.`);
+  await writeFile(marker, `${new Date().toISOString()} ${why}\n`, { mode: 0o600 }).catch(() => undefined);
+  await rename(target, aside).catch((error) => console.error(`Note store: could not move ${target} aside:`, error));
+}
+
+const prepared = new Map<string, Promise<void>>();
+/** Once per directory and process: mode 0700 even if the directory already existed, and temporary files older than a minute removed. */
+function prepareDir(dir: string): Promise<void> {
+  let ready = prepared.get(dir);
+  if (!ready) {
+    ready = (async () => {
+      // Best effort: a directory this process cannot fix still reads; a write into it fails on its own and says so.
+      await mkdir(dir, { recursive: true, mode: 0o700 }).catch((error) => console.error("Note store: could not create the directory:", error));
+      await chmod(dir, 0o700).catch((error) => console.error("Note store: could not set mode 0700 on the directory:", error));
+      for (const name of await readdir(dir).catch(() => [] as string[])) {
+        if (!name.endsWith(".tmp")) continue;
+        const full = join(dir, name);
+        const info = await stat(full).catch(() => null);
+        if (info && Date.now() - info.mtimeMs > 60_000) await unlink(full).catch(() => undefined);
+      }
+    })();
+    prepared.set(dir, ready);
+  }
+  return ready;
 }
 
 /** Written whole to a temporary file and renamed over the note, mode 0600 in a 0700 directory. */
 async function writeFileNote(dir: string, key: string, session: StoredSession) {
-  await mkdir(dir, { recursive: true, mode: 0o700 });
+  await prepareDir(dir);
   const target = fileFor(dir, key);
   const temp = `${target}.${process.pid}.${Date.now()}.tmp`;
-  await writeFile(temp, JSON.stringify(session), { mode: 0o600 });
-  await rename(temp, target);
+  try {
+    await writeFile(temp, JSON.stringify(session), { mode: 0o600 });
+    await rename(temp, target);
+  } catch (error) {
+    await unlink(temp).catch(() => undefined);
+    throw error;
+  }
 }
 
 function database() {

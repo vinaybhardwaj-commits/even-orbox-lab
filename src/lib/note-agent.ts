@@ -257,6 +257,8 @@ export function keywordUpdate(
   current: NoteAgentState,
   latestCommit: string,
   committedText: string,
+  /** Words that are not the answer to the waiting question: the question is neither resolved nor filed under by these words. */
+  notAnAnswer = false,
 ): NoteAgentState {
   const next = { ...current, slots: { ...current.slots }, lines: [...current.lines], picks: { ...current.picks } };
   const layout = bySlot(sheet);
@@ -264,7 +266,9 @@ export function keywordUpdate(
   const pending = current.pendingQuestionSlot;
   let resolvedPending = false;
 
-  if (pending && /^(no|nope|none|not done|did not|didn't)$/.test(shortAnswer)) {
+  if (notAnAnswer) {
+    // handled below: the asked slot is skipped
+  } else if (pending && /^(no|nope|none|not done|did not|didn't)$/.test(shortAnswer)) {
     next.slots[pending] = "denied";
     resolvedPending = true;
   } else if (pending && /^(yes|yeah|yep|correct|done|affirmative)$/.test(shortAnswer)) {
@@ -273,6 +277,7 @@ export function keywordUpdate(
   }
 
   for (const slot of sheet.slots) {
+    if (notAnAnswer && slot.id === pending) continue;
     // A slot that holds record sentences can still take a spoken or typed correction or addition.
     const seeded = layout && next.lines.some((line) => line.slot === slot.id);
     if (slotClosed(next.slots[slot.id]) && !seeded) continue;

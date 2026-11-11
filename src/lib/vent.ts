@@ -105,6 +105,7 @@ export function lastRecorded(physio: PhysioSample[]): LastValue[] {
   const rows: [string, (sample: PhysioSample) => string | null][] = [
     ["HR", (s) => (s.hr != null ? String(s.hr) : null)],
     ["SpO₂", (s) => (s.spo2 != null ? `${s.spo2}%` : null)],
+    ["ABP", (s) => (s.sys != null && s.dia != null ? `${s.sys}/${s.dia}${s.abp_map != null ? ` (${s.abp_map})` : ""}` : null)],
     ["NIBP", (s) => (s.nibp_sys != null && s.nibp_dia != null ? `${s.nibp_sys}/${s.nibp_dia}` : null)],
     ["EtCO₂", (s) => (s.etco2 != null ? String(s.etco2) : null)],
     ["RR", (s) => (s.rr != null ? String(s.rr) : null)],

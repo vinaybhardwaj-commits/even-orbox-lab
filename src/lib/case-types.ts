@@ -67,6 +67,8 @@ export type CaseEvent = {
   kind: string;
   label: string;
   note: string;
+  /** A spoken span (built from the room's speech) names the transcript lines it was made from. */
+  lines?: string[];
 };
 
 export type Clip = {
@@ -149,6 +151,8 @@ export type PhysioSample = {
   hr: number | null;
   sys: number | null;
   dia: number | null;
+  /** Mean arterial pressure (column abp_map), beside sys and dia. */
+  abp_map: number | null;
   spo2: number | null;
   etco2: number | null;
   temp: number | null;

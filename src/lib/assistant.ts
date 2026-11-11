@@ -338,7 +338,56 @@ function alarmRowsAnswer(pack: CasePack): Found | null {
   return { answer: text, ids: first };
 }
 
+const ARTERIAL_Q = /\barterial\b|\babp\b|\ba-?line\b|\binvasive\b/;
+const BP_VALUE_Q = /blood pressure|\bbp\b|\bnibp\b|\bcuff\b|\bmap\b|mean arterial|systolic|diastolic/;
+const BP_LOW_Q = /\b(lowest|minimum|min|nadir|worst|least|dropped to|low(?:er)?est)\b/;
+const BP_HIGH_Q = /\b(highest|maximum|max|peak|top)\b/;
+/** A question about pressure that is answered from the rows, not from a pressure alarm. Pressure around a block or closure keeps its own answers. */
+const BP_BY_EVENT_Q = /spinal|epidural|block|\bcse\b|induction|clos(?:e|ure)|alarm/;
+
+type PressureRow = { t: number; sys: number; dia: number; map: number | null };
+
+/** Arterial rows where the pack has them, else the cuff rows. */
+function pressureRows(pack: CasePack): { kind: "arterial" | "cuff"; rows: PressureRow[] } | null {
+  const arterial: PressureRow[] = pack.physio.flatMap((s) => (s.sys !== null && s.dia !== null ? [{ t: s.t, sys: s.sys, dia: s.dia, map: s.abp_map }] : []));
+  if (arterial.length) return { kind: "arterial", rows: arterial };
+  const cuff: PressureRow[] = pack.physio.flatMap((s) => (s.nibp_sys !== null && s.nibp_dia !== null ? [{ t: s.t, sys: s.nibp_sys, dia: s.nibp_dia, map: s.nibp_map }] : []));
+  return cuff.length ? { kind: "cuff", rows: cuff } : null;
+}
+
+const pressureText = (row: PressureRow) => `${row.sys}/${row.dia}${row.map !== null ? ` (mean ${row.map})` : ""}`;
+
+/** Lowest, highest or overall arterial (else cuff) pressure, value and room-clock time, from the rows and never from an alarm. */
+function pressureRowsAnswer(pack: CasePack, q: string): Found | null {
+  const asksArterial = ARTERIAL_Q.test(q);
+  const low = BP_LOW_Q.test(q);
+  const high = BP_HIGH_Q.test(q);
+  if (BP_BY_EVENT_Q.test(q) || !(asksArterial || (BP_VALUE_Q.test(q) && (low || high)))) return null;
+  const found = pressureRows(pack);
+  if (!found) return asksArterial ? miss : null;
+  if (asksArterial && found.kind !== "arterial") return miss;
+  const { kind, rows } = found;
+  const name = kind === "arterial" ? "arterial pressure" : "cuff pressure";
+  let lowest = rows[0];
+  let highest = rows[0];
+  for (const row of rows) {
+    if (row.sys < lowest.sys) lowest = row;
+    if (row.sys > highest.sys) highest = row;
+  }
+  const last = rows[rows.length - 1];
+  const cite = (id: string, row: PressureRow, label: string) => rowCite(id, row.t, `${label} ${row.sys}/${row.dia}`, pack);
+  if (low && !high) return { answer: `Lowest ${name} was ${pressureText(lowest)} at ${atSec(pack, lowest.t)}.`, ids: [], extra: [cite("physio-bp-min", lowest, "Lowest pressure")] };
+  if (high && !low) return { answer: `Highest ${name} was ${pressureText(highest)} at ${atSec(pack, highest.t)}.`, ids: [], extra: [cite("physio-bp-max", highest, "Highest pressure")] };
+  return {
+    answer: `${kind === "arterial" ? "Arterial" : "Cuff"} pressure was recorded from ${atSec(pack, rows[0].t)} to ${atSec(pack, last.t)}. Lowest ${pressureText(lowest)} at ${atSec(pack, lowest.t)}, highest ${pressureText(highest)} at ${atSec(pack, highest.t)}, last ${pressureText(last)} at ${atSec(pack, last.t)}.`,
+    ids: [],
+    extra: [cite("physio-bp-min", lowest, "Lowest pressure"), cite("physio-bp-max", highest, "Highest pressure")],
+  };
+}
+
 function rowAnswer(pack: CasePack, q: string): Found | null {
+  const pressure = pressureRowsAnswer(pack, q);
+  if (pressure) return pressure;
   if (PEAK_Q.test(q) && !/blood|\bbp\b|nibp|arterial|abp/.test(q) && pack.physio.some((row) => row.ppeak !== null)) return peakPressureAnswer(pack);
   if (LOW_SPO2_Q.test(q) && pack.physio.some((row) => row.spo2 !== null)) return lowestSpo2Answer(pack);
   if (TABLE_Q.test(q) && /\b(on|onto|come|came|arriv\w*|brought|wheeled|off|left|leave|empty|out)\b/.test(q) && !/operating table|table[- ]?top/.test(q)) {

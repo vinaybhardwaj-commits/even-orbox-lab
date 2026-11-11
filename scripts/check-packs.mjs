@@ -1350,5 +1350,36 @@ check("NP-7 G11 G12: the film cards print no clip source and the film has no cap
   assert.ok(!/captionModelLine|data-caption-model/.test(src), "no caption model line");
 });
 
+check("NP-8 N22 N23: abp_map is read from the rows and shown beside sys/dia; PACU last recorded and Night answer arterial pressure and the lowest and highest blood pressure from the rows (arterial where the pack has it, else the cuff), never from an alarm", () => {
+  const rows = parsePhysio("t_rel_ms,abp_sys,abp_dia,abp_map,hr\n1000,120,70,87,80\n2000,,,,81\n3000,95,50,65,82\n");
+  assert.deepEqual([rows[0].sys, rows[0].dia, rows[0].abp_map], [120, 70, 87]);
+  assert.equal(rows[1].abp_map, null, "an empty cell is missing, never 0");
+  assert.equal(latestArterial(rows, 3500).map, 65);
+  assert.deepEqual(latestArterial(rows, 3500), { sys: 95, dia: 50, map: 65 });
+  const withArterial = Object.entries(all).filter(([, pack]) => pack.physio.some((row) => row.sys !== null && row.dia !== null));
+  const cuffOnly = Object.entries(all).filter(([, pack]) => pack.manifest.flag === "real" && !pack.physio.some((row) => row.sys !== null) && pack.physio.some((row) => row.nibp_sys !== null && row.nibp_dia !== null));
+  for (const [id, pack] of withArterial) {
+    const arterial = pack.physio.filter((row) => row.sys !== null && row.dia !== null);
+    const last = arterial[arterial.length - 1];
+    const shown = lastRecorded(pack.physio).find((item) => item.label === "ABP");
+    assert.ok(shown, `${id}: last recorded has the arterial pressure`);
+    assert.ok(shown.text.startsWith(`${last.sys}/${last.dia}`) && (last.abp_map === null || shown.text.includes(`(${last.abp_map})`)), `${id}: ${shown.text}`);
+    assert.equal(shown.t, last.t);
+    const low = arterial.reduce((best, row) => (row.sys < best.sys ? row : best));
+    const high = arterial.reduce((best, row) => (row.sys > best.sys ? row : best));
+    const ask = (q) => extractiveAnswer(q, pack).answer;
+    assert.ok(ask("What was the arterial pressure?").includes(`${low.sys}/${low.dia}`) && ask("What was the arterial pressure?").includes(`${high.sys}/${high.dia}`), `${id}: arterial pressure answered from the rows`);
+    assert.ok(ask("What was the lowest blood pressure?").includes(`${low.sys}/${low.dia}`) && !/alarm/i.test(ask("What was the lowest blood pressure?")), `${id}: ${ask("What was the lowest blood pressure?")}`);
+    assert.ok(ask("What was the highest blood pressure?").includes(`${high.sys}/${high.dia}`), id);
+    if (low.abp_map !== null) assert.ok(ask("What was the lowest blood pressure?").includes(`mean ${low.abp_map}`), `${id}: the mean beside sys/dia`);
+  }
+  for (const [id, pack] of cuffOnly) {
+    const cuff = pack.physio.filter((row) => row.nibp_sys !== null && row.nibp_dia !== null);
+    const low = cuff.reduce((best, row) => (row.nibp_sys < best.nibp_sys ? row : best));
+    assert.ok(extractiveAnswer("What was the lowest blood pressure?", pack).answer.includes(`${low.nibp_sys}/${low.nibp_dia}`), `${id}: the cuff rows answer when there is no arterial line`);
+    assert.equal(extractiveAnswer("What was the arterial pressure?", pack).answer, "Not in this record.", `${id}: no arterial line, no arterial pressure`);
+  }
+});
+
 console.log(failures ? `\n${failures} check(s) FAILED` : "\nall checks passed");
 process.exit(failures ? 1 : 0);

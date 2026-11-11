@@ -33,6 +33,9 @@ import type {
 } from "@/lib/case-types";
 import { extractiveAnswer, GENERIC_QUESTIONS } from "@/lib/assistant";
 import { loadCase } from "@/lib/load-case";
+import { recordFacts, saidBloodLoss } from "@/lib/note-agent/extras";
+import { SourceMark } from "@/components/note-source-mark";
+import type { NoteSeedSource } from "@/lib/case-types";
 import { englishText, hasEnglish, hasKinds, isClinical, kindWord, nowLine, speakerLabel, topicLabel } from "@/lib/transcript";
 import { latestArterial, latestVital, tracePath, VENT_KEYS } from "@/lib/physio";
 import { clusterAlarms, differingPulse, hasVentilator, isAlarmEcho, lastRecorded, modeAt, modeRuns, topPriority, ventAtEnd, type AlarmCluster } from "@/lib/vent";
@@ -971,7 +974,7 @@ function FilmPlayer({
           ...(hasRrTile ? [["RR", show(latestVital(pack.physio, playhead, "rr")), "text-violet-300"]] : []),
           ...(hasN2oTile ? [["N₂O", show(latestVital(pack.physio, playhead, "n2o_et")), "text-sky-300"]] : []),
         ].map(([label, value, color]) => (
-          <div key={label} data-tile={label} className="min-w-0 flex-1 basis-[30%] border-r border-b border-zinc-800 sm:basis-[16%] sm:border-b-0 px-2 py-2 sm:px-3"><p className="font-mono text-[9px] text-zinc-600">{label}{label === "NIBP" && cuff ? ` · ${Math.max(1, Math.round(cuff.ageMs / 60000))}m ago` : ""}</p><p className={`font-mono text-sm font-semibold ${color}`}>{value}</p></div>
+          <div key={label} data-tile={label} className="min-w-0 flex-1 basis-[30%] border-r border-b border-zinc-800 sm:basis-[16%] sm:border-b-0 px-2 py-2 sm:px-3"><p className="font-mono text-[9px] text-zinc-600">{label}{label === "NIBP" && cuff ? ` · ${Math.max(1, Math.round(cuff.ageMs / 60000))}m ago` : ""}</p><p className={`font-mono text-sm font-semibold ${color}`}>{value}{label === "ABP" && abp?.map != null ? <span data-abp-mean className="ml-1 text-xs font-normal opacity-80">({abp.map})</span> : null}</p></div>
         ))}
       </div>
       <BlendedTimeline pack={pack} playhead={playhead} onSeek={onSeek} tall={timelineOnly} speechView={speechView} />
@@ -1037,6 +1040,9 @@ function captureSummary(pack: CasePack) {
 }
 
 function EncounterHeader({ pack, role }: { pack: CasePack; role: Role }) {
+  // The EBL the record gives; else the one said in the room (with its source mark); else nothing.
+  const recordedEbl = pack.meta.ebl && pack.meta.ebl !== NOT_IN_PACK ? { value: pack.meta.ebl, source: "none" as const } : null;
+  const ebl = recordedEbl ?? saidBloodLoss(pack.manifest, pack.noteSeed, pack.transcript, pack.events, recordFacts(pack.manifest, pack.meta));
   const roleLabel = role === "Surgeon" ? "Surgeon · room close" : role === "PACU" ? "PACU · T+20 receive" : "Night · 02:00";
   return (
     <section className="border border-zinc-300 bg-white">
@@ -1046,8 +1052,8 @@ function EncounterHeader({ pack, role }: { pack: CasePack; role: Role }) {
           <h1 className="text-base font-semibold tracking-tight text-zinc-950 sm:text-lg">{pack.meta.procedure}</h1>
           <p className="mt-1 font-mono text-[11px] text-zinc-500 sm:text-xs">{[pack.meta.patient, pack.meta.date, procedureTime(pack)].filter((part) => part !== NOT_IN_PACK).join(" · ") || NOT_IN_PACK}</p>
         </div>
-        <div className="grid w-full grid-cols-3 divide-x divide-zinc-200 border border-zinc-200 text-center sm:w-auto">
-          <Metric label="EBL" value={pack.meta.ebl} />
+        <div className={`grid w-full ${ebl ? "grid-cols-3" : "grid-cols-2"} divide-x divide-zinc-200 border border-zinc-200 text-center sm:w-auto`}>
+          {ebl && <Metric label="EBL" value={ebl.value} mark={ebl.source} />}
           <Metric label="Drain" value={pack.meta.drain} />
           <Metric label="ASA" value={pack.meta.asa} />
         </div>
@@ -1084,8 +1090,8 @@ function LastRecorded({ pack }: { pack: CasePack }) {
   );
 }
 
-function Metric({ label, value }: { label: string; value: string }) {
-  return <div className="min-w-20 px-3 py-2"><p className="font-mono text-[9px] uppercase tracking-wider text-zinc-400">{label}</p><p className="mt-1 text-xs font-semibold text-zinc-800">{value}</p></div>;
+function Metric({ label, value, mark }: { label: string; value: string; mark?: NoteSeedSource }) {
+  return <div className="min-w-20 px-3 py-2"><p className="font-mono text-[9px] uppercase tracking-wider text-zinc-400">{label}</p><p className="mt-1 text-xs font-semibold text-zinc-800">{value}{mark ? <SourceMark source={mark} /> : null}</p></div>;
 }
 function Fact({ label, value, alert }: { label: string; value: string; alert?: boolean }) {
   return <div className="px-4 py-3 sm:px-5"><p className="font-mono text-[9px] uppercase tracking-wider text-zinc-400">{label}</p><p className={`mt-1 text-xs font-semibold ${alert ? "text-amber-700" : "text-zinc-800"}`}>{value}</p></div>;

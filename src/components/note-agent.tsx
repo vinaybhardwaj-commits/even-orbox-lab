@@ -119,7 +119,10 @@ function Agent({ pack, sheet, noteCase, onSigned, onSeek }: Props & { sheet: Bea
   const reload = useCallback(() => {
     return fetch(`/api/note-agent?sessionId=${encodeURIComponent(sessionIdRef.current)}&caseId=${encodeURIComponent(caseId)}`)
       .then(async (response) => {
-        if (!response.ok) throw new Error("The note session could not be loaded.");
+        if (!response.ok) {
+          const failure = await response.json().catch(() => null) as { error?: string } | null;
+          throw new Error(failure?.error ?? "The note session could not be loaded.");
+        }
         return response.json();
       })
       .then((data: { state: NoteAgentState; speech: { realtime: boolean } }) => {

@@ -138,6 +138,7 @@ const PHYSIO_NUMERIC: Record<string, Exclude<NumericPhysioKey, "t">> = {
   hr: "hr",
   abp_sys: "sys",
   sys: "sys",
+  abp_map: "abp_map",
   abp_dia: "dia",
   dia: "dia",
   spo2: "spo2",
@@ -188,7 +189,7 @@ export function parsePhysio(value: string): PhysioSample[] {
     if (t === null) continue;
     const sample: PhysioSample = {
       t,
-      hr: null, sys: null, dia: null, spo2: null, etco2: null, temp: null,
+      hr: null, sys: null, dia: null, abp_map: null, spo2: null, etco2: null, temp: null,
       nibp_sys: null, nibp_dia: null, nibp_map: null, rr: null,
       pulse: null, pi: null, fico2: null, n2o_et: null,
       vent_mode: null, vent_state: null, ppeak: null, pplat: null, pmean: null, peep: null,

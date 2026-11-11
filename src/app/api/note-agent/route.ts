@@ -18,7 +18,6 @@ import {
   NoteEditError,
   NoteStaleError,
   answerQuestion,
-  classifyReply,
   keepUnplaced,
   withUnplaced,
   dismissQuestion,
@@ -35,9 +34,10 @@ import {
   type Candidate,
   type NoteLineEx,
 } from "@/lib/note-agent/extras";
+import { classifyReply } from "@/lib/note-agent/reply";
 import type { NoteSeed } from "@/lib/case-types";
 import { readCase, readNoteContext } from "@/lib/read-case";
-import { loadSession, saveSession } from "@/lib/note-agent-store";
+import { NoteFileError, loadSession, saveSession } from "@/lib/note-agent-store";
 import { asksOf, splitView, viewFor } from "@/lib/note-agent/session";
 
 export const runtime = "nodejs";
@@ -165,7 +165,13 @@ export async function GET(request: Request) {
   if (sessionId.length > MAX_SESSION_ID) return bad("sessionId is too long", 413);
   const context = await contextFor(params.get("caseId"));
   if (!context) return Response.json({ error: "This case has no note sheet" }, { status: 404 });
-  const stored = await stateFor(sessionKey(context, sessionId), context, !context.simulated);
+  let stored: Awaited<ReturnType<typeof stateFor>>;
+  try {
+    stored = await stateFor(sessionKey(context, sessionId), context, !context.simulated);
+  } catch (error) {
+    if (error instanceof NoteFileError) return bad(error.message, 500);
+    throw error;
+  }
   return Response.json({
     // This session's view: its own waiting question and question count.
     state: stored ? viewFor(stored.state, asksOf(stored, sessionId)) : startFor(context),
@@ -204,9 +210,15 @@ export async function POST(request: Request) {
   const context = await contextFor(body.caseId);
   if (!context) return Response.json({ error: "This case has no note sheet" }, { status: 404 });
   // Every write is made against the version it read. A refused write means another request got in between: redo this one on the fresh note.
-  for (let attempt = 0; attempt < 8; attempt += 1) {
-    const response = await applyOnce(body, sessionId, context);
-    if (response) return response;
+  try {
+    for (let attempt = 0; attempt < 8; attempt += 1) {
+      const response = await applyOnce(body, sessionId, context);
+      if (response) return response;
+    }
+  } catch (error) {
+    // A saved note that cannot be read is never replaced by an empty one: the request fails, nothing is written.
+    if (error instanceof NoteFileError) return bad(error.message, 500);
+    throw error;
   }
   return bad("The note is being changed by someone else. Try again.", 409);
 }
@@ -308,7 +320,7 @@ async function applyOnce(body: RequestBody, sessionId: string, context: Context)
   // The cap is per session (per person), not per case.
   if (mine.commits >= MAX_COMMITS) return bad("Too many lines in this session", 413);
   // Filler ("okay", "one second") is nothing for a note: dropped, and a waiting question keeps waiting.
-  const kind = slotQuestions ? classifyReply(machineSheet, baseState, latestCommit) : "dictation";
+  const kind = slotQuestions ? await classifyReply(machineSheet, baseState, latestCommit) : "dictation";
   if (kind === "filler") return Response.json({ state: baseState, say: null, mode: "keyword" });
   const committedText = [priorText, latestCommit].filter(Boolean).join(" ");
   // On a slot sheet the words said after a question are filed under it only when they are an answer; any other words are placed by
@@ -316,7 +328,7 @@ async function applyOnce(body: RequestBody, sessionId: string, context: Context)
   const isAnswer = kind === "answer";
   let nextState = isAnswer
     ? answerQuestion(machineSheet, baseState, latestCommit)
-    : keywordUpdate(machineSheet, baseState, latestCommit, committedText);
+    : keywordUpdate(machineSheet, baseState, latestCommit, committedText, slotQuestions);
   if (slotQuestions && !isAnswer) {
     const placed = nextState.lines.length !== baseState.lines.length || machineSheet.slots.some((slot) => nextState.slots[slot.id] !== baseState.slots[slot.id]);
     if (!placed) nextState = keepUnplaced(nextState, latestCommit);

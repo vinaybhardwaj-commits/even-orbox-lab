@@ -20,12 +20,12 @@ export function latestVital(physio: PhysioSample[], t: number, key: ContinuousKe
 }
 
 /** Arterial pressure from one sample: both sys and dia, same age rules as latestVital. */
-export function latestArterial(physio: PhysioSample[], t: number): { sys: number; dia: number } | null {
+export function latestArterial(physio: PhysioSample[], t: number): { sys: number; dia: number; map?: number } | null {
   for (let i = physio.length - 1; i >= 0; i -= 1) {
     const sample = physio[i];
     if (sample.t > t) continue;
     if (t - sample.t > MAX_VITAL_AGE_MS) return null;
-    if (sample.sys !== null && sample.dia !== null) return { sys: sample.sys, dia: sample.dia };
+    if (sample.sys !== null && sample.dia !== null) return { sys: sample.sys, dia: sample.dia, ...(sample.abp_map != null ? { map: sample.abp_map } : {}) };
   }
   return null;
 }
@@ -42,7 +42,7 @@ function median(values: number[]): number {
 }
 
 /** Monitor numerics. FiCO2 and N2O are not among them: a row that holds only a gas reading is still a row with no vital. */
-export const VITAL_KEYS: NumericPhysioKey[] = ["hr", "sys", "dia", "spo2", "etco2", "temp", "rr", "pulse", "pi", "nibp_sys", "nibp_dia", "nibp_map"];
+export const VITAL_KEYS: NumericPhysioKey[] = ["hr", "sys", "dia", "abp_map", "spo2", "etco2", "temp", "rr", "pulse", "pi", "nibp_sys", "nibp_dia", "nibp_map"];
 /** Ventilator numerics: a Standby frame carries none. */
 export const VENT_KEYS: NumericPhysioKey[] = ["ppeak", "pplat", "pmean", "peep", "vt_insp", "vt_exp", "mv", "compl", "resist", "fio2", "vent_rate"];
 

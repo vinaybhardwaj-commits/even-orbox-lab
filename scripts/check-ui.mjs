@@ -5,7 +5,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { createServer } from "node:http";
-import { copyFileSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { launch, lapRoleText, codecChrome, launchCodec } from "./ui-text.mjs";
@@ -131,7 +131,34 @@ npFixture("np-held", { seed: npSeed(GENERIC, [
 // the knee sheet (long section names) with a clinical line that fits no section: the Not placed list at 390
 npFixture("np-knee", { sheet: "even-tkr-v0", seed: JSON.stringify({ sheet: "even-tkr-v0", items: [{ slot: "drain", text: "No drain.", source: "none", t_rel_ms: null }] }), procedure: "Total knee replacement" });
 // noteprop-3: one fixture per check (a recorded case has one note for everybody)
-for (const id of ["np-n11", "np-n12", "np-n13", "np-n15", "np-n17", "np-n17ui", "np-n14", "np-n14b", "np-alias-a", "np-alias-b"]) npFixture(id);
+for (const id of ["np-n20", "np-n20b", "np-n20c", "np-n20d", "np-n21", "np-n21b", "np-n25", "np-n11", "np-n12", "np-n13", "np-n15", "np-n17", "np-n17ui", "np-n14", "np-n14b", "np-alias-a", "np-alias-b"]) npFixture(id);
+// noteprop-4: the record holds the earlier questions' answers, so the drain question (then blood loss) is the first one asked
+const heldUntil = (slots) => npSeed(GENERIC, slots.map((slot) => ({ slot, text: `Held ${slot}.`, source: "none", t_rel_ms: null })));
+const BEFORE_DRAINS = ["surgeon_assistants", "anaesthesia", "pre_op_diagnosis", "procedure_performed", "findings", "implants", "specimens"];
+npFixture("np-n20b", { seed: heldUntil(BEFORE_DRAINS) });
+npFixture("np-n20c", { seed: heldUntil([...BEFORE_DRAINS, "drains"]) });
+// a recorded case with no seed whose speech holds a blood loss, and one whose speech holds none
+for (const [id, label] of [["np-n24", "The anaesthetist reported blood loss of 1.2 liters."], ["np-n24b", "The anaesthetist asked for the head to be raised a little."]]) {
+  notePack(id, { sheet: GENERIC, seed: null });
+  const dir = join(priv, id);
+  mkdirSync(join(dir, "tracks"), { recursive: true });
+  const t = 600000;
+  writeFileSync(join(dir, "tracks/transcript.jsonl"), `${JSON.stringify({ id: `${id}-1`, t_rel_ms: t, t_end_ms: t + 4000, role: "anaesthetist", text: label, text_en: label, lang: "en" })}\n`);
+  const eventsPath = join(dir, "derived/events.json");
+  const events = JSON.parse(readFileSync(eventsPath, "utf8"));
+  events.push({ id: "sv-900", t_start: t, t_end: t + 4000, kind: "haemostasis/blood loss", label, note: "", side: "none", lines: [`${id}-1`] });
+  writeFileSync(eventsPath, JSON.stringify(events));
+  const manifestPath = join(dir, "manifest.json");
+  const manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
+  manifest.sources = [...new Set([...(manifest.sources ?? []), "transcript"])];
+  manifest.flag = "real";
+  writeFileSync(manifestPath, JSON.stringify(manifest));
+  const metaPath = join(dir, "meta.json");
+  const meta = JSON.parse(readFileSync(metaPath, "utf8"));
+  meta.ebl = "Not in this pack";
+  meta.procedure = "Craniotomy";
+  writeFileSync(metaPath, JSON.stringify(meta));
+}
 // two packs that declare the same note case: they are two cases and keep two notes
 for (const id of ["np-alias-a", "np-alias-b"]) {
   const manifestPath = join(priv, id, "manifest.json");
@@ -1749,9 +1776,10 @@ await check("NP3 N3 N4 questions: only for required elements the note and the re
     if (!res.json.say) { assert.equal(slot, null); break; }
     asked.push([slot, res.json.say]);
     assert.ok(SAYS.includes(res.json.say));
-    res = await npPost(id, { text: `Answer ${n + 1} for the note.` });
+    const reply = { surgeon_assistants: "Dr Rao and Dr Mehta assisted me.", anaesthesia: "General anaesthesia with an oral tube.", pre_op_diagnosis: "The pre-operative diagnosis was symptomatic gallstones." }[slot];
+    res = await npPost(id, { text: reply });
     assert.equal(res.status, 200);
-    assert.ok(res.json.state.lines.some((line) => line.slot === asked[n][0] && line.text === `Answer ${n + 1} for the note.`), "the answer is in the slot it asked about");
+    assert.ok(res.json.state.lines.some((line) => line.slot === asked[n][0] && line.text === reply), "the answer is in the slot it asked about");
   }
   assert.deepEqual(asked.map(([slot]) => slot), ["surgeon_assistants", "anaesthesia", "pre_op_diagnosis"], "dictation order, 3 at most");
   assert.equal(res.json.say, null, "the cap holds");
@@ -2176,10 +2204,11 @@ await check("N11 filler is not an answer: 'Okay, give me one second.' after a te
   assert.equal(lineIn(answer.json.state, "surgeon_assistants").length, 1);
   assert.match(lineIn(answer.json.state, "surgeon_assistants")[0].text, /Rao/);
   assert.ok(answer.json.say, "the next question follows the answer");
-  // a negative is an answer to the next question; so is a value
+  // what the next question asks for, said in its own words, is its answer
   const next = answer.json.state.pendingQuestionSlot;
-  const negative = await npPost(id, { text: "None." }, "surgeon-1");
-  assert.equal(lineIn(negative.json.state, next).length, 1, "a negative is filed under the asked section");
+  assert.equal(next, "anaesthesia");
+  const negative = await npPost(id, { text: "General anaesthesia with an oral tube." }, "surgeon-1");
+  assert.equal(lineIn(negative.json.state, next).length, 1, "an answer in the asked section's own words is filed under it");
 });
 
 await check("N12 the waiting question belongs to the session that asked: another tab's words are not filed under it and do not trigger the next question; the asker's question and count are untouched", async () => {
@@ -2326,6 +2355,157 @@ await check("N14 notes survive a restart when ORBOX_NOTE_STORE_DIR is set (one 0
     await waitUp(base);
     assert.equal((await read("np-n14b")).state.signed, false, "no store directory: a restart starts the note again");
   } finally { await stopServer(child); }
+});
+
+// ---- demo-noteprop addendum 4: N20-N25 (the reviewer's scenarios)
+const FILLER_REPLIES = ["Give me two minutes.", "Give me 5 minutes.", "Not now.", "I don't know, ask me later.", "Never mind.", "No, wait.", "Hmm, okay, one more thing.", "Bloody hell, suction please.", "Haan ek minute ruko.", "Not sure, let me check with the team.", "Shit."];
+await check("N20 a reply is filed under the asked question only when it answers it: time requests, deferrals, a bare number, exclamations and another section's words are not filed and the question keeps waiting; real answers are (team, drain, blood loss)", async () => {
+  // team question
+  const team = "np-n20";
+  const asked = await npPost(team, { action: "ask" }, "s1");
+  assert.equal(asked.json.state.pendingQuestionSlot, "surgeon_assistants");
+  let before = asked.json.state;
+  for (const reply of [...FILLER_REPLIES, "Closure was done in layers with Vicryl 3-0."]) {
+    const got = await npPost(team, { text: reply }, "s1");
+    assert.equal(got.status, 200, reply);
+    assert.equal(got.json.state.pendingQuestionSlot, "surgeon_assistants", `${reply}: the question keeps waiting`);
+    assert.equal(got.json.say, null, `${reply}: no next question`);
+    assert.equal(lineIn(got.json.state, "surgeon_assistants").length, 0, `${reply}: not filed under the team question`);
+    assert.equal(got.json.state.questionsAsked, before.questionsAsked, reply);
+    assert.ok(!got.json.state.lines.some((line) => /minutes|not now|never mind|wait|suction|shit|ask me later/i.test(line.text)), `${reply}: not in the note`);
+  }
+  const named = await npPost(team, { text: "Dr Mehra and Dr Kulkarni." }, "s1");
+  assert.equal(lineIn(named.json.state, "surgeon_assistants").length, 1, "a name is an answer");
+  // drain question: a plain yes or no answers it, a stall does not
+  const drain = "np-n20b";
+  const dAsked = await npPost(drain, { action: "ask" }, "s1");
+  assert.equal(dAsked.json.state.pendingQuestionSlot, "drains", JSON.stringify(dAsked.json.state.pendingQuestionSlot));
+  for (const reply of ["No, wait.", "Give me 5 minutes.", "Two."]) {
+    const got = await npPost(drain, { text: reply }, "s1");
+    assert.equal(got.json.state.pendingQuestionSlot, "drains", reply);
+    assert.equal(lineIn(got.json.state, "drains").length, 0, reply);
+  }
+  const yes = await npPost(drain, { text: "Yes." }, "s1");
+  assert.equal(lineIn(yes.json.state, "drains").length, 1, "a plain yes to a yes/no question is its answer (it was dropped as filler)");
+  // blood loss: a bare number is not, a number with a unit is
+  const blood = "np-n20c";
+  const bAsked = await npPost(blood, { action: "ask" }, "s1");
+  assert.equal(bAsked.json.state.pendingQuestionSlot, "blood_loss");
+  for (const reply of ["Two.", "Give me 5 minutes.", "Not now."]) {
+    const got = await npPost(blood, { text: reply }, "s1");
+    assert.equal(got.json.state.pendingQuestionSlot, "blood_loss", reply);
+    assert.equal(lineIn(got.json.state, "blood_loss").length, 0, reply);
+  }
+  const loss = await npPost(blood, { text: "About 200 mL." }, "s1");
+  assert.equal(lineIn(loss.json.state, "blood_loss").length, 1);
+});
+
+await check("N20 the classifier is pluggable by env: NOTE_ANSWER_CLASSIFIER=model with no model route falls back to the rules and still files nothing for a stall", async () => {
+  const extra = port + 5;
+  const base = `http://127.0.0.1:${extra}`;
+  const send = (body, sessionId) => fetch(`${base}/api/note-agent`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ sessionId, ...body }) }).then(async (r) => ({ status: r.status, json: await r.json().catch(() => null) }));
+  const child = spawnServer(extra, { NOTE_ANSWER_CLASSIFIER: "model", NOTE_ANSWER_MODEL_OFF: "1" });
+  try {
+    await waitUp(base);
+    const asked = await send({ caseId: "np-n20d", action: "ask" }, "pl-1");
+    assert.equal(asked.json.state.pendingQuestionSlot, "surgeon_assistants");
+    for (const reply of ["Give me two minutes.", "Never mind."]) assert.equal(lineIn((await send({ caseId: "np-n20d", text: reply }, "pl-1")).json.state, "surgeon_assistants").length, 0, reply);
+    assert.equal(lineIn((await send({ caseId: "np-n20d", text: "Dr Mehra and Dr Kulkarni." }, "pl-1")).json.state, "surgeon_assistants").length, 1);
+  } finally { await stopServer(child); }
+});
+
+const storeFile = (dir, name) => readdirSync(dir).find((file) => file.includes(name) && file.endsWith(".json"));
+await check("N21 a note file that exists but cannot be read or parsed is a failure, never an empty note: the request fails in plain words, nothing is overwritten, the bad file is kept aside with a time, and the note stays closed until an operator restores the file or removes the marker", async () => {
+  const dir = join(work, "note-store-n21");
+  const extra = port + 5;
+  const base = `http://127.0.0.1:${extra}`;
+  const send = (body, sessionId = "w") => fetch(`${base}/api/note-agent`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ sessionId, ...body }) }).then(async (r) => ({ status: r.status, json: await r.json().catch(() => null) }));
+  const read = (caseId) => fetch(`${base}/api/note-agent?caseId=${caseId}&sessionId=r`).then(async (r) => ({ status: r.status, json: await r.json().catch(() => null) }));
+  let child = spawnServer(extra, { ORBOX_NOTE_STORE_DIR: dir });
+  try {
+    await waitUp(base);
+    assert.equal((await send({ caseId: "np-n21", action: "insert", candidateId: "lnp-2" })).status, 200);
+    assert.equal((await send({ caseId: "np-n21", action: "sign" })).status, 200);
+    const file = join(dir, storeFile(dir, "np-n21"));
+    const good = readFileSync(file);
+    await stopServer(child);
+    // truncated file, then a restart
+    writeFileSync(file, good.subarray(0, 200));
+    child = spawnServer(extra, { ORBOX_NOTE_STORE_DIR: dir });
+    await waitUp(base);
+    const got = await read("np-n21");
+    assert.equal(got.status, 500, "a damaged saved note is not shown as an empty one");
+    assert.match(got.json.error, /could not be opened/i);
+    assert.ok(!/ENOENT|JSON|Unexpected|\.json|\/home|errno/.test(got.json.error), "plain words, no codes or paths");
+    const write = await send({ caseId: "np-n21", text: "More words." });
+    assert.equal(write.status, 500);
+    const sign = await send({ caseId: "np-n21", action: "sign" });
+    assert.equal(sign.status, 500, "nothing can reopen or rewrite it");
+    const names = readdirSync(dir);
+    assert.ok(names.some((name) => /\.bad-\d{4}-\d{2}-\d{2}T/.test(name)), `the bad file is kept aside with a time (${names.join()})`);
+    assert.ok(!names.some((name) => name.endsWith(".json")), "no new note file was written in its place");
+    assert.equal(readFileSync(join(dir, names.find((name) => /\.bad-/.test(name)))).length, 200, "the bad file is kept as it was");
+    assert.equal((await send({ caseId: "np-n21", text: "More words." })).status, 500, "still closed on the next request");
+    // restored by an operator: the signed note is back and closed to edits as before
+    writeFileSync(file, good, { mode: 0o600 });
+    const back = await read("np-n21");
+    assert.equal(back.status, 200);
+    assert.equal(back.json.state.signed, true);
+    assert.equal((await send({ caseId: "np-n21", text: "More words." })).status, 409);
+    // a second case: unreadable (mode 000), no restart; then the operator removes the marker and the file
+    assert.equal((await send({ caseId: "np-n21b", action: "insert", candidateId: "lnp-2" })).status, 200);
+    assert.equal((await send({ caseId: "np-n21b", action: "sign" })).status, 200);
+    const fileB = join(dir, storeFile(dir, "np-n21b"));
+    chmodSync(fileB, 0o000);
+    const unreadable = await read("np-n21b");
+    if (process.getuid?.() !== 0) {
+      assert.equal(unreadable.status, 500, "an unreadable file is not an empty note");
+      assert.equal((await send({ caseId: "np-n21b", text: "More words." })).status, 500);
+      const markers = readdirSync(dir).filter((name) => name.includes("np-n21b") && name.endsWith(".closed"));
+      assert.equal(markers.length, 1, "a marker keeps the note closed");
+      rmSync(join(dir, markers[0]));
+      assert.equal((await read("np-n21b")).status, 200, "the operator removed the marker: the note starts again");
+    }
+  } finally { await stopServer(child); }
+});
+
+await check("N25 a store directory that already exists is set to 0700 at start, and temporary files older than a minute are removed (a fresh one stays)", async () => {
+  const dir = join(work, "note-store-n25");
+  mkdirSync(dir, { mode: 0o755 });
+  chmodSync(dir, 0o755);
+  const stale = join(dir, "old-0000000000.json.1.1.tmp");
+  const fresh = join(dir, "new-0000000000.json.2.2.tmp");
+  writeFileSync(stale, "{}");
+  writeFileSync(fresh, "{}");
+  const old = new Date(Date.now() - 5 * 60_000);
+  utimesSync(stale, old, old);
+  const extra = port + 5;
+  const base = `http://127.0.0.1:${extra}`;
+  const child = spawnServer(extra, { ORBOX_NOTE_STORE_DIR: dir });
+  try {
+    await waitUp(base);
+    assert.equal((await fetch(`${base}/api/note-agent?caseId=np-n25&sessionId=r`)).status, 200);
+    assert.equal(statSync(dir).mode & 0o777, 0o700);
+    assert.ok(!existsSync(stale), "the stale temporary file is removed");
+    assert.ok(existsSync(fresh), "a recent one is left alone");
+  } finally { await stopServer(child); }
+});
+
+await check("N24 a recorded case with no seed offers what was said in the room under the sheet's element (a blood loss under Blood loss); the header EBL shows the said value with its source mark, or nothing", async () => {
+  const proposals = await npPost("np-n24", { action: "insert", candidateId: "vsv-900" });
+  assert.equal(proposals.status, 200, JSON.stringify(proposals.json));
+  const line = lineIn(proposals.json.state, "blood_loss");
+  assert.equal(line.length, 1);
+  assert.equal(line[0].source, "heard");
+  assert.match(line[0].text, /1\.2 liters/);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await surgeon("np-n24b");
+  const none = await page.locator("main").first().innerText();
+  assert.ok(!/\bEBL\b/.test(none), "nothing said, nothing shown for EBL");
+  await surgeon("np-n24");
+  const header = (await page.locator("main").first().innerText()).replace(/\s+/g, " ");
+  assert.match(header, /EBL 1\.2 litres/i, "the said value");
+  assert.equal(await page.locator("[data-source-mark=heard]").first().isVisible(), true);
 });
 
 // (a refused stale request is an HTTP 409 the browser logs; the check that causes it expects it)

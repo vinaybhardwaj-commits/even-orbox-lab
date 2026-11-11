@@ -113,7 +113,7 @@ function escapeRegExp(value: string) {
 }
 
 /** How many of the slot's listen terms the text holds, as word starts ("intubat" matches "intubation"; "ml" needs a whole word). */
-function termHits(slot: BeatSlot, text: string) {
+export function termHits(slot: BeatSlot, text: string) {
   return slot.listen.filter((term) => {
     const word = escapeRegExp(term.toLowerCase());
     return new RegExp(`\\b${word}${term.length <= 3 ? "\\b" : ""}`, "i").test(text);
@@ -174,6 +174,22 @@ export function buildCandidates(
   const named = (record?.team ?? []).filter((member) => member.name?.trim());
   if (named.length && known.has("surgeon_assistants") && !seededSlots.has("surgeon_assistants")) {
     out.push({ id: "mteam", slot: "surgeon_assistants", text: `${named.map((member) => `${member.role}: ${member.name!.trim()}`).join("; ")}.`, source: "ot_note", t_rel_ms: null, cites: [] });
+  }
+  // A recorded case with no seed: what was said in the room is read from the pack's spoken spans, each mapped to the sheet's
+  // element by its listen terms, so a blood loss said aloud is offered under Blood loss. A span that only repeats a longer one is left out.
+  if (!(seed && seed.sheet === sheet.id)) {
+    const spans = (events ?? []).filter((event) => event.lines?.length && !MONITOR_EVENT_KINDS.has(event.kind) && event.kind !== "process" && event.label?.trim());
+    for (const event of spans) {
+      const text = sentenceCase(event.label);
+      const slot = matchSlot(sheet, text);
+      const lines = event.lines as string[];
+      // A slot the record's own facts already fill (the procedure, the team) is not offered a spoken sentence as well.
+      if (!slot || text.split(/\s+/).length < 4 || out.some((item) => item.slot === slot && item.source === "ot_note")) continue;
+      const longer = spans.some((other) => other !== event && other.lines!.length > lines.length && lines.every((id) => other.lines!.includes(id)) && matchSlot(sheet, sentenceCase(other.label)) === slot);
+      if (longer) continue;
+      lines.forEach((id) => citedLines.add(id));
+      out.push({ id: `v${event.id}`, slot, text, source: "heard", t_rel_ms: event.t_start, cite: lines[0], cites: [event.id, ...lines] });
+    }
   }
   for (const line of transcript ?? []) {
     if (!isClinical(line) || citedLines.has(line.id)) continue;
@@ -303,11 +319,7 @@ const FILLER_PHRASES: RegExp[] = [
   /\b(?:just |wait |hold on |hang on )?(?:a|one|1) (?:second|sec|moment|minute|min)s?\b/gi,
   /\b(?:hold on|hang on|bear with me|let me (?:think|see|check)|one sec|wait a bit|how do i put it)\b/gi,
 ];
-const FILLER_WORDS = new Set(["okay", "ok", "hmm", "hm", "hmmm", "um", "umm", "uh", "er", "erm", "ah", "so", "well", "right", "alright", "all", "yes", "yeah", "yep", "yup", "sure", "then", "and", "just", "wait", "please", "sorry", "thanks", "thank", "you", "now", "oh", "like", "the", "a", "me", "give"]);
-const NAME_PREFIX = /\b(?:dr|doctor|prof|professor|mr|mrs|ms|sister|nurse)\.?\s+\p{L}{2,}/iu;
-const NEGATIVE = /\b(?:no|none|nil|nothing|nope|not|without|negative|absent|never)\b|n't\b/i;
-const VALUE = /\d|\b(?:zero|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|twenty|thirty|forty|fifty|hundred|thousand|half|single|double)\b/i;
-
+const FILLER_WORDS = new Set(["okay", "ok", "hmm", "hm", "hmmm", "um", "umm", "uh", "er", "erm", "ah", "so", "well", "right", "alright", "all", "sure", "then", "and", "just", "wait", "please", "sorry", "thanks", "thank", "you", "now", "oh", "like", "the", "a", "me", "give"]);
 /** The words with the filler phrases taken out ("Okay, give me one second." leaves "Okay"). */
 function withoutFillerPhrases(text: string) {
   return FILLER_PHRASES.reduce((value, pattern) => value.replace(pattern, " "), text);
@@ -319,30 +331,12 @@ export function isFiller(text: string): boolean {
   return words.every((word) => FILLER_WORDS.has(word));
 }
 
-/** A name (a title with a name, or a capitalised word inside the sentence), a value (a digit or a number word) or a negative ("no drain", "none"). */
-function holdsContent(text: string): boolean {
-  const residue = withoutFillerPhrases(text).trim();
-  if (NAME_PREFIX.test(residue) || VALUE.test(residue) || NEGATIVE.test(residue)) return true;
-  const words = residue.split(/\s+/).filter(Boolean);
-  const named = (word: string) => /^\p{Lu}\p{L}{2,}[.,;:!?]*$/u.test(word) && !FILLER_WORDS.has(word.toLowerCase().replace(/[^\p{L}]/gu, ""));
-  return words.slice(1).some(named);
-}
+const ACKNOWLEDGEMENTS = new Set(["yes", "yeah", "yep", "yup", "no", "nope"]);
 
-/**
- * What the surgeon's words are while a question is waiting for this person.
- * "filler": nothing for a note ("okay", "one second"); dropped and the question keeps waiting.
- * "answer": filed under the asked section, because the words hit that section's listen terms, or hold a name, a value or a negative
- *           and belong to no other section.
- * "dictation": placed by their content like any dictation, or kept in Not placed when they fit nothing; the question keeps waiting.
- */
-export function classifyReply(sheet: BeatSheet, state: NoteAgentState, text: string): "filler" | "answer" | "dictation" {
-  if (isFiller(text)) return "filler";
-  const slot = sheet.slots.find((item) => item.id === state.pendingQuestionSlot);
-  if (!slot) return "dictation";
-  if (termHits(slot, text) > 0) return "answer";
-  const other = matchSlot(sheet, text);
-  if (other && other !== slot.id) return "dictation";
-  return holdsContent(text) ? "answer" : "dictation";
+/** Only filler and a yes or a no ("um, yeah"): nothing for a note unless a yes/no question is waiting for it. */
+export function isAcknowledgement(text: string): boolean {
+  const words = withoutFillerPhrases(text).toLowerCase().replace(/[^\p{L}\p{N}'\s]/gu, " ").split(/\s+/).filter(Boolean);
+  return words.every((word) => FILLER_WORDS.has(word) || ACKNOWLEDGEMENTS.has(word));
 }
 
 /** Dictated words that fit no section, kept in Not placed with an id of their own (the same counter as the sentences). */
@@ -405,4 +399,32 @@ export function nextQuestion(sheet: BeatSheet, state: NoteAgentState, candidates
 /** Mark the slot as asked and count the question. */
 export function markAsked(state: NoteAgentState, slot: BeatSlot): NoteAgentState {
   return { ...state, questionsAsked: state.questionsAsked + 1, pendingQuestionSlot: slot.id, slots: { ...state.slots, [slot.id]: "asked" } };
+}
+
+// ---- The header's EBL ---------------------------------------------------------------------------------------------
+
+const QUANTITY = /(\d+(?:\.\d+)?)\s*(ml|mls|cc|ccs|l|ltr|litre|litres|liter|liters)\b/gi;
+
+/**
+ * The blood loss said in the room, for the header: the last quantity in a Blood loss proposal built from the pack, as the words said it.
+ * Null when nothing was said (the header then shows nothing). No model is used.
+ */
+export function saidBloodLoss(
+  manifest: Pick<CaseManifest, "note_agent" | "flag" | "procedure" | "case_id">,
+  seed: NoteSeed | null | undefined,
+  transcript: TranscriptLine[] | null | undefined,
+  events: CaseEvent[] | null | undefined,
+  record?: RecordFacts | null,
+): { value: string; source: NoteSeedSource } | null {
+  const resolved = resolveSheet(manifest);
+  if (!resolved || !bySlot(resolved.sheet) || !resolved.sheet.slots.some((slot) => slot.id === "blood_loss")) return null;
+  const said = buildCandidates(resolved.sheet, seed, transcript, events, record).filter((candidate) => candidate.slot === "blood_loss" && candidate.source !== "monitor");
+  for (const candidate of [...said].sort((a, b) => (b.t_rel_ms ?? 0) - (a.t_rel_ms ?? 0))) {
+    const found = [...candidate.text.matchAll(QUANTITY)].pop();
+    if (!found) continue;
+    const unit = found[2].toLowerCase();
+    const word = unit.startsWith("l") && unit !== "l" ? (found[1] === "1" ? "litre" : "litres") : unit === "l" ? "L" : "ml";
+    return { value: `${found[1]} ${unit === "cc" || unit === "ccs" ? "cc" : word}`, source: candidate.source };
+  }
+  return null;
 }
