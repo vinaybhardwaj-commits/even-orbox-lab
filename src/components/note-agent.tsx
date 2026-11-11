@@ -1,23 +1,26 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
-import { Check, FileCheck2, LoaderCircle, Mic, MicOff, Send, Volume2 } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Check, FileCheck2, LoaderCircle, Mic, MicOff, Pencil, Send, Volume2, X } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
-import type { CasePack, NoteSeedSource } from "@/lib/case-types";
+import type { CasePack } from "@/lib/case-types";
 import { speakerLabel } from "@/lib/transcript";
 import {
   bySlot,
   conflicts,
-  emptyState,
-  resolveNoteSheet,
   shownLines,
   slotLabel,
   unresolvedConflicts,
   type BeatSheet,
   type NoteAgentState,
 } from "@/lib/note-agent";
+import { buildCandidates, resolveSheet, startState, type NoteLineEx } from "@/lib/note-agent/extras";
+import { NoteNabh } from "@/components/note-nabh";
+import { NoteProposals } from "@/components/note-proposals";
+import { SourceMark } from "@/components/note-source-mark";
+import { roomClock } from "@/lib/milestones";
 
 type SpeechRecognitionEventLike = Event & {
   results: ArrayLike<{ 0: { transcript: string }; isFinal: boolean }>;
@@ -60,7 +63,6 @@ function fingerprint(text: string) {
   return text.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
 }
 
-const SOURCE_WORDS: Record<NoteSeedSource, string> = { ot_note: "OT note", heard: "Heard", film: "Film", monitor: "Monitor", none: "" };
 
 function getSessionId(caseId: string) {
   const key = `ot-note-agent:session:${caseId}`;
@@ -81,24 +83,20 @@ type Props = { pack: CasePack; onSigned?: () => void; onSeek?: (ms: number) => v
 
 /** The agent block for the sheet the manifest names; nothing at all when there is none. */
 export default function NoteAgent(props: Props) {
-  const resolved = resolveNoteSheet(props.pack.manifest);
+  const resolved = resolveSheet(props.pack.manifest);
   if (!resolved) return null;
   return <Agent key={`${props.pack.manifest.case_id}:${resolved.sheet.id}`} {...props} sheet={resolved.sheet} noteCase={resolved.noteCase} />;
-}
-
-function SourceMark({ source, who }: { source: NoteSeedSource; who?: string }) {
-  if (!SOURCE_WORDS[source]) return null;
-  return (
-    <span data-source-mark={source} title={who ? `${SOURCE_WORDS[source]} · ${who}` : undefined} className="ml-1.5 inline-block rounded-sm border border-zinc-300 bg-zinc-100 px-1 py-px align-middle font-mono text-[9px] font-semibold uppercase tracking-wide text-zinc-600">
-      {SOURCE_WORDS[source]}
-    </span>
-  );
 }
 
 function Agent({ pack, sheet, noteCase, onSigned, onSeek }: Props & { sheet: BeatSheet; noteCase: string }) {
   const caseId = pack.manifest.case_id;
   const layout = bySlot(sheet);
-  const [state, setState] = useState<NoteAgentState>(() => emptyState(noteCase, sheet, pack.noteSeed));
+  const candidates = useMemo(() => (layout ? buildCandidates(sheet, pack.noteSeed, pack.transcript, pack.events) : []), [layout, sheet, pack.noteSeed, pack.transcript, pack.events]);
+  const [state, setState] = useState<NoteAgentState>(() => startState(noteCase, sheet, pack.noteSeed, candidates));
+  const [editing, setEditing] = useState<number | null>(null);
+  const [editText, setEditText] = useState("");
+  const rootRef = useRef<HTMLElement | null>(null);
+  const speakingRef = useRef(false);
   // Role of the transcript line a sentence cites, as the transcript labels it. Empty when there is none.
   const who = (cite?: string) => speakerLabel(cite ? pack.transcript?.find((entry) => entry.id === cite)?.role : undefined);
   const [input, setInput] = useState("");
@@ -136,8 +134,10 @@ function Agent({ pack, sheet, noteCase, onSigned, onSeek }: Props & { sheet: Bea
     };
   }, [caseId]);
 
+  // Resolves when the question has been played (or could not be), so listening starts after it, not over it.
   const speakGap = useCallback(async (text: string) => {
     if (!speechAvailable) return;
+    speakingRef.current = true;
     try {
       const response = await fetch("/api/note-agent/speech", {
         method: "POST",
@@ -147,10 +147,17 @@ function Agent({ pack, sheet, noteCase, onSigned, onSeek }: Props & { sheet: Bea
       if (!response.ok) return;
       const url = URL.createObjectURL(await response.blob());
       const audio = new Audio(url);
-      audio.onended = () => URL.revokeObjectURL(url);
-      await audio.play();
+      await new Promise<void>((resolve) => {
+        const done = () => { URL.revokeObjectURL(url); resolve(); };
+        audio.onended = done;
+        audio.onerror = done;
+        setTimeout(done, 20000);
+        audio.play().catch(done);
+      });
     } catch {
-      // The visible gap chip remains the non-audio fallback.
+      // The visible question remains the non-audio fallback.
+    } finally {
+      speakingRef.current = false;
     }
   }, [speechAvailable]);
 
@@ -221,7 +228,7 @@ function Agent({ pack, sheet, noteCase, onSigned, onSeek }: Props & { sheet: Bea
   // second one for the same utterance is discarded here.
   const submitTranscript = useCallback((text: string) => {
     const mark = fingerprint(text);
-    if (!mark || mark === lastTranscriptRef.current) return;
+    if (!mark || mark === lastTranscriptRef.current || speakingRef.current) return;
     lastTranscriptRef.current = mark;
     void commit(text);
   }, [commit]);
@@ -248,7 +255,7 @@ function Agent({ pack, sheet, noteCase, onSigned, onSeek }: Props & { sheet: Bea
         else interim += result[0].transcript;
       }
       setLiveText(interim);
-      if (final.trim()) void commit(final);
+      if (final.trim() && !speakingRef.current) void commit(final);
     };
     recognition.onend = () => setListening(false);
     recognition.onerror = () => {
@@ -260,9 +267,32 @@ function Agent({ pack, sheet, noteCase, onSigned, onSeek }: Props & { sheet: Bea
     setListening(true);
   }, [commit]);
 
+  // The first question the record cannot answer, spoken when a key is present, shown either way.
+  const askQuestion = useCallback(async () => {
+    if (!layout) return;
+    try {
+      const response = await fetch("/api/note-agent", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ action: "ask", sessionId: sessionIdRef.current, caseId, currentState: stateRef.current }),
+      });
+      const data = await response.json() as { state?: NoteAgentState; say?: string | null };
+      if (!response.ok || !data.state) return;
+      stateRef.current = data.state;
+      setState(data.state);
+      if (data.say) {
+        setGap(data.say);
+        await speakGap(data.say);
+      }
+    } catch {
+      // Listening goes on without a question.
+    }
+  }, [layout, caseId, speakGap]);
+
   const startListening = useCallback(async () => {
     setError("");
     lastTranscriptRef.current = "";
+    await askQuestion();
     if (!speechAvailable) {
       startBrowserSpeech();
       return;
@@ -309,7 +339,7 @@ function Agent({ pack, sheet, noteCase, onSigned, onSeek }: Props & { sheet: Bea
       setSpeechAvailable(false);
       startBrowserSpeech();
     }
-  }, [speechAvailable, startBrowserSpeech, submitTranscript, sheet]);
+  }, [speechAvailable, startBrowserSpeech, submitTranscript, sheet, askQuestion]);
 
   const stopListening = () => {
     realtimeRef.current?.close();
@@ -318,6 +348,38 @@ function Agent({ pack, sheet, noteCase, onSigned, onSeek }: Props & { sheet: Bea
     browserRef.current = null;
     lastTranscriptRef.current = "";
     setListening(false);
+  };
+
+  /** One edit of the note on the server (insert, edit, remove). The server's copy comes back and replaces ours. */
+  const act = async (body: Record<string, unknown>) => {
+    setBusy(true);
+    setError("");
+    try {
+      const response = await fetch("/api/note-agent", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ sessionId: sessionIdRef.current, caseId, currentState: stateRef.current, ...body }),
+      });
+      const data = await response.json() as { state?: NoteAgentState; error?: string };
+      if (!response.ok || !data.state) throw new Error(data.error ?? "That change could not be made.");
+      stateRef.current = data.state;
+      setState(data.state);
+      return true;
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "That change could not be made.");
+      return false;
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const jump = (slot: string) => {
+    const root = rootRef.current;
+    const target = root?.querySelector(`[data-note-slot="${slot}"]`) ?? root?.querySelector(`[data-proposal-slot="${slot}"]`) ?? root?.querySelector(`[data-open-question="${slot}"]`) ?? root?.querySelector("#note-pause");
+    if (target instanceof HTMLElement) {
+      target.scrollIntoView({ behavior: "smooth", block: "center" });
+      if (target.id === "note-pause") target.focus();
+    }
   };
 
   const sign = async () => {
@@ -372,7 +434,7 @@ function Agent({ pack, sheet, noteCase, onSigned, onSeek }: Props & { sheet: Bea
   const subtitle = layout ? sheet.procedure : "Laparoscopic cholecystectomy · PAC document: none";
   const title = layout ? pack.meta.case_label : `Case ${noteCase} · 73M`;
   return (
-    <section data-note-agent={sheet.id} className="@container overflow-hidden border border-zinc-300 bg-white">
+    <section ref={rootRef} data-note-agent={sheet.id} className="@container overflow-hidden border border-zinc-300 bg-white">
       <div className="border-b border-zinc-200 bg-zinc-950 px-4 py-4 text-white sm:px-5">
         <div className="flex flex-wrap items-start gap-3 sm:gap-4">
           <div>
@@ -422,10 +484,9 @@ function Agent({ pack, sheet, noteCase, onSigned, onSeek }: Props & { sheet: Bea
           <div className="mt-4 flex items-start gap-2 border border-sky-200 bg-sky-50 px-3 py-2.5 text-sm text-sky-950">
             {speechAvailable ? <Volume2 className="mt-0.5 size-4 shrink-0 text-sky-700" /> : <Mic className="mt-0.5 size-4 shrink-0 text-sky-700" />}
             <div>
-              <p className="font-mono text-[9px] font-bold uppercase tracking-wider text-sky-700">One gap</p>
-              <p className="mt-0.5">{gap}</p>
+              <p className="font-mono text-[9px] font-bold uppercase tracking-wider text-sky-700">Question</p>
+              <p data-question className="mt-0.5">{gap}</p>
             </div>
-            <Badge className="ml-auto rounded-full bg-white text-sky-800">{state.questionsAsked}/3</Badge>
           </div>
         ) : null}
 
@@ -455,6 +516,12 @@ function Agent({ pack, sheet, noteCase, onSigned, onSeek }: Props & { sheet: Bea
 
         {error ? <p role="alert" className="mt-3 text-xs text-red-700">{error}</p> : null}
 
+        {layout && !state.signed ? (
+          <NoteProposals pack={pack} sheet={sheet} state={state} candidates={candidates} disabled={busy} onSeek={onSeek} onInsert={(candidateId, slot) => void act({ action: "insert", candidateId, ...(slot ? { slot } : {}) })} />
+        ) : null}
+
+        {layout ? <NoteNabh sheet={sheet} state={state} onJump={jump} /> : null}
+
         <div className="mt-5 grid gap-3 @lg:grid-cols-[1fr_auto]">
           <div className="border border-zinc-200 bg-zinc-50 p-4">
             <div className="mb-3 flex items-center gap-2">
@@ -464,6 +531,7 @@ function Agent({ pack, sheet, noteCase, onSigned, onSeek }: Props & { sheet: Bea
             </div>
             {layout ? (
               <div data-note-body className="space-y-3">
+                <p data-note-when className="text-[11px] text-zinc-500">{[pack.meta.date, pack.meta.start && pack.meta.end ? `${pack.meta.start}–${pack.meta.end}` : ""].filter(Boolean).join(" · ")}</p>
                 {sheet.slots.map((slot) => {
                   const row = conflicts(state).find((entry) => entry.slot === slot.id);
                   const picked = row ? row.options.some((option) => option.index === state.picks[slot.id]) : true;
@@ -474,14 +542,39 @@ function Agent({ pack, sheet, noteCase, onSigned, onSeek }: Props & { sheet: Bea
                       <p className="font-mono text-[9px] font-bold uppercase tracking-wider text-zinc-500">{slotLabel(slot)}</p>
                       {shown.filter((entry) => picked || !entry.line.value).map(({ line, index }) => {
                         const seekable = line.t_rel_ms !== null && line.source !== "ot_note" && line.source !== "none";
+                        const cites = (line as NoteLineEx).cites;
                         const body = <>{line.text}<SourceMark source={line.source} who={who(line.cite)} /></>;
                         const buttonBody = <span className="text-xs leading-5">{body}</span>;
-                        return seekable ? (
-                          <button key={index} type="button" data-note-line={slot.id} data-source={line.source} data-seek={line.t_rel_ms} onClick={() => onSeek?.(line.t_rel_ms as number)} className="mt-0.5 block w-full text-left text-xs leading-5 text-zinc-800 hover:text-zinc-950 hover:underline">
-                            {buttonBody}
-                          </button>
-                        ) : (
-                          <p key={index} data-note-line={slot.id} data-source={line.source} className="mt-0.5 text-xs leading-5 text-zinc-800">{body}</p>
+                        const at = seekable ? roomClock(pack, line.t_rel_ms as number) : null;
+                        const citeAttr = cites?.length ? { "data-cites": cites.join(" ") } : {};
+                        return (
+                          <div key={index} data-note-line-row className="mt-0.5 flex items-start gap-1">
+                            {editing === index ? (
+                              <form
+                                className="flex w-full flex-wrap items-end gap-2"
+                                onSubmit={(event) => {
+                                  event.preventDefault();
+                                  void act({ action: "edit", index, text: editText }).then((ok) => { if (ok) setEditing(null); });
+                                }}
+                              >
+                                <Textarea aria-label="Edit sentence" data-note-edit value={editText} onChange={(event) => setEditText(event.target.value)} className="min-h-16 flex-1 basis-56 rounded-sm border-zinc-300 text-xs" />
+                                <Button type="submit" size="sm" disabled={busy || !editText.trim()} className="min-h-11 rounded-sm @lg:min-h-8">Save</Button>
+                                <Button type="button" size="sm" variant="outline" onClick={() => setEditing(null)} className="min-h-11 rounded-sm @lg:min-h-8">Cancel</Button>
+                              </form>
+                            ) : seekable ? (
+                              <button type="button" data-note-line={slot.id} data-source={line.source} data-seek={line.t_rel_ms} {...citeAttr} onClick={() => onSeek?.(line.t_rel_ms as number)} className="block min-h-6 min-w-0 flex-1 text-left text-xs leading-5 text-zinc-800 hover:text-zinc-950 hover:underline" title={at ? `Go to ${at}` : undefined}>
+                                {buttonBody}
+                              </button>
+                            ) : (
+                              <p data-note-line={slot.id} data-source={line.source} {...citeAttr} className="min-w-0 flex-1 text-xs leading-5 text-zinc-800">{body}</p>
+                            )}
+                            {layout && !state.signed && editing !== index ? (
+                              <span className="flex shrink-0 items-center">
+                                <button type="button" data-note-edit-open={index} aria-label="Edit sentence" disabled={busy} onClick={() => { setEditing(index); setEditText(line.text); }} className="inline-flex size-11 items-center justify-center text-zinc-500 hover:text-zinc-900 disabled:opacity-50 @lg:size-7"><Pencil className="size-3.5" aria-hidden /></button>
+                                <button type="button" data-note-remove={index} aria-label="Remove sentence" disabled={busy} onClick={() => void act({ action: "remove", index })} className="inline-flex size-11 items-center justify-center text-zinc-500 hover:text-zinc-900 disabled:opacity-50 @lg:size-7"><X className="size-3.5" aria-hidden /></button>
+                              </span>
+                            ) : null}
+                          </div>
                         );
                       })}
                       {row && !picked ? (

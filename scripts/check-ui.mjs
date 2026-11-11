@@ -4,6 +4,7 @@
 // Needs the Playwright install from ~/.cache/eta-browser-check (see scripts/ui-text.mjs).
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
+import { createServer } from "node:http";
 import { copyFileSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
@@ -87,6 +88,27 @@ const plainSeed = JSON.stringify({ sheet: "even-tkr-v0", items: [{ slot: "drain"
 notePack("seeded-plain", { sheet: "even-tkr-v0", seed: plainSeed });
 notePack("seeded-plain-b", { sheet: "even-tkr-v0", seed: plainSeed });
 notePack("seed-no-sheet", { sheet: null, seed: seedFixture });
+// noteprop: a generic-sheet pack with clinical lines that fit a section (specimens, counts), one that fits none, and a non-clinical line.
+const NP_LINES = [
+  ["np-1", 300000, "clinical", "The gallbladder was inflamed and adherent to the omentum."],
+  ["np-2", 600000, "clinical", "Specimen sent for histopathology in formalin."],
+  ["np-3", 900000, "clinical", "Pressure is holding at one ten over seventy."],
+  ["np-4", 1000000, "coordination", "Pass me the long scissors please."],
+  ["np-5", 1200000, "clinical", "Swab and needle counts are correct."],
+];
+notePack("noteprop-g", { sheet: "generic-operative-note-v0", seed: JSON.stringify({ sheet: "generic-operative-note-v0", items: [
+  { slot: "findings", text: "The gallbladder was inflamed and adherent to the omentum.", source: "heard", t_rel_ms: 300000, cite: "np-1" },
+  { slot: "postop_plan", text: "Continue antibiotics and review in the morning.", source: "none", t_rel_ms: null },
+] }) });
+{
+  const dir = join(priv, "noteprop-g");
+  mkdirSync(join(dir, "tracks"), { recursive: true });
+  writeFileSync(join(dir, "tracks/transcript.jsonl"), `${NP_LINES.map(([id, t, kind, text]) => JSON.stringify({ id, t_rel_ms: t, t_end_ms: t + 4000, role: "surgeon", text, text_en: text, lang: "en", kind, clinical_topic: "other" })).join("\n")}\n`);
+  const manifestPath = join(dir, "manifest.json");
+  const manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
+  manifest.sources = [...new Set([...(manifest.sources ?? []), "transcript"])];
+  writeFileSync(manifestPath, JSON.stringify(manifest));
+}
 notePack("seed-broken", { sheet: "even-tkr-v0", seed: '{"sheet": "even-tkr-v0", "items": [' });
 // milestones.json in the interim (wrong) shape: the case must load with no milestones and no error.
 pack(join(priv, "interim-milestones"));
@@ -94,6 +116,18 @@ writeFileSync(join(priv, "interim-milestones/derived/milestones.json"), readFile
 
 if (await fetch(url).then(() => true, () => false)) throw new Error(`port ${port} is already in use; set PORT`);
 const server = spawn("npx", ["next", "start", "-p", String(port), "-H", host], { cwd: root, env: { ...process.env, ORBOX_PRIVATE_CASES_DIR: priv }, stdio: "ignore", detached: true });
+// A second server with a key present, its speech upstream pointed at a stand-in (ports PORT+1 and PORT+2). The key is not a real one.
+const stubPort = port + 1;
+const keyedPort = port + 2;
+const stubCalls = [];
+const stub = createServer((req, res) => {
+  let body = "";
+  req.on("data", (chunk) => { body += chunk; });
+  req.on("end", () => { stubCalls.push(body); res.writeHead(200, { "content-type": "audio/mpeg" }); res.end(Buffer.from("ID3stub")); });
+});
+await new Promise((resolve) => stub.listen(stubPort, "127.0.0.1", resolve));
+const keyedUrl = `http://127.0.0.1:${keyedPort}`;
+const keyed = spawn("npx", ["next", "start", "-p", String(keyedPort), "-H", "127.0.0.1"], { cwd: root, env: { ...process.env, ORBOX_PRIVATE_CASES_DIR: priv, ELEVENLABS_API_KEY: "stand-in-not-a-key", ELEVENLABS_BASE_URL: `http://127.0.0.1:${stubPort}` }, stdio: "ignore", detached: true });
 let failures = 0;
 let passes = 0;
 let skips = 0;
@@ -106,13 +140,15 @@ const check = async (name, fn) => {
 const finish = async (browser) => {
   await browser?.close().catch(() => undefined);
   try { process.kill(-server.pid); } catch {}
+  try { process.kill(-keyed.pid); } catch {}
+  stub.close();
   rmSync(work, { recursive: true, force: true });
   console.log(`\nPASS ${passes} / FAIL ${failures} / SKIP ${skips}`);
   console.log(failures ? `${failures} check(s) FAILED` : blockedSkips ? `${blockedSkips} seeded check(s) skipped while the pack declares note_agent` : "all UI checks passed");
   process.exit(failures || blockedSkips ? 1 : 0);
 };
 for (let i = 0; i < 60; i += 1) {
-  try { if ((await fetch(url)).ok) break; } catch {}
+  try { if ((await fetch(url)).ok && (await fetch(keyedUrl)).ok) break; } catch {}
   await new Promise((r) => setTimeout(r, 500));
 }
 
@@ -1536,7 +1572,7 @@ await check("UA3 Surgeon view of a recorded case with no sheet opens a usable no
   const headings = ["Pre-operative diagnosis", "Procedure performed", "Surgeon and assistants", "Anaesthesia", "Findings", "Steps of the operation", "Implants", "Specimens", "Blood loss", "Complications", "Counts", "Post-operative plan"];
   const text = await agent().innerText();
   for (const h of headings) assert.ok(text.toLowerCase().includes(h.toLowerCase()), `heading ${h}`);
-  assert.equal(await agent().locator("[data-open-question]").count(), 12, "every section is an open question");
+  assert.equal(await agent().locator("[data-open-question]").count(), 14, "every section is an open question (12 headings plus post-operative diagnosis and drains)");
   await page.locator("#note-pause").fill("Blood loss was 150 mL.");
   await page.getByRole("button", { name: "Commit pause" }).click();
   await page.waitForSelector("[data-note-slot=blood_loss]");
@@ -1589,6 +1625,216 @@ await check("UA3 Surgeon view of a recorded case with no sheet opens a usable no
     } finally { await b.close(); }
   });
 }
+// ---- demo-noteprop: proposals, spoken questions on every sheet, NABH list, voice loop
+const NP = "noteprop-g";
+const npState = async (sessionId) => (await noteGet(NP, sessionId)).state;
+const npPost = (sessionId, body) => post("/api/note-agent", { sessionId, caseId: NP, ...body });
+const SAYS = (() => {
+  const lap = JSON.parse(readFileSync(join(root, "lib/note-agent/lap-chole-beat-sheet.json"), "utf8")).slots.flatMap((slot) => (slot.mouth.say ? [slot.mouth.say] : []));
+  const extras = JSON.parse(readFileSync(join(root, "src/lib/note-agent/sheet-extras.json"), "utf8")).sheets;
+  return [...new Set([...lap, ...Object.values(extras).flatMap((sheet) => Object.values(sheet.say))])];
+})();
+
+await check("NP1 proposals: insert puts the pack's sentence in the slot with its source, time and citation ids; edit keeps them; remove offers it again", async () => {
+  const id = "np-insert";
+  const before = await npState(id);
+  assert.ok(!before.lines.some((line) => line.slot === "specimens"), "nothing is inserted without an action");
+  const inserted = await npPost(id, { action: "insert", candidateId: "lnp-2" });
+  assert.equal(inserted.status, 200, JSON.stringify(inserted.json));
+  const line = inserted.json.state.lines.find((entry) => entry.from === "lnp-2");
+  assert.deepEqual([line.slot, line.source, line.t_rel_ms, line.cite, line.cites], ["specimens", "heard", 600000, "np-2", ["np-2"]]);
+  const index = inserted.json.state.lines.indexOf(line);
+  const edited = await npPost(id, { action: "edit", index, text: "Gallbladder sent for histopathology." });
+  assert.equal(edited.status, 200);
+  const after = edited.json.state.lines[index];
+  assert.deepEqual([after.text, after.source, after.t_rel_ms, after.cites, after.from], ["Gallbladder sent for histopathology.", "heard", 600000, ["np-2"], "lnp-2"]);
+  assert.match(edited.json.state.draftNote, /Gallbladder sent for histopathology\./);
+  assert.equal((await npPost(id, { action: "edit", index, text: "  " })).status, 400);
+  assert.equal((await npPost(id, { action: "edit", index: 99, text: "x" })).status, 400);
+  const removed = await npPost(id, { action: "remove", index });
+  assert.equal(removed.status, 200);
+  assert.ok(!removed.json.state.lines.some((entry) => entry.from === "lnp-2"));
+  assert.equal(removed.json.state.slots.specimens, "empty");
+  assert.equal((await npPost(id, { action: "insert", candidateId: "lnp-2" })).status, 200, "offered again after removal");
+  assert.equal((await npPost(id, { action: "insert", candidateId: "lnope" })).status, 400, "only the pack's sentences");
+  assert.equal((await npPost(id, { action: "insert", candidateId: "lnp-4" })).status, 400, "a non-clinical line is not a proposal");
+});
+await check("NP2 not placed: a clinical line that fits no section needs a section; it can be sent to any section", async () => {
+  const id = "np-place";
+  assert.equal((await npPost(id, { action: "insert", candidateId: "lnp-3" })).status, 400, "no section named");
+  assert.equal((await npPost(id, { action: "insert", candidateId: "lnp-3", slot: "no_such_slot" })).status, 400);
+  const placed = await npPost(id, { action: "insert", candidateId: "lnp-3", slot: "complications" });
+  assert.equal(placed.status, 200);
+  const line = placed.json.state.lines.find((entry) => entry.from === "lnp-3");
+  assert.deepEqual([line.slot, line.cites], ["complications", ["np-3"]]);
+});
+await check("NP3 questions: only for required elements the note and the record leave empty, in dictation order, three at most; the answer goes in the slot asked about", async () => {
+  const id = "np-ask";
+  const asked = [];
+  let res = await npPost(id, { action: "ask" });
+  assert.equal(res.status, 200);
+  for (let n = 0; n < 4; n += 1) {
+    const slot = res.json.state.pendingQuestionSlot;
+    if (!res.json.say) { assert.equal(slot, null); break; }
+    asked.push([slot, res.json.say]);
+    assert.ok(SAYS.includes(res.json.say));
+    res = await npPost(id, { text: `Answer ${n + 1} for the note.` });
+    assert.equal(res.status, 200);
+    const state = res.json.state;
+    assert.ok(state.lines.some((line) => line.slot === asked[n][0] && line.text === `Answer ${n + 1} for the note.`), "the answer is in the slot it asked about");
+  }
+  assert.deepEqual(asked.map(([slot]) => slot), ["pre_op_diagnosis", "procedure_performed", "implants"], "dictation order, 3 at most");
+  assert.equal(res.json.say, null, "the cap holds");
+  assert.equal(res.json.state.questionsAsked, 3);
+  // The record holds findings (seed), specimens and counts (waiting sentences), the post-operative plan (seed): never asked.
+  for (const slot of ["findings", "specimens", "counts", "postop_plan"]) assert.ok(!asked.some(([asked_]) => asked_ === slot), slot);
+  assert.equal((await npPost("np-ask-2", { action: "ask" })).json.say, "What was the pre-operative diagnosis?");
+  const again = await npPost("np-ask-2", { action: "ask" });
+  assert.equal(again.json.say, "What was the pre-operative diagnosis?", "a waiting question is repeated");
+  assert.equal(again.json.state.questionsAsked, 1, "and not counted twice");
+});
+await check("NP4 every sheet speaks: the knee, open facial and generic sheets ask for what they lack; no question on a slot the record holds", async () => {
+  const asked = async (caseId) => {
+    const res = await post("/api/note-agent", { sessionId: `np-sheet-${caseId}`, caseId, action: "ask" });
+    assert.equal(res.status, 200, caseId);
+    return res.json;
+  };
+  const knee = await asked("seeded-note");
+  assert.ok(knee.say && SAYS.includes(knee.say), `knee: ${knee.say}`);
+  assert.notEqual(knee.state.pendingQuestionSlot, "anaesthesia", "the record holds anaesthesia");
+  if (haveOpen) { const open = await asked(OPEN); assert.ok(open.say && SAYS.includes(open.say), `open: ${open.say}`); }
+  if (haveTkr) { const real = await asked(TKR); assert.ok(real.say && SAYS.includes(real.say), `tkr: ${real.say}`); for (const held of ["implant", "blood_loss", "drain", "anaesthesia", "indication_side"]) assert.notEqual(real.state.pendingQuestionSlot, held, held); }
+});
+await check("NP5 speech route (no key): says only a sheet's own lines; any other text is refused", async () => {
+  for (const text of [SAYS[0], SAYS.at(-1)]) assert.equal((await post("/api/note-agent/speech", { text })).status, 503, "an allowed line reaches the key check");
+  for (const body of [{ text: "Read this out loud." }, { text: `${SAYS[0]} ` }, { text: "" }, {}, { text: 5 }, { text: null }, { text: ["What was the blood loss?"] }]) assert.equal((await post("/api/note-agent/speech", body)).status, 400, JSON.stringify(body));
+  assert.equal((await post("/api/note-agent/speech", "{", true)).status, 400);
+});
+await check("NP6 speech route (key present, upstream stood in): every say line of every sheet is voiced, nothing else", async () => {
+  const keyedPost = (body) => fetch(`${keyedUrl}/api/note-agent/speech`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+  const before = stubCalls.length;
+  assert.ok(SAYS.length > 30, `${SAYS.length} lines`);
+  for (const text of SAYS) { const res = await keyedPost({ text }); assert.equal(res.status, 200, text); assert.equal(res.headers.get("content-type"), "audio/mpeg"); }
+  assert.equal(stubCalls.length - before, SAYS.length);
+  for (const text of ["Read this out loud.", "What was the blood loss", "Patient name please?"]) assert.equal((await keyedPost({ text })).status, 400, text);
+  assert.equal(stubCalls.length - before, SAYS.length, "a refused text never reaches the upstream");
+});
+await check("NP7 a signed note is closed: insert, edit, remove and ask change nothing", async () => {
+  const id = "np-signed";
+  assert.equal((await npPost(id, { action: "insert", candidateId: "lnp-2" })).status, 200);
+  assert.equal((await npPost(id, { action: "sign" })).status, 200, "Sign is not held back by empty required elements");
+  const before = JSON.stringify(await npState(id));
+  for (const body of [{ action: "insert", candidateId: "lnp-5" }, { action: "edit", index: 0, text: "Changed." }, { action: "remove", index: 0 }, { action: "ask" }, { text: "More words." }]) assert.equal((await npPost(id, body)).status, 409, JSON.stringify(body));
+  assert.equal(JSON.stringify(await npState(id)), before);
+  assert.ok(JSON.parse(before).lines.find((line) => line.from === "lnp-2").cites.includes("np-2"), "the signed note keeps its citation ids");
+});
+
+const npOpen = async (fresh = true) => { await surgeon(NP, fresh); await agent().waitFor(); };
+await check("NP8 the screen: proposals per section with source and room-clock time, sections with nothing marked, not placed list, no ids or status words, no overflow at 1440 and 390", async () => {
+  for (const size of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) {
+    await page.setViewportSize(size);
+    await npOpen();
+    const text = await agent().innerText();
+    const attrs = await agent().evaluate((el) => [...el.querySelectorAll("[title],[aria-label],[placeholder]")].map((n) => [n.title, n.getAttribute("aria-label"), n.getAttribute("placeholder")].join(" ")).join(" "));
+    assert.ok(!/\b(?:draft|suggest|AI)\b|\bnp-\d|\b[rt]-t?\d{4,}|\bundefined\b|\bnull\b|\bNaN\b/i.test(`${text} ${attrs}`), `${text.match(/\b(?:draft|suggest|AI)\b|\bnp-\d|\bundefined\b|\bnull\b|\bNaN\b/i)?.[0]}`);
+    const spec = agent().locator("[data-proposal-slot=specimens]");
+    assert.equal(await spec.locator("[data-proposal]").count(), 1);
+    assert.equal(await spec.locator("[data-source-mark=heard]").count(), 1);
+    assert.match(await spec.innerText(), /\b\d\d:\d\d\b/, "room-clock time");
+    assert.ok((await agent().locator("[data-proposal-slot][data-no-candidate]").count()) >= 5, "sections with nothing are marked");
+    assert.equal(await agent().locator("[data-proposal-slot=steps]").getAttribute("data-no-candidate"), "true");
+    assert.match(await agent().locator("[data-not-placed] summary").innerText(), /Not placed · 1$/);
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), true, `no overflow at ${size.width}`);
+    const wide = await agent().evaluate((el) => el.scrollWidth <= el.clientWidth + 1);
+    assert.ok(wide, `note block overflows at ${size.width}`);
+  }
+  await page.setViewportSize({ width: 1440, height: 900 });
+});
+await check("NP9 insert, edit, remove on the screen; the time seeks; a not-placed line goes to a section by the menu and by drag; the list shrinks", async () => {
+  await npOpen();
+  await agent().locator("[data-proposal-insert=lnp-2]").click();
+  await agent().locator("[data-note-slot=specimens] [data-note-line]").waitFor();
+  assert.equal(await agent().locator("[data-proposal=lnp-2]").count(), 0, "an inserted sentence leaves the waiting list");
+  const line = agent().locator("[data-note-slot=specimens] [data-note-line]");
+  assert.equal(await line.getAttribute("data-cites"), "np-2");
+  await line.click();
+  await page.waitForTimeout(250);
+  assert.equal(await caseTime(), 600000 / 1000 * 1000, "clicking the time seeks");
+  await agent().locator("[data-note-slot=specimens] [data-note-edit-open]").click();
+  await agent().locator("[data-note-edit]").fill("Gallbladder sent for histopathology.");
+  await agent().getByRole("button", { name: "Save" }).click();
+  await page.waitForFunction(() => document.body.innerText.includes("Gallbladder sent for histopathology."));
+  assert.equal(await agent().locator("[data-note-slot=specimens] [data-note-line]").getAttribute("data-cites"), "np-2", "citation ids survive the edit");
+  await agent().locator("[data-note-slot=specimens] [data-note-remove]").click();
+  await agent().locator("[data-proposal=lnp-2]").waitFor();
+  assert.equal(await agent().locator("[data-note-slot=specimens]").count(), 0);
+  // not placed: by the menu
+  await agent().locator("[data-not-placed] summary").click();
+  await agent().locator("[data-proposal-menu=lnp-3]").selectOption("complications");
+  await agent().locator("[data-note-slot=complications] [data-note-line]").waitFor();
+  assert.match(await agent().locator("[data-note-slot=complications]").innerText(), /Pressure is holding/);
+  assert.match(await agent().locator("[data-not-placed] summary").innerText(), /Not placed · 0$/);
+  // a waiting sentence dragged to another section
+  await agent().locator("[data-proposal=lnp-5]").dragTo(agent().locator("[data-proposal-slot=steps]"));
+  await agent().locator("[data-note-slot=steps] [data-note-line]").waitFor();
+  assert.match(await agent().locator("[data-note-slot=steps]").innerText(), /counts are correct/);
+});
+await check("NP10 NABH: the list names exactly the required elements that are empty; a tap jumps to the section; Sign stays open; signing closes the list and the controls", async () => {
+  await npOpen();
+  const listed = async () => (await agent().locator("[data-nabh-missing]").evaluateAll((nodes) => nodes.map((node) => node.getAttribute("data-nabh-missing")))).sort();
+  assert.deepEqual(await listed(), ["anaesthesia", "complications", "counts", "drains", "ebl", "implants", "postop_diagnosis", "preop_diagnosis", "procedure", "specimens", "team"]);
+  await agent().locator("[data-proposal=lnp-2]").locator("[data-proposal-insert]").click();
+  await agent().locator("[data-note-slot=specimens]").waitFor();
+  assert.ok(!(await listed()).includes("specimens"), "an inserted sentence takes the element off the list");
+  await agent().locator('[data-nabh-missing="implants"]').click();
+  await page.waitForTimeout(1200);
+  const near = await agent().locator("[data-proposal-slot=implants]").evaluate((el) => { const r = el.getBoundingClientRect(); return r.top >= 0 && r.bottom <= innerHeight; });
+  assert.ok(near, "the tap brought the section into view");
+  assert.ok(await agent().getByRole("button", { name: /^Sign$/ }).isEnabled(), "Sign is not blocked");
+  await agent().getByRole("button", { name: /^Sign$/ }).click();
+  await page.waitForFunction(() => !document.querySelector("[data-nabh]") && !document.querySelector("[data-proposals]"));
+  assert.equal(await agent().locator("[data-note-remove],[data-note-edit-open]").count(), 0, "a signed note has no edit controls");
+  assert.ok((await agent().locator("[data-note-line][data-cites]").count()) >= 1, "the signed note still shows where sentences came from");
+  assert.equal(await agent().locator("[data-note-line][data-source=heard]").first().isVisible(), true);
+});
+await check("NP11 voice loop, typed fallback (plain http, no key): Talk shows the first question; the typed answer goes in its slot; the next question follows; three at most", async () => {
+  await npOpen();
+  await page.getByRole("button", { name: /Talk operative note/ }).click();
+  await agent().locator("[data-question]").waitFor();
+  assert.equal(await agent().locator("[data-question]").innerText(), "What was the pre-operative diagnosis?");
+  await page.locator("#note-pause").fill("Acute calculous cholecystitis.");
+  await page.getByRole("button", { name: "Commit pause" }).click();
+  await page.waitForSelector("[data-note-slot=pre_op_diagnosis]");
+  assert.match(await agent().locator("[data-note-slot=pre_op_diagnosis]").innerText(), /Acute calculous cholecystitis\./);
+  await page.waitForFunction(() => document.querySelector("[data-question]")?.textContent === "What procedure did you perform?");
+});
+await check("NP12 voice loop, key present: Talk asks, the question is voiced through the speech route, then listening is attempted; the answer lands in its slot", async () => {
+  const b = await launch();
+  try {
+    const ctx = await b.newContext({ viewport: { width: 1440, height: 900 } });
+    const p = await ctx.newPage();
+    const order = [];
+    p.on("request", (r) => { const u = new URL(r.url()); if (u.pathname.startsWith("/api/note-agent")) order.push(`${r.method()} ${u.pathname}${r.postData()?.includes('"action":"ask"') ? " ask" : ""}`); });
+    await p.route("**/api/note-agent/speech-token", (route) => route.fulfill({ status: 503, json: { available: false } }));
+    await p.goto(keyedUrl, { waitUntil: "networkidle" });
+    await p.selectOption("#case-select", NP);
+    await p.getByRole("button", { name: "Surgeon", exact: true }).click();
+    await p.waitForTimeout(600);
+    await p.getByRole("button", { name: /Talk operative note/ }).click();
+    await p.locator("[data-question]").waitFor();
+    await p.waitForFunction(() => document.querySelector("[data-question]")?.textContent === "What was the pre-operative diagnosis?");
+    await p.waitForTimeout(800);
+    const iAsk = order.findIndex((entry) => entry.endsWith(" ask"));
+    const iSpeech = order.findIndex((entry) => entry === "POST /api/note-agent/speech");
+    const iToken = order.findIndex((entry) => entry === "POST /api/note-agent/speech-token");
+    assert.ok(iAsk >= 0 && iSpeech > iAsk && iToken > iSpeech, `ask, then speech, then listening: ${order.join(" | ")}`);
+    await p.locator("#note-pause").fill("Acute calculous cholecystitis.");
+    await p.getByRole("button", { name: "Commit pause" }).click();
+    await p.waitForSelector("[data-note-slot=pre_op_diagnosis]");
+    await ctx.close();
+  } finally { await b.close(); }
+});
+
 await check("0 console errors", async () => assert.deepEqual(consoleErrors, []));
 if (process.env.UI_DEBUG) console.log(consoleErrors.slice(0, 5));
 await finish(browser);

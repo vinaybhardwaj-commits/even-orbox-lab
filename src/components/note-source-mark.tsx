@@ -1,0 +1,13 @@
+import type { NoteSeedSource } from "@/lib/case-types";
+
+const SOURCE_WORDS: Record<NoteSeedSource, string> = { ot_note: "OT note", heard: "Heard", film: "Film", monitor: "Monitor", none: "" };
+
+/** The small word that says where a sentence came from. Nothing for typed words. */
+export function SourceMark({ source, who }: { source: NoteSeedSource; who?: string }) {
+  if (!SOURCE_WORDS[source]) return null;
+  return (
+    <span data-source-mark={source} title={who ? `${SOURCE_WORDS[source]} · ${who}` : undefined} className="ml-1.5 inline-block rounded-sm border border-zinc-300 bg-zinc-100 px-1 py-px align-middle font-mono text-[9px] font-semibold uppercase tracking-wide text-zinc-600">
+      {SOURCE_WORDS[source]}
+    </span>
+  );
+}

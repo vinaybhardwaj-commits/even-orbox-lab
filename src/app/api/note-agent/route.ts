@@ -6,18 +6,29 @@ import {
   bySlot,
   compileVisualList,
   conflicts,
-  emptyState,
   keywordUpdate,
   layoutDraft,
-  resolveNoteSheet,
   unresolvedConflicts,
   type BeatSheet,
   type NoteAgentState,
-  type NoteLine,
   type SlotStatus,
 } from "@/lib/note-agent";
+import {
+  NoteEditError,
+  answerQuestion,
+  buildCandidates,
+  editLine,
+  insertCandidate,
+  markAsked,
+  nextQuestion,
+  removeLine,
+  resolveSheet,
+  startState,
+  type Candidate,
+  type NoteLineEx,
+} from "@/lib/note-agent/extras";
 import type { NoteSeed } from "@/lib/case-types";
-import { readNoteContext } from "@/lib/read-case";
+import { readCase, readNoteContext } from "@/lib/read-case";
 import { loadSession, saveSession } from "@/lib/note-agent-store";
 
 export const runtime = "nodejs";
@@ -34,7 +45,8 @@ const sessionKey = (context: Context, sessionId: string) => `${context.noteCase}
 const bad = (error: string, status = 400) => Response.json({ error }, { status });
 
 type RequestBody = {
-  action?: "commit" | "sign" | "pick";
+  action?: "commit" | "sign" | "pick" | "insert" | "edit" | "remove" | "ask";
+  candidateId?: string;
   sessionId?: string;
   caseId?: string;
   text?: string;
@@ -43,35 +55,59 @@ type RequestBody = {
   currentState?: NoteAgentState;
 };
 
-type Context = { sheet: BeatSheet; noteCase: string; seed: NoteSeed | null };
+type Context = { sheet: BeatSheet; noteCase: string; seed: NoteSeed | null; candidates: Candidate[] };
+
+/** Proposals come from the pack (seed, transcript, events), never from the request. A pack that cannot be read gives the seed alone. */
+async function candidatesFor(caseId: string, sheet: BeatSheet, seed: NoteSeed | null): Promise<Candidate[]> {
+  if (!bySlot(sheet)) return [];
+  try {
+    const pack = await readCase(caseId);
+    return buildCandidates(sheet, seed, pack.transcript, pack.events);
+  } catch {
+    return buildCandidates(sheet, seed, null, null);
+  }
+}
 
 /** The sheet and seed come from the pack, never from the request. */
 async function contextFor(caseId: string | null | undefined): Promise<Context | null> {
   if (!caseId) return null;
   const found = await readNoteContext(caseId);
-  const resolved = found ? resolveNoteSheet(found.manifest) : null;
+  const resolved = found ? resolveSheet(found.manifest) : null;
   if (!found || !resolved) return null;
-  return { sheet: resolved.sheet, noteCase: resolved.noteCase, seed: found.seed };
+  return { sheet: resolved.sheet, noteCase: resolved.noteCase, seed: found.seed, candidates: await candidatesFor(caseId, resolved.sheet, found.seed) };
 }
+
+const startFor = (context: Context) => startState(context.noteCase, context.sheet, context.seed, context.candidates);
 
 /** Rebuild from the pack, then take over only what is valid in the client's copy. Used when the server has no session. */
 function safeClientState(context: Context, value: NoteAgentState | undefined): NoteAgentState {
-  const base = emptyState(context.noteCase, context.sheet, context.seed);
+  const base = startFor(context);
   if (!value || value.caseId !== context.noteCase || value.sheetId !== context.sheet.id) return base;
   const known = new Set(context.sheet.slots.map((slot) => slot.id));
   const slots = Object.fromEntries(context.sheet.slots.map((slot) => {
     const status = value.slots?.[slot.id];
     return [slot.id, VALID_STATUSES.has(status) ? status : base.slots[slot.id]];
   })) as NoteAgentState["slots"];
-  let lines = base.lines;
+  let lines: NoteLineEx[] = base.lines;
   let picks: NoteAgentState["picks"] = {};
   if (bySlot(context.sheet)) {
-    const seeded = base.lines.length;
-    const typed = (Array.isArray(value.lines) ? value.lines : []).slice(seeded, seeded + 60).flatMap((line): NoteLine[] =>
-      line && known.has(line.slot) && line.source === "none" && line.t_rel_ms === null && typeof line.text === "string" && line.text.trim() && line.text.length <= 600
-        ? [{ slot: line.slot, text: line.text.trim(), source: "none", t_rel_ms: null, ...(typeof line.value === "string" && line.value ? { value: line.value.slice(0, 600) } : {}) }]
-        : []);
-    lines = [...base.lines, ...typed];
+    const byId = new Map(context.candidates.map((candidate) => [candidate.id, candidate]));
+    const taken = new Set<string>();
+    // A sentence is either one of the pack's proposals (source, time and citations come from the pack, the wording from the client)
+    // or typed words (no source, no time).
+    const incoming = (Array.isArray(value.lines) ? value.lines : []) as NoteLineEx[];
+    lines = incoming.slice(0, 260).flatMap((line): NoteLineEx[] => {
+      if (!line || typeof line.text !== "string" || !line.text.trim() || line.text.length > 600 || !known.has(line.slot)) return [];
+      const text = line.text.trim();
+      if (line.from) {
+        const candidate = byId.get(line.from);
+        if (!candidate || taken.has(candidate.id)) return [];
+        taken.add(candidate.id);
+        return [{ slot: line.slot, text, source: candidate.source, t_rel_ms: candidate.t_rel_ms, ...(candidate.cite ? { cite: candidate.cite } : {}), ...(candidate.value ? { value: candidate.value } : {}), cites: candidate.cites, from: candidate.id }];
+      }
+      if (line.source !== "none" || line.t_rel_ms !== null) return [];
+      return [{ slot: line.slot, text, source: "none", t_rel_ms: null, ...(typeof line.value === "string" && line.value ? { value: line.value.slice(0, 600) } : {}) }];
+    });
     picks = Object.fromEntries(Object.entries(value.picks ?? {}).filter(([slot, index]) => known.has(slot) && Number.isInteger(index) && index >= 0 && index < lines.length));
   }
   const next: NoteAgentState = {
@@ -80,6 +116,7 @@ function safeClientState(context: Context, value: NoteAgentState | undefined): N
     lines,
     picks,
     questionsAsked: Math.min(context.sheet.policy.max_gap_questions_per_session, Math.max(0, Number(value.questionsAsked) || 0)),
+    pendingQuestionSlot: typeof value.pendingQuestionSlot === "string" && known.has(value.pendingQuestionSlot) ? value.pendingQuestionSlot : null,
   };
   if (bySlot(context.sheet)) next.draftNote = layoutDraft(context.sheet, next);
   return next;
@@ -100,7 +137,7 @@ export async function GET(request: Request) {
   if (!context) return Response.json({ error: "This case has no note sheet" }, { status: 404 });
   const stored = await stateFor(sessionKey(context, sessionId), context);
   return Response.json({
-    state: stored?.state ?? emptyState(context.noteCase, context.sheet, context.seed),
+    state: stored?.state ?? startFor(context),
     speech: {
       realtime: Boolean(process.env.ELEVENLABS_API_KEY),
       tts: Boolean(process.env.ELEVENLABS_API_KEY),
@@ -121,8 +158,9 @@ export async function POST(request: Request) {
   if (typeof body.sessionId !== "string") return bad("sessionId must be text");
   if (body.caseId != null && typeof body.caseId !== "string") return bad("caseId must be text");
   if (body.text != null && typeof body.text !== "string") return bad("text must be text");
-  if (body.action != null && !["commit", "sign", "pick"].includes(body.action)) return bad("Unknown action");
+  if (body.action != null && !["commit", "sign", "pick", "insert", "edit", "remove", "ask"].includes(body.action)) return bad("Unknown action");
   if (body.slot != null && typeof body.slot !== "string") return bad("slot must be text");
+  if (body.candidateId != null && typeof body.candidateId !== "string") return bad("candidateId must be text");
   if (body.index != null && !Number.isInteger(body.index)) return bad("index must be a whole number");
   if (body.currentState != null && (typeof body.currentState !== "object" || Array.isArray(body.currentState))) return bad("currentState must be an object");
   const sessionId = body.sessionId.trim();
@@ -165,12 +203,54 @@ export async function POST(request: Request) {
     return Response.json({ state: signed, say: null, mode: "signed" });
   }
 
+  const slotQuestions = bySlot(machineSheet) && machineSheet.id !== LAP_SHEET_ID;
+
+  if (body.action === "insert" || body.action === "edit" || body.action === "remove") {
+    try {
+      let edited: NoteAgentState;
+      if (body.action === "insert") {
+        const candidate = context.candidates.find((entry) => entry.id === body.candidateId);
+        if (!candidate) return bad("That sentence is not in this record");
+        edited = insertCandidate(machineSheet, baseState, candidate, body.slot ?? null);
+      } else if (body.action === "edit") {
+        edited = editLine(machineSheet, baseState, Number(body.index), body.text ?? "");
+      } else {
+        edited = removeLine(machineSheet, baseState, Number(body.index));
+      }
+      await saveSession(key, { state: edited, committedText: priorText, commits: stored?.commits ?? 0 });
+      return Response.json({ state: edited, say: null, mode: "keyword" });
+    } catch (error) {
+      if (error instanceof NoteEditError) return bad(error.message);
+      throw error;
+    }
+  }
+
+  if (body.action === "ask") {
+    // The button opens with the first question the record cannot answer. A question already waiting is repeated, not counted again.
+    if (!slotQuestions) return Response.json({ state: baseState, say: null, mode: "keyword" });
+    const waiting = baseState.pendingQuestionSlot ? machineSheet.slots.find((slot) => slot.id === baseState.pendingQuestionSlot) : null;
+    if (waiting?.mouth.say) return Response.json({ state: baseState, say: waiting.mouth.say, mode: "keyword" });
+    const question = nextQuestion(machineSheet, baseState, context.candidates);
+    if (!question?.mouth.say) return Response.json({ state: baseState, say: null, mode: "keyword" });
+    const asked = markAsked(baseState, question);
+    await saveSession(key, { state: asked, committedText: priorText, commits: stored?.commits ?? 0 });
+    return Response.json({ state: asked, say: question.mouth.say, mode: "keyword" });
+  }
+
   const latestCommit = body.text?.trim();
   if (!latestCommit) return bad("A committed speech segment is required");
   if (stored && stored.commits >= MAX_COMMITS) return bad("Too many lines in this session", 413);
   const committedText = [priorText, latestCommit].filter(Boolean).join(" ");
-  let nextState = keywordUpdate(machineSheet, baseState, latestCommit, committedText);
-  const fallbackGap = allowedGap(machineSheet, nextState, committedText, machineSheet.id === LAP_SHEET_ID ? LAP_AGE : 0);
+  // On a slot sheet the words said after a question go in the slot it asked about; otherwise they are placed by their words.
+  const isAnswer = slotQuestions && Boolean(baseState.pendingQuestionSlot);
+  let nextState = isAnswer
+    ? answerQuestion(machineSheet, baseState, latestCommit)
+    : keywordUpdate(machineSheet, baseState, latestCommit, committedText);
+  // The lap sheet keeps its own gap rules; every other sheet asks for what its required elements still lack.
+  // On a slot sheet a question is asked when the surgeon presses Talk and then follows each answer; free dictation is never interrupted.
+  const fallbackGap = slotQuestions
+    ? (isAnswer ? nextQuestion(machineSheet, nextState, context.candidates) : null)
+    : allowedGap(machineSheet, nextState, committedText, machineSheet.id === LAP_SHEET_ID ? LAP_AGE : 0);
   let selectedGapId: string | null = fallbackGap?.id ?? null;
   let mode: "gateway" | "keyword" = "keyword";
 

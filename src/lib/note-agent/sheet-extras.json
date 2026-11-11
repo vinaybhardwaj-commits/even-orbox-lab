@@ -1,0 +1,613 @@
+{
+  "role": "Additions to the note sheets in lib/note-agent: spoken questions (mouth), slots the NABH operative-note elements need, and the NABH element lists. Read by src/lib/note-agent/extras.ts.",
+  "nabh_source": "Element names: owner brief for demo-noteprop, 11 Nov 2026 (the list of required operative-note elements). The NABH standard text itself was not available here: clause numbers and exact wording are UNVERIFIED and are not quoted anywhere.",
+  "cap_per_session": 3,
+  "sheets": {
+    "even-tkr-v0": {
+      "extra_slots": [
+        {
+          "id": "surgeon_assistants",
+          "label": "Surgeon and assistants",
+          "open_q": "Surgeon and assistants?",
+          "listen": [
+            "surgeon",
+            "assistant",
+            "scrub"
+          ]
+        },
+        {
+          "id": "postop_diagnosis",
+          "label": "Post-operative diagnosis",
+          "open_q": "Post-operative diagnosis?",
+          "listen": [
+            "post-operative diagnosis",
+            "postoperative diagnosis",
+            "final diagnosis"
+          ]
+        },
+        {
+          "id": "specimens",
+          "label": "Specimens",
+          "open_q": "Specimens sent?",
+          "listen": [
+            "specimen",
+            "histopath",
+            "sent for"
+          ]
+        },
+        {
+          "id": "counts",
+          "label": "Counts",
+          "open_q": "Instrument, swab and needle counts?",
+          "listen": [
+            "count",
+            "swab",
+            "sponge",
+            "needle"
+          ]
+        }
+      ],
+      "say": {
+        "indication_side": "What was the indication, and which side?",
+        "postop_diagnosis": "Post-operative diagnosis?",
+        "findings": "What did you find in the joint?",
+        "implant": "Which implant system, and the sizes for each knee?",
+        "specimens": "Any specimen sent?",
+        "drain": "Did you leave a drain?",
+        "blood_loss": "What was the blood loss?",
+        "counts": "Were the counts correct?",
+        "complications": "Any complication?",
+        "postop_plan": "What is the post-operative plan?",
+        "surgeon_assistants": "Who assisted you?",
+        "anaesthesia": "What anaesthesia was used?"
+      },
+      "never_ask": [
+        "tourniquet",
+        "antibiotic_txa",
+        "cement",
+        "dressing",
+        "closure",
+        "approach",
+        "bone_cuts",
+        "extra_procedures"
+      ],
+      "nabh": [
+        {
+          "id": "preop_diagnosis",
+          "element": "Pre-operative diagnosis",
+          "slots": [
+            "indication_side"
+          ]
+        },
+        {
+          "id": "procedure",
+          "element": "Procedure performed",
+          "slots": [
+            "indication_side",
+            "approach",
+            "bone_cuts",
+            "extra_procedures"
+          ]
+        },
+        {
+          "id": "findings",
+          "element": "Findings",
+          "slots": [
+            "findings"
+          ]
+        },
+        {
+          "id": "implants",
+          "element": "Implants with identifiers",
+          "slots": [
+            "implant"
+          ]
+        },
+        {
+          "id": "specimens",
+          "element": "Specimens sent",
+          "slots": [
+            "specimens"
+          ]
+        },
+        {
+          "id": "drains",
+          "element": "Drains",
+          "slots": [
+            "drain"
+          ]
+        },
+        {
+          "id": "ebl",
+          "element": "Estimated blood loss",
+          "slots": [
+            "blood_loss"
+          ]
+        },
+        {
+          "id": "counts",
+          "element": "Counts correct",
+          "slots": [
+            "counts"
+          ]
+        },
+        {
+          "id": "complications",
+          "element": "Complications",
+          "slots": [
+            "complications"
+          ]
+        },
+        {
+          "id": "postop_diagnosis",
+          "element": "Post-operative diagnosis",
+          "slots": [
+            "postop_diagnosis"
+          ]
+        },
+        {
+          "id": "postop_instructions",
+          "element": "Post-operative instructions",
+          "slots": [
+            "postop_plan"
+          ]
+        },
+        {
+          "id": "team",
+          "element": "Surgeon and assistants",
+          "slots": [
+            "surgeon_assistants"
+          ]
+        },
+        {
+          "id": "anaesthesia",
+          "element": "Anaesthetist and type of anaesthesia",
+          "slots": [
+            "anaesthesia"
+          ]
+        },
+        {
+          "id": "date_time",
+          "element": "Date and time",
+          "by": "record"
+        },
+        {
+          "id": "signature",
+          "element": "Signature",
+          "by": "sign"
+        }
+      ]
+    },
+    "even-open-facial-repair-v0": {
+      "extra_slots": [
+        {
+          "id": "surgeon_assistants",
+          "label": "Surgeon and assistants",
+          "open_q": "Surgeon and assistants?",
+          "listen": [
+            "surgeon",
+            "assistant",
+            "scrub"
+          ]
+        },
+        {
+          "id": "procedure_performed",
+          "label": "Procedure performed",
+          "open_q": "Procedure performed?",
+          "listen": [
+            "procedure performed",
+            "operation performed"
+          ]
+        },
+        {
+          "id": "postop_diagnosis",
+          "label": "Post-operative diagnosis",
+          "open_q": "Post-operative diagnosis?",
+          "listen": [
+            "post-operative diagnosis",
+            "postoperative diagnosis",
+            "final diagnosis"
+          ]
+        },
+        {
+          "id": "specimens",
+          "label": "Specimens",
+          "open_q": "Specimens sent?",
+          "listen": [
+            "specimen",
+            "histopath",
+            "sent for"
+          ]
+        },
+        {
+          "id": "implants",
+          "label": "Implants",
+          "open_q": "Plates, screws or other implants used?",
+          "listen": [
+            "implant",
+            "plate",
+            "screw",
+            "mesh",
+            "graft"
+          ]
+        },
+        {
+          "id": "counts",
+          "label": "Counts",
+          "open_q": "Instrument, swab and needle counts?",
+          "listen": [
+            "count",
+            "swab",
+            "sponge",
+            "needle"
+          ]
+        }
+      ],
+      "say": {
+        "indication_wound": "What was the injury, and where were the wounds?",
+        "postop_diagnosis": "Post-operative diagnosis?",
+        "procedure_performed": "What procedure did you perform?",
+        "exploration": "What did you find on exploration?",
+        "implants": "Any plate, screw or other implant left in?",
+        "specimens": "Any specimen sent?",
+        "packing_drain": "Did you leave a drain?",
+        "blood_loss": "What was the blood loss?",
+        "counts": "Were the counts correct?",
+        "complications": "Any complication?",
+        "postop_plan": "What is the post-operative plan?",
+        "surgeon_assistants": "Who assisted you?",
+        "anaesthesia_airway": "What anaesthesia and airway?"
+      },
+      "never_ask": [
+        "antibiotic",
+        "debridement_irrigation",
+        "bone_dental",
+        "mucosal_repair",
+        "deep_repair",
+        "skin_closure"
+      ],
+      "nabh": [
+        {
+          "id": "preop_diagnosis",
+          "element": "Pre-operative diagnosis",
+          "slots": [
+            "indication_wound"
+          ]
+        },
+        {
+          "id": "procedure",
+          "element": "Procedure performed",
+          "slots": [
+            "procedure_performed",
+            "bone_dental",
+            "mucosal_repair",
+            "deep_repair",
+            "skin_closure"
+          ]
+        },
+        {
+          "id": "findings",
+          "element": "Findings",
+          "slots": [
+            "exploration"
+          ]
+        },
+        {
+          "id": "implants",
+          "element": "Implants with identifiers",
+          "slots": [
+            "implants"
+          ]
+        },
+        {
+          "id": "specimens",
+          "element": "Specimens sent",
+          "slots": [
+            "specimens"
+          ]
+        },
+        {
+          "id": "drains",
+          "element": "Drains",
+          "slots": [
+            "packing_drain"
+          ],
+          "match": "drain"
+        },
+        {
+          "id": "ebl",
+          "element": "Estimated blood loss",
+          "slots": [
+            "blood_loss"
+          ]
+        },
+        {
+          "id": "counts",
+          "element": "Counts correct",
+          "slots": [
+            "counts",
+            "skin_closure",
+            "packing_drain"
+          ],
+          "match": "count"
+        },
+        {
+          "id": "complications",
+          "element": "Complications",
+          "slots": [
+            "complications"
+          ]
+        },
+        {
+          "id": "postop_diagnosis",
+          "element": "Post-operative diagnosis",
+          "slots": [
+            "postop_diagnosis"
+          ]
+        },
+        {
+          "id": "postop_instructions",
+          "element": "Post-operative instructions",
+          "slots": [
+            "postop_plan",
+            "skin_closure"
+          ],
+          "match": "keep the skin|postop|post-op|diet|analges|review|come out|sutures come"
+        },
+        {
+          "id": "team",
+          "element": "Surgeon and assistants",
+          "slots": [
+            "surgeon_assistants"
+          ]
+        },
+        {
+          "id": "anaesthesia",
+          "element": "Anaesthetist and type of anaesthesia",
+          "slots": [
+            "anaesthesia_airway"
+          ]
+        },
+        {
+          "id": "date_time",
+          "element": "Date and time",
+          "by": "record"
+        },
+        {
+          "id": "signature",
+          "element": "Signature",
+          "by": "sign"
+        }
+      ]
+    },
+    "generic-operative-note-v0": {
+      "extra_slots": [
+        {
+          "id": "postop_diagnosis",
+          "label": "Post-operative diagnosis",
+          "open_q": "Post-operative diagnosis?",
+          "listen": [
+            "post-operative diagnosis",
+            "postoperative diagnosis",
+            "final diagnosis"
+          ]
+        },
+        {
+          "id": "drains",
+          "label": "Drains",
+          "open_q": "Drains?",
+          "listen": [
+            "drain"
+          ]
+        }
+      ],
+      "say": {
+        "pre_op_diagnosis": "What was the pre-operative diagnosis?",
+        "postop_diagnosis": "Post-operative diagnosis?",
+        "procedure_performed": "What procedure did you perform?",
+        "findings": "What did you find?",
+        "implants": "Any implant left in?",
+        "specimens": "Any specimen sent?",
+        "drains": "Did you leave a drain?",
+        "blood_loss": "What was the blood loss?",
+        "counts": "Were the counts correct?",
+        "complications": "Any complication?",
+        "postop_plan": "What is the post-operative plan?",
+        "surgeon_assistants": "Who assisted you?",
+        "anaesthesia": "What anaesthesia was used?"
+      },
+      "never_ask": [
+        "steps"
+      ],
+      "nabh": [
+        {
+          "id": "preop_diagnosis",
+          "element": "Pre-operative diagnosis",
+          "slots": [
+            "pre_op_diagnosis"
+          ]
+        },
+        {
+          "id": "procedure",
+          "element": "Procedure performed",
+          "slots": [
+            "procedure_performed",
+            "steps"
+          ]
+        },
+        {
+          "id": "findings",
+          "element": "Findings",
+          "slots": [
+            "findings"
+          ]
+        },
+        {
+          "id": "implants",
+          "element": "Implants with identifiers",
+          "slots": [
+            "implants"
+          ]
+        },
+        {
+          "id": "specimens",
+          "element": "Specimens sent",
+          "slots": [
+            "specimens"
+          ]
+        },
+        {
+          "id": "drains",
+          "element": "Drains",
+          "slots": [
+            "drains"
+          ]
+        },
+        {
+          "id": "ebl",
+          "element": "Estimated blood loss",
+          "slots": [
+            "blood_loss"
+          ]
+        },
+        {
+          "id": "counts",
+          "element": "Counts correct",
+          "slots": [
+            "counts"
+          ]
+        },
+        {
+          "id": "complications",
+          "element": "Complications",
+          "slots": [
+            "complications"
+          ]
+        },
+        {
+          "id": "postop_diagnosis",
+          "element": "Post-operative diagnosis",
+          "slots": [
+            "postop_diagnosis"
+          ]
+        },
+        {
+          "id": "postop_instructions",
+          "element": "Post-operative instructions",
+          "slots": [
+            "postop_plan"
+          ]
+        },
+        {
+          "id": "team",
+          "element": "Surgeon and assistants",
+          "slots": [
+            "surgeon_assistants"
+          ]
+        },
+        {
+          "id": "anaesthesia",
+          "element": "Anaesthetist and type of anaesthesia",
+          "slots": [
+            "anaesthesia"
+          ]
+        },
+        {
+          "id": "date_time",
+          "element": "Date and time",
+          "by": "record"
+        },
+        {
+          "id": "signature",
+          "element": "Signature",
+          "by": "sign"
+        }
+      ]
+    },
+    "even-lap-chole-v0": {
+      "extra_slots": [],
+      "say": {},
+      "never_ask": [
+        "cvs",
+        "close"
+      ],
+      "nabh": [
+        {
+          "id": "preop_diagnosis",
+          "element": "Pre-operative diagnosis",
+          "slots": [
+            "diagnosis"
+          ]
+        },
+        {
+          "id": "procedure",
+          "element": "Procedure performed",
+          "slots": [
+            "ports",
+            "calot",
+            "cd_control",
+            "ca_control",
+            "gb_off_bed",
+            "extraction",
+            "bailout"
+          ]
+        },
+        {
+          "id": "findings",
+          "element": "Findings",
+          "slots": [
+            "findings",
+            "adhesions"
+          ]
+        },
+        {
+          "id": "specimens",
+          "element": "Specimens sent",
+          "slots": [
+            "extraction"
+          ]
+        },
+        {
+          "id": "drains",
+          "element": "Drains",
+          "slots": [
+            "drain"
+          ]
+        },
+        {
+          "id": "complications",
+          "element": "Complications",
+          "slots": [
+            "spill"
+          ]
+        },
+        {
+          "id": "postop_instructions",
+          "element": "Post-operative instructions",
+          "slots": [
+            "postop"
+          ]
+        },
+        {
+          "id": "date_time",
+          "element": "Date and time",
+          "by": "record"
+        },
+        {
+          "id": "signature",
+          "element": "Signature",
+          "by": "sign"
+        }
+      ],
+      "not_on_sheet": [
+        "Surgeon and assistants",
+        "Anaesthetist and type of anaesthesia",
+        "Post-operative diagnosis",
+        "Implants with identifiers",
+        "Estimated blood loss",
+        "Counts correct"
+      ]
+    }
+  },
+  "dictation_order": "NABH lists are in the order a surgeon dictates; questions follow it."
+}

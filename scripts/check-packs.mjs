@@ -1229,5 +1229,46 @@ check("V9 the viewer reads no pack id: no id in src (except the public default l
   assert.ok(!/const IDS\s*=/.test(self) && !/readCase\("(x7TD|open-max|sim-lap|track-a)/.test(self));
 });
 
+check("NP-1 sheet extras: every sheet has a NABH list over real slots; every spoken question sits on a real slot, is short, ends in a question mark, and is never on the never-ask list; lap keeps its own lines", () => {
+  const extras = JSON.parse(readFileSync(join(root, "src/lib/note-agent/sheet-extras.json"), "utf8"));
+  const files = { "even-tkr-v0": "tkr-beat-sheet.json", "even-open-facial-repair-v0": "open-facial-repair-beat-sheet.json", "generic-operative-note-v0": "generic-operative-note-sheet.json", "even-lap-chole-v0": "lap-chole-beat-sheet.json" };
+  const REQUIRED = ["Surgeon and assistants", "Anaesthetist and type of anaesthesia", "Pre-operative diagnosis", "Post-operative diagnosis", "Procedure performed", "Findings", "Specimens sent", "Implants with identifiers", "Estimated blood loss", "Complications", "Counts correct", "Drains", "Post-operative instructions", "Date and time", "Signature"];
+  assert.deepEqual(Object.keys(extras.sheets).sort(), Object.keys(files).sort());
+  assert.equal(extras.cap_per_session, 3);
+  for (const [id, file] of Object.entries(files)) {
+    const sheet = JSON.parse(readFileSync(join(root, "lib/note-agent", file), "utf8"));
+    const extra = extras.sheets[id];
+    const slots = new Set([...sheet.slots.map((slot) => slot.id), ...extra.extra_slots.map((slot) => slot.id)]);
+    assert.equal(slots.size, sheet.slots.length + extra.extra_slots.length, `${id}: extra slots do not repeat a slot`);
+    const names = extra.nabh.map((item) => item.element);
+    for (const name of REQUIRED) assert.ok(names.includes(name) || (extra.not_on_sheet ?? []).includes(name), `${id}: ${name}`);
+    assert.equal(new Set(names).size, names.length, `${id}: no element twice`);
+    for (const item of extra.nabh) {
+      assert.ok(item.by ? !item.slots : item.slots?.length, `${id}/${item.id}`);
+      for (const slot of item.slots ?? []) assert.ok(slots.has(slot), `${id}: ${item.id} names ${slot}`);
+      if (item.match) new RegExp(item.match, "i");
+    }
+    for (const [slot, say] of Object.entries(extra.say)) {
+      assert.ok(slots.has(slot), `${id}: say on ${slot}`);
+      assert.ok(say.length <= 70 && say.endsWith("?"), `${id}/${slot}: ${say}`);
+      assert.ok(!extra.never_ask.includes(slot), `${id}: ${slot} is never asked`);
+      assert.ok(extra.nabh.some((item) => item.slots?.includes(slot)), `${id}: ${slot} is asked only for a required element`);
+      assert.ok(!/\b(?:patient|name|uhid|phone)\b/i.test(say), say);
+    }
+    for (const slot of extra.never_ask) assert.ok(slots.has(slot), `${id}: never_ask ${slot}`);
+    if (id !== "even-lap-chole-v0") assert.ok(Object.keys(extra.say).length >= 8, `${id}: questions`);
+  }
+  // The shipped sheets stay untouched: the spoken lines come from the extras, not from edits to lib/note-agent.
+  const lap = JSON.parse(readFileSync(join(root, "lib/note-agent/lap-chole-beat-sheet.json"), "utf8"));
+  assert.ok(lap.slots.filter((slot) => slot.mouth.say).length >= 10);
+});
+check("NP-2 speech route voices only the say lines of the sheets, refuses the rest before it looks at the key; the route takes the lines from one list", () => {
+  const route = readFileSync(join(root, "src/app/api/note-agent/speech/route.ts"), "utf8");
+  assert.ok(/speakableLines\(\)\.has\(text\)/.test(route) && !/beat-sheet\.json/.test(route));
+  assert.ok(route.indexOf("speakableLines") < route.indexOf("ELEVENLABS_API_KEY"), "the text is checked before the key");
+  const extras = readFileSync(join(root, "src/lib/note-agent/extras.ts"), "utf8");
+  assert.ok(/lap-chole-beat-sheet\.json/.test(extras) && /sheet-extras\.json/.test(extras));
+});
+
 console.log(failures ? `\n${failures} check(s) FAILED` : "\nall checks passed");
 process.exit(failures ? 1 : 0);
