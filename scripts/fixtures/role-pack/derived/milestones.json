@@ -1,0 +1,5 @@
+{"items":[
+ {"kind":"table_empty","t_rel_ms":4000000,"label":"Table empty."},
+ {"kind":"patient_on_table","t_rel_ms":100000,"label":"Patient on the table."},
+ {"kind":"draped","t_rel_ms":150000,"label":"Draped."}
+]}

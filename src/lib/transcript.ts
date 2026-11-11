@@ -49,3 +49,19 @@ export function speakerPrefix(role: string | undefined): string {
   const label = speakerLabel(role);
   return label ? `${label}: ` : "";
 }
+
+/** Window after a line ends in which it is still the "now" line. */
+export const NOW_LINGER_MS = 45000;
+
+/**
+ * The line the Even Scribe NOW line shows at case time t: the line whose span contains t (the latest to start),
+ * else the most recent line that ended within the last 45 s. Never a line that starts after t.
+ */
+export function nowLine<T extends { t_rel_ms: number; t_end_ms?: number }>(lines: T[], t: number): T | undefined {
+  const endOf = (line: T) => Math.max(line.t_rel_ms, line.t_end_ms ?? line.t_rel_ms);
+  const started = lines.filter((line) => line.t_rel_ms <= t);
+  const holding = started.filter((line) => endOf(line) >= t);
+  if (holding.length) return holding.reduce((best, line) => (line.t_rel_ms >= best.t_rel_ms ? line : best));
+  const recent = started.filter((line) => t - endOf(line) <= NOW_LINGER_MS);
+  return recent.length ? recent.reduce((best, line) => (endOf(line) >= endOf(best) ? line : best)) : undefined;
+}

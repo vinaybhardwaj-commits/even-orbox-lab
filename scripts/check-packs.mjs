@@ -30,11 +30,11 @@ if (existsSync(MONITOR_SRC)) symlinkSync(MONITOR_SRC, join(linked, "test-monitor
 symlinkSync(join(process.cwd(), "scripts/fixtures/role-pack"), join(linked, "role-fixture"));
 process.env.ORBOX_PRIVATE_CASES_DIR = linked;
 
-const { readCase, listCases, parsePhysio, parseAlarms } = require(join(build, "read-case.js"));
+const { readCase, listCases, parsePhysio, parseAlarms, parseMilestones } = require(join(build, "read-case.js"));
 const { extractiveAnswer, GENERIC_QUESTIONS } = require(join(build, "assistant.js"));
 const { latestVital, latestArterial, tracePath } = require(join(build, "physio.js"));
 const { captionModelLine } = require(join(build, "captions.js"));
-const { hasKinds, isClinical, kindWord, topicLabel, speakerLabel, speakerPrefix } = require(join(build, "transcript.js"));
+const { hasKinds, isClinical, kindWord, topicLabel, speakerLabel, speakerPrefix, nowLine } = require(join(build, "transcript.js"));
 
 let failures = 0;
 const check = (name, fn) => {
@@ -225,7 +225,7 @@ check("F4 lap role.json carries the three role-reductions strings; other packs s
   assert.equal(role.night_rail.pac, "ASA 2 · airway, allergies, comorbidities not in pack");
   assert.equal(role.what_changed_subtitle, "Three source-linked changes for receive");
   for (const k of ["airway", "allergies", "comorbidities"]) assert.equal(role.pac[k], "PAC · not in this pack");
-  for (const key of ["open", "trackA"]) {
+  for (const key of ["trackA"]) {
     assert.ok(!packs[key].role?.what_changed_subtitle && !packs[key].role?.night_rail?.pac, key);
   }
 });
@@ -351,6 +351,15 @@ check("B TKR role.json: every section the views draw is present and resolves to 
   for (const row of [...role.what_changed, ...role.room_record]) assert.ok(ids.has(row.event_id), row.event_id);
   for (const id of role.pacu_watch_event_ids ?? []) assert.ok(ids.has(id), id);
   assert.ok(packs.tkr.clips.length > 0 && packs.tkr.clips.every((clip) => !clip.media_filename));
+});
+check("B open role.json: every section the views draw is present and resolves to events; field clips exist on disk", () => {
+  const { role, events } = packs.open;
+  for (const key of ["orders_placed", "orders_now", "pacu_watch", "what_changed", "room_record", "quick_questions"]) assert.ok(role[key]?.length > 0, key);
+  for (const key of ["pac", "night_rail", "what_changed_subtitle", "safety_record"]) assert.ok(role[key], key);
+  const ids = new Set(events.map((item) => item.id));
+  for (const row of [...role.what_changed, ...role.room_record]) assert.ok(ids.has(row.event_id), row.event_id);
+  for (const id of role.pacu_watch_event_ids ?? []) assert.ok(ids.has(id), id);
+  assert.ok(packs.open.media.fieldClips.length > 0 && packs.open.media.fieldClips.every((clip) => clip.available));
 });
 check("B pack-authored answers: by question text, by topic, before the generic rules", () => {
   const base = { ...packs.tkr, events: [{ id: "e1", t_start: 1000, t_end: 2000, kind: "process", label: "Step", note: "n" }], clips: [], timeline: [], watchlist: [], alarms: [], transcript: [], handoff: { summary: "", actions: [] },
@@ -482,7 +491,7 @@ check("A5 alarm pairing: in order, end without onset, onset without end, malform
   assert.equal(parseAlarms(`{bad\n${row(1, "alarm onset: X", "X")}\n${row(2, "alarm end: X", "X")}`).length, 1);
   const chat = extractiveAnswer("Any alarms?", { ...packs.fixture, role: null }).answer;
   assert.ok(/APNEA alarm at T\+0:01:10, still active at the end/.test(chat), chat);
-  assert.equal(packs.fixture.alarms.length, 4, "fixture device log loads despite its malformed line");
+  assert.equal(packs.fixture.alarms.length, 5, "fixture device log loads despite its malformed line");
 });
 check("C speakerLabel maps theatre roles; speaker_N, unknown, empty and others have no label", () => {
   const want = { surgeon: "Surgeon", assistant_surgeon: "Assistant", anaesthetist: "Anaesthetist", scrub_nurse: "Scrub nurse", circulating_nurse: "Circulating nurse", technician: "Technician", patient: "Patient" };
@@ -500,6 +509,50 @@ check("B/A10 source: no flag words, no subline hedges, speech choice lives above
   for (const file of ["public/cases/sim-lap-chole/meta.json", "public/cases/track-a/meta.json", "scripts/generate-cases.mjs"]) assert.ok(!/PSEUDO-LC|PSEUDONYMIZED ·/.test(readFileSync(join(root, file), "utf8")), file);
   assert.equal(packs.lap.meta.patient, "73 M");
   assert.equal(packs.trackA.meta.banner, "Mindray");
+});
+
+// ---- round 2: NOW line, role labels in chat, milestones
+check("3a NOW line: span containing the clock, else last line ended within 45 s, never a future line", () => {
+  const lines = [{ id: 0, t_rel_ms: 0, t_end_ms: 5000 }, { id: 1, t_rel_ms: 10000, t_end_ms: 12000 }, { id: 2, t_rel_ms: 20000 }];
+  const at = (t) => nowLine(lines, t)?.id;
+  assert.equal(at(3000), 0);
+  assert.equal(at(5000), 0);
+  assert.equal(at(9000), 0, "line 1 starts in the future");
+  assert.equal(at(11000), 1);
+  assert.equal(at(15000), 1, "most recently ended");
+  assert.equal(at(20000), 2);
+  assert.equal(at(64000), 2, "ended 44 s ago");
+  assert.equal(at(66000), undefined, "ended 46 s ago");
+  assert.equal(nowLine([{ id: 9, t_rel_ms: 50000, t_end_ms: 60000 }], 49000), undefined, "starts after the clock");
+  assert.equal(nowLine([], 0), undefined);
+});
+check("3d chat answers and citations use capitalised role labels, never raw keys", () => {
+  const pack = bare(null, { transcript: [{ id: "n1", t_rel_ms: 9000, role: "anaesthetist", text: "blood loss is small", flags: [] }, { id: "n2", t_rel_ms: 19000, role: "assistant_surgeon", text: "drain in place", flags: [] }, { id: "n3", t_rel_ms: 29000, role: "unknown", text: "blood loss noted", flags: [] }] });
+  const a = extractiveAnswer("What was said about blood loss?", pack);
+  assert.ok(a.answer.includes("Anaesthetist: blood loss is small"), a.answer);
+  assert.ok(a.citations.some((c) => c.label.startsWith("Anaesthetist: ")));
+  const raw = /\b(anaesthetist|assistant_surgeon|scrub_nurse|circulating_nurse|speaker_\d+|unknown):/;
+  for (const key of ["open", "tkr"]) for (const question of [...(packs[key].role?.quick_questions ?? []), "What was said about blood loss?", "What antibiotics were mentioned?"]) {
+    const result = extractiveAnswer(question, packs[key]);
+    assert.ok(!raw.test(result.answer) && result.citations.every((c) => !raw.test(c.label)), `${key}: ${question}`);
+  }
+});
+check("4 milestones: missing or malformed is none; bad items skipped; sorted; fixture and open pack load", () => {
+  assert.deepEqual(parseMilestones(null), []);
+  assert.deepEqual(parseMilestones("{nope"), []);
+  assert.deepEqual(parseMilestones('{"items":"x"}'), []);
+  assert.deepEqual(parseMilestones("[]"), []);
+  const got = parseMilestones(JSON.stringify({ items: [{ kind: "table_empty", t_rel_ms: 90, label: "Out." }, { kind: "nope", t_rel_ms: 1 }, { kind: "draped", t_rel_ms: "x" }, null, { kind: "patient_on_table", t_rel_ms: 10, label: "In." }, { kind: "draped", t_rel_ms: 20 }] }));
+  assert.deepEqual(got.map((m) => [m.kind, m.t_rel_ms, m.label]), [["patient_on_table", 10, "In."], ["draped", 20, "Draped."], ["table_empty", 90, "Out."]]);
+  assert.deepEqual(packs.fixture.milestones.map((m) => m.kind), ["patient_on_table", "draped", "table_empty"]);
+  assert.equal(packs.fixture.milestones[0].label, "Patient on the table.");
+  for (const key of ["lap", "trackA", "tkr"]) assert.ok(Array.isArray(packs[key].milestones), key);
+});
+check("3 source: trace is not clamped, EtCO2 trace and tile exist, film packs get the transcript pane", () => {
+  const ui = readFileSync(join(root, "src/components/or-box.tsx"), "utf8");
+  assert.ok(!/Math\.max\(bandY, Math\.min/.test(ui) && !/points\("hr", 56, 84/.test(ui));
+  assert.ok(/data-trace="etco2"/.test(ui) && /\["EtCO₂"/.test(ui));
+  assert.ok(/timelineOnly \|\| pack\.transcript\?\.length \? <TranscriptPane/.test(ui));
 });
 
 console.log(failures ? `\n${failures} check(s) FAILED` : "\nall checks passed");

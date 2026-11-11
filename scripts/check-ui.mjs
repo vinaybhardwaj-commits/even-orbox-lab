@@ -45,6 +45,10 @@ const TKR = "x7TDbyB4H9FOgRwUZDWl";
 const tkrDir = join(process.env.ORBOX_PRIVATE_CASES_DIR ?? join(homedir(), "eta-data/orbox-private-cases"), TKR);
 const haveTkr = existsSync(join(tkrDir, "manifest.json"));
 if (haveTkr) symlinkSync(tkrDir, join(priv, TKR));
+const OPEN = "open-maxfac-hyled";
+const openDir = join(process.env.ORBOX_PRIVATE_CASES_DIR ?? join(homedir(), "eta-data/orbox-private-cases"), OPEN);
+const haveOpen = existsSync(join(openDir, "manifest.json"));
+if (haveOpen) symlinkSync(openDir, join(priv, OPEN));
 
 if (await fetch(url).then(() => true, () => false)) throw new Error(`port ${port} is already in use; set PORT`);
 const server = spawn("npx", ["next", "start", "-p", String(port)], { cwd: root, env: { ...process.env, ORBOX_PRIVATE_CASES_DIR: priv }, stdio: "ignore", detached: true });
@@ -353,7 +357,7 @@ await check("A speech lane draws clinical lines brighter in both views; the Scri
     assert.equal(await lane.locator('button[data-clinical="true"].bg-emerald-200').count(), 4, view);
     assert.equal(await lane.locator('button[data-clinical="false"].bg-emerald-900').count(), 5, view);
   }
-  await page.locator('input[aria-label="Case time"]').first().fill("22000");
+  await page.locator('input[aria-label="Case time"]').first().fill("62000");
   await page.waitForTimeout(150);
   await page.locator('[data-speech-control] [data-view="clinical"]').click();
   const scribe = async () => (await page.locator("text=Even Scribe").first().locator("..").innerText()).replace(/\s+/g, " ");
@@ -428,7 +432,7 @@ if (haveTkr) {
 // ---- demo-ui-fix (A2 A10 B C)
 const FIX = "role-fixture";
 const flat = (text) => text.replace(/\s+/g, " ");
-const CASE_IDS = ["sim-lap-chole", "track-a", FIX, ...(haveTkr ? [TKR] : [])];
+const CASE_IDS = ["sim-lap-chole", "track-a", FIX, ...(haveTkr ? [TKR] : []), ...(haveOpen ? [OPEN] : [])];
 const ROLE_NAMES = ["Surgeon", "PACU", "Night"];
 await check("A2 no sideways scroll at 390x844 on any case or view, Even Scribe line included", async () => {
   const ctx = await browser.newContext({ viewport: { width: 390, height: 844 } });
@@ -441,9 +445,12 @@ await check("A2 no sideways scroll at 390x844 on any case or view, Even Scribe l
       await p.getByRole("button", { name: role, exact: true }).click();
       await p.waitForTimeout(300);
       const lane = p.locator("[data-lane=SPEECH] button");
-      if (await lane.count() > 1) { await lane.nth(1).evaluate((el) => el.click()); await p.waitForTimeout(300); }
-      const width = await p.evaluate(() => document.documentElement.scrollWidth);
-      assert.equal(width, 390, `${id}/${role} scrollWidth ${width}`);
+      for (const mark of [-1, 1, 9]) { // untouched, a long line, the long last line
+        const count = await lane.count();
+        if (mark >= 0 && count > mark) { await lane.nth(mark).evaluate((el) => el.click()); await p.waitForTimeout(300); }
+        const width = await p.evaluate(() => document.documentElement.scrollWidth);
+        assert.equal(width, 390, `${id}/${role}/mark ${mark} scrollWidth ${width}`);
+      }
     }
   }
   await ctx.close();
@@ -464,7 +471,7 @@ await check("C roles: lines carry theatre roles, speaker_N/unknown/empty carry n
   assert.ok(!/speaker \d|unknown/i.test(await page.locator("main").innerText()), "no speaker numbers anywhere");
   await page.locator("[data-lane=SPEECH] button").nth(0).evaluate((el) => el.click());
   await page.waitForTimeout(300);
-  assert.match(flat(await page.locator("main").innerText()), /Assistant NOW ?Fixture line one/i);
+  assert.match(flat(await page.locator("main").innerText()), /Surgeon NOW ?Fixture line 0/i);
   await page.locator("[data-lane=SPEECH] button").nth(9).evaluate((el) => el.click());
   await page.waitForTimeout(300);
   const now = flat(await page.locator("main").innerText());
@@ -544,6 +551,101 @@ await check("B wide regex over text, title, aria-label, alt, placeholder: 4 case
   const rest = [...hits].filter((hit) => !/^draft @ /.test(hit));
   if (hits.size) console.log(`  wide-regex hits left: ${[...hits].join(" | ")}`);
   assert.deepEqual(rest, []);
+});
+
+// ---- round 2 (3a 3b 3c 4)
+const seekTime = async () => Number(await page.locator('input[aria-label="Case time"]').first().inputValue());
+await check("3a NOW line follows the span holding the clock, never a future line", async () => {
+  await load(FIX);
+  await page.getByRole("button", { name: "Night", exact: true }).click();
+  await page.locator('[data-view="all"]').click();
+  const marks = page.locator("[data-lane=SPEECH] button");
+  await marks.nth(1).evaluate((el) => el.click()); // t = 90 s: line 1 holds the clock (90-95 s)
+  await page.waitForTimeout(300);
+  assert.match(flat(await page.locator("main").innerText()), /Assistant NOW ?Fixture line one/i);
+  await page.locator('input[aria-label="Case time"]').first().fill("89000");
+  await page.waitForTimeout(300);
+  const now = flat(await page.locator("p:has-text('NOW')").first().innerText());
+  assert.ok(!/Fixture line one/.test(now), `line 1 starts at 90 s, so it is not shown at 89 s: ${now.slice(0, 60)}`);
+  assert.match(now, /Surgeon NOW ?Fixture line 0/i);
+});
+await check("3b films with a transcript get the Clinical / All pane; a line seeks the shared clock", async () => {
+  await load(); // lap kind is film; no media in this folder, the pane must not depend on it
+  const lapPane = page.locator("[data-transcript-pane]").first();
+  assert.ok(await lapPane.locator("[data-line]").count() > 0, "lap pane has lines");
+  const lapApi = await (await fetch(`${url}/api/cases/sim-lap-chole`)).json();
+  const lastLine = lapApi.transcript.at(-1);
+  await lapPane.locator(`[data-line="${lastLine.id}"]`).click();
+  await page.waitForTimeout(400);
+  assert.ok(Math.abs(await seekTime() - lastLine.t_rel_ms) < 5000, `lap seek moved the clock to ${await seekTime()}, line at ${lastLine.t_rel_ms}`);
+  if (haveOpen) {
+    await load(OPEN);
+    await page.getByRole("button", { name: "Night", exact: true }).click();
+    await page.waitForTimeout(500);
+    assert.ok(await page.locator("video").count() > 0, "open pack has film");
+    const pane = page.locator("[data-transcript-pane]").first();
+    const count = await pane.locator("[data-line]").count();
+    assert.ok(count > 0, "open pane has lines");
+    const first = pane.locator("[data-line]").nth(Math.min(2, count - 1));
+    const before = await seekTime();
+    await first.click();
+    await page.waitForTimeout(400);
+    assert.notEqual(await seekTime(), before, "open seek moved the clock");
+    const tiles = flat(await player().locator(".grid-cols-4").innerText());
+    assert.match(tiles, /HR/);
+  }
+});
+await check("3c traces are scaled to the data, not clamped; EtCO2 trace and alarm band", async () => {
+  await mock(FIX, (j) => { (j.physio ?? []).forEach((r) => { if (r.t <= 600000) r.hr = Math.round(50 + 80 * (Math.min(r.t, 180000) / 180000)); }); });
+  await load(FIX);
+  await page.getByRole("button", { name: "Night", exact: true }).click();
+  await page.locator("[data-lane=SPEECH] button").nth(0).evaluate((el) => el.click()); // 60 s: window 0-180 s... 
+  await page.waitForTimeout(300);
+  const green = await player().locator('path[stroke="#68d391"]').first().getAttribute("d");
+  const ys = new Set([...green.matchAll(/[ML]([\d.]+),(-?[\d.]+)/g)].map((m) => m[2]));
+  assert.ok(ys.size >= 60, `HR spans ${ys.size} distinct heights (a clamped trace flattens above 84)`);
+  await unmock(FIX);
+  await load(FIX);
+  await page.getByRole("button", { name: "Night", exact: true }).click();
+  assert.equal(await player().locator('[data-trace="etco2"]').count(), 1, "EtCO2 trace");
+  assert.match(flat(await player().locator(".grid-cols-4").innerText()), /EtCO₂/);
+  await page.locator('[data-lane=ALARMS] button[aria-label*="EtCO2"]').first().evaluate((el) => el.click());
+  await page.waitForTimeout(300);
+  const band = player().locator('rect[data-alarm-band][fill="#fcd34d"]');
+  assert.ok(await band.count() >= 1, "EtCO2 alarm shades the EtCO2 trace");
+  await mock("track-a", (j) => { (j.physio ?? []).forEach((r) => { r.etco2 = null; }); });
+  await load("track-a");
+  assert.equal(await player().locator('[data-trace="etco2"]').count(), 0, "no EtCO2 trace without values");
+  await unmock("track-a");
+  await load("track-a");
+  assert.equal(await player().locator('[data-trace="etco2"]').count(), 1, "track-a carries EtCO2 values");
+});
+await check("4 milestones: PROCESS marks with labels, room record rows, procedure time from the room clock", async () => {
+  await load(FIX);
+  await page.getByRole("button", { name: "Night", exact: true }).click();
+  await page.waitForTimeout(300);
+  const marks = page.locator("[data-lane=PROCESS] button");
+  const titles = await marks.evaluateAll((els) => els.map((el) => el.title));
+  for (const label of ["Patient on the table.", "Draped.", "Table empty."]) assert.ok(titles.some((t) => t.includes(label)), `PROCESS mark: ${label}`);
+  await page.getByRole("button", { name: "Surgeon", exact: true }).click();
+  await page.waitForTimeout(300);
+  const surgeon = flat(await page.locator("main").innerText());
+  assert.ok(surgeon.includes("Patient on the table.") && surgeon.includes("Table empty."), "room record rows");
+  assert.ok(/Procedure time 08:13–09:18/i.test(surgeon), surgeon.match(/Procedure time.{0,30}/)?.[0]);
+  await mock(FIX, (j) => { j.milestones = []; });
+  await load(FIX);
+  await page.getByRole("button", { name: "Surgeon", exact: true }).click();
+  assert.ok(!/Procedure time 08:13–09:18/i.test(flat(await page.locator("main").innerText())), "no milestones, no room-clock time");
+  await unmock(FIX);
+});
+if (haveOpen) await check("open media: every field clip URL answers 200", async () => {
+  const api = await (await fetch(`${url}/api/cases/${OPEN}`)).json();
+  assert.ok(api.media.fieldClips.length > 0);
+  for (const clip of api.media.fieldClips) {
+    const res = await fetch(`${url}${clip.url}`);
+    assert.equal(res.status, 200, clip.url);
+    await res.body?.cancel();
+  }
 });
 
 await check("0 console errors", async () => assert.deepEqual(consoleErrors, []));

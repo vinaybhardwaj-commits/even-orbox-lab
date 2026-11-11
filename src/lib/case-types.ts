@@ -178,6 +178,10 @@ export type PackAnswer = {
 };
 
 /** One alarm span from the device log (onset to end). */
+export type MilestoneKind = "patient_on_table" | "draped" | "table_empty";
+/** Room-clock milestone from derived/milestones.json. */
+export type Milestone = { id: string; kind: MilestoneKind; t_rel_ms: number; label: string };
+
 export type AlarmSpan = { id: string; t_start: number; t_end: number; label: string; still_active?: boolean };
 
 export type CasePack = {
@@ -192,6 +196,7 @@ export type CasePack = {
   transcript: TranscriptLine[] | null;
   physio: PhysioSample[];
   alarms: AlarmSpan[];
+  milestones: Milestone[];
   familySummary: string;
   captions: CaptionTrack | null;
   role: RoleData | null;

@@ -7,4 +7,4 @@
 {"id": "r6", "t_rel_ms": 240000, "t_end_ms": 245000, "role": "patient", "text": "Fixture line 6", "kind": "chatter", "flags": []}
 {"id": "r7", "t_rel_ms": 270000, "t_end_ms": 275000, "role": "unknown", "text": "Fixture line 7", "kind": "chatter", "flags": []}
 {"id": "r8", "t_rel_ms": 300000, "t_end_ms": 305000, "role": "speaker_3", "text": "Fixture line 8", "kind": "chatter", "flags": []}
-{"id": "r9", "t_rel_ms": 330000, "t_end_ms": 335000, "role": "", "text": "Fixture line 9", "kind": "chatter", "flags": []}
+{"id": "r9", "t_rel_ms": 330000, "t_end_ms": 335000, "role": "", "text": "Fixture line 9 is also deliberately long so the last line of the pack would widen the layout if it could. Fixture line 9 is also deliberately long so the last line of the pack would widen the layout if it could. Fixture line 9 is also deliberately long so the last line of the pack would widen the layout if it could. Fixture line 9 is also deliberately long so the last line of the pack would widen the layout if it could. ", "kind": "chatter", "flags": []}

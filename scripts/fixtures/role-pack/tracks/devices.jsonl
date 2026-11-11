@@ -6,3 +6,5 @@
 {"t_rel_ms": 50000, "event": "alarm end: SpO2 LOW", "alarm_key": "B"}
 {"t_rel_ms": 70000, "event": "alarm onset: APNEA", "alarm_key": "C"}
 {"t_rel_ms": 90000, "event": "lead check"}
+{"t_rel_ms": 80000, "event": "alarm onset: EtCO2 HIGH", "alarm_key": "D"}
+{"t_rel_ms": 85000, "event": "alarm end: EtCO2 HIGH", "alarm_key": "D"}

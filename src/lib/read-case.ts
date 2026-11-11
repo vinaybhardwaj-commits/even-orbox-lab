@@ -4,6 +4,8 @@ import { access, readFile, readdir, stat } from "node:fs/promises";
 import { basename, join } from "node:path";
 import type {
   AlarmSpan,
+  Milestone,
+  MilestoneKind,
   CaptionTrack,
   CaseEvent,
   CaseListItem,
@@ -204,6 +206,32 @@ export function parseAlarms(value: string | null): AlarmSpan[] {
   return spans;
 }
 
+const MILESTONE_LABELS: Record<MilestoneKind, string> = {
+  patient_on_table: "Patient on the table.",
+  draped: "Draped.",
+  table_empty: "Table empty.",
+};
+
+/** derived/milestones.json {"items":[{kind,t_rel_ms,label}]}. Missing or malformed is none; a bad item is skipped. */
+export function parseMilestones(value: string | null): Milestone[] {
+  if (!value) return [];
+  let parsed: unknown;
+  try { parsed = JSON.parse(value); } catch { return []; }
+  const items = (parsed as { items?: unknown } | null)?.items;
+  if (!Array.isArray(items)) return [];
+  return items
+    .flatMap<Milestone>((item) => {
+      const row = item as { kind?: unknown; t_rel_ms?: unknown; label?: unknown } | null;
+      const kind = row?.kind;
+      if (kind !== "patient_on_table" && kind !== "draped" && kind !== "table_empty") return [];
+      if (typeof row?.t_rel_ms !== "number" || !Number.isFinite(row.t_rel_ms) || row.t_rel_ms < 0) return [];
+      const label = typeof row.label === "string" && row.label.trim() ? row.label.trim() : MILESTONE_LABELS[kind];
+      return [{ id: "", kind, t_rel_ms: row.t_rel_ms, label }];
+    })
+    .sort((a, b) => a.t_rel_ms - b.t_rel_ms)
+    .map((item, index) => ({ ...item, id: `milestone-${index + 1}` }));
+}
+
 function parseCaptionTrack(value: string | null, clips: Clip[]): CaptionTrack | null {
   if (!value) return null;
 
@@ -339,6 +367,7 @@ export async function readCase(caseId: string): Promise<CasePack> {
     fallbackCaptionsText,
     roleText,
     devicesText,
+    milestonesText,
   ] = await Promise.all([
     json<CaseMeta>(join(base, "meta.json")),
     json<CaseEvent[]>(join(base, "derived", "events.json")),
@@ -356,6 +385,7 @@ export async function readCase(caseId: string): Promise<CasePack> {
     optionalText(join(base, "captions.json")),
     optionalText(join(base, "derived", "role.json")),
     optionalText(join(base, "tracks", "devices.jsonl")),
+    optionalText(join(base, "derived", "milestones.json")),
   ]);
 
   const transcript = parseJsonl<TranscriptLine>(transcriptText);
@@ -396,6 +426,7 @@ export async function readCase(caseId: string): Promise<CasePack> {
     transcript,
     physio: parsePhysio(physioText),
     alarms: parseAlarms(devicesText),
+    milestones: parseMilestones(milestonesText),
     familySummary: familySummary?.trim() ?? "Not in this record.",
     captions,
     role: parseRole(roleText),
