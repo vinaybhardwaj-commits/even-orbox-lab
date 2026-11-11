@@ -172,14 +172,9 @@ check("F2 real packs: gaps in the continuous trace are lifted", () => {
   }
 });
 check("F3 caption model line: never names a placeholder, unnamed model stated", () => {
-  assert.equal(captionModelLine("Gemini 3.8 Flash"), "Film read by Gemini 3.8 Flash · not verified by a surgeon");
-  assert.equal(captionModelLine(null), "Film read by an unnamed model · not verified by a surgeon");
-  assert.equal(captionModelLine(undefined), "Film read by an unnamed model · not verified by a surgeon");
-  assert.equal(captionModelLine("  "), "Film read by an unnamed model · not verified by a surgeon");
-  for (const value of ["placeholder-demo", "Placeholder-Demo", "placeholder"]) {
-    const line = captionModelLine(value);
-    assert.equal(line, "Placeholder captions · no model read this film");
-    assert.ok(!/placeholder-demo/i.test(line));
+  assert.equal(captionModelLine("Gemini 3.8 Flash"), "Captions · Gemini 3.8 Flash");
+  for (const value of [null, undefined, "  ", "placeholder-demo", "Placeholder-Demo", "placeholder"]) {
+    assert.equal(captionModelLine(value), null, String(value));
   }
   for (const key of ["lap", "open"]) assert.ok(!/placeholder/i.test(packs[key].captions?.model ?? ""), key);
 });
@@ -197,10 +192,12 @@ check("F4 lap role.json carries the three role-reductions strings; other packs s
     assert.ok(!packs[key].role?.what_changed_subtitle && !packs[key].role?.night_rail?.pac, key);
   }
 });
-check("F5 banner/film word follow manifest.flag only", () => {
-  const source = readFileSync(join(root, "src/components/or-box.tsx"), "utf8");
-  assert.ok(!/availability\.mediaField\s*\?/.test(source) && !/flag === "pseudonymized" \|\| pack\.availability/.test(source));
-  assert.ok(/"SIMULATED FILM"/.test(source) && /flag === "simulated" \? "SIMULATED"/.test(source));
+check("F5 status labels are absent from the UI source; manifest.flag stays in data", () => {
+  const source = readFileSync(join(root, "src/components/or-box.tsx"), "utf8") + readFileSync(join(root, "src/lib/captions.ts"), "utf8");
+  for (const text of ["SIMULATED", "PSEUDONYMIZED", "REAL CASE", "REAL FILM", "CASE PACKAGE", "NO FILM IN THIS DROP", "not run on this film", "not verified by a surgeon", "Film read by", "Chat is not part of the chart", "Answers only from this case record"]) {
+    assert.ok(!source.includes(text), text);
+  }
+  assert.ok(!/function Banner\b|<Banner\b/.test(source));
   assert.deepEqual([packs.lap.manifest.flag, packs.trackA.manifest.flag, packs.tkr.manifest.flag, packs.open.manifest.flag], ["simulated", "pseudonymized", "real", "real"]);
 });
 check("F9 typecheck script runs typegen first", () => {

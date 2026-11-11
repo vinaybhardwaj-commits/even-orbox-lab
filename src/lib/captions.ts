@@ -1,7 +1,6 @@
-/** The honest provenance line shown whenever film captions are available. Never names a placeholder as a model. */
-export function captionModelLine(model: string | null | undefined): string {
+/** Caption provenance line: "Captions · <model>". No usable model name => no line. */
+export function captionModelLine(model: string | null | undefined): string | null {
   const name = model?.trim() ?? "";
-  if (!name) return "Film read by an unnamed model · not verified by a surgeon";
-  if (/^placeholder(-demo)?$/i.test(name)) return "Placeholder captions · no model read this film";
-  return `Film read by ${name} · not verified by a surgeon`;
+  if (!name || /^placeholder(-demo)?$/i.test(name)) return null;
+  return `Captions · ${name}`;
 }

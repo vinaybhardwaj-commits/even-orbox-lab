@@ -13,7 +13,6 @@ import {
   Pin,
   Play,
   Search,
-  ShieldCheck,
   ScanLine,
   X,
 } from "lucide-react";
@@ -45,20 +44,6 @@ function timecode(ms: number, compact = false) {
   return compact
     ? `T+${h ? `${h}:` : ""}${String(m).padStart(h ? 2 : 1, "0")}:${String(s).padStart(2, "0")}`
     : `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
-}
-
-function Banner({ pack }: { pack: CasePack }) {
-  // The word follows manifest.flag only; film presence never changes it.
-  const flag = pack.manifest.flag;
-  const real = flag === "real";
-  const pseudo = flag === "pseudonymized";
-  const label = real ? "REAL CASE · INTERNAL" : pseudo ? "PSEUDONYMIZED" : flag === "simulated" ? "SIMULATED" : "CASE PACKAGE";
-  return (
-    <div className={`flex items-center justify-center gap-2 px-3 py-1.5 text-[10px] font-bold uppercase tracking-[0.24em] ${real ? "bg-red-900 text-red-50" : pseudo ? "bg-sky-950 text-sky-200" : "bg-amber-300 text-amber-950"}`}>
-      <ShieldCheck className="size-3" />
-      {label}
-    </div>
-  );
 }
 
 function TopBar({
@@ -295,7 +280,6 @@ function FilmPane({
   const showCvs = !open && Boolean(pack.manifest.overlays?.includes("cvs")) && Boolean(activeMedia);
   const obstructed = open && pack.events.some((item) => item.kind === "obstructed" && playhead >= item.t_start && playhead < item.t_end);
   const label = open ? `Open field · light camera${pack.video.camera ? ` · ${pack.video.camera}` : ""}` : "Lap · scope";
-  const filmWord = pack.manifest.flag === "real" ? "REAL FILM" : pack.manifest.flag === "pseudonymized" ? "PSEUDONYMIZED FILM" : pack.manifest.flag === "simulated" ? "SIMULATED FILM" : "FILM";
   return (
     <div className="relative aspect-video overflow-hidden border border-zinc-700 bg-black" data-film-pane={pack.video.kind}>
       {activeMedia ? (
@@ -331,10 +315,6 @@ function FilmPane({
       )}
       <div className="absolute left-2 top-2 flex max-w-[58%] items-center gap-2 bg-black/75 px-2 py-1 font-mono text-[9px] font-bold uppercase tracking-[0.16em] text-zinc-200 sm:left-3 sm:top-3">
         <ScanLine className="size-3 shrink-0 text-cyan-300" /> <span className="truncate">{label}</span>
-      </div>
-      <div className="absolute right-2 top-2 max-w-[42%] bg-black/75 px-2 py-1 text-right font-mono text-[8px] uppercase tracking-[0.14em] text-amber-200 sm:right-3 sm:top-3">
-        {activeMedia ? filmWord : "NO FILM IN THIS DROP"}
-        {activeMedia && !open && <span className="mt-0.5 hidden normal-case tracking-normal text-zinc-500 sm:block">Structure overlay off · not run on this film</span>}
       </div>
       {obstructed && (
         <div className="absolute left-2 top-10 bg-black/80 px-2 py-1 font-mono text-[9px] font-bold uppercase tracking-[0.14em] text-amber-300 sm:left-3 sm:top-12">view obstructed</div>
@@ -634,7 +614,7 @@ function FilmPlayer({
               CC
             </Button>
           )}
-          {captionsAvailable && (
+          {captionsAvailable && captionModelLine(pack.captions?.model) && (
             <span className="text-[10px] leading-4 text-zinc-500" data-caption-model>{captionModelLine(pack.captions?.model)}</span>
           )}
           <span className="ml-auto font-mono text-[11px] font-semibold text-zinc-500 sm:hidden">{timecode(playhead)}</span>
@@ -770,14 +750,13 @@ function Assistant({
     <section className="flex min-h-[420px] flex-col border border-zinc-700 bg-[#111416] text-zinc-100 lg:min-h-[560px]">
       <div className="flex items-center gap-2 border-b border-zinc-700 px-4 py-3">
         <MessageSquareText className="size-4 text-emerald-300" />
-        <div><p className="text-sm font-semibold">Case Record Chat</p><p className="text-[10px] text-zinc-500">Answers only from this case record.</p></div>
+        <p className="text-sm font-semibold">Case Record Chat</p>
       </div>
       <form onSubmit={(event) => { event.preventDefault(); ask(question); }} className="border-b border-zinc-700 p-3">
         <div className="flex gap-2">
           <Input value={question} onChange={(event) => setQuestion(event.target.value)} placeholder="Ask the case record…" className="h-11 rounded-sm border-zinc-700 bg-zinc-900 text-sm text-white placeholder:text-zinc-600 sm:h-9 sm:text-xs" />
           <Button type="submit" size="icon" aria-label="Ask case record" className="size-11 shrink-0 rounded-sm bg-zinc-100 text-zinc-950 hover:bg-white sm:size-9"><Search /></Button>
         </div>
-        <p className="mt-2 font-mono text-[9px] text-zinc-600">Chat is not part of the chart.</p>
       </form>
       <div className="flex-1 overflow-y-auto p-4">
         <p className="mb-2 font-mono text-[9px] uppercase tracking-widest text-zinc-600">Night queries</p>
@@ -1091,7 +1070,6 @@ export default function OrBox({ initialPack, cases }: { initialPack: CasePack; c
   return (
     <main className="min-h-screen bg-[#e8e9e7] text-zinc-900">
       <TopBar cases={cases} caseId={caseId} role={role} onCase={changeCase} onRole={changeRole} />
-      {pack && <Banner pack={pack} />}
       {!pack && !loadError && <LoadingSurface />}
       {loadError && <div className="grid min-h-[80vh] place-items-center px-4"><div className="max-w-md border border-red-200 bg-white p-6"><p className="font-mono text-[10px] font-bold uppercase tracking-widest text-red-700">Case package unavailable</p><p className="mt-2 text-sm text-red-900">{loadError}</p></div></div>}
       {pack && (

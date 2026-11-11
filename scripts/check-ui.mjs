@@ -95,7 +95,7 @@ const load = async (id = "sim-lap-chole") => {
   if (id !== "sim-lap-chole") await page.selectOption("#case-select", id);
   await page.waitForTimeout(700);
 };
-const banner = () => page.locator("main > div").first().innerText();
+
 const player = () => page.locator("[data-player]").first();
 
 await check("F4 lap text of all three role views equals the role-reductions baseline", async () => {
@@ -106,23 +106,23 @@ await check("F4 lap text of all three role views equals the role-reductions base
   await unmock("sim-lap-chole");
 });
 
-await check("F5 banner and film tag follow manifest.flag only", async () => {
-  await mock("sim-lap-chole", (j) => { noFilm(j); });
-  await load();
-  assert.match(await banner(), /^SIMULATED$/i);
-  await unmock("sim-lap-chole");
-  for (const [flag, word, film] of [["simulated", "SIMULATED", "SIMULATED FILM"], ["pseudonymized", "PSEUDONYMIZED", "PSEUDONYMIZED FILM"], ["real", "REAL CASE · INTERNAL", "REAL FILM"]]) {
-    await mock("sim-lap-chole", (j) => { withFilm(j); j.manifest.flag = flag; });
-    await load();
-    await page.waitForSelector("video");
-    assert.equal((await banner()).trim().toUpperCase(), word, flag);
-    assert.ok((await player().innerText()).includes(film), `${flag}: ${film}`);
-    await unmock("sim-lap-chole");
+await check("F5 no status labels or hedges on any surface, whatever manifest.flag says", async () => {
+  const banned = /SIMULATED|PSEUDONYMIZED|REAL CASE|REAL FILM|CASE PACKAGE|NO FILM IN THIS DROP|not run on this film|not verified by a surgeon|Film read by|Chat is not part of the chart|Answers only from this case record/i;
+  for (const flag of ["simulated", "pseudonymized", "real"]) {
+    for (const film of [false, true]) {
+      await mock("sim-lap-chole", (j) => { (film ? withFilm : noFilm)(j); j.manifest.flag = flag; });
+      await load();
+      if (film) await page.waitForSelector("video");
+      for (const role of ["Surgeon", "PACU", "Night"]) {
+        await page.getByRole("button", { name: role, exact: true }).click();
+        await page.waitForTimeout(200);
+        const body = (await page.locator("body").innerText()).replace(/^.*case-select.*$/gm, "");
+        const hit = body.match(banned);
+        assert.ok(!hit, `${flag}/${film ? "film" : "no film"}/${role}: ${hit?.[0]}`);
+      }
+      await unmock("sim-lap-chole");
+    }
   }
-  await mock("sim-lap-chole", (j) => { noFilm(j); j.manifest.flag = "pseudonymized"; });
-  await load();
-  assert.equal((await banner()).trim(), "PSEUDONYMIZED", "no film, pseudonymized");
-  await unmock("sim-lap-chole");
 });
 
 await check("F3 captions need film: none without film; model line with film; placeholder never shown", async () => {
@@ -133,9 +133,9 @@ await check("F3 captions need film: none without film; model line with film; pla
   assert.ok(!(await page.locator("body").innerText()).includes("Film read by"));
   await unmock("sim-lap-chole");
   for (const [model, line] of [
-    ["Gemini 3.8 Flash", "Film read by Gemini 3.8 Flash · not verified by a surgeon"],
-    [null, "Film read by an unnamed model · not verified by a surgeon"],
-    ["placeholder-demo", "Placeholder captions · no model read this film"],
+    ["Gemini 3.8 Flash", "Captions · Gemini 3.8 Flash"],
+    [null, null],
+    ["placeholder-demo", null],
   ]) {
     await mock("sim-lap-chole", (j) => { withFilm(j); j.captions.model = model; });
     await load();
@@ -143,7 +143,8 @@ await check("F3 captions need film: none without film; model line with film; pla
     const cc = page.locator('button:has-text("CC")').first();
     assert.equal(await cc.isDisabled(), false, "CC enabled with film");
     await cc.click();
-    assert.equal((await page.locator("[data-caption-model]").innerText()).trim(), line);
+    if (line) assert.equal((await page.locator("[data-caption-model]").innerText()).trim(), line);
+    else assert.equal(await page.locator("[data-caption-model]").count(), 0, "no model => no line");
     assert.ok(await page.getByText(/Dissecting dense omental/).first().isVisible(), "caption shown over film");
     assert.ok(!(await page.locator("body").innerText()).includes("placeholder-demo"));
     await unmock("sim-lap-chole");
