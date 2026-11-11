@@ -1006,6 +1006,7 @@ function Reduction({
   pins,
   onPin,
   onOpen,
+  onSeek,
   setStatus,
 }: {
   pack: CasePack;
@@ -1013,6 +1014,7 @@ function Reduction({
   pins: string[];
   onPin: (id: string) => void;
   onOpen: (clip: Clip) => void;
+  onSeek: (ms: number) => void;
   setStatus: (value: "draft" | "attested" | "amended") => void;
 }) {
   if (role === "Surgeon") {
@@ -1021,9 +1023,7 @@ function Reduction({
         <EncounterHeader pack={pack} role={role} />
         <div className="grid items-start gap-3 @4xl:grid-cols-[1.45fr_1fr]">
           <div className="space-y-3">
-            {pack.manifest.note_agent
-              ? <NoteAgent onSigned={() => setStatus("attested")} />
-              : <section className="border border-zinc-300 bg-white px-4 py-3 text-xs text-zinc-600" data-note-agent="none">OT note agent: no beat sheet for this procedure yet</section>}
+            {pack.manifest.note_agent ? <NoteAgent pack={pack} onSigned={() => setStatus("attested")} onSeek={onSeek} /> : null}
             <RoomRecord pack={pack} onOpen={onOpen} />
             <Clips pack={pack} role={role} pins={pins} onPin={onPin} onOpen={onOpen} />
           </div>
@@ -1166,7 +1166,7 @@ export default function OrBox({ initialPack, cases }: { initialPack: CasePack; c
                 </div>
                 <Assistant pack={pack} attested={status !== "draft"} onSeek={cite} />
               </div>
-              <div className="mt-3"><Reduction pack={pack} role={role} pins={pins} onPin={pin} onOpen={open} setStatus={setStatus} /></div>
+              <div className="mt-3"><Reduction pack={pack} role={role} pins={pins} onPin={pin} onOpen={open} onSeek={seek} setStatus={setStatus} /></div>
             </>
           ) : (
             <div className={`grid items-start gap-3 ${openFilm !== false ? "xl:grid-cols-[minmax(520px,0.9fr)_minmax(620px,1.1fr)]" : ""}`}>
@@ -1179,7 +1179,7 @@ export default function OrBox({ initialPack, cases }: { initialPack: CasePack; c
                 </button>
               )}
               <div className="order-2 xl:order-1">
-                <Reduction pack={pack} role={role} pins={pins} onPin={pin} onOpen={open} setStatus={setStatus} />
+                <Reduction pack={pack} role={role} pins={pins} onPin={pin} onOpen={open} onSeek={seek} setStatus={setStatus} />
               </div>
               {openFilm !== false && <div ref={filmRef} className={`${openFilm === null ? "hidden lg:block " : ""}order-1 scroll-mt-24 lg:sticky lg:top-[88px] xl:order-2`}>
                 <FilmPlayer pack={pack} playhead={playhead} setPlayhead={setPlayhead} onSeek={seek} seekToken={seekToken} playing={playing} setPlaying={setPlaying} spanEnd={spanEnd} onSpanComplete={clearSpan} close={() => { setOpenFilm(false); setPlaying(false); }} />

@@ -29,7 +29,7 @@ for (const name of existsSync(privateBase) ? readdirSync(privateBase) : []) syml
 if (existsSync(MONITOR_SRC)) symlinkSync(MONITOR_SRC, join(linked, "test-monitor-20261110"));
 process.env.ORBOX_PRIVATE_CASES_DIR = linked;
 
-const { readCase, listCases, parsePhysio, parseAlarms } = require(join(build, "read-case.js"));
+const { readCase, listCases, parsePhysio, parseAlarms, parseNoteSeed } = require(join(build, "read-case.js"));
 const { extractiveAnswer, GENERIC_QUESTIONS } = require(join(build, "assistant.js"));
 const { latestVital, latestArterial, tracePath } = require(join(build, "physio.js"));
 const { captionModelLine } = require(join(build, "captions.js"));
@@ -61,10 +61,74 @@ check("overlays: cvs only on lap", () => {
   assert.ok(packs.lap.manifest.overlays.includes("cvs"));
   for (const key of ["tkr", "open", "trackA"]) assert.ok(!(packs[key].manifest.overlays ?? []).includes("cvs"), key);
 });
-check("note_agent declared only on lap", () => {
+const SHEET_IDS = { tkr: "even-tkr-v0", open: "even-open-facial-repair-v0" };
+const sheetSlots = (file) => JSON.parse(readFileSync(join(root, "lib/note-agent", file), "utf8")).slots;
+check("note_agent: lap declares its sheet; track-a none; TKR and open declare theirs exactly when they carry a seed", () => {
   assert.deepEqual(packs.lap.manifest.note_agent, { case: "370124", sheet: "even-lap-chole-v0" });
-  for (const key of ["tkr", "open", "trackA"]) assert.equal(packs[key].manifest.note_agent, undefined, key);
+  assert.equal(packs.lap.noteSeed, null, "lap has no seed");
+  assert.equal(packs.trackA.manifest.note_agent, undefined);
+  assert.equal(packs.trackA.noteSeed, null);
+  for (const key of ["tkr", "open"]) {
+    const declared = packs[key].manifest.note_agent;
+    assert.equal(Boolean(declared), Boolean(packs[key].noteSeed), `${key}: sheet and seed go together`);
+    if (declared) {
+      assert.equal(declared.sheet, SHEET_IDS[key]);
+      assert.equal(packs[key].noteSeed.sheet, SHEET_IDS[key]);
+    }
+  }
 });
+check("new beat sheets: slot lists from the brief, same schema as the lap sheet, no spoken gaps", () => {
+  for (const [file, id, want] of [
+    ["tkr-beat-sheet.json", "even-tkr-v0", ["indication_side", "anaesthesia", "antibiotic_txa", "tourniquet", "approach", "findings", "bone_cuts", "implant", "cement", "extra_procedures", "blood_loss", "drain", "closure", "dressing", "complications", "postop_plan"]],
+    ["open-facial-repair-beat-sheet.json", "even-open-facial-repair-v0", ["indication_wound", "anaesthesia_airway", "antibiotic", "exploration", "debridement_irrigation", "bone_dental", "mucosal_repair", "deep_repair", "skin_closure", "packing_drain", "blood_loss", "complications", "postop_plan"]],
+  ]) {
+    const sheet = JSON.parse(readFileSync(join(root, "lib/note-agent", file), "utf8"));
+    assert.equal(sheet.id, id);
+    assert.deepEqual(sheet.slots.map((slot) => slot.id), want);
+    for (const slot of sheet.slots) {
+      assert.ok(slot.label && slot.open_q && Array.isArray(slot.listen) && slot.listen.length, slot.id);
+      assert.equal(typeof slot.vlp, "boolean");
+      assert.equal(slot.mouth.say, null, "open questions are listed, never spoken");
+    }
+    assert.ok(Array.isArray(sheet.stt_keyterms) && sheet.policy.max_gap_questions_per_session === 0);
+  }
+});
+check("note seed: a missing or malformed file is no seed; a bad item is dropped; the case still loads", () => {
+  assert.equal(parseNoteSeed(null), null);
+  for (const bad of ["{", "[]", "null", '{"sheet":1,"items":[]}', '{"sheet":"even-tkr-v0"}', '{"sheet":"even-tkr-v0","items":{}}']) assert.equal(parseNoteSeed(bad), null, bad);
+  const seed = parseNoteSeed(JSON.stringify({ sheet: "even-tkr-v0", items: [
+    { slot: "drain", text: " No drain. ", source: "ot_note", t_rel_ms: null },
+    { slot: "drain", text: "x", source: "generated", t_rel_ms: null },
+    { slot: "drain", text: "", source: "heard", t_rel_ms: 1 },
+    { slot: "drain", text: "x", source: "film", t_rel_ms: "5" },
+    { slot: 3, text: "x", source: "film", t_rel_ms: 5 },
+  ] }));
+  assert.deepEqual(seed.items, [{ slot: "drain", text: "No drain.", source: "ot_note", t_rel_ms: null }]);
+  const fixture = parseNoteSeed(readFileSync(join(root, "scripts/fixtures/note-seed-conflict.json"), "utf8"));
+  assert.ok(fixture && fixture.items.length > 8);
+});
+for (const key of ["tkr", "open"]) {
+  if (!packs[key].noteSeed) continue;
+  check(`${key} seed: items sit on sheet slots with a cite time where the source is heard or film`, () => {
+    const seed = packs[key].noteSeed;
+    const file = key === "tkr" ? "tkr-beat-sheet.json" : "open-facial-repair-beat-sheet.json";
+    const ids = new Set(sheetSlots(file).map((slot) => slot.id));
+    for (const item of seed.items) {
+      assert.ok(ids.has(item.slot), item.slot);
+      assert.ok(["ot_note", "heard", "film"].includes(item.source));
+      if (item.source !== "ot_note") assert.ok(Number.isFinite(item.t_rel_ms) && item.t_rel_ms >= 0 && item.t_rel_ms <= packs[key].manifest.clock.duration_ms, `${item.slot} cite time`);
+      assert.ok(!/generated|simulated|unverified/i.test(item.text));
+    }
+    if (key === "tkr") {
+      assert.ok(seed.items.length > 8);
+      const values = new Set(seed.items.filter((item) => item.slot === "blood_loss" && item.value).map((item) => item.value.toLowerCase()));
+      assert.ok(values.size >= 2, "blood loss carries two differing values");
+      assert.ok(seed.items.some((item) => item.source === "heard") && seed.items.some((item) => item.source === "ot_note"));
+    } else {
+      assert.ok(seed.items.filter((item) => item.source === "film").length >= 5, "film sentences");
+    }
+  });
+}
 check("TKR is flag real, monitor rows and alarms from the device log, transcript has diarizer roles", () => {
   assert.equal(packs.tkr.manifest.flag, "real");
   assert.ok(packs.tkr.physio.length > 1000);

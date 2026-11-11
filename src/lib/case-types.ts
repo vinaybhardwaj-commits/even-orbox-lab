@@ -20,6 +20,19 @@ export type CaseManifest = {
   note_agent?: { case: string; sheet: string };
 };
 
+export type NoteSeedSource = "ot_note" | "heard" | "film";
+
+/** One sentence the record already holds for a note slot. `value` is set where two sources may disagree (blood loss). */
+export type NoteSeedItem = {
+  slot: string;
+  text: string;
+  source: NoteSeedSource;
+  t_rel_ms: number | null;
+  value?: string;
+};
+
+export type NoteSeed = { sheet: string; items: NoteSeedItem[] };
+
 export type VideoKind = "none" | "lap" | "open";
 
 export type VideoSpec = {
@@ -192,6 +205,8 @@ export type CasePack = {
   transcript: TranscriptLine[] | null;
   physio: PhysioSample[];
   alarms: AlarmSpan[];
+  /** derived/note_seed.json. Null when the file is absent or malformed. */
+  noteSeed: NoteSeed | null;
   familySummary: string;
   captions: CaptionTrack | null;
   role: RoleData | null;

@@ -4,14 +4,15 @@
 // Needs the Playwright install from ~/.cache/eta-browser-check (see scripts/ui-text.mjs).
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync } from "node:fs";
+import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { launch, lapRoleText } from "./ui-text.mjs";
 
 const root = process.cwd();
 const port = Number(process.env.PORT ?? 43391);
-const url = `http://localhost:${port}`;
+const host = process.env.HOST ?? "localhost";
+const url = `http://${host}:${port}`;
 const work = mkdtempSync(join(tmpdir(), "orbox-ui-"));
 const priv = join(work, "private");
 const store = join(work, "store");
@@ -39,15 +40,36 @@ symlinkSync(join(outside, "secret.mp4"), join(priv, "evil-file/media/field/leak.
 
 // The composed TKR pack, when this machine has it: linked into the private folder, never copied.
 const TKR = "x7TDbyB4H9FOgRwUZDWl";
-const tkrDir = join(process.env.ORBOX_PRIVATE_CASES_DIR ?? join(homedir(), "eta-data/orbox-private-cases"), TKR);
+const privateBase = process.env.ORBOX_PRIVATE_CASES_DIR ?? join(homedir(), "eta-data/orbox-private-cases");
+const tkrDir = join(privateBase, TKR);
 const haveTkr = existsSync(join(tkrDir, "manifest.json"));
 if (haveTkr) symlinkSync(tkrDir, join(priv, TKR));
+const OPEN = "open-maxfac-hyled";
+const openDir = join(privateBase, OPEN);
+const haveOpen = existsSync(join(openDir, "manifest.json"));
+if (haveOpen) symlinkSync(openDir, join(priv, OPEN));
+
+// Note-agent fixtures: a seeded pack (sheet + synthetic seed with one conflict), a seed with no sheet, a sheet with a broken seed.
+const seedFixture = readFileSync(join(root, "scripts/fixtures/note-seed-conflict.json"), "utf8");
+const notePack = (id, { sheet, seed }) => {
+  const dir = join(priv, id);
+  pack(dir);
+  const manifestPath = join(dir, "manifest.json");
+  const manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
+  manifest.case_id = id;
+  if (sheet) manifest.note_agent = { case: id, sheet };
+  writeFileSync(manifestPath, JSON.stringify(manifest));
+  if (seed !== null) writeFileSync(join(dir, "derived/note_seed.json"), seed);
+};
+notePack("seeded-note", { sheet: "even-tkr-v0", seed: seedFixture });
+notePack("seed-no-sheet", { sheet: null, seed: seedFixture });
+notePack("seed-broken", { sheet: "even-tkr-v0", seed: '{"sheet": "even-tkr-v0", "items": [' });
 
 if (await fetch(url).then(() => true, () => false)) throw new Error(`port ${port} is already in use; set PORT`);
-const server = spawn("npx", ["next", "start", "-p", String(port)], { cwd: root, env: { ...process.env, ORBOX_PRIVATE_CASES_DIR: priv }, stdio: "ignore", detached: true });
+const server = spawn("npx", ["next", "start", "-p", String(port), "-H", host], { cwd: root, env: { ...process.env, ORBOX_PRIVATE_CASES_DIR: priv }, stdio: "ignore", detached: true });
 let failures = 0;
 const check = async (name, fn) => {
-  try { await fn(); console.log(`PASS ${name}`); } catch (error) { failures += 1; console.log(`FAIL ${name}: ${error.message.split("\n")[0]}`); }
+  try { await fn(); console.log(`PASS ${name}`); } catch (error) { failures += 1; console.log(`FAIL ${name}: ${error.message.split("\n")[0]}`); if (process.env.UI_DEBUG) console.log(error.message.split("\n").slice(1, 8).join("\n")); }
 };
 const finish = async (browser) => {
   await browser?.close().catch(() => undefined);
@@ -87,6 +109,7 @@ const page = await context.newPage();
 const consoleErrors = [];
 page.on("console", (m) => { if (m.type() === "error") consoleErrors.push(m.text()); });
 page.on("pageerror", (e) => consoleErrors.push(String(e)));
+if (process.env.UI_DEBUG) page.on("response", (r) => { if (r.status() === 404) console.log("404", r.url()); });
 await page.route("**/fake/tiny.mp4", (route) => route.fulfill({ status: 200, contentType: "video/mp4", body: readFileSync(tiny) }));
 const mock = (id, fn) => page.route(`**/api/cases/${id}`, async (route) => {
   const json = await (await route.fetch()).json();
@@ -419,6 +442,171 @@ if (haveTkr) {
       assert.equal((green.match(/M/g) ?? []).length, 1, "one run");
     }
     assert.ok((await page.locator("body").innerText()).includes("NIBP"), "cuff label");
+  });
+}
+
+// ---- note agent: sheet-driven, seeded notes
+const agent = () => page.locator("[data-note-agent]");
+const surgeon = async (id, fresh = false) => {
+  if (fresh) await page.evaluate(() => sessionStorage.clear());
+  await load(id);
+  await page.getByRole("button", { name: "Surgeon", exact: true }).click();
+  await page.waitForTimeout(500);
+};
+const marks = async () => (await agent().locator("[data-source-mark]").evaluateAll((nodes) => nodes.map((node) => node.textContent.trim())));
+const caseTime = async () => Number(await page.locator('input[aria-label="Case time"]').first().inputValue());
+const REMOVED = /LOCAL LISTEN MATCHING|TYPE FALLBACK|COMMIT ONE PAUSE|Gateway-assisted|no beat sheet/i;
+
+await check("N1 seeded pack opens already written: more than 8 sentences, none says Not yet stated, only the three source words", async () => {
+  await surgeon("seeded-note");
+  assert.equal(await agent().count(), 1);
+  const lines = await agent().locator("[data-note-line]").count();
+  assert.ok(lines > 8, `${lines} sentences`);
+  const text = await agent().innerText();
+  assert.ok(!/not yet stated/i.test(text), "Not yet stated");
+  assert.ok(!REMOVED.test(text), text.match(REMOVED)?.[0]);
+  assert.ok(!/generated|simulated|unverified/i.test(text));
+  assert.ok(!/\bdraft\b/i.test(text), "no draft badge");
+  assert.equal(await agent().getByText("signed", { exact: true }).count(), 0, "no badge before signing");
+  const words = new Set(await marks());
+  for (const word of words) assert.ok(["OT note", "Heard", "Film"].includes(word), word);
+  assert.ok(words.has("OT note") && words.has("Heard") && words.has("Film"), [...words].join());
+  assert.ok(await page.getByRole("button", { name: /Talk operative note/ }).isVisible(), "listening control stays");
+  assert.equal(await page.locator("#note-pause").count(), 1, "typing control stays");
+});
+await check("N2 clicking a Heard or Film sentence moves the case clock to its cite time", async () => {
+  await surgeon("seeded-note");
+  for (const source of ["heard", "film"]) {
+    const line = agent().locator(`[data-note-line][data-source=${source}][data-seek]`).first();
+    const t = Number(await line.getAttribute("data-seek"));
+    assert.ok(t > 0);
+    await page.locator('input[aria-label="Case time"]').first().fill("0");
+    await line.click();
+    await page.waitForTimeout(250);
+    assert.equal(await caseTime(), Math.round(t / 1000) * 1000, source);
+  }
+  assert.equal(await agent().locator("[data-note-line][data-source=ot_note][data-seek]").count(), 0, "OT note sentences carry no cite time");
+});
+await check("N3 two differing values show on one reconcile row; Sign is blocked until one is picked, then signs", async () => {
+  await surgeon("seeded-note");
+  const row = agent().locator("[data-reconcile]");
+  assert.equal(await row.count(), 1);
+  assert.equal(await row.locator("[data-pick]").count(), 2);
+  const sign = agent().getByRole("button", { name: /^Sign$/ });
+  assert.equal(await sign.isDisabled(), true, "unpicked row blocks Sign");
+  const before = await agent().locator("[data-note-line]").count();
+  await row.locator("[data-pick]").first().click();
+  await page.waitForTimeout(500);
+  assert.equal(await agent().locator("[data-reconcile]").count(), 0);
+  assert.equal(await agent().locator("[data-note-line]").count(), before + 1, "the picked sentence joins the note");
+  assert.equal(await sign.isDisabled(), false);
+  await sign.click();
+  await page.waitForTimeout(600);
+  assert.equal(await agent().getByText("signed", { exact: true }).count(), 1, "signed badge after signing");
+  assert.equal(await page.locator("#note-pause").count(), 0);
+  // the server refuses a sign with an unpicked row
+  const refused = await fetch(`${url}/api/note-agent`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "sign", sessionId: "check-fresh-session", caseId: "seeded-note" }) });
+  assert.equal(refused.status, 409);
+});
+await check("N4 open questions list the empty slots; typing an answer fills one", async () => {
+  await surgeon("seeded-note", true);
+  const open = agent().locator("[data-open-question]");
+  assert.ok(await open.count() >= 3);
+  assert.equal(await agent().locator("[data-open-question=tourniquet]").innerText(), "Tourniquet time?");
+  await page.locator("#note-pause").fill("Tourniquet up for 85 minutes at 300 mmHg.");
+  await page.getByRole("button", { name: "Commit pause" }).click();
+  await page.waitForSelector("[data-note-slot=tourniquet]");
+  assert.equal(await agent().locator("[data-open-question=tourniquet]").count(), 0);
+  assert.match(await agent().locator("[data-note-slot=tourniquet]").innerText(), /85 minutes/);
+  assert.equal(await agent().locator("[data-note-slot=tourniquet] [data-source-mark]").textContent(), "Heard");
+  // a correction on a slot that holds record sentences is added beside them
+  const before = await agent().locator("[data-note-slot=drain] [data-note-line]").count();
+  await page.locator("#note-pause").fill("A suction drain was left in the right knee.");
+  await page.getByRole("button", { name: "Commit pause" }).click();
+  await page.waitForTimeout(700);
+  assert.equal(await agent().locator("[data-note-slot=drain] [data-note-line]").count(), before + 1);
+});
+await check("N5 a session is kept per case: reload keeps the typed answer and the pick", async () => {
+  await surgeon("seeded-note");
+  assert.equal(await agent().locator("[data-note-slot=tourniquet]").count(), 1, "answer survives a reload of the case");
+});
+await check("N6 a seed with no sheet and a sheet with a broken seed load without error", async () => {
+  await surgeon("seed-no-sheet");
+  assert.equal(await page.locator("[data-note-agent]").count(), 0, "no sheet, no agent block");
+  assert.ok(!REMOVED.test(await page.locator("body").innerText()));
+  await surgeon("seed-broken");
+  assert.equal(await agent().count(), 1);
+  assert.equal(await agent().locator("[data-note-line]").count(), 0);
+  assert.ok(await agent().locator("[data-open-question]").count() >= 10, "every slot is an open question");
+  assert.ok(!/not yet stated/i.test(await agent().innerText()));
+});
+await check("N7 a pack with neither seed nor sheet renders no agent block and no sentence about one", async () => {
+  for (const id of ["plain", "track-a"]) {
+    await surgeon(id);
+    assert.equal(await page.locator("[data-note-agent]").count(), 0, id);
+    const body = await page.locator("body").innerText();
+    assert.ok(!/OT note agent|beat sheet|data-note-agent/i.test(body), id);
+  }
+});
+await check("N8 lap chole still works: same sections and controls, typed sentence lands in the draft, no removed labels, no draft badge", async () => {
+  await mock("sim-lap-chole", noFilm);
+  await surgeon("sim-lap-chole");
+  const text = await agent().innerText();
+  assert.ok(!REMOVED.test(text) && !/\bdraft\b/i.test(text), text.match(REMOVED)?.[0]);
+  assert.ok(text.includes("Case 370124 · 73M") && text.includes("Talk operative note") && text.includes("Entry + ports"));
+  assert.equal(await agent().locator("[data-reconcile], [data-open-question]").count(), 0);
+  await page.locator("#note-pause").fill("Dense adhesions to an inflamed gallbladder.");
+  await page.getByRole("button", { name: "Commit pause" }).click();
+  await page.waitForTimeout(800);
+  const draft = await agent().innerText();
+  assert.ok(draft.includes("Dense adhesions to an inflamed gallbladder."), "typed sentence in the draft");
+  assert.ok(Number(draft.match(/(\d+)\/18 beats heard/)?.[1]) >= 1, draft.match(/\d+\/18 beats heard/)?.[0]);
+  await agent().getByRole("button", { name: /^Sign$/ }).click();
+  await page.waitForTimeout(600);
+  assert.equal(await agent().getByText("signed", { exact: true }).count(), 1);
+  await unmock("sim-lap-chole");
+});
+if (haveTkr && JSON.stringify((await (await fetch(`${url}/api/cases/${TKR}`)).json()).manifest.note_agent ?? null) !== "null") {
+  await check("N9 TKR Surgeon opens with a filled note: more than 8 sentences, none says Not yet stated, a reconcile row, pick then Sign", async () => {
+    await surgeon(TKR);
+    const lines = await agent().locator("[data-note-line]").count();
+    assert.ok(lines > 8, `${lines} sentences`);
+    assert.ok(!/not yet stated/i.test(await agent().innerText()));
+    assert.ok(!REMOVED.test(await agent().innerText()));
+    assert.equal(await agent().locator("[data-note-slot=blood_loss] [data-reconcile]").count(), 1, "blood loss: said aloud vs written");
+    assert.ok(await agent().getByRole("button", { name: /^Sign$/ }).isDisabled());
+    await agent().locator("[data-note-slot=blood_loss] [data-pick]").first().click();
+    await page.waitForTimeout(500);
+    await agent().getByRole("button", { name: /^Sign$/ }).click();
+    await page.waitForTimeout(600);
+    assert.equal(await agent().getByText("signed", { exact: true }).count(), 1);
+  });
+  await check("N10 TKR: typing an answer for Tourniquet fills it; a Heard sentence moves the clock", async () => {
+    await surgeon(TKR, true);
+    assert.equal(await agent().locator("[data-open-question=tourniquet]").count(), 1);
+    await page.locator("#note-pause").fill("Tourniquet inflated at 300 mmHg for 70 minutes.");
+    await page.getByRole("button", { name: "Commit pause" }).click();
+    await page.waitForSelector("[data-note-slot=tourniquet]");
+    const line = agent().locator("[data-note-line][data-source=heard][data-seek]").first();
+    const t = Number(await line.getAttribute("data-seek"));
+    await line.click();
+    await page.waitForTimeout(250);
+    assert.equal(await caseTime(), Math.round(t / 1000) * 1000, "slider steps are 1 s");
+  });
+}
+if (haveOpen && JSON.stringify((await (await fetch(`${url}/api/cases/${OPEN}`)).json()).manifest.note_agent ?? null) !== "null") {
+  await check("N11 HyLED Surgeon shows Film sentences, which seek", async () => {
+    // A staged copy may carry media/ as a symlink out of the pack, which the media route refuses on purpose; serve a stand-in.
+    await page.route(`**/api/cases/${OPEN}/media/**`, (route) => route.fulfill({ status: 200, contentType: "video/mp4", body: readFileSync(tiny) }));
+    await surgeon(OPEN);
+    const film = agent().locator("[data-note-line][data-source=film]");
+    assert.ok(await film.count() >= 5);
+    assert.ok(!/not yet stated/i.test(await agent().innerText()));
+    const t = Number(await film.first().getAttribute("data-seek"));
+    await film.nth(2).click();
+    await page.waitForTimeout(250);
+    assert.ok((await caseTime()) > 0 || t === 0);
+    assert.ok(await agent().locator("[data-open-question]").count() >= 3);
   });
 }
 

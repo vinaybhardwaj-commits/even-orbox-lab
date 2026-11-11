@@ -1,10 +1,27 @@
-import beatSheetJson from "../../lib/note-agent/lap-chole-beat-sheet.json";
+import lapCholeSheet from "../../lib/note-agent/lap-chole-beat-sheet.json";
+import tkrSheet from "../../lib/note-agent/tkr-beat-sheet.json";
+import openFacialSheet from "../../lib/note-agent/open-facial-repair-beat-sheet.json";
+import type { NoteSeed, NoteSeedSource } from "./case-types";
 
 export type SlotStatus = "empty" | "asked" | "heard" | "affirmed" | "denied";
 
+/** One sentence of a note that is laid out slot by slot. */
+export type NoteLine = {
+  slot: string;
+  text: string;
+  source: NoteSeedSource;
+  t_rel_ms: number | null;
+  value?: string;
+};
+
 export type NoteAgentState = {
   caseId: string;
+  sheetId: string;
   slots: Record<string, SlotStatus>;
+  /** Slot-by-slot sentences (seed plus what was said or typed). Empty for a sheet without a slot layout. */
+  lines: NoteLine[];
+  /** For a slot with conflicting values: index into `lines` of the chosen one. */
+  picks: Record<string, number>;
   draftNote: string;
   compiledVisualList: string[];
   questionsAsked: number;
@@ -14,6 +31,9 @@ export type NoteAgentState = {
 
 export type BeatSlot = {
   id: string;
+  label?: string;
+  /** Short open question shown under the note while the slot is empty. */
+  open_q?: string;
   listen: string[];
   vlp: boolean;
   vlp_compile?: string;
@@ -23,6 +43,8 @@ export type BeatSlot = {
 export type BeatSheet = {
   id: string;
   procedure: string;
+  /** "by_slot": the note is the slot sentences in sheet order. Absent: the original three-heading draft. */
+  layout?: "by_slot";
   policy: {
     max_gap_questions_per_session: number;
     mouth_priority: string[];
@@ -32,18 +54,102 @@ export type BeatSheet = {
   slots: BeatSlot[];
 };
 
-export const beatSheet = beatSheetJson as BeatSheet;
+export const LAP_SHEET_ID = "even-lap-chole-v0";
 
-export function emptyState(caseId: string): NoteAgentState {
-  return {
+const SHEETS: Record<string, BeatSheet> = Object.fromEntries(
+  ([lapCholeSheet, tkrSheet, openFacialSheet] as BeatSheet[]).map((sheet) => [sheet.id, sheet]),
+);
+
+/** The sheet a manifest names, or null. */
+export function sheetById(id: string | undefined | null): BeatSheet | null {
+  return id && Object.hasOwn(SHEETS, id) ? SHEETS[id] : null;
+}
+
+export function bySlot(sheet: BeatSheet) {
+  return sheet.layout === "by_slot";
+}
+
+export function slotLabel(slot: BeatSlot) {
+  return slot.label ?? slot.id;
+}
+
+const SEED_STATUS: SlotStatus = "heard";
+
+export function emptyState(caseId: string, sheet: BeatSheet, seed?: NoteSeed | null): NoteAgentState {
+  const slots: Record<string, SlotStatus> = Object.fromEntries(sheet.slots.map((slot) => [slot.id, "empty"]));
+  const lines: NoteLine[] = [];
+  if (bySlot(sheet) && seed && seed.sheet === sheet.id) {
+    const known = new Set(sheet.slots.map((slot) => slot.id));
+    for (const item of seed.items) {
+      if (!known.has(item.slot)) continue;
+      lines.push({ slot: item.slot, text: item.text, source: item.source, t_rel_ms: item.t_rel_ms, ...(item.value ? { value: item.value } : {}) });
+      slots[item.slot] = SEED_STATUS;
+    }
+  }
+  const state: NoteAgentState = {
     caseId,
-    slots: Object.fromEntries(beatSheet.slots.map((slot) => [slot.id, "empty"])),
+    sheetId: sheet.id,
+    slots,
+    lines,
+    picks: {},
     draftNote: formatDraft([]),
     compiledVisualList: [],
     questionsAsked: 0,
     pendingQuestionSlot: null,
     signed: false,
   };
+  if (bySlot(sheet)) state.draftNote = layoutDraft(sheet, state);
+  return state;
+}
+
+function valueKey(value: string) {
+  return value.toLocaleLowerCase().replace(/\s+/g, " ").trim();
+}
+
+/** Lines of one slot that are shown as plain sentences (a valued line that repeats an earlier value is folded away). */
+export function slotLines(state: NoteAgentState, slotId: string): { line: NoteLine; index: number }[] {
+  const seen = new Set<string>();
+  const out: { line: NoteLine; index: number }[] = [];
+  state.lines.forEach((line, index) => {
+    if (line.slot !== slotId) return;
+    if (line.value) {
+      const key = valueKey(line.value);
+      if (seen.has(key)) return;
+      seen.add(key);
+    }
+    out.push({ line, index });
+  });
+  return out;
+}
+
+/** Slots whose lines carry two or more different values. Each entry lists the candidate lines. */
+export function conflicts(state: NoteAgentState): { slot: string; options: { line: NoteLine; index: number }[] }[] {
+  const slots = [...new Set(state.lines.map((line) => line.slot))];
+  return slots.flatMap((slot) => {
+    const options = slotLines(state, slot).filter((entry) => entry.line.value);
+    return options.length >= 2 ? [{ slot, options }] : [];
+  });
+}
+
+export function unresolvedConflicts(state: NoteAgentState) {
+  return conflicts(state).filter((entry) => !entry.options.some((option) => option.index === state.picks[entry.slot]));
+}
+
+/** Lines the note shows for a slot after conflicts are settled. */
+export function shownLines(state: NoteAgentState, slotId: string): { line: NoteLine; index: number }[] {
+  const all = slotLines(state, slotId);
+  const conflicted = conflicts(state).find((entry) => entry.slot === slotId);
+  if (!conflicted) return all;
+  const pick = state.picks[slotId];
+  return all.filter((entry) => !entry.line.value || entry.index === pick);
+}
+
+export function layoutDraft(sheet: BeatSheet, state: NoteAgentState) {
+  const blocks = sheet.slots.flatMap((slot) => {
+    const shown = shownLines(state, slot.id);
+    return shown.length ? [[slotLabel(slot), ...shown.map((entry) => entry.line.text)].join("\n")] : [];
+  });
+  return blocks.join("\n\n");
 }
 
 function normalized(value: string) {
@@ -89,17 +195,19 @@ function slotClosed(status: SlotStatus) {
   return status === "heard" || status === "affirmed" || status === "denied";
 }
 
-export function hasClinicalSignal(state: NoteAgentState, text: string) {
+export function hasClinicalSignal(sheet: BeatSheet, state: NoteAgentState, text: string) {
   if (Object.values(state.slots).some((status) => slotClosed(status))) return true;
-  return beatSheet.slots.some((slot) => slot.listen.some((term) => containsTerm(text, term)));
+  return sheet.slots.some((slot) => slot.listen.some((term) => containsTerm(text, term)));
 }
 
 export function keywordUpdate(
+  sheet: BeatSheet,
   current: NoteAgentState,
   latestCommit: string,
   committedText: string,
 ): NoteAgentState {
-  const next = { ...current, slots: { ...current.slots } };
+  const next = { ...current, slots: { ...current.slots }, lines: [...current.lines], picks: { ...current.picks } };
+  const layout = bySlot(sheet);
   const shortAnswer = normalized(latestCommit).replace(/[.,!?]/g, "").trim();
   const pending = current.pendingQuestionSlot;
   let resolvedPending = false;
@@ -112,16 +220,26 @@ export function keywordUpdate(
     resolvedPending = true;
   }
 
-  for (const slot of beatSheet.slots) {
-    if (slotClosed(next.slots[slot.id])) continue;
+  for (const slot of sheet.slots) {
+    // A slot that holds record sentences can still take a spoken or typed correction or addition.
+    const seeded = layout && next.lines.some((line) => line.slot === slot.id);
+    if (slotClosed(next.slots[slot.id]) && !seeded) continue;
     const evidence = evidenceForSlot(slot, latestCommit);
     if (!evidence) continue;
-    next.slots[slot.id] = isNegated(evidence, slot.listen) ? "denied" : "heard";
+    if (layout) {
+      if (next.lines.some((line) => line.slot === slot.id && valueKey(line.text) === valueKey(evidence))) continue;
+      // Where the record already holds a value for this slot, what was said is one more value to pick from.
+      const valued = next.lines.some((line) => line.slot === slot.id && line.value);
+      next.lines.push({ slot: slot.id, text: evidence, source: "heard", t_rel_ms: null, ...(valued ? { value: evidence } : {}) });
+    }
+    if (!slotClosed(next.slots[slot.id]) || layout) {
+      next.slots[slot.id] = isNegated(evidence, slot.listen) ? "denied" : "heard";
+    }
     if (slot.id === pending) resolvedPending = true;
   }
 
   next.pendingQuestionSlot = resolvedPending ? null : pending;
-  next.draftNote = buildDraft(committedText);
+  next.draftNote = layout ? layoutDraft(sheet, next) : buildDraft(committedText);
   next.compiledVisualList = [];
   next.signed = false;
   return next;
@@ -165,22 +283,23 @@ function hardGallbladder(text: string) {
 }
 
 export function allowedGap(
+  sheet: BeatSheet,
   state: NoteAgentState,
   committedText: string,
   age: number,
 ): BeatSlot | null {
-  if (!committedText.trim() || state.questionsAsked >= beatSheet.policy.max_gap_questions_per_session) return null;
+  if (!committedText.trim() || state.questionsAsked >= sheet.policy.max_gap_questions_per_session) return null;
   if (state.pendingQuestionSlot) return null;
-  if (!hasClinicalSignal(state, committedText)) return null;
-  const byId = new Map(beatSheet.slots.map((slot) => [slot.id, slot]));
+  if (!hasClinicalSignal(sheet, state, committedText)) return null;
+  const byId = new Map(sheet.slots.map((slot) => [slot.id, slot]));
   const ordered = [
-    ...beatSheet.policy.mouth_priority,
-    ...beatSheet.slots.map((slot) => slot.id).filter((id) => !beatSheet.policy.mouth_priority.includes(id)),
+    ...sheet.policy.mouth_priority,
+    ...sheet.slots.map((slot) => slot.id).filter((id) => !sheet.policy.mouth_priority.includes(id)),
   ];
 
   for (const id of ordered) {
     const slot = byId.get(id);
-    if (!slot?.mouth.say || state.slots[id] !== "empty" || beatSheet.policy.never_mouth.includes(id)) continue;
+    if (!slot?.mouth.say || state.slots[id] !== "empty" || sheet.policy.never_mouth.includes(id)) continue;
     const heard = (slotId: string) => state.slots[slotId] !== "empty";
     const eligible =
       (id === "drain" && (age >= 65 || hardGallbladder(committedText))) ||
@@ -201,8 +320,9 @@ export function allowedGap(
   return null;
 }
 
-export function compileVisualList(state: NoteAgentState, committedText: string) {
-  return beatSheet.slots.flatMap((slot) => {
+export function compileVisualList(sheet: BeatSheet, state: NoteAgentState, committedText: string) {
+  if (bySlot(sheet)) return [];
+  return sheet.slots.flatMap((slot) => {
     if (!slot.vlp || !["heard", "affirmed"].includes(state.slots[slot.id])) return [];
     const evidence = evidenceForSlot(slot, committedText);
     return evidence ? [evidence] : [];

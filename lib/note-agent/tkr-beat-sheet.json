@@ -1,0 +1,33 @@
+{
+  "id": "even-tkr-v0",
+  "procedure": "total knee replacement",
+  "version": "0.1",
+  "role": "machine artefact for the OT note agent: slots, listen terms and open questions for a total knee replacement note",
+  "layout": "by_slot",
+  "policy": {
+    "max_gap_questions_per_session": 0,
+    "mouth_on": "never: open questions are listed under the note, not spoken",
+    "never_invent": ["tourniquet_time", "implant_sizes", "blood_loss_total"],
+    "never_mouth": [],
+    "mouth_priority": []
+  },
+  "stt_keyterms": ["tourniquet", "medial parapatellar", "subvastus", "tranexamic", "cefuroxime", "Medial Pivot", "MicroPort", "synovectomy", "osteotomy", "enoxaparin", "PICO", "valgus", "varus", "femoral component", "tibial insert", "base plate"],
+  "slots": [
+    {"id": "indication_side", "label": "Indication and side", "open_q": "Indication and side?", "listen": ["osteoarthritis", "arthritis", "indication", "right knee first", "left knee first", "both knees", "bilateral"], "vlp": false, "mouth": {"allowed_if": "never", "say": null}},
+    {"id": "anaesthesia", "label": "Anaesthesia", "open_q": "Anaesthesia?", "listen": ["spinal", "epidural", "general anaesthesia", "anaesthesia", "nerve block", "adductor canal"], "vlp": false, "mouth": {"allowed_if": "never", "say": null}},
+    {"id": "antibiotic_txa", "label": "Antibiotic and tranexamic acid", "open_q": "Antibiotic and tranexamic acid given?", "listen": ["cefuroxime", "cefazolin", "antibiotic", "tranexamic", "txa"], "vlp": false, "mouth": {"allowed_if": "never", "say": null}},
+    {"id": "tourniquet", "label": "Tourniquet", "open_q": "Tourniquet time?", "listen": ["tourniquet"], "vlp": false, "mouth": {"allowed_if": "never", "say": null}},
+    {"id": "approach", "label": "Approach", "open_q": "Approach?", "listen": ["medial parapatellar", "midline incision", "midline skin", "subvastus", "midvastus", "arthrotomy", "approach"], "vlp": true, "mouth": {"allowed_if": "never", "say": null}},
+    {"id": "findings", "label": "Findings", "open_q": "Findings?", "listen": ["deformity", "valgus", "varus", "flexion contracture", "osteophyte", "cartilage", "bone loss", "eburnated", "findings"], "vlp": true, "mouth": {"allowed_if": "never", "say": null}},
+    {"id": "bone_cuts", "label": "Bone cuts and alignment", "open_q": "Bone cuts and alignment?", "listen": ["bone cut", "femoral cut", "tibial cut", "distal femoral", "tibial slope", "alignment", "osteotomy", "trial", "balancing"], "vlp": true, "mouth": {"allowed_if": "never", "say": null}},
+    {"id": "implant", "label": "Implant system and sizes", "open_q": "Implant system and sizes for each side?", "listen": ["implant", "femoral component", "tibial component", "base plate", "baseplate", "tibial insert", "insert size", "medial pivot", "polyethylene"], "vlp": false, "mouth": {"allowed_if": "never", "say": null}},
+    {"id": "cement", "label": "Cement", "open_q": "Cement?", "listen": ["cement", "cemented", "uncemented"], "vlp": false, "mouth": {"allowed_if": "never", "say": null}},
+    {"id": "extra_procedures", "label": "Synovectomy and extra procedures", "open_q": "Synovectomy or any extra procedure?", "listen": ["synovectomy", "patelloplasty", "patellar resurfacing", "osteophyte excision", "extra procedure", "lateral release"], "vlp": true, "mouth": {"allowed_if": "never", "say": null}},
+    {"id": "blood_loss", "label": "Blood loss", "open_q": "Blood loss?", "listen": ["blood loss", "ebl", "bled"], "vlp": false, "mouth": {"allowed_if": "never", "say": null}},
+    {"id": "drain", "label": "Drain", "open_q": "Drain?", "listen": ["drain"], "vlp": false, "mouth": {"allowed_if": "never", "say": null}},
+    {"id": "closure", "label": "Closure", "open_q": "Closure?", "listen": ["closed in layers", "closure", "closed", "staple", "stapled", "vicryl", "stratafix", "monocryl"], "vlp": false, "mouth": {"allowed_if": "never", "say": null}},
+    {"id": "dressing", "label": "Dressing", "open_q": "Dressing?", "listen": ["dressing", "pico", "bandage", "crepe"], "vlp": false, "mouth": {"allowed_if": "never", "say": null}},
+    {"id": "complications", "label": "Complications", "open_q": "Complications?", "listen": ["complication", "hypotension", "arrhythmia", "fracture", "vascular injury", "uneventful"], "vlp": false, "mouth": {"allowed_if": "never", "say": null}},
+    {"id": "postop_plan", "label": "Postop plan", "open_q": "Postop plan: weight bearing, DVT prophylaxis, physiotherapy?", "listen": ["weight bearing", "weight-bearing", "dvt", "enoxaparin", "physiotherapy", "physio", "mobilise", "mobilize", "walker", "analgesia"], "vlp": false, "mouth": {"allowed_if": "never", "say": null}}
+  ]
+}

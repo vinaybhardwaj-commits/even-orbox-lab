@@ -31,6 +31,9 @@ async function ensureTable() {
         updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
       )
     `;
+    // Additive columns for sheet-driven notes; older rows read as the lap chole sheet with no lines.
+    await sql`ALTER TABLE ot_note_agent_sessions ADD COLUMN IF NOT EXISTS sheet_id TEXT`;
+    await sql`ALTER TABLE ot_note_agent_sessions ADD COLUMN IF NOT EXISTS extra JSONB NOT NULL DEFAULT '{}'::jsonb`;
   })();
   await tableReady;
 }
@@ -40,7 +43,7 @@ export async function loadSession(sessionId: string): Promise<StoredSession | nu
   if (!sql) return memory.get(sessionId) ?? null;
   await ensureTable();
   const rows = await sql`
-    SELECT case_id, slot_states, draft_note_text, compiled_visual_list,
+    SELECT case_id, sheet_id, extra, slot_states, draft_note_text, compiled_visual_list,
       questions_asked, pending_question_slot, committed_text, signed
     FROM ot_note_agent_sessions
     WHERE session_id = ${sessionId}
@@ -48,9 +51,13 @@ export async function loadSession(sessionId: string): Promise<StoredSession | nu
   `;
   const row = rows[0];
   if (!row) return null;
+  const extra = (row.extra ?? {}) as { lines?: unknown; picks?: unknown };
   return {
     state: {
       caseId: String(row.case_id),
+      sheetId: row.sheet_id ? String(row.sheet_id) : "even-lap-chole-v0",
+      lines: Array.isArray(extra.lines) ? (extra.lines as NoteAgentState["lines"]) : [],
+      picks: extra.picks && typeof extra.picks === "object" ? (extra.picks as NoteAgentState["picks"]) : {},
       slots: row.slot_states as NoteAgentState["slots"],
       draftNote: String(row.draft_note_text),
       compiledVisualList: row.compiled_visual_list as string[],
@@ -72,16 +79,19 @@ export async function saveSession(sessionId: string, session: StoredSession) {
   const { state, committedText } = session;
   await sql`
     INSERT INTO ot_note_agent_sessions (
-      session_id, case_id, slot_states, draft_note_text, compiled_visual_list,
+      session_id, case_id, sheet_id, extra, slot_states, draft_note_text, compiled_visual_list,
       questions_asked, pending_question_slot, committed_text, signed, updated_at
     ) VALUES (
-      ${sessionId}, ${state.caseId}, ${JSON.stringify(state.slots)}::jsonb,
+      ${sessionId}, ${state.caseId}, ${state.sheetId}, ${JSON.stringify({ lines: state.lines, picks: state.picks })}::jsonb,
+      ${JSON.stringify(state.slots)}::jsonb,
       ${state.draftNote}, ${JSON.stringify(state.compiledVisualList)}::jsonb,
       ${state.questionsAsked}, ${state.pendingQuestionSlot}, ${committedText},
       ${state.signed}, NOW()
     )
     ON CONFLICT (session_id) DO UPDATE SET
       case_id = EXCLUDED.case_id,
+      sheet_id = EXCLUDED.sheet_id,
+      extra = EXCLUDED.extra,
       slot_states = EXCLUDED.slot_states,
       draft_note_text = EXCLUDED.draft_note_text,
       compiled_visual_list = EXCLUDED.compiled_visual_list,
