@@ -101,6 +101,8 @@ const norm = (text) => text.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
 const capital = (text) => text.trim().replace(/^./, (c) => c.toUpperCase()).replace(/([^.!?])$/, "$1.");
 const add = (slot, text, source, t, value, cite) => {
   if (!slot || !slotIds.has(slot) || !text?.trim()) return;
+  // A Heard item must cite a line the case holds, at a time inside the case.
+  if (source === "heard" && (!cite || !lineById.has(cite) || !(t >= 0 && t <= (manifest.clock?.duration_ms ?? Infinity)))) return;
   const mark = `${slot}|${norm(text)}`;
   if (seen.has(mark)) return;
   seen.add(mark);
@@ -144,9 +146,26 @@ if (key === "tkr" && emr) {
   add(key === "open" ? "indication_wound" : "indication_side", meta.procedure.replace(/\s*\/\s*/g, ", ").replace(/\.?\s*Approach: open\.?$/i, ""), "none", null);
 }
 
-// A speech event ("sv-") cites the first transcript line that overlaps it; with none, the item carries no mark.
-const citeOf = (event) => event && /^sv-/.test(event.id) ? transcript.find((line) => line.t_rel_ms < event.t_end && (line.t_end_ms ?? line.t_rel_ms) >= event.t_start)?.id : undefined;
-const spoken = (event) => { const cite = citeOf(event); return cite ? ["heard", event.t_start, cite] : ["none", null, undefined]; };
+// A speech event ("sv-") cites one transcript line. Its own cited lines (`lines`) come first; with none, the lines that overlap it.
+// Within the candidates: a line inside the event span wins, then the largest overlap. A line that only touches the span edge never wins.
+const lineById = new Map(transcript.map((line) => [line.id, line]));
+const overlapOf = (line, event) => Math.min(line.t_end_ms ?? line.t_rel_ms, event.t_end) - Math.max(line.t_rel_ms, event.t_start);
+const inside = (line, event) => line.t_rel_ms >= event.t_start && (line.t_end_ms ?? line.t_rel_ms) <= event.t_end;
+// `hint` (the item's own words) breaks a tie between lines that are both inside the span: the line that says more of it wins.
+const words = (text) => new Set(String(text ?? "").toLowerCase().split(/[^a-z0-9]+/).filter((word) => word.length > 3));
+const citeOf = (event, hint = "") => {
+  if (!event || !/^sv-/.test(event.id)) return undefined;
+  const wanted = words(hint);
+  const said = (line) => { const have = words(`${line.text_en ?? ""} ${line.text ?? ""}`); return [...wanted].filter((word) => have.has(word)).length; };
+  const own = (Array.isArray(event.lines) ? event.lines : []).map((id) => lineById.get(id)).filter(Boolean);
+  const pool = own.length ? own : transcript;
+  const ranked = pool
+    .map((line, order) => ({ line, order, inside: inside(line, event), overlap: overlapOf(line, event), said: said(line) }))
+    .filter((entry) => own.length || entry.inside || entry.overlap > 0)
+    .sort((a, b) => Number(b.inside) - Number(a.inside) || (a.inside && b.inside ? b.said - a.said : 0) || b.overlap - a.overlap || a.order - b.order);
+  return ranked[0]?.line.id;
+};
+const spoken = (event, hint) => { const cite = citeOf(event, hint); return cite ? ["heard", event.t_start, cite] : ["none", null, undefined]; };
 
 // ---- role.json: orders are the written record; room rows with an event id are room audio at that time
 if (role) {
@@ -159,20 +178,34 @@ if (role) {
     usedEvents.add(event.id);
     add("complications", row.text, "monitor", event.t_start);
   }
+  const TOPIC_SLOT = { blood_loss: "blood_loss", drain: "drain", antibiotic: "antibiotic_txa", anaesthesia: "anaesthesia", complications: "complications", dressing: "dressing", implant: "implant" };
+  // A quantity with a unit near "blood loss" or "loss": the fallback when the row carries no structured value.
+  const QUANTITY = /\bloss\b[^.;]{0,60}?(\d+(?:\.\d+)?(?:\s*(?:to|-|–)\s*\d+(?:\.\d+)?)?\s*(?:ml|cc|litres?|liters?|l)\b)/i;
+  const lossValue = (row) => (typeof row.value === "string" && row.value.trim() ? row.value.trim() : row.text.match(QUANTITY)?.[1]);
   for (const row of role.room_record ?? []) {
     const event = eventById.get(row.event_id);
     if (!event || usedEvents.has(event.id) || !/^sv-/.test(event.id)) continue;
     usedEvents.add(event.id);
-    // The sign-out line carries several statements; each clause goes to its own slot.
+    // A sentence may carry several statements; each clause goes to its own slot.
     const clauses = row.text.replace(/\.$/, "").split(/,\s*(?:and\s+)?/);
-    const [src, at, cite] = spoken(event);
-    const multi = /complication/i.test(row.text) && /blood loss/i.test(row.text);
-    if (multi) {
+    const [src, at, cite] = spoken(event, row.text);
+    const topic = typeof row.topic === "string" ? row.topic : /\bblood loss\b|\bloss\b/i.test(row.text) && lossValue(row) ? "blood_loss" : null;
+    const value = topic === "blood_loss" ? lossValue(row) : undefined;
+    const hasComplication = /complication/i.test(row.text);
+    if (topic === "blood_loss" && (value || hasComplication)) {
+      // The clause that names the quantity is the blood-loss statement; a complication clause goes to its own slot.
+      const lossClause = clauses.find((clause) => value && clause.includes(value)) ?? clauses.find((clause) => /\bloss\b/i.test(clause));
       for (const clause of clauses) {
-        if (/blood loss/i.test(clause)) add("blood_loss", clause.replace(/^.*?(?=expected blood loss)/i, "").replace(/^expected blood loss of about/i, "Expected blood loss about") + ", as said at sign-out.", src, at, clause.replace(/^.*blood loss (?:of )?(?:about )?/i, "").replace(/^expected\s+/i, "").trim(), cite);
-        else if (/complication/i.test(clause)) add("complications", clause.replace(/^The team stated /i, "Stated at sign-out: "), src, at, undefined, cite);
+        if (clause === lossClause && value) add("blood_loss", clause.replace(/^.*?(?=expected blood loss)/i, "").replace(/^expected blood loss of about/i, "Expected blood loss about") + (hasComplication ? ", as said at sign-out." : "."), src, at, value, spoken(event, clause)[2]);
+        else if (/complication/i.test(clause)) add("complications", clause.replace(/^The team stated /i, "Stated at sign-out: "), src, at, undefined, spoken(event, clause)[2]);
       }
-    } else add(slotFor(row.text), row.text, src, at, undefined, cite);
+      if (!lossClause && value) add("blood_loss", `Blood loss ${value}.`, src, at, value, cite);
+    } else {
+      const slot = TOPIC_SLOT[topic] ?? slotFor(row.text);
+      // The clause that routes to the slot says what the item is about; the cited line should say that.
+      const hint = clauses.filter((clause) => slotFor(clause) === slot).join(" ") || row.text;
+      add(slot, row.text, src, at, undefined, spoken(event, hint)[2] ?? cite);
+    }
   }
 }
 
@@ -182,9 +215,9 @@ const eventAt = (item) => (item.events ?? []).map((id) => eventById.get(id)).fin
 for (const item of timeline) {
   const event = eventAt(item);
   if (event && /^sv-/.test(event.id) && role) continue; // already added from the room record
-  if (event?.kind === "field") add(slotFor(item.text), item.text, "film", item.t_start);
+  if (event?.kind === "field") add(slotFor(event.label) ?? slotFor(item.text), item.text, "film", item.t_start);
   else if (event && (event.kind === "physio" || event.kind === "device")) add(slotFor(item.text), item.text, "monitor", item.t_start);
-  else { const [src, at, cite] = spoken(event); add(slotFor(item.text), item.text, src, at, undefined, cite); }
+  else { const [src, at, cite] = spoken(event, item.text); add(slotFor(item.text), item.text, src, at, undefined, cite); }
 }
 
 // ---- film captions on the case clock (the reader's own rule: absolute case time or clip-local time)
@@ -195,8 +228,10 @@ for (const clip of captions?.clips ?? []) {
     if (!(cue.t_end_s > cue.t_start_s) || !cue.text?.trim()) continue;
     const absolute = cue.t_start_s >= meta2.t_start / 1000 && cue.t_end_s <= meta2.t_end / 1000;
     const t = (absolute ? cue.t_start_s : meta2.t_start / 1000 + cue.t_start_s) * 1000;
-    const event = events.find((e) => t >= e.t_start && t < e.t_end);
-    // The film event the cue falls in names the step better than a bare caption does.
+    // The film event the cue falls in (the narrowest one) gives the slot; the monitor-on and other long events do not.
+    const event = events.filter((e) => e.kind === "field" && t >= e.t_start && t < e.t_end).sort((a, b) => (a.t_end - a.t_start) - (b.t_end - b.t_start))[0];
+    // A timeline sentence for the same moment is already in the note; the caption is not added beside it.
+    if (items.some((item) => item.source === "film" && Math.abs((item.t_rel_ms ?? -1e9) - t) < 1000)) continue;
     add(slotFor(event?.label ?? "") ?? slotFor(cue.text), cue.text, "film", t);
   }
 }

@@ -4,6 +4,8 @@ import type { NoteAgentState } from "@/lib/note-agent";
 type StoredSession = {
   state: NoteAgentState;
   committedText: string;
+  /** Committed lines so far; capped by the route. */
+  commits: number;
 };
 
 const memory = new Map<string, StoredSession>();
@@ -51,7 +53,7 @@ export async function loadSession(sessionId: string): Promise<StoredSession | nu
   `;
   const row = rows[0];
   if (!row) return null;
-  const extra = (row.extra ?? {}) as { lines?: unknown; picks?: unknown };
+  const extra = (row.extra ?? {}) as { lines?: unknown; picks?: unknown; commits?: unknown };
   return {
     state: {
       caseId: String(row.case_id),
@@ -66,6 +68,7 @@ export async function loadSession(sessionId: string): Promise<StoredSession | nu
       signed: Boolean(row.signed),
     },
     committedText: String(row.committed_text),
+    commits: Number.isFinite(Number(extra.commits)) ? Number(extra.commits) : 0,
   };
 }
 
@@ -76,13 +79,13 @@ export async function saveSession(sessionId: string, session: StoredSession) {
     return;
   }
   await ensureTable();
-  const { state, committedText } = session;
+  const { state, committedText, commits } = session;
   await sql`
     INSERT INTO ot_note_agent_sessions (
       session_id, case_id, sheet_id, extra, slot_states, draft_note_text, compiled_visual_list,
       questions_asked, pending_question_slot, committed_text, signed, updated_at
     ) VALUES (
-      ${sessionId}, ${state.caseId}, ${state.sheetId}, ${JSON.stringify({ lines: state.lines, picks: state.picks })}::jsonb,
+      ${sessionId}, ${state.caseId}, ${state.sheetId}, ${JSON.stringify({ lines: state.lines, picks: state.picks, commits })}::jsonb,
       ${JSON.stringify(state.slots)}::jsonb,
       ${state.draftNote}, ${JSON.stringify(state.compiledVisualList)}::jsonb,
       ${state.questionsAsked}, ${state.pendingQuestionSlot}, ${committedText},

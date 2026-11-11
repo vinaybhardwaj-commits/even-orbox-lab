@@ -62,8 +62,19 @@ const notePack = (id, { sheet, seed }) => {
   if (sheet) manifest.note_agent = { case: id, sheet };
   writeFileSync(manifestPath, JSON.stringify(manifest));
   if (seed !== null) writeFileSync(join(dir, "derived/note_seed.json"), seed);
+  if (id === "seeded-note") {
+    // The Heard items of the fixture cite these lines; a Heard item whose cite is not in the case is ignored.
+    mkdirSync(join(dir, "tracks"), { recursive: true });
+    const lines = [["fx-1", 120000, "Spinal anaesthesia was given before positioning."], ["fx-2", 180000, "Cefuroxime and tranexamic acid before incision."], ["fx-3", 1500000, "Blood loss about 500 ml."], ["fx-4", 1560000, "Compression dressing applied."]];
+    writeFileSync(join(dir, "tracks/transcript.jsonl"), `${lines.map(([lineId, t, text]) => JSON.stringify({ id: lineId, t_rel_ms: t, t_end_ms: t + 4000, role: "surgeon", text })).join("\n")}\n`);
+    manifest.sources = [...new Set([...(manifest.sources ?? []), "transcript"])];
+    writeFileSync(manifestPath, JSON.stringify(manifest));
+  }
 };
 notePack("seeded-note", { sheet: "even-tkr-v0", seed: seedFixture });
+const plainSeed = JSON.stringify({ sheet: "even-tkr-v0", items: [{ slot: "drain", text: "No drain.", source: "none", t_rel_ms: null }] });
+notePack("seeded-plain", { sheet: "even-tkr-v0", seed: plainSeed });
+notePack("seeded-plain-b", { sheet: "even-tkr-v0", seed: plainSeed });
 notePack("seed-no-sheet", { sheet: null, seed: seedFixture });
 notePack("seed-broken", { sheet: "even-tkr-v0", seed: '{"sheet": "even-tkr-v0", "items": [' });
 // milestones.json in the interim (wrong) shape: the case must load with no milestones and no error.
@@ -73,15 +84,21 @@ writeFileSync(join(priv, "interim-milestones/derived/milestones.json"), readFile
 if (await fetch(url).then(() => true, () => false)) throw new Error(`port ${port} is already in use; set PORT`);
 const server = spawn("npx", ["next", "start", "-p", String(port), "-H", host], { cwd: root, env: { ...process.env, ORBOX_PRIVATE_CASES_DIR: priv }, stdio: "ignore", detached: true });
 let failures = 0;
+let passes = 0;
+let skips = 0;
+let blockedSkips = 0;
+/** A check that did not run. It is a failure when the pack declares note_agent (the seeded checks must run there). */
+const skip = (name, reason, blocking = false) => { skips += 1; if (blocking) blockedSkips += 1; console.log(`SKIP ${name}: ${reason}`); };
 const check = async (name, fn) => {
-  try { await fn(); console.log(`PASS ${name}`); } catch (error) { failures += 1; console.log(`FAIL ${name}: ${error.message.split("\n")[0]}`); if (process.env.UI_DEBUG) console.log(error.message.split("\n").slice(1, 8).join("\n")); }
+  try { await fn(); passes += 1; console.log(`PASS ${name}`); } catch (error) { failures += 1; console.log(`FAIL ${name}: ${error.message.split("\n")[0]}`); if (process.env.UI_DEBUG) console.log(error.message.split("\n").slice(1, 8).join("\n")); }
 };
 const finish = async (browser) => {
   await browser?.close().catch(() => undefined);
   try { process.kill(-server.pid); } catch {}
   rmSync(work, { recursive: true, force: true });
-  console.log(failures ? `\n${failures} check(s) FAILED` : "\nall UI checks passed");
-  process.exit(failures ? 1 : 0);
+  console.log(`\nPASS ${passes} / FAIL ${failures} / SKIP ${skips}`);
+  console.log(failures ? `${failures} check(s) FAILED` : blockedSkips ? `${blockedSkips} seeded check(s) skipped while the pack declares note_agent` : "all UI checks passed");
+  process.exit(failures || blockedSkips ? 1 : 0);
 };
 for (let i = 0; i < 60; i += 1) {
   try { if ((await fetch(url)).ok) break; } catch {}
@@ -792,7 +809,24 @@ await check("N8 lap chole still works: same sections and controls, typed sentenc
   assert.equal(await agent().getByText("signed", { exact: true }).count(), 1);
   await unmock("sim-lap-chole");
 });
-if (haveTkr && JSON.stringify((await (await fetch(`${url}/api/cases/${TKR}`)).json()).manifest.note_agent ?? null) !== "null") {
+const seededState = async (id) => {
+  const body = await (await fetch(`${url}/api/cases/${id}`)).json();
+  return { declared: Boolean(body.manifest?.note_agent), seeded: (body.noteSeed?.items?.length ?? 0) > 0 };
+};
+const tkrState = haveTkr ? await seededState(TKR) : null;
+const openState = haveOpen ? await seededState(OPEN) : null;
+const SEEDED_ONLY = {
+  tkr: ["N9 TKR Surgeon opens with a filled note", "N10 TKR typing an answer for Tourniquet fills it"],
+  open: ["N11 HyLED Surgeon shows Film sentences, which seek"],
+};
+for (const [key, state] of [["tkr", tkrState], ["open", openState]]) {
+  for (const name of SEEDED_ONLY[key]) {
+    if (!state) skip(name, "pack is not on this machine");
+    else if (!state.declared) skip(name, "pack declares no note_agent");
+    else if (!state.seeded) skip(name, "pack declares note_agent but has no note seed", true);
+  }
+}
+if (tkrState?.declared && tkrState.seeded) {
   await check("N9 TKR Surgeon opens with a filled note: more than 8 sentences, none says Not yet stated, a reconcile row, pick then Sign", async () => {
     await surgeon(TKR);
     const lines = await agent().locator("[data-note-line]").count();
@@ -820,7 +854,7 @@ if (haveTkr && JSON.stringify((await (await fetch(`${url}/api/cases/${TKR}`)).js
     assert.equal(await caseTime(), Math.round(t / 1000) * 1000, "slider steps are 1 s");
   });
 }
-if (haveOpen && JSON.stringify((await (await fetch(`${url}/api/cases/${OPEN}`)).json()).manifest.note_agent ?? null) !== "null") {
+if (openState?.declared && openState.seeded) {
   await check("N11 HyLED Surgeon shows Film sentences, which seek", async () => {
     // A staged copy may carry media/ as a symlink out of the pack, which the media route refuses on purpose; serve a stand-in.
     await page.route(`**/api/cases/${OPEN}/media/**`, (route) => route.fulfill({ status: 200, contentType: "video/mp4", body: readFileSync(tiny) }));
@@ -845,6 +879,84 @@ await check("5 interim milestones.json (object shape) loads: no milestones, no e
   await page.waitForTimeout(400);
   assert.equal(await page.locator("[data-lane=PROCESS] button").count(), 0);
   assert.ok(!/Patient on the table|Table empty/.test(await page.locator("main").innerText()));
+});
+
+// ---- demo-ui-fix3
+const post = (path, body, raw = false) => fetch(`${url}${path}`, { method: "POST", headers: { "content-type": "application/json" }, body: raw ? body : JSON.stringify(body) }).then(async (r) => ({ status: r.status, json: await r.json().catch(() => null) }));
+const noteGet = (caseId, sessionId) => fetch(`${url}/api/note-agent?caseId=${caseId}&sessionId=${sessionId}`).then((r) => r.json());
+await check("F3 note-agent route: malformed JSON, empty body, null, wrong types give 400; over the limits 413 or 400", async () => {
+  for (const [label, body, raw] of [["not json", "{", true], ["empty", "", true], ["null", "null", true], ["array", "[]", true], ["number sessionId", { sessionId: 7, caseId: "seeded-plain", text: "x" }], ["number text", { sessionId: "s", caseId: "seeded-plain", text: 5 }], ["object caseId", { sessionId: "s", caseId: {}, text: "x" }], ["bad action", { sessionId: "s", caseId: "seeded-plain", action: 3 }]]) {
+    const got = await post("/api/note-agent", body, raw);
+    assert.equal(got.status, 400, `${label}: ${got.status}`);
+    assert.ok(typeof got.json?.error === "string" && got.json.error.length < 80, `${label}: short message`);
+  }
+  const long = await post("/api/note-agent", { sessionId: "s-text", caseId: "seeded-plain", text: "a".repeat(4001) });
+  assert.ok([400, 413].includes(long.status), `4001 chars: ${long.status}`);
+  const edge = await post("/api/note-agent", { sessionId: "s-text", caseId: "seeded-plain", text: "a".repeat(4000) });
+  assert.equal(edge.status, 200, `4000 chars: ${edge.status}`);
+  const id = await post("/api/note-agent", { sessionId: "i".repeat(101), caseId: "seeded-plain", text: "x" });
+  assert.ok([400, 413].includes(id.status), `101-char sessionId: ${id.status}`);
+  assert.equal((await post("/api/note-agent", { sessionId: "i".repeat(100), caseId: "seeded-plain", text: "x" })).status, 200);
+  let last = 200;
+  for (let n = 0; n < 201 && last === 200; n += 1) last = (await post("/api/note-agent", { sessionId: "s-many", caseId: "seeded-plain", text: `line ${n}` })).status;
+  assert.ok([400, 413].includes(last), `201st commit: ${last}`);
+});
+await check("F3 assistant route: malformed JSON, empty body, null, wrong types give 400; over the limit 413 or 400", async () => {
+  const ok = { question: "Any alarms?", fallback: { answer: "x", citations: [] } };
+  assert.equal((await post("/api/assistant", ok)).status, 200);
+  for (const [label, body, raw] of [["not json", "{", true], ["empty", "", true], ["null", "null", true], ["array", "[]", true], ["number question", { ...ok, question: 5 }], ["no fallback", { question: "q" }], ["null fallback", { question: "q", fallback: null }], ["number answer", { question: "q", fallback: { answer: 3, citations: [] } }], ["citations not a list", { question: "q", fallback: { answer: "x", citations: {} } }]]) {
+    const got = await post("/api/assistant", body, raw);
+    assert.equal(got.status, 400, `${label}: ${got.status}`);
+  }
+  assert.ok([400, 413].includes((await post("/api/assistant", { ...ok, question: "q".repeat(4001) })).status));
+});
+await check("F4 a signed note is closed: commit and pick return 409 and change nothing", async () => {
+  const sessionId = "signed-1";
+  assert.equal((await post("/api/note-agent", { sessionId, caseId: "seeded-plain", text: "Tourniquet 300 mmHg." })).status, 200);
+  assert.equal((await post("/api/note-agent", { sessionId, caseId: "seeded-plain", action: "sign" })).status, 200);
+  const before = JSON.stringify((await noteGet("seeded-plain", sessionId)).state);
+  assert.equal(JSON.parse(before).signed, true);
+  const commit = await post("/api/note-agent", { sessionId, caseId: "seeded-plain", text: "Another sentence after signing." });
+  assert.equal(commit.status, 409, `commit on signed: ${commit.status}`);
+  assert.equal((await post("/api/note-agent", { sessionId, caseId: "seeded-plain", action: "pick", slot: "blood_loss", index: 0 })).status, 409);
+  assert.equal(JSON.stringify((await noteGet("seeded-plain", sessionId)).state), before, "state unchanged");
+  assert.equal((await post("/api/note-agent", { sessionId, caseId: "seeded-plain", action: "sign" })).status, 200);
+  assert.equal(JSON.stringify((await noteGet("seeded-plain", sessionId)).state), before, "signing twice changes nothing");
+});
+await check("F9 sessions are keyed by sessionId plus case: the same id in another case leaves the first note alone", async () => {
+  const sessionId = "shared-id";
+  assert.equal((await post("/api/note-agent", { sessionId, caseId: "seeded-plain", text: "Tourniquet inflated at 300 mmHg for 70 minutes." })).status, 200);
+  const before = JSON.stringify((await noteGet("seeded-plain", sessionId)).state);
+  assert.ok(before.includes("Tourniquet inflated"));
+  assert.equal((await post("/api/note-agent", { sessionId, caseId: "seeded-plain-b", text: "Tourniquet inflated at 250 mmHg." })).status, 200);
+  assert.equal(JSON.stringify((await noteGet("seeded-plain", sessionId)).state), before, "first case's note is unchanged");
+  assert.ok(JSON.stringify((await noteGet("seeded-plain-b", sessionId)).state).includes("250 mmHg"));
+});
+await check("F5 milestones are drawn once: a process event of the same kind within 60 s is not drawn or listed again", async () => {
+  await mock(FIX, (j) => {
+    const mark = j.milestones[0];
+    j.events.push({ id: "ev-dup-on", kind: "process", label: "Patient on the table", note: "Seen at the table.", t_start: mark.t_rel_ms + 20000, t_end: mark.t_rel_ms + 20000 });
+    j.role = { ...(j.role ?? {}), room_record: [...(j.role?.room_record ?? []), { event_id: "ev-dup-on", text: "Patient on the table (camera)." }] };
+  });
+  await load(FIX);
+  const total = (await (await fetch(`${url}/api/cases/${FIX}`)).json()).milestones.length;
+  await page.getByRole("button", { name: "Night", exact: true }).click();
+  await page.waitForTimeout(300);
+  assert.equal(await page.locator("[data-lane=PROCESS] button").count(), total, "PROCESS marks = milestones");
+  await page.getByRole("button", { name: "Surgeon", exact: true }).click();
+  await page.waitForTimeout(300);
+  const text = flat(await page.locator("main").innerText());
+  assert.ok(!text.includes("(camera)"), "the echoing room record row is not listed");
+  assert.equal((text.match(/Patient on the table/g) ?? []).length, 1, "listed once");
+  await unmock(FIX);
+});
+await check("F13 note header reads OT note: no 'agent', no 'live collector'", async () => {
+  await load("sim-lap-chole");
+  await page.getByRole("button", { name: "Surgeon", exact: true }).click();
+  await page.waitForTimeout(400);
+  const header = flat(await agent().first().textContent());
+  assert.ok(header.includes("OT note"), "header");
+  assert.ok(!/OT Note Agent|live collector/i.test(header), header.match(/OT Note Agent|live collector/i)?.[0]);
 });
 
 await check("0 console errors", async () => assert.deepEqual(consoleErrors, []));

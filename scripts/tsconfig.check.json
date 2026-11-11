@@ -15,6 +15,7 @@
     "../src/lib/read-case.ts",
     "../src/lib/assistant.ts",
     "../src/lib/physio.ts",
-    "../src/lib/captions.ts"
+    "../src/lib/captions.ts",
+    "../src/lib/milestones.ts"
   ]
 }

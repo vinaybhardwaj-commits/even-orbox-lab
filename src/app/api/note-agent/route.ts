@@ -25,6 +25,14 @@ export const runtime = "nodejs";
 const LAP_AGE = 73;
 const VALID_STATUSES = new Set<SlotStatus>(["empty", "asked", "heard", "affirmed", "denied"]);
 
+const MAX_TEXT = 4000;
+const MAX_SESSION_ID = 100;
+const MAX_COMMITS = 200;
+
+/** Sessions are keyed by session id plus case, so one id cannot reach another case's note. */
+const sessionKey = (context: Context, sessionId: string) => `${context.noteCase}::${sessionId}`;
+const bad = (error: string, status = 400) => Response.json({ error }, { status });
+
 type RequestBody = {
   action?: "commit" | "sign" | "pick";
   sessionId?: string;
@@ -87,10 +95,11 @@ async function stateFor(sessionId: string, context: Context) {
 export async function GET(request: Request) {
   const params = new URL(request.url).searchParams;
   const sessionId = params.get("sessionId");
-  if (!sessionId) return Response.json({ error: "sessionId is required" }, { status: 400 });
+  if (!sessionId) return bad("sessionId is required");
+  if (sessionId.length > MAX_SESSION_ID) return bad("sessionId is too long", 413);
   const context = await contextFor(params.get("caseId"));
   if (!context) return Response.json({ error: "This case has no note sheet" }, { status: 404 });
-  const stored = await stateFor(sessionId, context);
+  const stored = await stateFor(sessionKey(context, sessionId), context);
   return Response.json({
     state: stored?.state ?? emptyState(context.noteCase, context.sheet, context.seed),
     speech: {
@@ -102,23 +111,44 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
-  const body = (await request.json()) as RequestBody;
-  const sessionId = body.sessionId?.trim();
-  if (!sessionId) return Response.json({ error: "sessionId is required" }, { status: 400 });
+  let parsed: unknown;
+  try {
+    parsed = await request.json();
+  } catch {
+    return bad("Send a JSON body");
+  }
+  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return bad("Send a JSON object");
+  const body = parsed as RequestBody;
+  if (typeof body.sessionId !== "string") return bad("sessionId must be text");
+  if (body.caseId != null && typeof body.caseId !== "string") return bad("caseId must be text");
+  if (body.text != null && typeof body.text !== "string") return bad("text must be text");
+  if (body.action != null && !["commit", "sign", "pick"].includes(body.action)) return bad("Unknown action");
+  if (body.slot != null && typeof body.slot !== "string") return bad("slot must be text");
+  if (body.index != null && !Number.isInteger(body.index)) return bad("index must be a whole number");
+  if (body.currentState != null && (typeof body.currentState !== "object" || Array.isArray(body.currentState))) return bad("currentState must be an object");
+  const sessionId = body.sessionId.trim();
+  if (!sessionId) return bad("sessionId is required");
+  if (sessionId.length > MAX_SESSION_ID) return bad("sessionId is too long", 413);
+  if (typeof body.text === "string" && body.text.length > MAX_TEXT) return bad("text is too long", 413);
 
   const context = await contextFor(body.caseId);
   if (!context) return Response.json({ error: "This case has no note sheet" }, { status: 404 });
   const machineSheet = context.sheet;
-  const stored = await stateFor(sessionId, context);
+  const key = sessionKey(context, sessionId);
+  const stored = await stateFor(key, context);
   const baseState = stored?.state ?? safeClientState(context, body.currentState);
   const priorText = stored?.committedText ?? "";
+
+  // A signed note is closed: nothing changes.
+  if (baseState.signed && body.action !== "sign") return bad("This note is signed", 409);
+  if (baseState.signed) return Response.json({ state: baseState, say: null, mode: "signed" });
 
   if (body.action === "pick") {
     const option = conflicts(baseState).find((entry) => entry.slot === body.slot)?.options.find((item) => item.index === body.index);
     if (!option || baseState.signed || typeof body.slot !== "string") return Response.json({ error: "That value cannot be picked" }, { status: 400 });
     const picked: NoteAgentState = { ...baseState, picks: { ...baseState.picks, [body.slot]: option.index } };
     picked.draftNote = layoutDraft(machineSheet, picked);
-    await saveSession(sessionId, { state: picked, committedText: priorText });
+    await saveSession(key, { state: picked, committedText: priorText, commits: stored?.commits ?? 0 });
     return Response.json({ state: picked, say: null, mode: "keyword" });
   }
 
@@ -132,12 +162,13 @@ export async function POST(request: Request) {
       pendingQuestionSlot: null,
       compiledVisualList: compileVisualList(machineSheet, baseState, priorText),
     };
-    await saveSession(sessionId, { state: signed, committedText: priorText });
+    await saveSession(key, { state: signed, committedText: priorText, commits: stored?.commits ?? 0 });
     return Response.json({ state: signed, say: null, mode: "signed" });
   }
 
   const latestCommit = body.text?.trim();
-  if (!latestCommit) return Response.json({ error: "A committed speech segment is required" }, { status: 400 });
+  if (!latestCommit) return bad("A committed speech segment is required");
+  if (stored && stored.commits >= MAX_COMMITS) return bad("Too many lines in this session", 413);
   const committedText = [priorText, latestCommit].filter(Boolean).join(" ");
   let nextState = keywordUpdate(machineSheet, baseState, latestCommit, committedText);
   const fallbackGap = allowedGap(machineSheet, nextState, committedText, machineSheet.id === LAP_SHEET_ID ? LAP_AGE : 0);
@@ -220,6 +251,6 @@ export async function POST(request: Request) {
     nextState = { ...nextState, pendingQuestionSlot: null };
   }
 
-  await saveSession(sessionId, { state: nextState, committedText });
+  await saveSession(key, { state: nextState, committedText, commits: (stored?.commits ?? 0) + 1 });
   return Response.json({ state: nextState, say, mode });
 }

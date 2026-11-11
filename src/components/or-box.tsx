@@ -19,6 +19,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import NoteAgent from "@/components/note-agent";
+import { isMilestoneEcho } from "@/lib/milestones";
 import type {
   AssistantAnswer,
   CaseListItem,
@@ -451,7 +452,9 @@ function buildLanes(pack: CasePack): Lane[] {
   return [...lanes, { label: "PROCESS", color: "bg-emerald-300", items: marks }];
 }
 
-function buildEventLanes(pack: CasePack): Lane[] {
+function buildEventLanes(full: CasePack): Lane[] {
+  // A process event that milestones.json already draws is not drawn twice.
+  const pack: CasePack = { ...full, events: full.events.filter((item) => !isMilestoneEcho(full, item)) };
   if (pack.video.kind === "none") {
     return NONE_LANES.map((lane) => ({
       label: lane.label,
@@ -972,7 +975,9 @@ function NotInPack() {
 
 function RoomRecord({ pack, onOpen }: { pack: CasePack; onOpen: (clip: Clip) => void }) {
   const rows = pack.role?.room_record
-    ? pack.role.room_record.map((row) => eventRow(pack, row.event_id, row.text, Boolean(row.alert))).filter((row): row is ReductionRow => Boolean(row))
+    ? pack.role.room_record
+        .filter((row) => { const event = pack.events.find((item) => item.id === row.event_id); return !(event && isMilestoneEcho(pack, event)); })
+        .map((row) => eventRow(pack, row.event_id, row.text, Boolean(row.alert))).filter((row): row is ReductionRow => Boolean(row))
     : pack.timeline.map((item) => ({ ...item, id: `record-${item.id}` }));
   const marks: ReductionRow[] = pack.milestones.map((item) => ({ id: item.id, text: item.label, t_start: item.t_rel_ms, t_end: item.t_rel_ms }));
   if (marks.length) rows.push(...marks);

@@ -330,7 +330,7 @@ function parseRole(value: string | null): RoleData | null {
 const SEED_SOURCES = new Set(["ot_note", "heard", "film", "monitor", "none"]);
 
 /** A missing, unparsable or wrongly shaped file is no seed. Single bad items are dropped. */
-export function parseNoteSeed(value: string | null): NoteSeed | null {
+export function parseNoteSeed(value: string | null, check?: { lineIds: Set<string>; durationMs: number }): NoteSeed | null {
   if (!value) return null;
   try {
     const parsed = JSON.parse(value) as { sheet?: unknown; items?: unknown };
@@ -346,6 +346,8 @@ export function parseNoteSeed(value: string | null): NoteSeed | null {
       // "Heard" only where a transcript line is cited; without one the item carries no mark.
       const cite = typeof item.cite === "string" && item.cite.trim() ? item.cite.trim() : undefined;
       const source = (item.source === "heard" && !cite ? "none" : item.source) as NoteSeedItem["source"];
+      // With the case in hand, a Heard item must cite a line the case holds, at a time inside the case.
+      if (check && source === "heard" && (!cite || !check.lineIds.has(cite) || t === null || t < 0 || t > check.durationMs)) return [];
       return [{
         slot: item.slot,
         text: item.text.trim(),
@@ -366,7 +368,8 @@ export async function readNoteContext(caseId: string): Promise<{ manifest: CaseM
   try {
     const { base } = await resolveCase(caseId);
     const manifest = await json<CaseManifest>(join(base, "manifest.json"));
-    const seed = parseNoteSeed(await optionalText(join(base, "derived", "note_seed.json")).catch(() => null));
+    const lineIds = new Set((parseJsonl<TranscriptLine>(await optionalText(join(base, "tracks", "transcript.jsonl")).catch(() => null)) ?? []).map((line) => line.id));
+    const seed = parseNoteSeed(await optionalText(join(base, "derived", "note_seed.json")).catch(() => null), { lineIds, durationMs: manifest.clock.duration_ms });
     return { manifest, seed };
   } catch {
     return null;
@@ -477,7 +480,7 @@ export async function readCase(caseId: string): Promise<CasePack> {
     physio: parsePhysio(physioText),
     alarms: parseAlarms(devicesText),
     milestones: parseMilestones(milestonesText),
-    noteSeed: parseNoteSeed(noteSeedText),
+    noteSeed: parseNoteSeed(noteSeedText, { lineIds: new Set((transcript ?? []).map((line) => line.id)), durationMs: manifest.clock.duration_ms }),
     familySummary: familySummary?.trim() ?? "Not in this record.",
     captions,
     role: parseRole(roleText),

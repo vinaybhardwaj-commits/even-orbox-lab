@@ -376,7 +376,7 @@ function Agent({ pack, sheet, noteCase, onSigned, onSeek }: Props & { sheet: Bea
       <div className="border-b border-zinc-200 bg-zinc-950 px-4 py-4 text-white sm:px-5">
         <div className="flex flex-wrap items-start gap-3 sm:gap-4">
           <div>
-            <p className="font-mono text-[9px] font-bold uppercase tracking-[0.2em] text-emerald-300">OT Note Agent · live collector</p>
+            <p className="font-mono text-[9px] font-bold uppercase tracking-[0.2em] text-emerald-300">OT note</p>
             <h2 className="mt-1 text-base font-semibold sm:text-lg">{title}</h2>
             <p className="mt-1 text-[11px] text-zinc-400">{subtitle}</p>
           </div>

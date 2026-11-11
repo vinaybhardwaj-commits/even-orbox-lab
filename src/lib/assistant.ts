@@ -11,8 +11,12 @@ export const GENERIC_QUESTIONS = [
   "Any capture gaps?",
 ];
 
-const notInRecord = /antibiotic.*ward|ward.*antibiotic|after (the )?handover|post[- ]?discharge|pathology|histology/i;
-const blame = /who (screwed|messed) up|malpractice|negligence|who.*fault|rate (the )?(surgeon|team)|score (the )?(surgeon|team)/i;
+/** Topics this record never holds. */
+const NOT_HELD = /after (the )?handover|post[- ]?discharge|pathology|histology/i;
+/** A question about the time after the operation. The intra-op dose never answers it; orders_now may. */
+const AFTER_OP = /post[- ]?op(erative)?\b|still on|\bward\b|after (the )?(operation|surgery|handover)|\btonight\b|overnight|continue[sd]?\b/i;
+const ANTIBIOTIC_Q = /antibiotic|antimicrobial|\bcef\w*/i;
+const blame = /\bblame|who (screwed|messed) up|malpractice|negligen|\bfault\b|responsible for|rate (the )?(surgeon|team|anaesthetist|nurse)|score (the )?(surgeon|team)/i;
 const miss: Found = { answer: "Not in this record.", ids: [] };
 
 const TIME_OUT = /\btime[- ]?out\b/i;
@@ -94,9 +98,22 @@ const TOPICS: [string, RegExp][] = [
   ["antibiotics", /antibiotic|antimicrobial|\bcef\w*/i],
 ];
 
+/** Antibiotic orders that are in force now (derived/role.json orders_now); the intra-op dose is never used. */
+function afterOpAntibiotic(pack: CasePack): Found {
+  const orders = (pack.role?.orders_now ?? []).filter((order) => ANTIBIOTIC.test(order) || /antibiotic/i.test(order));
+  return orders.length ? { answer: `Orders now: ${orders.join("; ")}.`, ids: [] } : miss;
+}
+
 /** Every topic the question names, answered from the pack; joined when there are several. A named topic the pack does not answer says so. */
 function topicAnswers(pack: CasePack, question: string): Found | null {
-  const named = TOPICS.filter(([, pattern]) => pattern.test(question)).map(([key]) => ({ key, found: packAnswer(pack, key) }));
+  const afterOp = AFTER_OP.test(question) && ANTIBIOTIC_Q.test(question);
+  const named = TOPICS.filter(([key, pattern]) => pattern.test(question) && !(afterOp && key === "antibiotics")).map(([key]) => ({ key, found: packAnswer(pack, key) }));
+  if (afterOp) {
+    const orders = afterOpAntibiotic(pack);
+    const others = named.length ? topicAnswers(pack, question.replace(ANTIBIOTIC_Q, " ")) : null;
+    if (!others) return orders;
+    return { answer: `${others.answer} ${orders.answer === miss.answer ? `Antibiotics: ${miss.answer}` : orders.answer}`, ids: others.ids, extra: others.extra };
+  }
   const found = named.map((item) => item.found).filter((item): item is Found => Boolean(item));
   if (!found.length) return null;
   if (named.length > found.length) {
@@ -109,10 +126,9 @@ function topicAnswers(pack: CasePack, question: string): Found | null {
       extra: found.flatMap((item) => item.extra ?? []),
     };
   }
-  const antibiotic = TOPICS[5][1].test(question) ? pack.role?.answers?.antibiotics?.derived_by : undefined;
   const answer = found.map((item) => item.answer).join(" ");
   return {
-    answer: antibiotic ? `${answer} Based on ${antibiotic}.` : answer,
+    answer,
     ids: [...new Set(found.flatMap((item) => item.ids))],
     extra: found.flatMap((item) => item.extra ?? []),
   };
@@ -132,9 +148,27 @@ function findRecord(pack: CasePack, pattern: RegExp, kinds: RegExp | null, limit
 function answerFor(question: string, pack: CasePack): Found {
   const q = question.toLowerCase().trim();
   if (blame.test(q)) {
-    return { answer: "This record can describe documented events and responses, but it does not score people or determine fault.", ids: [] };
+    // The record of what happened, with no judgement: answer the topic with the fault words taken out.
+    const topic = q.replace(/who (is|was|are|were)?\s*(to )?(blame|at fault|responsible)( for)?|who (screwed|messed) up|\bblame( for)?\b|\bfault\b|responsible for|malpractice|negligen\w*|rate (the )?\w+|score (the )?\w+/g, " ").replace(/[?!.]/g, " ").trim();
+    return topic.length > 3 && !blame.test(topic) ? answerFor(topic, pack) : miss;
   }
-  if (notInRecord.test(q)) return miss;
+  if (NOT_HELD.test(q) || (AFTER_OP.test(q) && ANTIBIOTIC_Q.test(q) && !/\band\b|,/.test(q))) {
+    const clauses = q.split(/\s+and\s+|[;,]\s*/).map((part) => part.trim()).filter(Boolean);
+    if (NOT_HELD.test(q) && clauses.length > 1) {
+      // Answer the topic the record has; say so for the other, in one reply.
+      const kept: Found[] = [];
+      const absent: string[] = [];
+      for (const clause of clauses) {
+        const match = clause.match(NOT_HELD);
+        if (match) absent.push(`${match[0][0].toUpperCase()}${match[0].slice(1)}: ${miss.answer}`);
+        else { const result = answerFor(clause, pack); if (result.answer !== miss.answer) kept.push(result); }
+      }
+      if (kept.length && absent.length) return { answer: [...kept.map((item) => item.answer), ...absent].join(" "), ids: [...new Set(kept.flatMap((item) => item.ids))], extra: kept.flatMap((item) => item.extra ?? []) };
+      return miss;
+    }
+    if (NOT_HELD.test(q)) return miss;
+    return afterOpAntibiotic(pack);
+  }
   const authored = questionAnswer(pack, question) ?? topicAnswers(pack, question);
   if (authored) return authored;
   if (/capture gaps?|gaps? in (the )?(capture|record)/.test(q)) {
@@ -248,20 +282,22 @@ function answerFor(question: string, pack: CasePack): Found {
       ? { answer: item.note, ids: [item.id] }
       : miss;
   }
-  const stopwords = new Set(["about", "after", "before", "could", "does", "from", "have", "there", "these", "this", "what", "when", "where", "which", "with", "were"]);
-  const terms = q.split(/\W+/).filter((term) => term.length > 2 && !stopwords.has(term));
+  const stopwords = new Set(["about", "after", "before", "could", "does", "from", "have", "there", "these", "this", "what", "when", "where", "which", "with", "were", "was", "the", "and", "for", "are", "any", "did", "who", "how", "why", "time", "tell", "give", "happened", "said", "say", "patient", "case", "record"]);
+  const terms = [...new Set(q.split(/\W+/).filter((term) => term.length > 2 && !stopwords.has(term)))];
+  const quiet = new Set(["noise", "social", "teaching"]);
   const passages = [
     ...pack.events.map((item) => ({ answer: item.note, id: item.id, text: `${item.label} ${item.note}` })),
     ...pack.clips.map((item) => ({ answer: item.note, id: item.id, text: `${item.title} ${item.note}` })),
     ...pack.timeline.map((item) => ({ answer: item.text, id: item.id, text: item.text })),
-    ...(pack.transcript ?? []).map((item) => ({ answer: `${speakerPrefix(item.role)}${englishText(item)}`, id: item.id, text: `${hasEnglish(item) ? item.text_en : ""} ${item.text}` })),
+    ...(pack.transcript ?? []).filter((item) => !quiet.has(item.kind ?? "")).map((item) => ({ answer: `${speakerPrefix(item.role)}${englishText(item)}`, id: item.id, text: `${hasEnglish(item) ? item.text_en : ""} ${item.text}` })),
     ...pack.watchlist.map((item) => ({ answer: item.detail, id: item.source, text: `${item.title} ${item.detail}` })),
     ...pack.handoff.actions.map((answer) => ({ answer, id: "", text: answer })),
     ...pack.meta.medications.map((medication) => ({ answer: `${medication} was given.`, id: "", text: medication })),
   ];
   const candidates = passages
-    .map((passage) => ({ passage, score: terms.filter((term) => passage.text.toLowerCase().includes(term)).length }))
-    .filter(({ score }) => score > 0)
+    .map((passage) => ({ passage, score: terms.filter((term) => new RegExp(`\\b${term}`).test(passage.text.toLowerCase())).length }))
+    // Floor: two content words, or one long one when that is all the question has. Weak overlap is "Not in this record."
+    .filter(({ score }) => score >= Math.min(2, terms.length) && (terms.length > 1 || terms[0].length >= 6))
     .sort((a, b) => b.score - a.score)
     .slice(0, 2);
   return candidates.length
@@ -279,10 +315,22 @@ function clock(ms: number): string {
   return `T+${Math.floor(seconds / 3600)}:${pad(Math.floor((seconds % 3600) / 60))}:${pad(seconds % 60)}`;
 }
 
+/** No raw line ids and no provenance wording in an answer; the citations carry the source. */
+function clean(text: string): string {
+  return text
+    .replace(/\s*Based on [^.]*\./g, "")
+    .replace(/\s*\((?:[^)]*\b)?(?:r-t\d+|sv-\d+|ev-[a-z0-9-]+)\b[^)]*\)/gi, "")
+    .replace(/\b(?:spoken )?lines? (?:r-t\d+|sv-\d+)\b[,]?/gi, "")
+    .replace(/\b(?:r-t\d+|sv-\d+|ev-[a-z0-9-]+)\b/gi, "")
+    .replace(/\s{2,}/g, " ")
+    .replace(/\s+([.,;])/g, "$1")
+    .trim();
+}
+
 export function extractiveAnswer(question: string, pack: CasePack): AssistantAnswer {
   const result = answerFor(question, pack);
   return {
-    answer: result.answer,
+    answer: clean(result.answer) || miss.answer,
     citations: [...result.ids.map((id) => cite(pack, id)).filter((item): item is Citation => Boolean(item)), ...(result.extra ?? [])],
     mode: "extractive",
   };
