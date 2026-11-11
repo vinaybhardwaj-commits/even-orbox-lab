@@ -28,10 +28,11 @@ import type {
   PhysioSample,
   Role,
 } from "@/lib/case-types";
-import { extractiveAnswer } from "@/lib/assistant";
+import { extractiveAnswer, GENERIC_QUESTIONS } from "@/lib/assistant";
 import { loadCase } from "@/lib/load-case";
 import { captionModelLine } from "@/lib/captions";
-import { gapLimitMs, latestArterial, latestVital, tracePath } from "@/lib/physio";
+import { englishText, hasEnglish } from "@/lib/transcript";
+import { latestArterial, latestVital, tracePath } from "@/lib/physio";
 
 const KIND_TAG = { none: "No video", lap: "Lap", open: "Open field" } as const;
 const ROLES: Role[] = ["Surgeon", "PACU", "Night"];
@@ -146,10 +147,9 @@ function Trace({
   const x = (t: number) => ((t - from) / span) * width;
   const yOf = (value: number, min: number, max: number, bandY: number, bandHeight: number) =>
     Math.max(bandY, Math.min(bandY + bandHeight, bandY + bandHeight - ((value - min) / (max - min)) * bandHeight));
-  // The pen lifts at nulls and across any gap longer than 3x the median sample spacing.
-  const gapMs = gapLimitMs(pack.physio);
+  // The pen lifts across a local gap (see tracePath); isolated samples are dots.
   const points = (key: "hr" | "sys" | "dia" | "spo2", min: number, max: number, bandY: number, bandHeight: number) =>
-    tracePath(samples, key, gapMs, (t, value) => [x(t), yOf(value, min, max, bandY, bandHeight)]);
+    tracePath(samples, key, (t, value) => [x(t), yOf(value, min, max, bandY, bandHeight)]);
   const nibp = samples.filter((sample) => sample.nibp_sys !== null && sample.nibp_dia !== null);
   const cursorX = x(playhead);
   const noVitals = pack.physio.length === 0;
@@ -161,8 +161,8 @@ function Trace({
       }}>
         <defs><pattern id="grid" width="45" height="22" patternUnits="userSpaceOnUse"><path d="M45 0H0V22" fill="none" stroke="#22272a" strokeWidth="0.7" /></pattern></defs>
         <rect width={width} height={height} fill="url(#grid)" />
-        {arterial && <path d={points("sys", 50, 130, 6, 36)} fill="none" stroke="#ef6262" strokeWidth="1.7" vectorEffect="non-scaling-stroke" />}
-        {arterial && <path d={points("dia", 50, 130, 6, 36)} fill="none" stroke="#ef6262" strokeWidth="1" strokeOpacity=".55" vectorEffect="non-scaling-stroke" />}
+        {arterial && <path d={points("sys", 50, 130, 6, 36)} fill="none" strokeLinecap="round" stroke="#ef6262" strokeWidth="1.7" vectorEffect="non-scaling-stroke" />}
+        {arterial && <path d={points("dia", 50, 130, 6, 36)} fill="none" strokeLinecap="round" stroke="#ef6262" strokeWidth="1" strokeOpacity=".55" vectorEffect="non-scaling-stroke" />}
         {nibp.map((sample) => (
           <g key={sample.t} stroke="#fca5a5" strokeLinecap="round" vectorEffect="non-scaling-stroke">
             <line x1={x(sample.t)} x2={x(sample.t)} y1={yOf(sample.nibp_sys!, 50, 180, 6, 36)} y2={yOf(sample.nibp_dia!, 50, 180, 6, 36)} strokeWidth="2" vectorEffect="non-scaling-stroke" />
@@ -170,8 +170,8 @@ function Trace({
             <line x1={x(sample.t)} x2={x(sample.t)} y1={yOf(sample.nibp_dia!, 50, 180, 6, 36)} y2={yOf(sample.nibp_dia!, 50, 180, 6, 36)} strokeWidth="6" vectorEffect="non-scaling-stroke" />
           </g>
         ))}
-        <path d={points("spo2", 92, 100, 48, 28)} fill="none" stroke="#66d9ef" strokeWidth="1.6" vectorEffect="non-scaling-stroke" />
-        <path d={points("hr", 56, 84, 84, 35)} fill="none" stroke="#68d391" strokeWidth="1.6" vectorEffect="non-scaling-stroke" />
+        <path d={points("spo2", 92, 100, 48, 28)} fill="none" strokeLinecap="round" stroke="#66d9ef" strokeWidth="1.6" vectorEffect="non-scaling-stroke" />
+        <path d={points("hr", 56, 84, 84, 35)} fill="none" strokeLinecap="round" stroke="#68d391" strokeWidth="1.6" vectorEffect="non-scaling-stroke" />
         <line x1={cursorX} x2={cursorX} y1="0" y2={height} stroke="#f4f4f5" strokeWidth="1" vectorEffect="non-scaling-stroke" />
       </svg>
       <div className="pointer-events-none absolute left-2 top-2 flex flex-col gap-5 font-mono text-[9px] font-bold tracking-wider">
@@ -199,6 +199,12 @@ function filmAt(pack: CasePack, playhead: number) {
   return scheduled?.available ? scheduled : null;
 }
 
+/** filmAt, but a clip that failed to load counts as no film. */
+function playableFilmAt(pack: CasePack, playhead: number, failedUrl: string) {
+  const film = filmAt(pack, playhead);
+  return film && film.url !== failedUrl ? film : null;
+}
+
 /** Shared by the lap and open-field panes: which clip/proxy is playing and how it drives the case clock. */
 function useFilmVideo({
   pack,
@@ -207,6 +213,7 @@ function useFilmVideo({
   seekToken,
   onClock,
   onDriving,
+  failedUrl,
 }: {
   pack: CasePack;
   playhead: number;
@@ -214,10 +221,10 @@ function useFilmVideo({
   seekToken: number;
   onClock: (ms: number) => void;
   onDriving: (driving: boolean) => void;
+  failedUrl: string;
 }) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const playheadRef = useRef(playhead);
-  const [failedUrl, setFailedUrl] = useState("");
   useEffect(() => { playheadRef.current = playhead; }, [playhead]);
   const proxy = pack.media.fieldProxy?.available
     ? { url: pack.media.fieldProxy.url, t_start: 0, t_end: pack.manifest.clock.duration_ms }
@@ -254,7 +261,7 @@ function useFilmVideo({
 
   useEffect(() => () => onDriving(false), [activeUrl, onDriving]);
 
-  return { videoRef, activeMedia, scheduled, markFailed: setFailedUrl, onDriving, onClock };
+  return { videoRef, activeMedia, scheduled, onDriving, onClock };
 }
 
 /** One film pane for lap and open-field packs. The two kinds differ in label, overlay and obstruction tag only. */
@@ -266,6 +273,8 @@ function FilmPane({
   caption,
   onClock,
   onDriving,
+  failedUrl,
+  markFailed,
 }: {
   pack: CasePack;
   playhead: number;
@@ -274,8 +283,10 @@ function FilmPane({
   caption: string | null;
   onClock: (ms: number) => void;
   onDriving: (driving: boolean) => void;
+  failedUrl: string;
+  markFailed: (url: string) => void;
 }) {
-  const { videoRef, activeMedia, scheduled, markFailed } = useFilmVideo({ pack, playhead, playing, seekToken, onClock, onDriving });
+  const { videoRef, activeMedia, scheduled } = useFilmVideo({ pack, playhead, playing, seekToken, onClock, onDriving, failedUrl });
   const open = pack.video.kind === "open";
   const showCvs = !open && Boolean(pack.manifest.overlays?.includes("cvs")) && Boolean(activeMedia);
   const obstructed = open && pack.events.some((item) => item.kind === "obstructed" && playhead >= item.t_start && playhead < item.t_end);
@@ -427,7 +438,7 @@ function BlendedTimeline({ pack, playhead, onSeek, tall = false }: { pack: CaseP
       <div className="flex min-h-9 items-center gap-2 border-t border-zinc-800 px-3 py-2">
         <Mic2 className={`size-3 ${activeTranscript ? "text-emerald-300" : "text-zinc-700"}`} />
         <span className="font-mono text-[8px] font-bold uppercase tracking-widest text-zinc-600">Even Scribe</span>
-        {activeTranscript ? <p className="truncate text-[10px] text-zinc-300"><span className="mr-2 font-mono font-bold text-emerald-300">{speakerLabel(activeTranscript.role)} NOW</span>{activeTranscript.text_en ?? activeTranscript.text}</p> : <p className="text-[10px] text-zinc-700">No speaker at this minute</p>}
+        {activeTranscript ? <p className="truncate text-[10px] text-zinc-300"><span className="mr-2 font-mono font-bold text-emerald-300">{speakerLabel(activeTranscript.role)} NOW</span>{englishText(activeTranscript)}</p> : <p className="text-[10px] text-zinc-700">No speaker at this minute</p>}
       </div>
     </div>
   );
@@ -443,7 +454,7 @@ function Flags({ flags }: { flags?: string[] }) {
   return (
     <>
       {known.map((word) => <span key={word} className="ml-2 font-mono text-[8px] uppercase text-amber-400" data-flag="known">{word}</span>)}
-      {other.length > 0 && <span className="ml-2 inline-block size-1.5 rounded-full bg-zinc-600 align-middle" title={`Capture note: ${other.map((flag) => flag.replace(/_/g, " ")).join(", ")}`} data-flag="hidden" />}
+      {other.length > 0 && <span className="ml-2 inline-block size-1.5 rounded-full bg-zinc-600 align-middle" title="Capture note" data-flag="hidden" />}
     </>
   );
 }
@@ -478,9 +489,9 @@ function TranscriptPane({ pack, playhead, onSeek }: { pack: CasePack; playhead: 
           <span className="pt-px font-mono text-[9px] font-bold text-sky-300">{timecode(line.t_rel_ms, true)}</span>
           <span className="pt-px font-mono text-[9px] font-bold uppercase tracking-wide text-emerald-300">{speakerLabel(line.role)}</span>
           <span>
-            {line.text_en ?? line.text}
+            {englishText(line)}
             <Flags flags={line.flags} />
-            {line.text_en && line.text_en !== line.text && <span className="mt-0.5 block text-[10px] leading-4 text-zinc-500" lang={line.lang} data-original>{line.text}</span>}
+            {hasEnglish(line) && line.text_en !== line.text && <span className="mt-0.5 block text-[10px] leading-4 text-zinc-500" lang={line.lang} data-original>{line.text}</span>}
           </span>
         </button>
       ))}
@@ -519,8 +530,9 @@ function FilmPlayer({
   stopAtRef.current = spanEnd ?? duration;
   const videoClock = useRef(false);
   const [captionsOn, setCaptionsOn] = useState(false);
+  const [failedUrl, setFailedUrl] = useState("");
   const onDriving = useCallback((driving: boolean) => { videoClock.current = driving; }, []);
-  const captionsAvailable = !timelineOnly && Boolean(pack.captions?.cues.length) && filmAt(pack, playhead) !== null;
+  const captionsAvailable = !timelineOnly && Boolean(pack.captions?.cues.length) && playableFilmAt(pack, playhead, failedUrl) !== null;
   const currentCaption = captionsOn && captionsAvailable
     ? pack.captions?.cues.find((cue) => playhead >= cue.t_start && playhead < cue.t_end)?.text ?? null
     : null;
@@ -581,7 +593,7 @@ function FilmPlayer({
       </div>
       {!timelineOnly && (
         <div className="p-1">
-          <FilmPane pack={pack} playhead={playhead} playing={playing} seekToken={seekToken} caption={currentCaption} onClock={setPlayhead} onDriving={onDriving} />
+          <FilmPane pack={pack} playhead={playhead} playing={playing} seekToken={seekToken} caption={currentCaption} onClock={setPlayhead} onDriving={onDriving} failedUrl={failedUrl} markFailed={setFailedUrl} />
         </div>
       )}
       <div className="grid grid-cols-4 divide-x divide-zinc-800 border-y border-zinc-800 bg-[#111416]">
@@ -761,8 +773,7 @@ function Assistant({
       <div className="flex-1 overflow-y-auto p-4">
         <p className="mb-2 font-mono text-[9px] uppercase tracking-widest text-zinc-600">Night queries</p>
         <div className="space-y-1.5">
-          {!pack.role?.quick_questions?.length && <p className="text-xs text-zinc-500">Not in this pack</p>}
-          {(pack.role?.quick_questions ?? []).map((item) => <button key={item} onClick={() => ask(item)} className="flex min-h-11 w-full items-center justify-between gap-3 border border-zinc-800 px-3 py-2 text-left text-xs text-zinc-400 transition hover:border-zinc-600 hover:text-white active:border-zinc-500 active:text-white sm:text-[11px]"><span>{item}</span><ArrowRight className="size-3 shrink-0" /></button>)}
+          {(pack.role?.quick_questions?.length ? pack.role.quick_questions : GENERIC_QUESTIONS).map((item) => <button key={item} onClick={() => ask(item)} className="flex min-h-11 w-full items-center justify-between gap-3 border border-zinc-800 px-3 py-2 text-left text-xs text-zinc-400 transition hover:border-zinc-600 hover:text-white active:border-zinc-500 active:text-white sm:text-[11px]"><span>{item}</span><ArrowRight className="size-3 shrink-0" /></button>)}
         </div>
         {answer && (
           <div className="mt-5 border-t border-zinc-800 pt-4">
@@ -1076,7 +1087,7 @@ export default function OrBox({ initialPack, cases }: { initialPack: CasePack; c
         <div className="mx-auto max-w-[1600px] p-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] md:p-5 md:pb-[calc(1.25rem+env(safe-area-inset-bottom))]">
           {role === "Night" ? (
             <>
-              <div className="mb-3 hidden items-end justify-between lg:flex"><div><p className="font-mono text-[10px] font-bold uppercase tracking-[0.2em] text-zinc-500">Night review · 02:00</p><h1 className="mt-1 text-xl font-semibold tracking-tight">Operation film and grounded assistant</h1></div><p className="max-w-sm text-right text-xs leading-5 text-zinc-500">The reduction stays available below. Citations seek the same case clock.</p></div>
+              <div className="mb-3 hidden items-end justify-between lg:flex"><div><p className="font-mono text-[10px] font-bold uppercase tracking-[0.2em] text-zinc-500">Night review · 02:00</p><h1 className="mt-1 text-xl font-semibold tracking-tight">{pack.video.kind === "none" ? "Case timeline and case record chat" : "Operation film and grounded assistant"}</h1></div><p className="max-w-sm text-right text-xs leading-5 text-zinc-500">The reduction stays available below. Citations seek the same case clock.</p></div>
               <NightRail pack={pack} />
               <div className="grid gap-3 lg:grid-cols-[minmax(0,1.5fr)_minmax(340px,0.75fr)]">
                 <div ref={filmRef} className="scroll-mt-24">

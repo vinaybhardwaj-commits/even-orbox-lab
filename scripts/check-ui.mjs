@@ -206,13 +206,87 @@ await check("F10 + text_en: flags in words or a dot; English main line with orig
   for (const raw of ["roof_empty", "low_conf_vad", "run_collapsed", "roof empty"]) assert.ok(!text.includes(raw), raw);
   assert.ok(/low confidence/i.test(text) && /loop/i.test(text));
   assert.equal(await pane.locator('[data-flag="hidden"]').count(), 1);
-  assert.ok(await pane.locator('[data-flag="hidden"]').getAttribute("title"));
+  assert.equal(await pane.locator('[data-flag="hidden"]').getAttribute("title"), "Capture note");
   const first = pane.locator("[data-line=a1]");
   assert.ok((await first.innerText()).startsWith("T+0:00") && (await first.innerText()).includes("hello wound"));
   assert.equal(await first.locator("[data-original]").innerText(), "नमस्ते घाव");
   assert.equal(await pane.locator("[data-line=a2] [data-original]").count(), 0, "no text_en: original only");
   assert.ok((await pane.locator("[data-line=a2]").innerText()).includes("plain english line"));
   await unmock("track-a");
+});
+
+await check("O1 trace: mixed cadence stays drawn; lone samples are dots", async () => {
+  const blank = { hr: 80, sys: null, dia: null, spo2: 96, etco2: 35, temp: null, nibp_sys: null, nibp_dia: null, nibp_map: null, rr: null };
+  const rows = [];
+  for (let t = 0; t < 120000; t += 1000) rows.push({ t, ...blank });
+  for (let t = 120000; t <= 600000; t += 10000) rows.push({ t, ...blank });
+  rows.push({ t: 900000, ...blank });
+  await mock("sim-lap-chole", (j) => { noFilm(j); j.physio = rows; });
+  await load();
+  await page.locator('input[aria-label="Case time"]').first().fill("400000");
+  await page.waitForTimeout(200);
+  const green = await player().locator('path[stroke="#68d391"]').first().getAttribute("d");
+  assert.ok((green.match(/L/g) ?? []).length > 10, green.slice(0, 80));
+  assert.equal((green.match(/M/g) ?? []).length, 1, "one continuous run in view");
+  await page.locator('input[aria-label="Case time"]').first().fill("900000");
+  await page.waitForTimeout(200);
+  const lone = await player().locator('path[stroke="#68d391"]').first().getAttribute("d");
+  assert.ok(/h0/.test(lone), `lone sample drawn as a dot: ${lone}`);
+  await unmock("sim-lap-chole");
+});
+
+await check("O2 a clip that fails to load is no film: CC disabled, no Captions line", async () => {
+  await page.route("**/fake/bad.mp4", (route) => route.fulfill({ status: 200, contentType: "video/mp4", body: "not a video" }));
+  await mock("sim-lap-chole", (j) => { j.media.fieldProxy = { available: true, url: "/fake/bad.mp4" }; j.availability.mediaField = true; j.availability.field = true; });
+  await load();
+  await page.waitForSelector("text=Film not in this drop");
+  assert.equal(await page.locator('button:has-text("CC")').first().isDisabled(), true, "CC disabled");
+  assert.equal(await page.locator("[data-caption-model]").count(), 0);
+  assert.ok(!(await page.locator("body").innerText()).includes("Captions ·"));
+  await unmock("sim-lap-chole");
+});
+
+await check("O3 empty or whitespace text_en is absent in the transcript", async () => {
+  await mock("track-a", (j) => {
+    j.availability.transcript = true;
+    j.transcript = [
+      { id: "b1", t_rel_ms: 0, role: "speaker_0", text: "first original", text_en: "", flags: [] },
+      { id: "b2", t_rel_ms: 5000, role: "speaker_1", text: "second original", text_en: "   ", flags: [] },
+    ];
+  });
+  await load("track-a");
+  const pane = page.locator("[data-transcript-pane]");
+  for (const id of ["b1", "b2"]) {
+    const row = pane.locator(`[data-line=${id}]`);
+    assert.ok((await row.innerText()).includes("original"), id);
+    assert.equal(await row.locator("[data-original]").count(), 0, id);
+  }
+  await page.getByRole("button", { name: "Night", exact: true }).click();
+  await page.locator('input[aria-label="Case time"]').first().fill("1000");
+  await page.waitForTimeout(200);
+  assert.ok((await page.locator("body").innerText()).includes("first original"), "Even Scribe line");
+  await unmock("track-a");
+});
+
+await check("O4 + Night: heading follows film; generic questions when the pack has none", async () => {
+  await mock("track-a", (j) => { j.role = { ...(j.role ?? {}), quick_questions: undefined }; });
+  await load("track-a");
+  await page.getByRole("button", { name: "Night", exact: true }).click();
+  await page.waitForTimeout(300);
+  assert.equal((await page.locator("main h1").first().innerText()).trim(), "Case timeline and case record chat");
+  const buttons = page.locator("section:has-text('Night queries') button.min-h-11");
+  assert.deepEqual((await buttons.allInnerTexts()).map((t) => t.trim()), ["Was a Time Out done?", "Any alarms?", "What was said about blood loss?", "What was said about the drain?", "What antibiotics were mentioned?", "Any capture gaps?"]);
+  assert.ok(!(await page.locator("section:has-text('Night queries')").first().innerText()).includes("Not in this pack"));
+  for (let i = 0; i < 6; i += 1) {
+    await buttons.nth(i).click();
+    const text = await page.locator("section:has-text('Night queries')").first().innerText();
+    assert.ok(/Source spans|Not in this record\./.test(text), `question ${i}`);
+  }
+  await unmock("track-a");
+  await load();
+  await page.getByRole("button", { name: "Night", exact: true }).click();
+  await page.waitForTimeout(300);
+  assert.equal((await page.locator("main h1").first().innerText()).trim(), "Operation film and grounded assistant");
 });
 
 await check("0 console errors", async () => assert.deepEqual(consoleErrors, []));

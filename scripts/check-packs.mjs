@@ -4,7 +4,7 @@
 // Env: ORBOX_PRIVATE_CASES_DIR (default ~/eta-data/orbox-private-cases).
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, symlinkSync } from "node:fs";
 import { createRequire } from "node:module";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
@@ -21,10 +21,17 @@ Module._resolveFilename = function (request, ...rest) {
   return request === "server-only" ? require.resolve("./empty.cjs") : resolve.call(this, request, ...rest);
 };
 process.env.ORBOX_PRIVATE_CASES_DIR ??= join(homedir(), "eta-data/orbox-private-cases");
+// Private packs plus the monitor-only test pack (when present), linked into one temporary folder.
+const MONITOR_SRC = join(homedir(), "eta-data/ot3-casepack/test-monitor-20261110");
+const privateBase = process.env.ORBOX_PRIVATE_CASES_DIR;
+const linked = mkdtempSync(join(tmpdir(), "orbox-check-private-"));
+for (const name of existsSync(privateBase) ? readdirSync(privateBase) : []) symlinkSync(join(privateBase, name), join(linked, name));
+if (existsSync(MONITOR_SRC)) symlinkSync(MONITOR_SRC, join(linked, "test-monitor-20261110"));
+process.env.ORBOX_PRIVATE_CASES_DIR = linked;
 
 const { readCase, listCases, parsePhysio } = require(join(build, "read-case.js"));
-const { extractiveAnswer } = require(join(build, "assistant.js"));
-const { latestVital, latestArterial, gapLimitMs, tracePath } = require(join(build, "physio.js"));
+const { extractiveAnswer, GENERIC_QUESTIONS } = require(join(build, "assistant.js"));
+const { latestVital, latestArterial, tracePath } = require(join(build, "physio.js"));
 const { captionModelLine } = require(join(build, "captions.js"));
 
 let failures = 0;
@@ -37,6 +44,7 @@ const kindOf = Object.fromEntries(list.map((item) => [item.id, item.kind]));
 const IDS = { tkr: "x7TDbyB4H9FOgRwUZDWl", lap: "sim-lap-chole", open: "open-maxfac-hyled", trackA: "track-a" };
 const packs = {};
 for (const [key, id] of Object.entries(IDS)) packs[key] = await readCase(id);
+if (existsSync(MONITOR_SRC)) packs.monitor = await readCase("test-monitor-20261110");
 
 check("four packs listed", () => {
   for (const id of Object.values(IDS)) assert.ok(kindOf[id], `missing ${id}`);
@@ -148,27 +156,52 @@ check("F1 NIBP rule unchanged: still last cuff within 20 min (source rule intact
   assert.ok(/20 \* 60000/.test(source) && /lastNibp/.test(source));
   assert.ok(!/sampleAt/.test(source), "nearest-sample lookup must be gone");
 });
-check("F2 trace lifts the pen across gaps > 3x median spacing and at nulls", () => {
+const xy = (t, v) => [t, v];
+const starts = (d) => (d.match(/M/g) ?? []).length;
+const lines = (d) => (d.match(/L/g) ?? []).length;
+check("O1 trace: lifts only across a local gap > max(30 s, 3x median of the 5 spacings before)", () => {
   const rows = [];
   for (let t = 0; t <= 50000; t += 1000) rows.push(sample(t, { hr: 70 }));
   for (let t = 150000; t <= 200000; t += 1000) rows.push(sample(t, { hr: 71 }));
-  assert.equal(gapLimitMs(rows), 3000);
-  const d = tracePath(rows, "hr", gapLimitMs(rows), (t, v) => [t, v]);
-  assert.equal((d.match(/M/g) ?? []).length, 2, "one M per side of the hole");
-  assert.equal((d.match(/L/g) ?? []).length, rows.length - 2);
-  const withNull = rows.map((r, i) => (i === 10 ? { ...r, hr: null } : r));
-  assert.equal((tracePath(withNull, "hr", gapLimitMs(withNull), (t, v) => [t, v]).match(/M/g) ?? []).length, 3, "null lifts the pen");
-  const small = rows.slice(0, 51).map((r, i) => (i === 25 ? { ...r, t: r.t + 2900 } : r)).sort((a, b) => a.t - b.t);
-  assert.equal((tracePath(small, "hr", gapLimitMs(small), (t, v) => [t, v]).match(/M/g) ?? []).length, 1, "a gap under 3x is not a gap");
+  const d = tracePath(rows, "hr", xy);
+  assert.equal(starts(d), 2, "one M per side of the 100 s hole");
+  assert.equal(lines(d), rows.length - 2);
+  const nearly = [...rows.slice(0, 51), ...rows.slice(51).map((r) => ({ ...r, t: r.t - 70000 }))]; // 29 s hole
+  assert.equal(starts(tracePath(nearly, "hr", xy)), 1, "a gap under 30 s is not a gap");
 });
-check("F2 real packs: gaps in the continuous trace are lifted", () => {
-  for (const key of ["lap", "open", "trackA"]) {
-    const rows = packs[key].physio;
+check("O1 trace: mixed cadence (1 s rows then 10 s rows) stays one continuous line", () => {
+  const rows = [];
+  for (let t = 0; t < 120000; t += 1000) rows.push(sample(t, { hr: 80 }));
+  for (let t = 120000; t <= 600000; t += 10000) rows.push(sample(t, { hr: 90 }));
+  const d = tracePath(rows, "hr", xy);
+  assert.equal(starts(d), 1, d.slice(0, 60));
+  assert.equal(lines(d), rows.length - 1);
+});
+check("O1 trace: an isolated valid sample is a dot; a cuff-only row does not lift the other pens", () => {
+  const rows = [];
+  for (let t = 0; t <= 10000; t += 1000) rows.push(sample(t, { hr: 70 }));
+  rows.push(sample(100000, { hr: 75 }));
+  for (let t = 300000; t <= 310000; t += 1000) rows.push(sample(t, { hr: 70 }));
+  const d = tracePath(rows, "hr", xy);
+  assert.equal(starts(d), 3, d);
+  assert.ok(/M100000\.0,75\.0h0/.test(d), `lone sample is a dot: ${d}`);
+  const cuff = [];
+  for (let t = 0; t <= 60000; t += 5000) cuff.push(sample(t, t === 30000 ? { nibp_sys: 120, nibp_dia: 80 } : { hr: 70, spo2: 97 }));
+  assert.equal(starts(tracePath(cuff, "hr", xy)), 1, "cuff-only row between close neighbours");
+  assert.equal(starts(tracePath(cuff, "spo2", xy)), 1);
+  const single = tracePath([sample(5000, { hr: 70 })], "hr", xy);
+  assert.ok(/h0/.test(single));
+});
+check("O1 real packs: monitor and open traces lift only at real holes", () => {
+  for (const key of ["lap", "open", "trackA", "monitor"]) {
+    const rows = packs[key]?.physio ?? [];
     if (rows.length < 3) continue;
-    const limit = gapLimitMs(rows);
-    const gaps = rows.slice(1).filter((r, i) => r.t - rows[i].t > limit).length;
-    const starts = (tracePath(rows, "hr", limit, (t, v) => [t, v]).match(/M/g) ?? []).length;
-    assert.ok(starts >= gaps + 1 || rows.every((r) => r.hr === null), `${key} starts ${starts} gaps ${gaps}`);
+    const d = tracePath(rows, "hr", xy);
+    const valid = rows.filter((r) => r.hr !== null);
+    if (!valid.length) continue;
+    const bigGaps = valid.slice(1).filter((r, i) => r.t - valid[i].t > 120000).length;
+    assert.ok(starts(d) >= bigGaps + 1, `${key} ${starts(d)} runs for ${bigGaps} big gaps`);
+    assert.ok(starts(d) <= valid.length, key);
   }
 });
 check("F3 caption model line: never names a placeholder, unnamed model stated", () => {
@@ -180,7 +213,7 @@ check("F3 caption model line: never names a placeholder, unnamed model stated", 
 });
 check("F3 source: captions need film at the playhead", () => {
   const source = readFileSync(join(root, "src/components/or-box.tsx"), "utf8");
-  assert.ok(/captionsAvailable = [^;]*filmAt\(pack, playhead\) !== null/.test(source));
+  assert.ok(/captionsAvailable = [^;]*playableFilmAt\(pack, playhead, failedUrl\) !== null/.test(source));
   assert.ok(/caption && activeMedia/.test(source));
 });
 check("F4 lap role.json carries the three role-reductions strings; other packs stay generic", () => {
@@ -215,6 +248,72 @@ check("text_en: night citations use it when present, original otherwise", () => 
   const b = extractiveAnswer("plain english wound", pack);
   assert.ok(b.answer.includes("plain english wound"));
 });
+check("O3 empty or whitespace text_en counts as absent: assistant uses the original", () => {
+  const base = packs.tkr;
+  const mk = (text_en) => ({ ...base, events: [], clips: [], timeline: [], watchlist: [], handoff: { summary: "", actions: [] }, meta: { ...base.meta, medications: [] },
+    transcript: [{ id: "e1", t_rel_ms: 60000, role: "speaker_0", text: "original wound line", text_en, flags: [] }] });
+  for (const empty of ["", "   ", "\n"]) {
+    const a = extractiveAnswer("original wound line", mk(empty));
+    assert.ok(a.answer.includes("original wound line"), JSON.stringify(empty));
+    assert.ok(a.citations[0].label.includes("original wound line"), JSON.stringify(empty));
+  }
+  const source = readFileSync(join(root, "src/components/or-box.tsx"), "utf8");
+  assert.ok(!/\.text_en \?\? /.test(source) && !/\.text_en \?\? /.test(readFileSync(join(root, "src/lib/assistant.ts"), "utf8")));
+});
+check("O4 hidden-flag dot title names no camera", () => {
+  const source = readFileSync(join(root, "src/components/or-box.tsx"), "utf8");
+  assert.ok(source.includes('data-flag="hidden"') && source.includes('title="Capture note"'));
+  assert.ok(!/Capture note: /.test(source));
+});
+check("O2 source: a clip that failed to load is no film", () => {
+  const source = readFileSync(join(root, "src/components/or-box.tsx"), "utf8");
+  assert.ok(/playableFilmAt\(pack, playhead, failedUrl\)/.test(source) && /film\.url !== failedUrl/.test(source));
+});
+
+// ---- generic Night questions answered from pack data
+const MISS = "Not in this record.";
+const rich = {
+  ...packs.tkr,
+  meta: { ...packs.tkr.meta, drain: "Not in this pack", medications: [] },
+  events: [
+    { id: "p1", t_start: 1000, t_end: 2000, kind: "process", label: "Surgical Time Out", note: "Time out recorded." },
+    { id: "d1", t_start: 3000, t_end: 4000, kind: "device", label: "Monitor alarm", note: "Alarm sounded on the monitor." },
+    { id: "g1", t_start: 5000, t_end: 6000, kind: "capture_gap", label: "Capture gap", note: "Capture gap of 40 s." },
+  ],
+  clips: [], timeline: [], watchlist: [], handoff: { summary: "", actions: [] },
+  transcript: [
+    { id: "x1", t_rel_ms: 7000, role: "speaker_0", text: "रक्त", text_en: "blood loss is about two hundred", flags: [] },
+    { id: "x2", t_rel_ms: 8000, role: "speaker_1", text: "put the drain in now", flags: [] },
+    { id: "x3", t_rel_ms: 9000, role: "speaker_1", text: "give the antibiotic dose", flags: [] },
+  ],
+};
+check("generic Night questions: each answered with citations from a synthetic pack", () => {
+  assert.equal(GENERIC_QUESTIONS.length, 6);
+  const ids = {};
+  for (const q of GENERIC_QUESTIONS) {
+    const a = extractiveAnswer(q, rich);
+    assert.notEqual(a.answer, MISS, q);
+    assert.ok(a.citations.length > 0, q);
+    ids[q] = a.citations.map((c) => c.artefact_id);
+  }
+  assert.deepEqual(ids["Was a Time Out done?"], ["p1"]);
+  assert.deepEqual(ids["Any alarms?"], ["d1"]);
+  assert.deepEqual(ids["Any capture gaps?"], ["g1"]);
+  assert.deepEqual(ids["What was said about blood loss?"], ["x1"]);
+  assert.deepEqual(ids["What was said about the drain?"], ["x2"]);
+  assert.deepEqual(ids["What antibiotics were mentioned?"], ["x3"]);
+  const bare = { ...rich, events: [], transcript: [] };
+  for (const q of GENERIC_QUESTIONS) assert.deepEqual([extractiveAnswer(q, bare).answer, extractiveAnswer(q, bare).citations.length], [MISS, 0], q);
+});
+for (const key of ["tkr", "monitor"]) {
+  check(`generic Night questions on the ${key} pack: an answer with citations or the exact miss`, () => {
+    if (!packs[key]) { console.log("  (monitor pack not on this machine; skipped)"); return; }
+    for (const q of GENERIC_QUESTIONS) {
+      const a = extractiveAnswer(q, packs[key]);
+      assert.ok(a.answer === MISS ? a.citations.length === 0 : a.answer.length > 0 && a.citations.length > 0, `${key}: ${q}`);
+    }
+  });
+}
 
 console.log(failures ? `\n${failures} check(s) FAILED` : "\nall checks passed");
 process.exit(failures ? 1 : 0);

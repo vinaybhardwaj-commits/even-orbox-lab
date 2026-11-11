@@ -30,38 +30,44 @@ export function latestArterial(physio: PhysioSample[], t: number): { sys: number
   return null;
 }
 
-/** 3x the median spacing between consecutive samples of the pack. Infinity when there are fewer than 2 samples. */
-export function gapLimitMs(physio: PhysioSample[]): number {
-  const diffs: number[] = [];
-  for (let i = 1; i < physio.length; i += 1) {
-    const d = physio[i].t - physio[i - 1].t;
-    if (d > 0) diffs.push(d);
-  }
-  if (!diffs.length) return Infinity;
-  diffs.sort((a, b) => a - b);
-  const mid = diffs.length >> 1;
-  const median = diffs.length % 2 ? diffs[mid] : (diffs[mid - 1] + diffs[mid]) / 2;
-  return 3 * median;
+/** Smallest gap that can lift the trace pen. */
+export const MIN_TRACE_GAP_MS = 30000;
+
+function median(values: number[]): number {
+  const sorted = [...values].sort((a, b) => a - b);
+  const mid = sorted.length >> 1;
+  return sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
 }
 
-/** SVG path of one trace. The pen lifts at nulls and across any time gap longer than gapMs. */
+/**
+ * SVG path of one trace. Only samples that carry a value for the key are joined: a row empty for this
+ * vital (for example a cuff-only row) does not lift the pen. The pen lifts between two consecutive valid
+ * samples when their gap exceeds max(30 s, 3x the median of the 5 spacings before it). A sample with no
+ * neighbour within that limit on either side is drawn as a dot (zero-length segment, round cap).
+ */
 export function tracePath(
   samples: PhysioSample[],
   key: "hr" | "sys" | "dia" | "spo2",
-  gapMs: number,
   point: (t: number, value: number) => [number, number],
 ): string {
-  let pen = false;
-  let lastT = -Infinity;
-  const parts: string[] = [];
-  for (const sample of samples) {
-    const value = sample[key];
-    if (sample.t - lastT > gapMs) pen = false;
-    lastT = sample.t;
-    if (value === null) { pen = false; continue; }
-    const [x, y] = point(sample.t, value);
-    parts.push(`${pen ? "L" : "M"}${x.toFixed(1)},${y.toFixed(1)}`);
-    pen = true;
+  const valid = samples.filter((sample) => sample[key] !== null);
+  const lifted: boolean[] = []; // lifted[i]: pen lifts between valid[i-1] and valid[i]
+  for (let i = 1; i < valid.length; i += 1) {
+    const before: number[] = [];
+    for (let j = i - 1; j >= 1 && before.length < 5; j -= 1) {
+      const d = valid[j].t - valid[j - 1].t;
+      if (d > 0) before.push(d);
+    }
+    const limit = Math.max(MIN_TRACE_GAP_MS, before.length ? 3 * median(before) : 0);
+    lifted[i] = valid[i].t - valid[i - 1].t > limit;
   }
+  const parts: string[] = [];
+  valid.forEach((sample, i) => {
+    const startsRun = i === 0 || lifted[i];
+    const endsRun = i === valid.length - 1 || lifted[i + 1];
+    const [x, y] = point(sample.t, sample[key] as number);
+    if (startsRun && endsRun) parts.push(`M${x.toFixed(1)},${y.toFixed(1)}h0.01`);
+    else parts.push(`${startsRun ? "M" : "L"}${x.toFixed(1)},${y.toFixed(1)}`);
+  });
   return parts.join(" ");
 }
