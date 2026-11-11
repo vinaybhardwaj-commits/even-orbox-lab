@@ -327,7 +327,7 @@ function parseRole(value: string | null): RoleData | null {
   }
 }
 
-const SEED_SOURCES = new Set(["ot_note", "heard", "film"]);
+const SEED_SOURCES = new Set(["ot_note", "heard", "film", "monitor", "none"]);
 
 /** A missing, unparsable or wrongly shaped file is no seed. Single bad items are dropped. */
 export function parseNoteSeed(value: string | null): NoteSeed | null {
@@ -343,11 +343,15 @@ export function parseNoteSeed(value: string | null): NoteSeed | null {
       if (typeof item.source !== "string" || !SEED_SOURCES.has(item.source)) return [];
       const t = item.t_rel_ms;
       if (!(t === null || (typeof t === "number" && Number.isFinite(t)))) return [];
+      // "Heard" only where a transcript line is cited; without one the item carries no mark.
+      const cite = typeof item.cite === "string" && item.cite.trim() ? item.cite.trim() : undefined;
+      const source = (item.source === "heard" && !cite ? "none" : item.source) as NoteSeedItem["source"];
       return [{
         slot: item.slot,
         text: item.text.trim(),
-        source: item.source as NoteSeedItem["source"],
+        source,
         t_rel_ms: t,
+        ...(cite && source === "heard" ? { cite } : {}),
         ...(typeof item.value === "string" && item.value.trim() ? { value: item.value.trim() } : {}),
       }];
     });

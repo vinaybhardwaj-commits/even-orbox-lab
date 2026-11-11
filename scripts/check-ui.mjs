@@ -66,6 +66,9 @@ const notePack = (id, { sheet, seed }) => {
 notePack("seeded-note", { sheet: "even-tkr-v0", seed: seedFixture });
 notePack("seed-no-sheet", { sheet: null, seed: seedFixture });
 notePack("seed-broken", { sheet: "even-tkr-v0", seed: '{"sheet": "even-tkr-v0", "items": [' });
+// milestones.json in the interim (wrong) shape: the case must load with no milestones and no error.
+pack(join(priv, "interim-milestones"));
+writeFileSync(join(priv, "interim-milestones/derived/milestones.json"), readFileSync(join(root, "scripts/fixtures/milestones-interim.json")));
 
 if (await fetch(url).then(() => true, () => false)) throw new Error(`port ${port} is already in use; set PORT`);
 const server = spawn("npx", ["next", "start", "-p", String(port), "-H", host], { cwd: root, env: { ...process.env, ORBOX_PRIVATE_CASES_DIR: priv }, stdio: "ignore", detached: true });
@@ -547,7 +550,7 @@ await check("B no flag words on transcript lines; capture-note dot stays; hedge 
   assert.ok(!(await page.locator("main").innerText()).includes("Rule-derived"));
 });
 await check("B wide regex over text, title, aria-label, alt, placeholder: 4 cases x 3 views x 1440/390", async () => {
-  const wide = /pseudo|simulat|synthetic|generated|spoof|fake|demo|draft|unverified|not verified|low confidence|rule-derived|internal|real case/i;
+  const wide = /pseudo|simulat|synthetic|generated|spoof|fake|demo|draft|unverified|not verified|low confidence|rule-derived|internal|real case|withheld|gateway|speaker[ _]\d|\bunknown\b/i;
   const hits = new Set();
   for (const size of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) {
     const ctx = await browser.newContext({ viewport: size });
@@ -565,8 +568,7 @@ await check("B wide regex over text, title, aria-label, alt, placeholder: 4 case
     }
     await ctx.close();
   }
-  // "draft" in the note agent belongs to another lane; everything else must be gone.
-  const rest = [...hits].filter((hit) => !/^draft @ /.test(hit));
+  const rest = [...hits];
   if (hits.size) console.log(`  wide-regex hits left: ${[...hits].join(" | ")}`);
   assert.deepEqual(rest, []);
 });
@@ -677,7 +679,7 @@ const marks = async () => (await agent().locator("[data-source-mark]").evaluateA
 const caseTime = async () => Number(await page.locator('input[aria-label="Case time"]').first().inputValue());
 const REMOVED = /LOCAL LISTEN MATCHING|TYPE FALLBACK|COMMIT ONE PAUSE|Gateway-assisted|no beat sheet/i;
 
-await check("N1 seeded pack opens already written: more than 8 sentences, none says Not yet stated, only the three source words", async () => {
+await check("N1 seeded pack opens already written: more than 8 sentences, none says Not yet stated, only the source words", async () => {
   await surgeon("seeded-note");
   assert.equal(await agent().count(), 1);
   const lines = await agent().locator("[data-note-line]").count();
@@ -689,8 +691,12 @@ await check("N1 seeded pack opens already written: more than 8 sentences, none s
   assert.ok(!/\bdraft\b/i.test(text), "no draft badge");
   assert.equal(await agent().getByText("signed", { exact: true }).count(), 0, "no badge before signing");
   const words = new Set(await marks());
-  for (const word of words) assert.ok(["OT note", "Heard", "Film"].includes(word), word);
-  assert.ok(words.has("OT note") && words.has("Heard") && words.has("Film"), [...words].join());
+  for (const word of words) assert.ok(["OT note", "Heard", "Film", "Monitor"].includes(word), word);
+  assert.ok(words.has("OT note") && words.has("Heard") && words.has("Film") && words.has("Monitor"), [...words].join());
+  const orders = agent().locator("[data-note-line][data-source=none]");
+  assert.ok(await orders.count() >= 1, "an item that cites nothing");
+  assert.equal(await orders.locator("[data-source-mark]").count(), 0, "no mark on an item that cites nothing");
+  assert.equal(await agent().locator("[data-note-line][data-source=monitor] [data-source-mark]").first().textContent(), "Monitor");
   assert.ok(await page.getByRole("button", { name: /Talk operative note/ }).isVisible(), "listening control stays");
   assert.equal(await page.locator("#note-pause").count(), 1, "typing control stays");
 });
@@ -738,7 +744,7 @@ await check("N4 open questions list the empty slots; typing an answer fills one"
   await page.waitForSelector("[data-note-slot=tourniquet]");
   assert.equal(await agent().locator("[data-open-question=tourniquet]").count(), 0);
   assert.match(await agent().locator("[data-note-slot=tourniquet]").innerText(), /85 minutes/);
-  assert.equal(await agent().locator("[data-note-slot=tourniquet] [data-source-mark]").textContent(), "Heard");
+  assert.equal(await agent().locator("[data-note-slot=tourniquet] [data-source-mark]").count(), 0, "a typed sentence cites no transcript line: no mark");
   // a correction on a slot that holds record sentences is added beside them
   const before = await agent().locator("[data-note-slot=drain] [data-note-line]").count();
   await page.locator("#note-pause").fill("A suction drain was left in the right knee.");
@@ -829,6 +835,17 @@ if (haveOpen && JSON.stringify((await (await fetch(`${url}/api/cases/${OPEN}`)).
     assert.ok(await agent().locator("[data-open-question]").count() >= 3);
   });
 }
+
+await check("5 interim milestones.json (object shape) loads: no milestones, no error, no room-clock time", async () => {
+  const api = await fetch(`${url}/api/cases/interim-milestones`);
+  assert.equal(api.status, 200);
+  assert.deepEqual((await api.json()).milestones, []);
+  await load("interim-milestones");
+  await page.getByRole("button", { name: "Surgeon", exact: true }).click();
+  await page.waitForTimeout(400);
+  assert.equal(await page.locator("[data-lane=PROCESS] button").count(), 0);
+  assert.ok(!/Patient on the table|Table empty/.test(await page.locator("main").innerText()));
+});
 
 await check("0 console errors", async () => assert.deepEqual(consoleErrors, []));
 if (process.env.UI_DEBUG) console.log(consoleErrors.slice(0, 5));

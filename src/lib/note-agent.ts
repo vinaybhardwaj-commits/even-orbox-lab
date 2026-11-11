@@ -12,6 +12,7 @@ export type NoteLine = {
   source: NoteSeedSource;
   t_rel_ms: number | null;
   value?: string;
+  cite?: string;
 };
 
 export type NoteAgentState = {
@@ -82,7 +83,7 @@ export function emptyState(caseId: string, sheet: BeatSheet, seed?: NoteSeed | n
     const known = new Set(sheet.slots.map((slot) => slot.id));
     for (const item of seed.items) {
       if (!known.has(item.slot)) continue;
-      lines.push({ slot: item.slot, text: item.text, source: item.source, t_rel_ms: item.t_rel_ms, ...(item.value ? { value: item.value } : {}) });
+      lines.push({ slot: item.slot, text: item.text, source: item.source, t_rel_ms: item.t_rel_ms, ...(item.cite ? { cite: item.cite } : {}), ...(item.value ? { value: item.value } : {}) });
       slots[item.slot] = SEED_STATUS;
     }
   }
@@ -230,7 +231,7 @@ export function keywordUpdate(
       if (next.lines.some((line) => line.slot === slot.id && valueKey(line.text) === valueKey(evidence))) continue;
       // Where the record already holds a value for this slot, what was said is one more value to pick from.
       const valued = next.lines.some((line) => line.slot === slot.id && line.value);
-      next.lines.push({ slot: slot.id, text: evidence, source: "heard", t_rel_ms: null, ...(valued ? { value: evidence } : {}) });
+      next.lines.push({ slot: slot.id, text: evidence, source: "none", t_rel_ms: null, ...(valued ? { value: evidence } : {}) });
     }
     if (!slotClosed(next.slots[slot.id]) || layout) {
       next.slots[slot.id] = isNegated(evidence, slot.listen) ? "denied" : "heard";

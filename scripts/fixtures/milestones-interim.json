@@ -1,0 +1,6 @@
+{
+  "clock_source": "room",
+  "patient_on_table": { "t_ms": 180000, "clock": "06:10" },
+  "draped": { "t_ms": 780000, "clock": "06:20" },
+  "table_empty": { "t_ms": 19380000, "clock": "11:33" }
+}

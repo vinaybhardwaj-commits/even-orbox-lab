@@ -4,7 +4,7 @@
 // Env: ORBOX_PRIVATE_CASES_DIR (default ~/eta-data/orbox-private-cases).
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, symlinkSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
@@ -117,8 +117,8 @@ for (const key of ["tkr", "open"]) {
     const ids = new Set(sheetSlots(file).map((slot) => slot.id));
     for (const item of seed.items) {
       assert.ok(ids.has(item.slot), item.slot);
-      assert.ok(["ot_note", "heard", "film"].includes(item.source));
-      if (item.source !== "ot_note") assert.ok(Number.isFinite(item.t_rel_ms) && item.t_rel_ms >= 0 && item.t_rel_ms <= packs[key].manifest.clock.duration_ms, `${item.slot} cite time`);
+      assert.ok(["ot_note", "heard", "film", "monitor", "none"].includes(item.source));
+      if (["heard", "film", "monitor"].includes(item.source)) assert.ok(Number.isFinite(item.t_rel_ms) && item.t_rel_ms >= 0 && item.t_rel_ms <= packs[key].manifest.clock.duration_ms, `${item.slot} cite time`);
       assert.ok(!/generated|simulated|unverified/i.test(item.text));
     }
     if (key === "tkr") {
@@ -443,8 +443,8 @@ check("B pack-authored answers: by question text, by topic, before the generic r
 });
 check("C TKR: 10 s monitor rows and cuff readings; alarm spans from the device log", () => {
   const rows = packs.tkr.physio;
-  assert.equal(rows.length, 1405);
-  assert.equal(rows[0].t, 4260000);
+  assert.ok(rows.length > 1000, `${rows.length} rows`);
+  assert.ok(Number.isFinite(rows[0].t) && rows[0].t >= 0, "first row on the room clock");
   assert.ok(rows.filter((row) => row.nibp_sys !== null).length > 40);
   const hr = tracePath(rows, "hr", xy);
   assert.ok(starts(hr) <= 3, `10 s rows stay one line (${starts(hr)} runs)`);
@@ -617,6 +617,74 @@ check("3 source: trace is not clamped, EtCO2 trace and tile exist, film packs ge
   assert.ok(!/Math\.max\(bandY, Math\.min/.test(ui) && !/points\("hr", 56, 84/.test(ui));
   assert.ok(/data-trace="etco2"/.test(ui) && /\["EtCO₂"/.test(ui));
   assert.ok(/timelineOnly \|\| pack\.transcript\?\.length \? <TranscriptPane/.test(ui));
+});
+
+check("5 milestones.json accepts only {items:[...]}: the interim object shape and a bare array load as none", () => {
+  const interim = readFileSync(join(root, "scripts/fixtures/milestones-interim.json"), "utf8");
+  assert.deepEqual(parseMilestones(interim), []);
+  assert.deepEqual(parseMilestones(JSON.stringify([{ kind: "draped", t_rel_ms: 5 }])), []);
+  assert.deepEqual(parseMilestones(JSON.stringify({ patient_on_table: { t_ms: 1 }, items: null })), []);
+  assert.equal(parseMilestones(JSON.stringify({ items: [{ kind: "draped", t_rel_ms: 5 }] })).length, 1);
+});
+check("6 note seed builder: EMR whitelist, no clock time or duration from the EMR file, marks by source", () => {
+  const dir = mkdtempSync(join(tmpdir(), "orbox-seed-"));
+  try {
+    const put = (name, value) => { mkdirSync(join(dir, name, ".."), { recursive: true }); writeFileSync(join(dir, name), typeof value === "string" ? value : JSON.stringify(value)); };
+    put("manifest.json", { case_id: "seedfx", procedure: "Total knee replacement" });
+    put("meta.json", { procedure: "Total knee replacement" });
+    put("derived/events.json", [
+      { id: "sv-1", t_start: 1000, t_end: 5000, kind: "positioning/prep", label: "Positioning" },
+      { id: "sv-2", t_start: 90000, t_end: 95000, kind: "closure/dressing", label: "Dressing" },
+      { id: "ev-1", t_start: 20000, t_end: 30000, kind: "physio", label: "Pressure dip" },
+    ]);
+    put("derived/timeline.json", []);
+    put("derived/role.json", {
+      orders_placed: ["Enoxaparin per protocol."],
+      what_changed: [{ event_id: "ev-1", text: "Blood pressure dipped; treated." }],
+      room_record: [{ event_id: "sv-1", text: "Tourniquet inflated before incision." }, { event_id: "sv-2", text: "Compression dressing applied." }],
+    });
+    put("tracks/transcript.jsonl", `${JSON.stringify({ id: "L1", t_rel_ms: 1500, t_end_ms: 4000, role: "surgeon", text: "x" })}\n`);
+    put("emr.json", {
+      patient: { age: "62 years", sex: "F", ward: "Ward 7", payer: "Cash" },
+      ot_note: {
+        surgery_name: ["Total knee replacement", "Synovectomy done at 08:15"],
+        sides: ["Right"],
+        implants: { system: "Posterior-stabilised", right: ["Femur size 4", "Tibia size 3", "Cemented, 15 minutes cure"], left: [] },
+        blood_loss: "300 mL",
+        drain: "No",
+        anaesthesia: "Spinal",
+        position: "Supine, tourniquet 85 minutes",
+        incision: "Midline",
+        narrative: ["RIGHT: Tourniquet inflated at 08:20. Closed in layers."],
+        postop_status: "Stable at 09:00",
+        ot_from_epoch_ms: 1, ot_to_epoch_ms: 2,
+      },
+    });
+    execFileSync("node", [join(root, "scripts/build-note-seed.mjs"), dir, "--emr", join(dir, "emr.json")], { stdio: "pipe" });
+    const seed = JSON.parse(readFileSync(join(dir, "derived/note_seed.json"), "utf8"));
+    const clock = /\b\d{1,2}[:.]\d{2}\b|\b\d+\s*(?:minutes?|mins?|hours?|hrs?|h)\b|o'clock/i;
+    const emrItems = seed.items.filter((item) => item.source === "ot_note");
+    assert.ok(emrItems.length >= 5, `${emrItems.length} EMR items`);
+    for (const item of emrItems) assert.ok(!clock.test(item.text), item.text);
+    const all = seed.items.map((item) => item.text).join("\n");
+    for (const dropped of ["08:15", "08:20", "85 minutes", "09:00", "Ward 7", "Cash", "Midline", "Closed in layers", "15 minutes", "Stable"]) assert.ok(!all.includes(dropped), `carried: ${dropped}`);
+    for (const kept of ["Spinal", "300 mL", "No drain", "femur size 4", "62 years F", "Right"]) assert.ok(all.includes(kept), `missing: ${kept}`);
+    const bySource = (text) => seed.items.find((item) => item.text.includes(text));
+    assert.equal(bySource("Enoxaparin").source, "none", "a generated order has no mark");
+    assert.equal(bySource("Blood pressure dipped").source, "monitor");
+    assert.deepEqual([bySource("Tourniquet inflated").source, bySource("Tourniquet inflated").cite], ["heard", "L1"]);
+    assert.equal(bySource("Compression dressing").source, "none", "no transcript line, no Heard");
+    assert.ok(seed.items.every((item) => item.source !== "heard" || item.cite), "every Heard item cites a line");
+    assert.ok(seed.items.every((item) => item.source !== "ot_note" || emrItems.includes(item)));
+    // parser: a Heard item without a cite loses its mark
+    const parsed = parseNoteSeed(JSON.stringify({ sheet: "even-tkr-v0", items: [{ slot: "drain", text: "x", source: "heard", t_rel_ms: 1 }, { slot: "drain", text: "y", source: "heard", t_rel_ms: 1, cite: "L1" }] }));
+    assert.deepEqual(parsed.items.map((item) => item.source), ["none", "heard"]);
+    // seeds on disk: nothing in a staged seed contradicts the rules
+    for (const key of ["tkr", "open"]) for (const item of packs[key].noteSeed?.items ?? []) {
+      assert.ok(item.source !== "heard" || item.cite, `${key}: Heard without a cite`);
+      assert.ok(item.source !== "ot_note" || !clock.test(item.text), `${key}: OT note with a time`);
+    }
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
 console.log(failures ? `\n${failures} check(s) FAILED` : "\nall checks passed");

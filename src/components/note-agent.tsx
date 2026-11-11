@@ -6,6 +6,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import type { CasePack, NoteSeedSource } from "@/lib/case-types";
+import { speakerLabel } from "@/lib/transcript";
 import {
   bySlot,
   conflicts,
@@ -59,7 +60,7 @@ function fingerprint(text: string) {
   return text.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
 }
 
-const SOURCE_WORDS: Record<NoteSeedSource, string> = { ot_note: "OT note", heard: "Heard", film: "Film" };
+const SOURCE_WORDS: Record<NoteSeedSource, string> = { ot_note: "OT note", heard: "Heard", film: "Film", monitor: "Monitor", none: "" };
 
 function getSessionId(caseId: string) {
   const key = `ot-note-agent:session:${caseId}`;
@@ -85,9 +86,10 @@ export default function NoteAgent(props: Props) {
   return <Agent key={`${props.pack.manifest.case_id}:${sheet.id}`} {...props} sheet={sheet} noteCase={props.pack.manifest.note_agent.case} />;
 }
 
-function SourceMark({ source }: { source: NoteSeedSource }) {
+function SourceMark({ source, who }: { source: NoteSeedSource; who?: string }) {
+  if (!SOURCE_WORDS[source]) return null;
   return (
-    <span data-source-mark={source} className="ml-1.5 inline-block rounded-sm border border-zinc-300 bg-zinc-100 px-1 py-px align-middle font-mono text-[9px] font-semibold uppercase tracking-wide text-zinc-600">
+    <span data-source-mark={source} title={who ? `${SOURCE_WORDS[source]} · ${who}` : undefined} className="ml-1.5 inline-block rounded-sm border border-zinc-300 bg-zinc-100 px-1 py-px align-middle font-mono text-[9px] font-semibold uppercase tracking-wide text-zinc-600">
       {SOURCE_WORDS[source]}
     </span>
   );
@@ -97,6 +99,8 @@ function Agent({ pack, sheet, noteCase, onSigned, onSeek }: Props & { sheet: Bea
   const caseId = pack.manifest.case_id;
   const layout = bySlot(sheet);
   const [state, setState] = useState<NoteAgentState>(() => emptyState(noteCase, sheet, pack.noteSeed));
+  // Role of the transcript line a sentence cites, as the transcript labels it. Empty when there is none.
+  const who = (cite?: string) => speakerLabel(cite ? pack.transcript?.find((entry) => entry.id === cite)?.role : undefined);
   const [input, setInput] = useState("");
   const [liveText, setLiveText] = useState("");
   const [gap, setGap] = useState<string | null>(null);
@@ -469,8 +473,8 @@ function Agent({ pack, sheet, noteCase, onSigned, onSeek }: Props & { sheet: Bea
                     <div key={slot.id} data-note-slot={slot.id}>
                       <p className="font-mono text-[9px] font-bold uppercase tracking-wider text-zinc-500">{slotLabel(slot)}</p>
                       {shown.filter((entry) => picked || !entry.line.value).map(({ line, index }) => {
-                        const seekable = line.t_rel_ms !== null && line.source !== "ot_note";
-                        const body = <>{line.text}<SourceMark source={line.source} /></>;
+                        const seekable = line.t_rel_ms !== null && line.source !== "ot_note" && line.source !== "none";
+                        const body = <>{line.text}<SourceMark source={line.source} who={who(line.cite)} /></>;
                         const buttonBody = <span className="text-xs leading-5">{body}</span>;
                         return seekable ? (
                           <button key={index} type="button" data-note-line={slot.id} data-source={line.source} data-seek={line.t_rel_ms} onClick={() => onSeek?.(line.t_rel_ms as number)} className="mt-0.5 block w-full text-left text-xs leading-5 text-zinc-800 hover:text-zinc-950 hover:underline">
@@ -484,7 +488,7 @@ function Agent({ pack, sheet, noteCase, onSigned, onSeek }: Props & { sheet: Bea
                         <div data-reconcile={slot.id} className="mt-1 grid gap-1.5 @lg:grid-cols-2">
                           {row.options.map(({ line, index }) => (
                             <button key={index} type="button" data-pick={index} disabled={busy || state.signed} onClick={() => void pick(slot.id, index)} className="min-h-11 border border-amber-300 bg-amber-50 px-3 py-2 text-left text-xs leading-5 text-amber-950 hover:bg-amber-100 disabled:opacity-60">
-                              <span className="text-xs leading-5">{line.text}<SourceMark source={line.source} /></span>
+                              <span className="text-xs leading-5">{line.text}<SourceMark source={line.source} who={who(line.cite)} /></span>
                             </button>
                           ))}
                         </div>

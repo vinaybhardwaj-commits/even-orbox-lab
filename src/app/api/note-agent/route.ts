@@ -61,8 +61,8 @@ function safeClientState(context: Context, value: NoteAgentState | undefined): N
   if (bySlot(context.sheet)) {
     const seeded = base.lines.length;
     const typed = (Array.isArray(value.lines) ? value.lines : []).slice(seeded, seeded + 60).flatMap((line): NoteLine[] =>
-      line && known.has(line.slot) && line.source === "heard" && line.t_rel_ms === null && typeof line.text === "string" && line.text.trim() && line.text.length <= 600
-        ? [{ slot: line.slot, text: line.text.trim(), source: "heard", t_rel_ms: null, ...(typeof line.value === "string" && line.value ? { value: line.value.slice(0, 600) } : {}) }]
+      line && known.has(line.slot) && line.source === "none" && line.t_rel_ms === null && typeof line.text === "string" && line.text.trim() && line.text.length <= 600
+        ? [{ slot: line.slot, text: line.text.trim(), source: "none", t_rel_ms: null, ...(typeof line.value === "string" && line.value ? { value: line.value.slice(0, 600) } : {}) }]
         : []);
     lines = [...base.lines, ...typed];
     picks = Object.fromEntries(Object.entries(value.picks ?? {}).filter(([slot, index]) => known.has(slot) && Number.isInteger(index) && index >= 0 && index < lines.length));

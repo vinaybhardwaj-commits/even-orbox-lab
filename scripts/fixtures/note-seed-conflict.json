@@ -3,17 +3,19 @@
   "items": [
     {"slot": "indication_side", "text": "Right total knee replacement for osteoarthritis.", "source": "ot_note", "t_rel_ms": null},
     {"slot": "anaesthesia", "text": "Spinal anaesthesia with sedation.", "source": "ot_note", "t_rel_ms": null},
-    {"slot": "anaesthesia", "text": "Spinal anaesthesia was given before positioning.", "source": "heard", "t_rel_ms": 120000},
-    {"slot": "antibiotic_txa", "text": "Cefuroxime 1.5 g and tranexamic acid 1 g before incision.", "source": "heard", "t_rel_ms": 180000},
+    {"slot": "anaesthesia", "text": "Spinal anaesthesia was given before positioning.", "source": "heard", "t_rel_ms": 120000, "cite": "fx-1"},
+    {"slot": "antibiotic_txa", "text": "Cefuroxime 1.5 g and tranexamic acid 1 g before incision.", "source": "heard", "t_rel_ms": 180000, "cite": "fx-2"},
     {"slot": "approach", "text": "Midline incision with a medial parapatellar arthrotomy.", "source": "ot_note", "t_rel_ms": null},
     {"slot": "findings", "text": "Varus deformity with medial osteophytes.", "source": "ot_note", "t_rel_ms": null},
     {"slot": "bone_cuts", "text": "Distal femoral and proximal tibial cuts made to plan; alignment checked with trials.", "source": "ot_note", "t_rel_ms": null},
     {"slot": "bone_cuts", "text": "Rotary instrument working on the bone ends.", "source": "film", "t_rel_ms": 900000},
     {"slot": "implant", "text": "Cemented posterior-stabilised system, femur size 4, tibia size 3.", "source": "ot_note", "t_rel_ms": null},
     {"slot": "blood_loss", "text": "Blood loss 300 mL.", "source": "ot_note", "t_rel_ms": null, "value": "300 mL"},
-    {"slot": "blood_loss", "text": "Blood loss about 500 ml, said at sign-out.", "source": "heard", "t_rel_ms": 1500000, "value": "500 ml"},
+    {"slot": "blood_loss", "text": "Blood loss about 500 ml, said at sign-out.", "source": "heard", "t_rel_ms": 1500000, "value": "500 ml", "cite": "fx-3"},
     {"slot": "drain", "text": "No drain.", "source": "ot_note", "t_rel_ms": null},
     {"slot": "closure", "text": "Closed in layers.", "source": "ot_note", "t_rel_ms": null},
-    {"slot": "dressing", "text": "Compression dressing applied.", "source": "heard", "t_rel_ms": 1560000}
+    {"slot": "complications", "text": "Blood pressure dipped to 82 systolic; ephedrine given.", "source": "monitor", "t_rel_ms": 1200000},
+    {"slot": "postop_plan", "text": "Enoxaparin as per protocol.", "source": "none", "t_rel_ms": null},
+    {"slot": "dressing", "text": "Compression dressing applied.", "source": "heard", "t_rel_ms": 1560000, "cite": "fx-4"}
   ]
 }
