@@ -1,52 +1,98 @@
-import { readFile } from "node:fs/promises";
-import path from "node:path";
 import { generateText, isStepCount, tool } from "ai";
 import { z } from "zod";
 import {
+  LAP_SHEET_ID,
   allowedGap,
-  beatSheet,
+  bySlot,
   compileVisualList,
+  conflicts,
   emptyState,
   keywordUpdate,
+  layoutDraft,
+  sheetById,
+  unresolvedConflicts,
+  type BeatSheet,
   type NoteAgentState,
+  type NoteLine,
   type SlotStatus,
 } from "@/lib/note-agent";
+import type { NoteSeed } from "@/lib/case-types";
+import { readNoteContext } from "@/lib/read-case";
 import { loadSession, saveSession } from "@/lib/note-agent-store";
 
 export const runtime = "nodejs";
 
-const CASE_ID = "370124";
-const CASE_AGE = 73;
+const LAP_AGE = 73;
 const VALID_STATUSES = new Set<SlotStatus>(["empty", "asked", "heard", "affirmed", "denied"]);
 
 type RequestBody = {
-  action?: "commit" | "sign";
+  action?: "commit" | "sign" | "pick";
   sessionId?: string;
+  caseId?: string;
   text?: string;
+  slot?: string;
+  index?: number;
   currentState?: NoteAgentState;
 };
 
-function safeClientState(value: NoteAgentState | undefined) {
-  if (!value || value.caseId !== CASE_ID) return null;
-  const slots = Object.fromEntries(beatSheet.slots.map((slot) => {
+type Context = { sheet: BeatSheet; noteCase: string; seed: NoteSeed | null };
+
+/** The sheet and seed come from the pack, never from the request. */
+async function contextFor(caseId: string | null | undefined): Promise<Context | null> {
+  if (!caseId) return null;
+  const found = await readNoteContext(caseId);
+  const declared = found?.manifest.note_agent;
+  const sheet = sheetById(declared?.sheet);
+  if (!found || !declared || !sheet) return null;
+  return { sheet, noteCase: declared.case, seed: found.seed };
+}
+
+/** Rebuild from the pack, then take over only what is valid in the client's copy. Used when the server has no session. */
+function safeClientState(context: Context, value: NoteAgentState | undefined): NoteAgentState {
+  const base = emptyState(context.noteCase, context.sheet, context.seed);
+  if (!value || value.caseId !== context.noteCase || value.sheetId !== context.sheet.id) return base;
+  const known = new Set(context.sheet.slots.map((slot) => slot.id));
+  const slots = Object.fromEntries(context.sheet.slots.map((slot) => {
     const status = value.slots?.[slot.id];
-    return [slot.id, VALID_STATUSES.has(status) ? status : "empty"];
+    return [slot.id, VALID_STATUSES.has(status) ? status : base.slots[slot.id]];
   })) as NoteAgentState["slots"];
-  return {
-    ...emptyState(CASE_ID),
-    ...value,
-    caseId: CASE_ID,
+  let lines = base.lines;
+  let picks: NoteAgentState["picks"] = {};
+  if (bySlot(context.sheet)) {
+    const seeded = base.lines.length;
+    const typed = (Array.isArray(value.lines) ? value.lines : []).slice(seeded, seeded + 60).flatMap((line): NoteLine[] =>
+      line && known.has(line.slot) && line.source === "heard" && line.t_rel_ms === null && typeof line.text === "string" && line.text.trim() && line.text.length <= 600
+        ? [{ slot: line.slot, text: line.text.trim(), source: "heard", t_rel_ms: null, ...(typeof line.value === "string" && line.value ? { value: line.value.slice(0, 600) } : {}) }]
+        : []);
+    lines = [...base.lines, ...typed];
+    picks = Object.fromEntries(Object.entries(value.picks ?? {}).filter(([slot, index]) => known.has(slot) && Number.isInteger(index) && index >= 0 && index < lines.length));
+  }
+  const next: NoteAgentState = {
+    ...base,
     slots,
-    questionsAsked: Math.min(3, Math.max(0, Number(value.questionsAsked) || 0)),
+    lines,
+    picks,
+    questionsAsked: Math.min(context.sheet.policy.max_gap_questions_per_session, Math.max(0, Number(value.questionsAsked) || 0)),
   };
+  if (bySlot(context.sheet)) next.draftNote = layoutDraft(context.sheet, next);
+  return next;
+}
+
+async function stateFor(sessionId: string, context: Context) {
+  const stored = await loadSession(sessionId);
+  const usable = stored && stored.state.caseId === context.noteCase && stored.state.sheetId === context.sheet.id ? stored : null;
+  return usable;
 }
 
 export async function GET(request: Request) {
-  const sessionId = new URL(request.url).searchParams.get("sessionId");
+  const params = new URL(request.url).searchParams;
+  const sessionId = params.get("sessionId");
   if (!sessionId) return Response.json({ error: "sessionId is required" }, { status: 400 });
-  const stored = await loadSession(sessionId);
+  const context = await contextFor(params.get("caseId"));
+  if (!context) return Response.json({ error: "This case has no note sheet" }, { status: 404 });
+  const stored = await stateFor(sessionId, context);
   return Response.json({
-    state: stored?.state ?? emptyState(CASE_ID),
+    state: stored?.state ?? emptyState(context.noteCase, context.sheet, context.seed),
     speech: {
       realtime: Boolean(process.env.ELEVENLABS_API_KEY),
       tts: Boolean(process.env.ELEVENLABS_API_KEY),
@@ -60,23 +106,31 @@ export async function POST(request: Request) {
   const sessionId = body.sessionId?.trim();
   if (!sessionId) return Response.json({ error: "sessionId is required" }, { status: 400 });
 
-  const machineSheet = JSON.parse(
-    await readFile(path.join(process.cwd(), "lib/note-agent/lap-chole-beat-sheet.json"), "utf8"),
-  ) as typeof beatSheet;
-  if (machineSheet.id !== "even-lap-chole-v0") {
-    return Response.json({ error: "Unexpected note-agent artefact" }, { status: 500 });
-  }
-
-  const stored = await loadSession(sessionId);
-  const baseState = stored?.state ?? safeClientState(body.currentState) ?? emptyState(CASE_ID);
+  const context = await contextFor(body.caseId);
+  if (!context) return Response.json({ error: "This case has no note sheet" }, { status: 404 });
+  const machineSheet = context.sheet;
+  const stored = await stateFor(sessionId, context);
+  const baseState = stored?.state ?? safeClientState(context, body.currentState);
   const priorText = stored?.committedText ?? "";
 
+  if (body.action === "pick") {
+    const option = conflicts(baseState).find((entry) => entry.slot === body.slot)?.options.find((item) => item.index === body.index);
+    if (!option || baseState.signed || typeof body.slot !== "string") return Response.json({ error: "That value cannot be picked" }, { status: 400 });
+    const picked: NoteAgentState = { ...baseState, picks: { ...baseState.picks, [body.slot]: option.index } };
+    picked.draftNote = layoutDraft(machineSheet, picked);
+    await saveSession(sessionId, { state: picked, committedText: priorText });
+    return Response.json({ state: picked, say: null, mode: "keyword" });
+  }
+
   if (body.action === "sign") {
+    if (unresolvedConflicts(baseState).length) {
+      return Response.json({ error: "Pick a value for each row that shows two before signing" }, { status: 409 });
+    }
     const signed = {
       ...baseState,
       signed: true,
       pendingQuestionSlot: null,
-      compiledVisualList: compileVisualList(baseState, priorText),
+      compiledVisualList: compileVisualList(machineSheet, baseState, priorText),
     };
     await saveSession(sessionId, { state: signed, committedText: priorText });
     return Response.json({ state: signed, say: null, mode: "signed" });
@@ -85,12 +139,13 @@ export async function POST(request: Request) {
   const latestCommit = body.text?.trim();
   if (!latestCommit) return Response.json({ error: "A committed speech segment is required" }, { status: 400 });
   const committedText = [priorText, latestCommit].filter(Boolean).join(" ");
-  let nextState = keywordUpdate(baseState, latestCommit, committedText);
-  const fallbackGap = allowedGap(nextState, committedText, CASE_AGE);
+  let nextState = keywordUpdate(machineSheet, baseState, latestCommit, committedText);
+  const fallbackGap = allowedGap(machineSheet, nextState, committedText, machineSheet.id === LAP_SHEET_ID ? LAP_AGE : 0);
   let selectedGapId: string | null = fallbackGap?.id ?? null;
   let mode: "gateway" | "keyword" = "keyword";
 
-  if (process.env.AI_GATEWAY_API_KEY || process.env.VERCEL_OIDC_TOKEN) {
+  // A slot-by-slot note only holds sentences that were typed or said, so the model path is left to the lap sheet.
+  if (!bySlot(machineSheet) && (process.env.AI_GATEWAY_API_KEY || process.env.VERCEL_OIDC_TOKEN)) {
     try {
       await generateText({
         model: "openai/gpt-5.6-sol-fast",
@@ -104,7 +159,7 @@ export async function POST(request: Request) {
           `Machine sheet: ${JSON.stringify(machineSheet)}`,
         ].join("\n"),
         prompt: JSON.stringify({
-          case: { id: CASE_ID, age: CASE_AGE, pacDocument: null },
+          case: { id: context.noteCase, age: LAP_AGE, pacDocument: null },
           latestCommit,
           currentSlots: nextState.slots,
           eligibleGapId: fallbackGap?.id ?? null,

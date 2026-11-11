@@ -5,7 +5,18 @@ import { Check, FileCheck2, LoaderCircle, Mic, MicOff, Send, Volume2 } from "luc
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
-import { beatSheet, emptyState, type NoteAgentState } from "@/lib/note-agent";
+import type { CasePack, NoteSeedSource } from "@/lib/case-types";
+import {
+  bySlot,
+  conflicts,
+  emptyState,
+  sheetById,
+  shownLines,
+  slotLabel,
+  unresolvedConflicts,
+  type BeatSheet,
+  type NoteAgentState,
+} from "@/lib/note-agent";
 
 type SpeechRecognitionEventLike = Event & {
   results: ArrayLike<{ 0: { transcript: string }; isFinal: boolean }>;
@@ -48,8 +59,10 @@ function fingerprint(text: string) {
   return text.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
 }
 
-function getSessionId() {
-  const key = "ot-note-agent:session";
+const SOURCE_WORDS: Record<NoteSeedSource, string> = { ot_note: "OT note", heard: "Heard", film: "Film" };
+
+function getSessionId(caseId: string) {
+  const key = `ot-note-agent:session:${caseId}`;
   const existing = sessionStorage.getItem(key);
   if (existing) return existing;
   // crypto.randomUUID exists only in secure contexts; the demo is served over plain http on the tailnet.
@@ -63,8 +76,27 @@ function getSessionId() {
   return created;
 }
 
-export default function NoteAgent({ onSigned }: { onSigned?: () => void }) {
-  const [state, setState] = useState<NoteAgentState>(() => emptyState("370124"));
+type Props = { pack: CasePack; onSigned?: () => void; onSeek?: (ms: number) => void };
+
+/** The agent block for the sheet the manifest names; nothing at all when there is none. */
+export default function NoteAgent(props: Props) {
+  const sheet = sheetById(props.pack.manifest.note_agent?.sheet);
+  if (!sheet || !props.pack.manifest.note_agent) return null;
+  return <Agent key={`${props.pack.manifest.case_id}:${sheet.id}`} {...props} sheet={sheet} noteCase={props.pack.manifest.note_agent.case} />;
+}
+
+function SourceMark({ source }: { source: NoteSeedSource }) {
+  return (
+    <span data-source-mark={source} className="ml-1.5 inline-block rounded-sm border border-zinc-300 bg-zinc-100 px-1 py-px align-middle font-mono text-[9px] font-semibold uppercase tracking-wide text-zinc-600">
+      {SOURCE_WORDS[source]}
+    </span>
+  );
+}
+
+function Agent({ pack, sheet, noteCase, onSigned, onSeek }: Props & { sheet: BeatSheet; noteCase: string }) {
+  const caseId = pack.manifest.case_id;
+  const layout = bySlot(sheet);
+  const [state, setState] = useState<NoteAgentState>(() => emptyState(noteCase, sheet, pack.noteSeed));
   const [input, setInput] = useState("");
   const [liveText, setLiveText] = useState("");
   const [gap, setGap] = useState<string | null>(null);
@@ -72,7 +104,6 @@ export default function NoteAgent({ onSigned }: { onSigned?: () => void }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [speechAvailable, setSpeechAvailable] = useState(false);
-  const [mode, setMode] = useState<"gateway" | "keyword" | null>(null);
   const sessionIdRef = useRef("");
   const realtimeRef = useRef<{ close: () => void } | null>(null);
   const browserRef = useRef<BrowserRecognition | null>(null);
@@ -82,9 +113,9 @@ export default function NoteAgent({ onSigned }: { onSigned?: () => void }) {
   const drainingRef = useRef(false);
 
   useEffect(() => {
-    const sessionId = getSessionId();
+    const sessionId = getSessionId(caseId);
     sessionIdRef.current = sessionId;
-    fetch(`/api/note-agent?sessionId=${encodeURIComponent(sessionId)}`)
+    fetch(`/api/note-agent?sessionId=${encodeURIComponent(sessionId)}&caseId=${encodeURIComponent(caseId)}`)
       .then(async (response) => {
         if (!response.ok) throw new Error("The note session could not be loaded.");
         return response.json();
@@ -99,7 +130,7 @@ export default function NoteAgent({ onSigned }: { onSigned?: () => void }) {
       realtimeRef.current?.close();
       browserRef.current?.stop();
     };
-  }, []);
+  }, [caseId]);
 
   const speakGap = useCallback(async (text: string) => {
     if (!speechAvailable) return;
@@ -128,6 +159,7 @@ export default function NoteAgent({ onSigned }: { onSigned?: () => void }) {
         body: JSON.stringify({
           action: "commit",
           sessionId: sessionIdRef.current,
+          caseId,
           text: clean,
           currentState: stateRef.current,
         }),
@@ -135,7 +167,6 @@ export default function NoteAgent({ onSigned }: { onSigned?: () => void }) {
       const data = await response.json() as {
         state?: NoteAgentState;
         say?: string | null;
-        mode?: "gateway" | "keyword";
         error?: string;
       };
       if (!response.ok || !data.state) throw new Error(data.error ?? "This pause could not be committed.");
@@ -143,7 +174,6 @@ export default function NoteAgent({ onSigned }: { onSigned?: () => void }) {
       setState(data.state);
       setInput("");
       setLiveText("");
-      setMode(data.mode ?? "keyword");
       if (data.say) {
         setGap(data.say);
         void speakGap(data.say);
@@ -155,7 +185,7 @@ export default function NoteAgent({ onSigned }: { onSigned?: () => void }) {
       setError(reason instanceof Error ? reason.message : "This pause could not be committed.");
       return false;
     }
-  }, [speakGap]);
+  }, [speakGap, caseId]);
 
   // Pauses run one at a time so the server always merges against the state the
   // previous pause returned. A pause spoken while one is still in flight is
@@ -244,7 +274,7 @@ export default function NoteAgent({ onSigned }: { onSigned?: () => void }) {
         commitStrategy: CommitStrategy.VAD,
         vadSilenceThresholdSecs: 0.6,
         minSilenceDurationMs: 150,
-        keyterms: beatSheet.stt_keyterms,
+        keyterms: sheet.stt_keyterms,
         noVerbatim: true,
         microphone: {
           echoCancellation: true,
@@ -275,7 +305,7 @@ export default function NoteAgent({ onSigned }: { onSigned?: () => void }) {
       setSpeechAvailable(false);
       startBrowserSpeech();
     }
-  }, [speechAvailable, startBrowserSpeech, submitTranscript]);
+  }, [speechAvailable, startBrowserSpeech, submitTranscript, sheet]);
 
   const stopListening = () => {
     realtimeRef.current?.close();
@@ -293,7 +323,7 @@ export default function NoteAgent({ onSigned }: { onSigned?: () => void }) {
       const response = await fetch("/api/note-agent", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ action: "sign", sessionId: sessionIdRef.current, currentState: state }),
+        body: JSON.stringify({ action: "sign", sessionId: sessionIdRef.current, caseId, currentState: stateRef.current }),
       });
       const data = await response.json() as { state?: NoteAgentState; error?: string };
       if (!response.ok || !data.state) throw new Error(data.error ?? "The note could not be signed.");
@@ -310,21 +340,44 @@ export default function NoteAgent({ onSigned }: { onSigned?: () => void }) {
     }
   };
 
-  const filled = Object.values(state.slots).filter((status) => status !== "empty").length;
+  const pick = async (slot: string, index: number) => {
+    setBusy(true);
+    setError("");
+    try {
+      const response = await fetch("/api/note-agent", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ action: "pick", sessionId: sessionIdRef.current, caseId, slot, index, currentState: stateRef.current }),
+      });
+      const data = await response.json() as { state?: NoteAgentState; error?: string };
+      if (!response.ok || !data.state) throw new Error(data.error ?? "That value could not be picked.");
+      stateRef.current = data.state;
+      setState(data.state);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "That value could not be picked.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const filled = layout
+    ? sheet.slots.filter((slot) => shownLines(state, slot.id).length || conflicts(state).some((entry) => entry.slot === slot.id)).length
+    : Object.values(state.slots).filter((status) => status !== "empty").length;
+  const unresolved = layout ? unresolvedConflicts(state) : [];
+  const openQuestions = layout ? sheet.slots.filter((slot) => state.slots[slot.id] === "empty" && slot.open_q) : [];
+  const subtitle = layout ? sheet.procedure : "Laparoscopic cholecystectomy · PAC document: none";
+  const title = layout ? pack.meta.case_label : `Case ${noteCase} · 73M`;
   return (
-    <section className="@container overflow-hidden border border-zinc-300 bg-white">
+    <section data-note-agent={sheet.id} className="@container overflow-hidden border border-zinc-300 bg-white">
       <div className="border-b border-zinc-200 bg-zinc-950 px-4 py-4 text-white sm:px-5">
         <div className="flex flex-wrap items-start gap-3 sm:gap-4">
           <div>
             <p className="font-mono text-[9px] font-bold uppercase tracking-[0.2em] text-emerald-300">OT Note Agent · live collector</p>
-            <h2 className="mt-1 text-base font-semibold sm:text-lg">Case 370124 · 73M</h2>
-            <p className="mt-1 text-[11px] text-zinc-400">Laparoscopic cholecystectomy · PAC document: none</p>
+            <h2 className="mt-1 text-base font-semibold sm:text-lg">{title}</h2>
+            <p className="mt-1 text-[11px] text-zinc-400">{subtitle}</p>
           </div>
           <div className="ml-auto text-right">
-            <p className="font-mono text-[10px] text-zinc-400">{filled}/{beatSheet.slots.length} beats heard</p>
-            <p className="mt-1 font-mono text-[9px] uppercase tracking-wider text-zinc-600">
-              {mode === "gateway" ? "Gateway-assisted" : "Local listen matching"}
-            </p>
+            <p className="font-mono text-[10px] text-zinc-400">{layout ? `${filled}/${sheet.slots.length} sections` : `${filled}/${sheet.slots.length} beats heard`}</p>
           </div>
         </div>
         <Button
@@ -339,13 +392,13 @@ export default function NoteAgent({ onSigned }: { onSigned?: () => void }) {
       </div>
 
       <div className="p-4">
-        <div className="flex flex-wrap gap-1.5" aria-label="Operative note beats">
-          {beatSheet.slots.map((slot) => {
+        {layout ? null : <div className="flex flex-wrap gap-1.5" aria-label="Operative note beats">
+          {sheet.slots.map((slot) => {
             const status = state.slots[slot.id];
             return (
               <span
                 key={slot.id}
-                title={`${SLOT_LABELS[slot.id]}: ${status}`}
+                title={`${SLOT_LABELS[slot.id] ?? slotLabel(slot)}: ${status}`}
                 className={`inline-flex min-h-8 items-center gap-1 rounded-full border px-2.5 py-1.5 text-[11px] font-semibold ${
                   status === "empty"
                     ? "border-zinc-200 bg-zinc-50 text-zinc-400"
@@ -355,11 +408,11 @@ export default function NoteAgent({ onSigned }: { onSigned?: () => void }) {
                 }`}
               >
                 {status !== "empty" ? <Check className="size-3" /> : null}
-                {SLOT_LABELS[slot.id]}
+                {SLOT_LABELS[slot.id] ?? slotLabel(slot)}
               </span>
             );
           })}
-        </div>
+        </div>}
 
         {gap ? (
           <div className="mt-4 flex items-start gap-2 border border-sky-200 bg-sky-50 px-3 py-2.5 text-sm text-sky-950">
@@ -380,15 +433,13 @@ export default function NoteAgent({ onSigned }: { onSigned?: () => void }) {
               void commit(input);
             }}
           >
-            <label htmlFor="note-pause" className="font-mono text-[9px] font-bold uppercase tracking-wider text-zinc-500">
-              Type fallback · commit one pause
-            </label>
-            <div className="mt-1.5 flex items-end gap-2">
+            <div className="flex items-end gap-2">
               <Textarea
                 id="note-pause"
+                aria-label="Type an operative note"
                 value={input}
                 onChange={(event) => setInput(event.target.value)}
-                placeholder="e.g. Dense adhesions to an inflamed gallbladder…"
+                placeholder={layout ? (openQuestions[0]?.open_q ?? "Type what was done…") : "e.g. Dense adhesions to an inflamed gallbladder…"}
                 className="min-h-20 rounded-sm border-zinc-300 text-sm"
               />
               <Button type="submit" size="icon-lg" disabled={!input.trim() || busy} aria-label="Commit pause" className="size-11 shrink-0 rounded-sm sm:size-9">
@@ -405,23 +456,67 @@ export default function NoteAgent({ onSigned }: { onSigned?: () => void }) {
             <div className="mb-3 flex items-center gap-2">
               <FileCheck2 className="size-4 text-zinc-500" />
               <p className="text-sm font-semibold text-zinc-900">KX OT Note</p>
-              <Badge className={`ml-auto rounded-sm ${state.signed ? "bg-emerald-100 text-emerald-800" : "bg-amber-100 text-amber-800"}`}>
-                {state.signed ? "signed" : "draft"}
-              </Badge>
+              {state.signed ? <Badge className="ml-auto rounded-sm bg-emerald-100 text-emerald-800">signed</Badge> : null}
             </div>
-            <pre className="whitespace-pre-wrap font-sans text-xs leading-5 text-zinc-700">{state.draftNote}</pre>
+            {layout ? (
+              <div data-note-body className="space-y-3">
+                {sheet.slots.map((slot) => {
+                  const row = conflicts(state).find((entry) => entry.slot === slot.id);
+                  const picked = row ? row.options.some((option) => option.index === state.picks[slot.id]) : true;
+                  const shown = shownLines(state, slot.id);
+                  if (!shown.length && !row) return null;
+                  return (
+                    <div key={slot.id} data-note-slot={slot.id}>
+                      <p className="font-mono text-[9px] font-bold uppercase tracking-wider text-zinc-500">{slotLabel(slot)}</p>
+                      {shown.filter((entry) => picked || !entry.line.value).map(({ line, index }) => {
+                        const seekable = line.t_rel_ms !== null && line.source !== "ot_note";
+                        const body = <>{line.text}<SourceMark source={line.source} /></>;
+                        const buttonBody = <span className="text-xs leading-5">{body}</span>;
+                        return seekable ? (
+                          <button key={index} type="button" data-note-line={slot.id} data-source={line.source} data-seek={line.t_rel_ms} onClick={() => onSeek?.(line.t_rel_ms as number)} className="mt-0.5 block w-full text-left text-xs leading-5 text-zinc-800 hover:text-zinc-950 hover:underline">
+                            {buttonBody}
+                          </button>
+                        ) : (
+                          <p key={index} data-note-line={slot.id} data-source={line.source} className="mt-0.5 text-xs leading-5 text-zinc-800">{body}</p>
+                        );
+                      })}
+                      {row && !picked ? (
+                        <div data-reconcile={slot.id} className="mt-1 grid gap-1.5 @lg:grid-cols-2">
+                          {row.options.map(({ line, index }) => (
+                            <button key={index} type="button" data-pick={index} disabled={busy || state.signed} onClick={() => void pick(slot.id, index)} className="min-h-11 border border-amber-300 bg-amber-50 px-3 py-2 text-left text-xs leading-5 text-amber-950 hover:bg-amber-100 disabled:opacity-60">
+                              <span className="text-xs leading-5">{line.text}<SourceMark source={line.source} /></span>
+                            </button>
+                          ))}
+                        </div>
+                      ) : null}
+                    </div>
+                  );
+                })}
+              </div>
+            ) : <pre className="whitespace-pre-wrap font-sans text-xs leading-5 text-zinc-700">{state.draftNote}</pre>}
+            {layout && openQuestions.length && !state.signed ? (
+              <ul data-open-questions className="mt-4 flex flex-wrap gap-1.5 border-t border-zinc-200 pt-3" aria-label="Open questions">
+                {openQuestions.map((slot) => (
+                  <li key={slot.id} data-open-question={slot.id} className="rounded-full border border-sky-200 bg-sky-50 px-2.5 py-1 text-[11px] font-semibold text-sky-900">{slot.open_q}</li>
+                ))}
+              </ul>
+            ) : null}
           </div>
           <Button
             onClick={() => void sign()}
-            disabled={busy || state.signed || filled === 0}
-            className="h-auto min-h-12 w-full rounded-sm bg-zinc-950 px-6 text-white hover:bg-zinc-800 @lg:h-full @lg:min-h-14 @lg:w-auto @lg:min-w-32"
+            disabled={busy || state.signed || filled === 0 || unresolved.length > 0}
+            className="h-auto min-h-12 w-full rounded-sm bg-zinc-950 px-6 text-white hover:bg-zinc-800 @lg:h-auto @lg:self-start @lg:min-h-14 @lg:w-auto @lg:min-w-32"
           >
             <FileCheck2 />
             {state.signed ? "Signed" : "Sign"}
           </Button>
         </div>
 
-        {state.signed ? (
+        {unresolved.length && !state.signed ? (
+          <p data-sign-blocked className="mt-2 text-[11px] text-amber-800">Pick one value for {unresolved.map((entry) => slotLabel(sheet.slots.find((slot) => slot.id === entry.slot)!)).join(", ").toLowerCase()} to sign.</p>
+        ) : null}
+
+        {state.signed && !layout ? (
           <div className="mt-3 border border-emerald-200 bg-emerald-50 p-4">
             <p className="font-mono text-[9px] font-bold uppercase tracking-[0.16em] text-emerald-800">Compiled visual list</p>
             {state.compiledVisualList.length ? (

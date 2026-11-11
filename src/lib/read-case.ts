@@ -12,6 +12,8 @@ import type {
   CaseManifest,
   CaseMeta,
   CasePack,
+  NoteSeed,
+  NoteSeedItem,
   Clip,
   Phase,
   PhysioSample,
@@ -325,6 +327,48 @@ function parseRole(value: string | null): RoleData | null {
   }
 }
 
+const SEED_SOURCES = new Set(["ot_note", "heard", "film"]);
+
+/** A missing, unparsable or wrongly shaped file is no seed. Single bad items are dropped. */
+export function parseNoteSeed(value: string | null): NoteSeed | null {
+  if (!value) return null;
+  try {
+    const parsed = JSON.parse(value) as { sheet?: unknown; items?: unknown };
+    if (!parsed || typeof parsed.sheet !== "string" || !parsed.sheet || !Array.isArray(parsed.items)) return null;
+    const items = parsed.items.flatMap((raw): NoteSeedItem[] => {
+      if (!raw || typeof raw !== "object") return [];
+      const item = raw as Record<string, unknown>;
+      if (typeof item.slot !== "string" || !item.slot) return [];
+      if (typeof item.text !== "string" || !item.text.trim()) return [];
+      if (typeof item.source !== "string" || !SEED_SOURCES.has(item.source)) return [];
+      const t = item.t_rel_ms;
+      if (!(t === null || (typeof t === "number" && Number.isFinite(t)))) return [];
+      return [{
+        slot: item.slot,
+        text: item.text.trim(),
+        source: item.source as NoteSeedItem["source"],
+        t_rel_ms: t,
+        ...(typeof item.value === "string" && item.value.trim() ? { value: item.value.trim() } : {}),
+      }];
+    });
+    return { sheet: parsed.sheet, items };
+  } catch {
+    return null;
+  }
+}
+
+/** Manifest and seed of one case, for the note-agent API. Null when the case is unknown. */
+export async function readNoteContext(caseId: string): Promise<{ manifest: CaseManifest; seed: NoteSeed | null } | null> {
+  try {
+    const { base } = await resolveCase(caseId);
+    const manifest = await json<CaseManifest>(join(base, "manifest.json"));
+    const seed = parseNoteSeed(await optionalText(join(base, "derived", "note_seed.json")).catch(() => null));
+    return { manifest, seed };
+  } catch {
+    return null;
+  }
+}
+
 export class CaseNotFoundError extends Error {}
 
 async function exists(path: string) {
@@ -368,6 +412,7 @@ export async function readCase(caseId: string): Promise<CasePack> {
     roleText,
     devicesText,
     milestonesText,
+    noteSeedText,
   ] = await Promise.all([
     json<CaseMeta>(join(base, "meta.json")),
     json<CaseEvent[]>(join(base, "derived", "events.json")),
@@ -386,6 +431,7 @@ export async function readCase(caseId: string): Promise<CasePack> {
     optionalText(join(base, "derived", "role.json")),
     optionalText(join(base, "tracks", "devices.jsonl")),
     optionalText(join(base, "derived", "milestones.json")),
+    optionalText(join(base, "derived", "note_seed.json")).catch(() => null),
   ]);
 
   const transcript = parseJsonl<TranscriptLine>(transcriptText);
@@ -427,6 +473,7 @@ export async function readCase(caseId: string): Promise<CasePack> {
     physio: parsePhysio(physioText),
     alarms: parseAlarms(devicesText),
     milestones: parseMilestones(milestonesText),
+    noteSeed: parseNoteSeed(noteSeedText),
     familySummary: familySummary?.trim() ?? "Not in this record.",
     captions,
     role: parseRole(roleText),
