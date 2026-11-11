@@ -20,3 +20,11 @@ Few speech lines: 34 lines / 6 clinical mocked on case1: pane, Clinical 6 / All 
 - PACU strip only for flag "real" (the lap baseline text check forbids a change there). FiCO2/N2O rows do not count as a vital row for lifting the pen.
 ## Open / not done
 - Pack text with raw codes (role.json what_changed, room record) is unchanged. case2 is a dry run: no table-empty, no final Standby. Staging TKR has no seed, so seeded checks ran on the roll2-oref TKR/open. G3 (a role tag in pack text) not in this brief.
+## Brief 3 (film black after a clip change). Served by Sonnet 5.5 (global.anthropic.claude-sonnet-5-5)
+- or-box.tsx only: useFilmVideo releases the replaced clip's element (pause, removeAttribute("src"), load(), keyed on activeUrl). FilmPane onError ignores an element with no src, so a released element cannot latch failedUrl.
+- While the active video is seeking or readyState < 2 the case clock holds (new videoHold ref in FilmPlayer); the last frame is kept on a canvas under the video (data-film-snapshot) until the next clip has one. No text, spinner or label.
+- check-ui FV1: codec Chrome (CHROME_PATH or ~/.cache/cft) + FILM_URL; PACU, click the T+30:00 row, pane luminance above 20 within 3 s, timecode not more than 2 s past 00:30:00 while dark. SKIP (reported) when either is missing.
+- Verify: typecheck 0, lint 0, build pass, check-packs 93 PASS / 0 FAIL, check-ui 78 PASS / 0 FAIL / 0 SKIP / 0 console errors (FILM_URL=http://127.0.0.1:43915, build served there with the lap clips linked from ~/srv read only; link removed after).
+- Release proof (page probe, Chrome for Testing, HTTP/1.1, 127.0.0.1): after the T+30 click no mp4 request for the previous clip is pending 1 s later on either build. Difference: 00-early-field.mp4 is aborted at the click on this build (-1 ms), and +324 ms after it on the previous commit (f6be0a3, built and served on 43916).
+- Could not test: HTTP/2. The 10 s stall needs one shared HTTP/2 connection (tailscale serve :8443); I did not touch tailscale config, so it does not reproduce on 127.0.0.1 and FV1 would likely pass on the old build here too. The debugger's injected-script proof is the evidence for the stall itself. Not tried: V's Chrome on macOS.
+- Servers on 43915-43917 killed by PID, previous-commit worktree removed. Nothing denied.

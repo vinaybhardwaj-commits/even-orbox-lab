@@ -283,6 +283,8 @@ function useFilmVideo({
   seekToken,
   onClock,
   onDriving,
+  onHold,
+  snapshotRef,
   failedUrl,
 }: {
   pack: CasePack;
@@ -291,6 +293,10 @@ function useFilmVideo({
   seekToken: number;
   onClock: (ms: number) => void;
   onDriving: (driving: boolean) => void;
+  /** True while the active video is seeking or has no frame yet: the case clock waits. */
+  onHold: (hold: boolean) => void;
+  /** A canvas under the video that keeps the last picture while the next clip loads. */
+  snapshotRef: React.RefObject<HTMLCanvasElement | null>;
   failedUrl: string;
 }) {
   const videoRef = useRef<HTMLVideoElement>(null);
@@ -331,6 +337,42 @@ function useFilmVideo({
 
   useEffect(() => () => onDriving(false), [activeUrl, onDriving]);
 
+  // Release the element of a clip that is replaced. An unreleased element keeps its open-ended preload request alive,
+  // which on one shared HTTP/2 connection holds back the next clip's requests (the film stays black). The last picture is
+  // kept on the canvas under the video until the next clip has a frame.
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!video || !activeUrl) return;
+    const snapshot = () => snapshotRef.current; // the canvas outlives the video element, so it is read when the clip is replaced
+    return () => {
+      const canvas = snapshot();
+      if (canvas && video.readyState >= 2 && video.videoWidth > 0) {
+        canvas.width = video.videoWidth;
+        canvas.height = video.videoHeight;
+        canvas.getContext("2d")?.drawImage(video, 0, 0);
+        canvas.style.visibility = "visible";
+      }
+      video.pause();
+      video.removeAttribute("src");
+      video.load();
+    };
+  }, [activeUrl, snapshotRef]);
+
+  // The case clock waits while the video seeks or has no frame; the picture stays (no label, no spinner).
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!video || !activeUrl) { onHold(false); return; }
+    const update = () => {
+      const hold = video.seeking || video.readyState < 2;
+      onHold(hold);
+      if (!hold && snapshotRef.current) snapshotRef.current.style.visibility = "hidden";
+    };
+    update();
+    const events = ["loadstart", "loadedmetadata", "loadeddata", "canplay", "seeking", "seeked", "waiting", "playing", "emptied"];
+    for (const name of events) video.addEventListener(name, update);
+    return () => { for (const name of events) video.removeEventListener(name, update); onHold(false); };
+  }, [activeUrl, onHold, snapshotRef]);
+
   return { videoRef, activeMedia, scheduled, onDriving, onClock };
 }
 
@@ -343,6 +385,7 @@ function FilmPane({
   caption,
   onClock,
   onDriving,
+  onHold,
   failedUrl,
   markFailed,
 }: {
@@ -353,16 +396,19 @@ function FilmPane({
   caption: string | null;
   onClock: (ms: number) => void;
   onDriving: (driving: boolean) => void;
+  onHold: (hold: boolean) => void;
   failedUrl: string;
   markFailed: (url: string) => void;
 }) {
-  const { videoRef, activeMedia } = useFilmVideo({ pack, playhead, playing, seekToken, onClock, onDriving, failedUrl });
+  const snapshotRef = useRef<HTMLCanvasElement>(null);
+  const { videoRef, activeMedia } = useFilmVideo({ pack, playhead, playing, seekToken, onClock, onDriving, onHold, snapshotRef, failedUrl });
   const open = pack.video.kind === "open";
   const showCvs = !open && Boolean(pack.manifest.overlays?.includes("cvs")) && Boolean(activeMedia);
   const obstructed = open && pack.events.some((item) => item.kind === "obstructed" && playhead >= item.t_start && playhead < item.t_end);
   const label = open ? `Open field · light camera${pack.video.camera ? ` · ${pack.video.camera}` : ""}` : "Lap · scope";
   return (
     <div className="relative aspect-video overflow-hidden border border-zinc-700 bg-black" data-film-pane={pack.video.kind}>
+      <canvas ref={snapshotRef} aria-hidden="true" data-film-snapshot className="absolute inset-0 h-full w-full object-contain" style={{ visibility: "hidden" }} />
       {activeMedia ? (
         <video
           key={activeMedia.url}
@@ -374,7 +420,7 @@ function FilmPane({
           onPlaying={() => onDriving(true)}
           onPause={() => onDriving(false)}
           onEnded={() => onDriving(false)}
-          onError={() => { onDriving(false); markFailed(activeMedia.url); }}
+          onError={(event) => { if (!event.currentTarget.getAttribute("src")) return; onDriving(false); markFailed(activeMedia.url); }}
           className="absolute inset-0 h-full w-full object-contain"
           aria-label={open ? "Open-field light camera film" : "Laparoscopic field film"}
         />
@@ -838,6 +884,8 @@ function FilmPlayer({
   const setSpeechView = onSpeechChoice;
   const [failedUrl, setFailedUrl] = useState("");
   const onDriving = useCallback((driving: boolean) => { videoClock.current = driving; }, []);
+  const videoHold = useRef(false);
+  const onHold = useCallback((hold: boolean) => { videoHold.current = hold; }, []);
   const captionsAvailable = !timelineOnly && Boolean(pack.captions?.cues.length) && playableFilmAt(pack, playhead, failedUrl) !== null;
   const currentCaption = captionsOn && captionsAvailable
     ? pack.captions?.cues.find((cue) => playhead >= cue.t_start && playhead < cue.t_end)?.text ?? null
@@ -849,7 +897,7 @@ function FilmPlayer({
     let frame = requestAnimationFrame(function tick(now: number) {
       const delta = now - last;
       last = now;
-      if (!videoClock.current && playheadRef.current < stopAtRef.current) {
+      if (!videoClock.current && !videoHold.current && playheadRef.current < stopAtRef.current) {
         const next = Math.min(stopAtRef.current, playheadRef.current + delta);
         playheadRef.current = next;
         setPlayhead(next);
@@ -905,7 +953,7 @@ function FilmPlayer({
       </div>
       {!timelineOnly && (
         <div className="p-1">
-          <FilmPane pack={pack} playhead={playhead} playing={playing} seekToken={seekToken} caption={currentCaption} onClock={setPlayhead} onDriving={onDriving} failedUrl={failedUrl} markFailed={setFailedUrl} />
+          <FilmPane pack={pack} playhead={playhead} playing={playing} seekToken={seekToken} caption={currentCaption} onClock={setPlayhead} onDriving={onDriving} onHold={onHold} failedUrl={failedUrl} markFailed={setFailedUrl} />
         </div>
       )}
       <div data-vitals-tiles className="flex flex-wrap border-y border-zinc-800 bg-[#111416]">

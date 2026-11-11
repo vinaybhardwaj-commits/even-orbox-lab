@@ -7,7 +7,7 @@ import { spawn } from "node:child_process";
 import { copyFileSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
-import { launch, lapRoleText } from "./ui-text.mjs";
+import { launch, lapRoleText, codecChrome, launchCodec } from "./ui-text.mjs";
 
 const root = process.cwd();
 const port = Number(process.env.PORT ?? 43391);
@@ -1554,6 +1554,41 @@ await check("UA3 Surgeon view of a recorded case with no sheet opens a usable no
   assert.ok(JSON.stringify(await res.json()).includes("generic-operative-note-v0"));
 });
 
+
+// ---- demo-ui-vent addendum 3: the film after a clip change (needs a Chrome that plays H.264 and a build that serves the lap clips)
+{
+  const name = "FV1 PACU, click the T+30:00 row: the film pane is lit (mean luminance above 20) within 3 s and the timecode does not run ahead while it is dark";
+  const exe = codecChrome();
+  const base = process.env.FILM_URL;
+  if (!exe || !base) skip(name, !exe ? "no codec-capable Chrome (~/.cache/cft or CHROME_PATH)" : "FILM_URL not set (base URL of a build that serves the lap clips)");
+  else await check(name, async () => {
+    const b = await launchCodec(exe);
+    try {
+      const p = await (await b.newContext({ viewport: { width: 1600, height: 1000 }, ignoreHTTPSErrors: true })).newPage();
+      await p.goto(base, { waitUntil: "load" });
+      await p.waitForTimeout(4000);
+      await p.getByRole("button", { name: /^PACU/ }).first().click();
+      await p.waitForTimeout(3000);
+      const lum = async () => {
+        const buf = await p.locator("[data-film-pane]").first().screenshot();
+        return p.evaluate(async (b64) => { const img = new Image(); img.src = `data:image/png;base64,${b64}`; await img.decode(); const c = document.createElement("canvas"); c.width = img.width; c.height = img.height; const g = c.getContext("2d"); g.drawImage(img, 0, 0); const d = g.getImageData(0, 0, c.width, c.height).data; let sum = 0; for (let i = 0; i < d.length; i += 4) sum += 0.2126 * d[i] + 0.7152 * d[i + 1] + 0.0722 * d[i + 2]; return sum / (d.length / 4); }, buf.toString("base64"));
+      };
+      const seconds = async () => { const m = /(\d\d):(\d\d):(\d\d)/.exec(await p.locator("[data-player] .ml-auto").first().innerText()); return Number(m[1]) * 3600 + Number(m[2]) * 60 + Number(m[3]); };
+      await p.getByText("Transient MAP dip recovered after anaesthetic adjustment").first().click();
+      const start = Date.now();
+      let lit = null; let worstRunAhead = 0;
+      while (Date.now() - start < 3000) {
+        const l = await lum();
+        const s = await seconds();
+        if (l > 20) { lit = Date.now() - start; break; }
+        worstRunAhead = Math.max(worstRunAhead, s - 1800);
+        await p.waitForTimeout(150);
+      }
+      assert.ok(lit !== null, "the pane stayed dark for 3 s");
+      assert.ok(worstRunAhead <= 2, `the timecode ran ${worstRunAhead} s past 00:30:00 while the pane was dark`);
+    } finally { await b.close(); }
+  });
+}
 await check("0 console errors", async () => assert.deepEqual(consoleErrors, []));
 if (process.env.UI_DEBUG) console.log(consoleErrors.slice(0, 5));
 await finish(browser);
