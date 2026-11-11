@@ -1,0 +1,240 @@
+{
+ "id": "generic-operative-note-v0",
+ "procedure": "operative note",
+ "version": "0.1",
+ "role": "machine artefact for the OT note agent: a generic operative note with the NABH headings, used when no sheet matches the procedure label",
+ "layout": "by_slot",
+ "policy": {
+  "max_gap_questions_per_session": 0,
+  "mouth_on": "never: open questions are listed under the note, not spoken",
+  "never_invent": [
+   "blood_loss_total",
+   "counts",
+   "specimens"
+  ],
+  "never_mouth": [],
+  "mouth_priority": []
+ },
+ "stt_keyterms": [
+  "operative note",
+  "specimen",
+  "swab count",
+  "blood loss",
+  "implant"
+ ],
+ "slots": [
+  {
+   "id": "pre_op_diagnosis",
+   "label": "Pre-operative diagnosis",
+   "open_q": "Pre-operative diagnosis?",
+   "listen": [
+    "diagnosis",
+    "indication",
+    "pre-operative",
+    "preop",
+    "presenting"
+   ],
+   "vlp": false,
+   "mouth": {
+    "allowed_if": "never",
+    "say": null
+   }
+  },
+  {
+   "id": "procedure_performed",
+   "label": "Procedure performed",
+   "open_q": "Procedure performed?",
+   "listen": [
+    "procedure",
+    "operation",
+    "performed",
+    "surgery"
+   ],
+   "vlp": false,
+   "mouth": {
+    "allowed_if": "never",
+    "say": null
+   }
+  },
+  {
+   "id": "surgeon_assistants",
+   "label": "Surgeon and assistants",
+   "open_q": "Surgeon and assistants?",
+   "listen": [
+    "surgeon",
+    "assistant",
+    "scrub",
+    "team"
+   ],
+   "vlp": false,
+   "mouth": {
+    "allowed_if": "never",
+    "say": null
+   }
+  },
+  {
+   "id": "anaesthesia",
+   "label": "Anaesthesia",
+   "open_q": "Anaesthesia and airway?",
+   "listen": [
+    "anaesthesia",
+    "anesthesia",
+    "general",
+    "spinal",
+    "local",
+    "airway",
+    "intubat"
+   ],
+   "vlp": false,
+   "mouth": {
+    "allowed_if": "never",
+    "say": null
+   }
+  },
+  {
+   "id": "findings",
+   "label": "Findings",
+   "open_q": "Operative findings?",
+   "listen": [
+    "finding",
+    "found",
+    "noted",
+    "seen",
+    "appearance"
+   ],
+   "vlp": false,
+   "mouth": {
+    "allowed_if": "never",
+    "say": null
+   }
+  },
+  {
+   "id": "steps",
+   "label": "Steps of the operation",
+   "open_q": "Steps of the operation?",
+   "listen": [
+    "incision",
+    "dissect",
+    "approach",
+    "excis",
+    "repair",
+    "clos",
+    "suture",
+    "haemostasis",
+    "hemostasis"
+   ],
+   "vlp": false,
+   "mouth": {
+    "allowed_if": "never",
+    "say": null
+   }
+  },
+  {
+   "id": "implants",
+   "label": "Implants",
+   "open_q": "Implants used?",
+   "listen": [
+    "implant",
+    "prosthesis",
+    "screw",
+    "plate",
+    "mesh",
+    "graft"
+   ],
+   "vlp": false,
+   "mouth": {
+    "allowed_if": "never",
+    "say": null
+   }
+  },
+  {
+   "id": "specimens",
+   "label": "Specimens",
+   "open_q": "Specimens sent?",
+   "listen": [
+    "specimen",
+    "histopath",
+    "pathology",
+    "biopsy",
+    "sent for"
+   ],
+   "vlp": false,
+   "mouth": {
+    "allowed_if": "never",
+    "say": null
+   }
+  },
+  {
+   "id": "blood_loss",
+   "label": "Blood loss",
+   "open_q": "Blood loss?",
+   "listen": [
+    "blood loss",
+    "ebl",
+    "bleeding",
+    "mL",
+    "ml"
+   ],
+   "vlp": false,
+   "mouth": {
+    "allowed_if": "never",
+    "say": null
+   }
+  },
+  {
+   "id": "complications",
+   "label": "Complications",
+   "open_q": "Complications?",
+   "listen": [
+    "complication",
+    "event",
+    "hypotension",
+    "bradycardia",
+    "desaturation",
+    "bleed"
+   ],
+   "vlp": false,
+   "mouth": {
+    "allowed_if": "never",
+    "say": null
+   }
+  },
+  {
+   "id": "counts",
+   "label": "Counts",
+   "open_q": "Instrument, swab and needle counts?",
+   "listen": [
+    "count",
+    "swab",
+    "sponge",
+    "needle",
+    "instrument"
+   ],
+   "vlp": false,
+   "mouth": {
+    "allowed_if": "never",
+    "say": null
+   }
+  },
+  {
+   "id": "postop_plan",
+   "label": "Post-operative plan",
+   "open_q": "Post-operative plan?",
+   "listen": [
+    "post-operative",
+    "postop",
+    "plan",
+    "analgesia",
+    "antibiotic",
+    "review",
+    "ward",
+    "icu"
+   ],
+   "vlp": false,
+   "mouth": {
+    "allowed_if": "never",
+    "say": null
+   }
+  }
+ ]
+}

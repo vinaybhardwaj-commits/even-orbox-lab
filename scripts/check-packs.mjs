@@ -1,10 +1,12 @@
 #!/usr/bin/env node
 // Loads every pack through readCase and checks the 1.2 contract.
 // Run from the repo root: node scripts/check-packs.mjs
-// Env: ORBOX_PRIVATE_CASES_DIR (default ~/eta-data/orbox-private-cases).
+// Env: ORBOX_PACK_DIRS (colon-separated pack folders; default ORBOX_PRIVATE_CASES_DIR, else ~/eta-data/orbox-private-cases).
+// Every pack found is loaded; checks are chosen by what a pack holds (film, ventilator columns, alarm priorities, a note seed),
+// never by its id. A pack folder name seen twice is linked once; the later one is linked as <name>.2.
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
@@ -20,17 +22,24 @@ const resolve = Module._resolveFilename;
 Module._resolveFilename = function (request, ...rest) {
   return request === "server-only" ? require.resolve("./empty.cjs") : resolve.call(this, request, ...rest);
 };
-process.env.ORBOX_PRIVATE_CASES_DIR ??= join(homedir(), "eta-data/orbox-private-cases");
+const packDirs = (process.env.ORBOX_PACK_DIRS ?? process.env.ORBOX_PRIVATE_CASES_DIR ?? join(homedir(), "eta-data/orbox-private-cases")).split(":").filter(Boolean);
 // Private packs plus the monitor-only test pack (when present), linked into one temporary folder.
 const MONITOR_SRC = join(homedir(), "eta-data/ot3-casepack/test-monitor-20261110");
-const privateBase = process.env.ORBOX_PRIVATE_CASES_DIR;
 const linked = mkdtempSync(join(tmpdir(), "orbox-check-private-"));
-for (const name of existsSync(privateBase) ? readdirSync(privateBase) : []) symlinkSync(join(privateBase, name), join(linked, name));
+for (const dir of packDirs) {
+  for (const name of existsSync(dir) ? readdirSync(dir) : []) {
+    if (!existsSync(join(dir, name, "manifest.json"))) continue;
+    let as = name;
+    for (let n = 2; existsSync(join(linked, as)) || (() => { try { return Boolean(readlinkSync(join(linked, as))); } catch { return false; } })(); n += 1) as = `${name}.${n}`;
+    symlinkSync(join(dir, name), join(linked, as));
+  }
+}
 if (existsSync(MONITOR_SRC)) symlinkSync(MONITOR_SRC, join(linked, "test-monitor-20261110"));
 symlinkSync(join(process.cwd(), "scripts/fixtures/role-pack"), join(linked, "role-fixture"));
 process.env.ORBOX_PRIVATE_CASES_DIR = linked;
 
-const { readCase, listCases, parsePhysio, parseAlarms, parseMilestones, parseNoteSeed } = require(join(build, "read-case.js"));
+const { readCase, listCases, parsePhysio, parseAlarms, parseInops, parseDeviceStates, alarmLabel, cellNumber, parseMilestones, parseNoteSeed } = require(join(build, "read-case.js"));
+const { hasVentilator, modeRuns, modeAt, differingPulse, lastRecorded, ventAtEnd, clusterAlarms, alarmCounts, isAlarmEcho } = require(join(build, "vent.js"));
 const { extractiveAnswer, GENERIC_QUESTIONS } = require(join(build, "assistant.js"));
 const { latestVital, latestArterial, tracePath } = require(join(build, "physio.js"));
 const { captionModelLine } = require(join(build, "captions.js"));
@@ -43,21 +52,35 @@ const check = (name, fn) => {
 
 const list = await listCases();
 const kindOf = Object.fromEntries(list.map((item) => [item.id, item.kind]));
-const IDS = { tkr: "x7TDbyB4H9FOgRwUZDWl", lap: "sim-lap-chole", open: "open-maxfac-hyled", trackA: "track-a" };
-const packs = {};
-for (const [key, id] of Object.entries(IDS)) packs[key] = await readCase(id);
-packs.fixture = await readCase("role-fixture");
-if (existsSync(MONITOR_SRC)) packs.monitor = await readCase("test-monitor-20261110");
+// Every pack the folders hold, by folder id. Nothing below names one.
+const all = {};
+for (const item of list) all[item.id] = await readCase(item.id);
+const folderOf = (id) => (list.find((item) => item.id === id)?.private ? join(linked, id) : join(root, "public/cases", id));
+const sheetOf = (pack) => pack.manifest.note_agent?.sheet;
+// The regression checks below were written for four kinds of pack. Each is found by what it holds:
+// tkr = a timeline-only pack with the TKR note sheet; lap = a lap film pack; open = an open film pack with the facial-repair sheet;
+// trackA = a public timeline-only pack with no note agent. A check that needs one throws a plain message when it is absent.
+const find = (what, pred) => Object.values(all).find(pred) ?? new Proxy({}, { get: () => { throw new Error(`no pack with: ${what}`); } });
+const packs = {
+  tkr: find("timeline only + note sheet even-tkr-v0", (pack) => pack.video.kind === "none" && sheetOf(pack) === "even-tkr-v0"),
+  lap: find("lap film", (pack) => pack.video.kind === "lap"),
+  open: find("open film + note sheet even-open-facial-repair-v0", (pack) => pack.video.kind === "open" && sheetOf(pack) === "even-open-facial-repair-v0"),
+  trackA: find("public, timeline only, no note agent", (pack) => pack.video.kind === "none" && !pack.manifest.note_agent && list.find((item) => item.id === pack.manifest.case_id)?.private === false),
+};
+packs.fixture = all["role-fixture"];
+if (existsSync(MONITOR_SRC)) packs.monitor = all["test-monitor-20261110"];
+const idOf = (pack) => list.find((item) => all[item.id] === pack)?.id;
 
-check("four packs listed", () => {
-  for (const id of Object.values(IDS)) assert.ok(kindOf[id], `missing ${id}`);
+check("packs listed: every pack found is listed with a label and a video kind", () => {
+  assert.ok(list.length >= 4, `only ${list.length} packs`);
+  for (const item of list) assert.ok(item.label && ["none", "lap", "open"].includes(item.kind), item.id);
 });
-check("video kinds resolve: TKR none, lap lap, open open, track-a none", () => {
+check("video kinds resolve from the manifest and the clips", () => {
   assert.equal(packs.tkr.video.kind, "none");
   assert.equal(packs.lap.video.kind, "lap");
   assert.equal(packs.open.video.kind, "open");
   assert.equal(packs.trackA.video.kind, "none");
-  assert.deepEqual([kindOf[IDS.tkr], kindOf[IDS.lap], kindOf[IDS.open]], ["none", "lap", "open"]);
+  assert.deepEqual([kindOf[idOf(packs.tkr)], kindOf[idOf(packs.lap)], kindOf[idOf(packs.open)]], ["none", "lap", "open"]);
 });
 check("overlays: cvs only on lap", () => {
   assert.ok(packs.lap.manifest.overlays.includes("cvs"));
@@ -143,7 +166,7 @@ check("open pack: 4 clips, captions model, 18 phases", () => {
   assert.equal(packs.open.captions.model, "Gemini 3.8 Flash");
   assert.ok(packs.open.captions.cues.length >= 4);
   assert.equal(packs.open.phases.length, 18);
-  assert.ok(packs.open.media.fieldClips.every((clip) => clip.url.startsWith("/api/cases/open-maxfac-hyled/media/field/")));
+  assert.ok(packs.open.media.fieldClips.every((clip) => clip.url.startsWith(`/api/cases/${idOf(packs.open)}/media/field/`)));
 });
 check("lap captions model matches its own source field (Gemini 3.8 Flash)", () => {
   assert.equal(packs.lap.captions.model, "Gemini 3.8 Flash");
@@ -159,12 +182,13 @@ check("parsePhysio: empty field is null, never 0; header-name order; NIBP/rr", (
   assert.deepEqual([swapped[0].t, swapped[0].spo2, swapped[0].hr], [2000, 95, null]);
 });
 check("no physio value is 0 from an empty field (all packs, raw CSV cross-check)", () => {
-  const dirs = { lap: "public/cases/sim-lap-chole", trackA: "public/cases/track-a", tkr: join(process.env.ORBOX_PRIVATE_CASES_DIR, IDS.tkr), open: join(process.env.ORBOX_PRIVATE_CASES_DIR, IDS.open) };
   const cols = { hr: "hr", abp_sys: "sys", abp_dia: "dia", spo2: "spo2", etco2: "etco2", temp: "temp", nibp_sys: "nibp_sys", nibp_dia: "nibp_dia", nibp_map: "nibp_map", rr: "rr" };
-  for (const [key, dir] of Object.entries(dirs)) {
-    const [header, ...lines] = readFileSync(join(dir, "tracks/physio.csv"), "utf8").trim().split("\n");
+  for (const k of ["pulse", "pi", "fico2", "n2o_et", "vent_mode", "vent_state", "ppeak", "pplat", "pmean", "peep", "vt_insp", "vt_exp", "mv", "ie", "compl", "resist", "fio2", "vent_rate"]) cols[k] = k;
+  for (const [key, pack] of Object.entries(all)) {
+    if (!existsSync(join(folderOf(key), "tracks/physio.csv"))) continue;
+    const [header, ...lines] = readFileSync(join(folderOf(key), "tracks/physio.csv"), "utf8").trim().split("\n");
     const names = header.split(",");
-    const samples = packs[key].physio;
+    const samples = pack.physio;
     assert.equal(samples.length, lines.length, `${key} row count`);
     let empties = 0;
     lines.forEach((line, row) => {
@@ -199,7 +223,7 @@ check("non-lap packs answer the lap questions with 'Not in this record.' or gene
 });
 
 // ---- fix1 checks
-const sample = (t, over = {}) => ({ t, hr: null, sys: null, dia: null, spo2: null, etco2: null, temp: null, nibp_sys: null, nibp_dia: null, nibp_map: null, rr: null, ...over });
+const sample = (t, over = {}) => ({ t, hr: null, sys: null, dia: null, spo2: null, etco2: null, temp: null, nibp_sys: null, nibp_dia: null, nibp_map: null, rr: null, pulse: null, pi: null, fico2: null, n2o_et: null, vent_mode: null, vent_state: null, ppeak: null, pplat: null, pmean: null, peep: null, vt_insp: null, vt_exp: null, mv: null, ie: null, compl: null, resist: null, fio2: null, vent_rate: null, ...over });
 const MIN = 60000;
 check("F1 continuous vitals: never from the future, nothing older than 30 s", () => {
   // rows every 5 s to 15:00, then a hole, then rows again from 35:00
@@ -441,6 +465,41 @@ check("B pack-authored answers: by question text, by topic, before the generic r
   const both = extractiveAnswer("How much blood was lost and was a drain placed?", packs.tkr).answer;
   assert.ok(/500/.test(both) && /drain/i.test(both), both);
 });
+check("G2 blood loss and drain: the recorded value and the drain statement first, then the expectation; no 'about' the cited line does not say", () => {
+  const base = { ...packs.tkr, meta: { ...packs.tkr.meta, ebl: "500 mL", drain: "No drain" }, role: { ...packs.tkr.role, answers: { blood_loss: { answer: "The circulating nurse stated an expected blood loss of 250 to 300 ml from each knee. In all, about 500 mL was recorded.", event_ids: [] } } } };
+  const both = extractiveAnswer("How much blood was lost and was a drain placed?", base).answer;
+  assert.ok(both.startsWith("500 mL recorded. No drain."), both);
+  assert.ok(both.includes("expected blood loss of 250 to 300 ml") && !/\babout\b/i.test(both) && !/in all/i.test(both), both);
+  const blood = extractiveAnswer("How much blood was lost?", base).answer;
+  assert.ok(blood.startsWith("500 mL recorded.") && !/drain/i.test(blood), blood);
+  // a said line that says "about" keeps it
+  const said = { ...base, transcript: [{ id: "bl1", t_rel_ms: 1000, role: "nurse", text: "expected blood loss about 300 per knee" }], role: { ...base.role, answers: { blood_loss: { answer: "The nurse stated an expected blood loss of about 300 ml. In all, 500 mL was recorded.", event_ids: ["bl1"] } } } };
+  assert.ok(/about 300/.test(extractiveAnswer("How much blood was lost?", said).answer));
+  // "what was said" still goes to the said line
+  assert.ok(!extractiveAnswer("What was said about blood loss?", base).answer.startsWith("500 mL recorded."));
+  // not recorded: the old path
+  const none = { ...base, meta: { ...base.meta, ebl: "Not in this pack" } };
+  assert.ok(!extractiveAnswer("How much blood was lost?", none).answer.startsWith("Not in this pack"));
+});
+check("F8 residue: no film status word anywhere in the viewer source; track-a card text; capitals", () => {
+  const ui = readFileSync(join(root, "src/components/or-box.tsx"), "utf8");
+  assert.ok(!/film not in this drop|No field clip scheduled/i.test(ui));
+  assert.ok(!/uppercase[^"]*"[^<]*>[^<]*not in this pack/i.test(ui) && !/>(Vitals · not in this pack|transcript · not in this pack)</.test(ui));
+  const trackA = packs.trackA;
+  assert.ok(trackA.clips.every((clip) => !/^Rule:/.test(clip.title)) && trackA.clips.some((clip) => clip.title === "MAP below 65"));
+  assert.ok(trackA.timeline.some((item) => item.text === "Monitor values show sustained low pressure.") && !trackA.timeline.some((item) => /configured sustained hypotension rule/.test(item.text)));
+});
+check("N-G sheet by procedure label; the generic operative-note sheet with the NABH headings when none matches; recorded cases only", () => {
+  const generic = JSON.parse(readFileSync(join(root, "lib/note-agent/generic-operative-note-sheet.json"), "utf8"));
+  assert.equal(generic.id, "generic-operative-note-v0");
+  assert.deepEqual(generic.slots.map((slot) => slot.id), ["pre_op_diagnosis", "procedure_performed", "surgeon_assistants", "anaesthesia", "findings", "steps", "implants", "specimens", "blood_loss", "complications", "counts", "postop_plan"]);
+  assert.deepEqual(generic.slots.map((slot) => slot.label), ["Pre-operative diagnosis", "Procedure performed", "Surgeon and assistants", "Anaesthesia", "Findings", "Steps of the operation", "Implants", "Specimens", "Blood loss", "Complications", "Counts", "Post-operative plan"]);
+  assert.equal(generic.layout, "by_slot");
+  for (const slot of generic.slots) assert.ok(slot.open_q && slot.listen.length && slot.mouth.say === null, slot.id);
+  const src = readFileSync(join(root, "src/lib/note-agent.ts"), "utf8");
+  assert.ok(/generic-operative-note-sheet\.json/.test(src) && /resolveNoteSheet/.test(src));
+});
+
 check("C TKR: 10 s monitor rows and cuff readings; alarm spans from the device log", () => {
   const rows = packs.tkr.physio;
   assert.ok(rows.length > 1000, `${rows.length} rows`);
@@ -841,20 +900,37 @@ check("R3-9 seeded packs on disk: blood-loss reconcile value and Heard cites amo
 // ---- demo-ui-rr: respiratory rate
 const rrRows = (pairs) => pairs.map(([t, rr]) => sample(t * 1000, { hr: 70, rr }));
 const rrPack = (rows) => ({ ...bare(null), physio: rows });
-check("RR1 'What was the respiratory rate?' gives the range and the changes of 2 or more that stayed", () => {
-  const pack = rrPack(rrRows([[0, 14], [60, 14], [120, 15], [180, 18], [240, 18], [300, 18], [360, 12], [420, 12], [480, 13]]));
-  const range = extractiveAnswer("What was the respiratory rate?", pack).answer;
-  assert.ok(range.includes("12 to 18"), range);
-  assert.ok(range.includes("14 to 18 at T+0:03:00") && range.includes("18 to 12 at T+0:06:00"), range);
-  assert.ok(!range.includes("T+0:02:00"), "a change of 1 is not listed");
+const hhmm = (pack, ms) => { const d = new Date(Date.parse(pack.manifest.clock.t0) + ms + 330 * 60000); return `${String(d.getUTCHours()).padStart(2, "0")}:${String(d.getUTCMinutes()).padStart(2, "0")}`; };
+const rrPackT0 = (rows) => { const pack = rrPack(rows); pack.manifest = { ...pack.manifest, clock: { ...pack.manifest.clock, t0: "2026-11-11T10:00:00+05:30" } }; return pack; };
+check("RR1 G1 'What was the respiratory rate?' gives the range and the changes of more than 2 that held 3 minutes, on the room clock (HH:MM), no T+", () => {
+  // 14 for 3 min, then 18 for 5 min (change), then 12 for 4 min (change); 14>15 flip and 18>17>18 flips are not changes
+  const rows = [];
+  for (let t = 0; t < 180; t += 10) rows.push([t, t % 20 === 0 ? 14 : 15]);
+  for (let t = 180; t < 480; t += 10) rows.push([t, t % 20 === 0 ? 18 : 17]);
+  for (let t = 480; t <= 720; t += 10) rows.push([t, 12]);
+  const pack = rrPackT0(rrRows(rows));
+  const answer = extractiveAnswer("What was the respiratory rate?", pack).answer;
+  assert.ok(answer.includes("12 to 18 per minute"), answer);
+  assert.ok(answer.includes(`14 to 18 at ${hhmm(pack, 180000)}`) && answer.includes(`18 to 12 at ${hhmm(pack, 480000)}`), answer);
+  assert.ok(!/T\+/.test(answer), "no case-clock offsets");
+  assert.ok(!answer.includes("15 to") && !answer.includes("17 to"), "flips between adjacent values are not changes");
   const vent = extractiveAnswer("Any ventilation changes?", pack).answer;
-  assert.ok(vent.includes("12 to 18") && vent.includes("T+0:06:00"), vent);
+  assert.equal(vent, answer);
 });
-check("RR2 a spike that does not stay is not a change; steady rate has none", () => {
-  const spike = rrPack(rrRows([[0, 14], [60, 14], [120, 20], [180, 14], [240, 14]]));
+check("RR2 G1 a spike that does not hold 3 minutes is not a change; a change of exactly 2 is not one; at most 5 are listed; the record must reach 3 minutes past the change", () => {
+  const spike = rrPackT0(rrRows([[0, 14], [60, 14], [120, 20], [180, 14], [240, 14], [420, 14]]));
   const a = extractiveAnswer("Any ventilation changes?", spike).answer;
-  assert.ok(a.includes("14 to 20") && a.includes("No change of 2 or more"), a);
-  const flat = extractiveAnswer("What was the respiratory rate?", rrPack(rrRows([[0, 12], [60, 12]]))).answer;
+  assert.ok(a.includes("14 to 20") && a.includes("No change of more than 2"), a);
+  const two = rrPackT0(rrRows([[0, 14], [60, 14], [120, 16], [400, 16]]));
+  assert.ok(extractiveAnswer("What was the respiratory rate?", two).answer.includes("No change of more than 2"));
+  const late = rrPackT0(rrRows([[0, 14], [60, 14], [120, 20], [200, 20]]));
+  assert.ok(extractiveAnswer("What was the respiratory rate?", late).answer.includes("No change of more than 2"), "20 only 80 s before the end of the record");
+  const many = [];
+  for (let k = 0; k < 9; k += 1) for (let t = 0; t < 240; t += 30) many.push([k * 240 + t, k % 2 ? 10 : 16]);
+  const list = extractiveAnswer("What was the respiratory rate?", rrPackT0(rrRows(many))).answer;
+  assert.equal((list.match(/ to \d+ at \d\d:\d\d/g) ?? []).length, 5, list);
+  assert.ok(/ and \d+ more\./.test(list), list);
+  const flat = extractiveAnswer("What was the respiratory rate?", rrPackT0(rrRows([[0, 12], [60, 12]]))).answer;
   assert.ok(flat.includes("12 per minute throughout"), flat);
 });
 check("RR3 no rr values: Not in this record.", () => {
@@ -944,16 +1020,213 @@ check("R4-6 F9 'gap(s)' is worded by count; with no milestones start and end fal
 check("R4-7 F3 viewer: item codes T1..T7 never shown (count only); event labels in sentence case", () => {
   const a = extractiveAnswer("Was the Time Out completed?", packs.tkr);
   assert.ok(!/\bT[1-7]\b/.test(a.answer), a.answer);
-  assert.ok(/5 of 7 items heard/.test(a.answer), a.answer);
+  // The pack names the items in words (Heard: ... Heard in part: ... Not heard: ...) or gives only codes, which become a count.
+  assert.ok(/5 of 7 items heard/.test(a.answer) || /\bHeard\b.*\bNot heard\b/.test(a.answer), a.answer);
   for (const key of ["tkr", "lap", "open", "trackA"]) for (const event of packs[key].events) assert.ok(!/\b[A-Z]{4,}\b/.test(event.label.replace(/\b(?:NIBP|PACU|PICO)\b/g, "")), `${key}: ${event.label}`);
   assert.ok(extractiveAnswer("Was the Time Out completed?", packs.tkr).citations.every((c) => !/\b[A-Z]{4,}\b/.test(c.label ?? "")));
   const note = { ...packs.tkr, role: { ...packs.tkr.role, answers: {} }, events: packs.tkr.events.map((e) => (e.id === "ev-timeout-1" ? { ...e, note: "Per-item result: T1 PARTIAL; T2 DONE; T3 DONE; T4 DONE; T5 DONE; T6 NOT HEARD; T7 NOT HEARD. Scored by rule." } : e)) };
   const b = extractiveAnswer("Was the Time Out completed?", note).answer;
   assert.ok(!/\bT[1-7]\b/.test(b) && /5 of 7 items heard/.test(b), b);
+  // a pack that already names the items in words is answered as written
+  const worded = { ...packs.tkr, role: { ...packs.tkr.role, answers: { time_out: { answer: "The Time Out was incomplete. Heard: patient identity. Heard in part: team introductions. Not heard: imaging displayed.", event_id: "ev-timeout-1", event_ids: ["ev-timeout-1"] } } } };
+  const c = extractiveAnswer("Was the Time Out completed?", worded).answer;
+  assert.ok(/Heard: patient identity/.test(c) && /Not heard: imaging/.test(c) && !/items heard/.test(c), c);
 });
 check("R4-8 F8 lap pack: PAC fields read 'Not in this pack'; the draft has no 'Not yet stated.'", () => {
   for (const k of ["airway", "allergies", "comorbidities"]) assert.equal(packs.lap.role.pac[k], "Not in this pack");
   assert.ok(!/Not yet stated/.test(readFileSync(join(root, "src/lib/note-agent.ts"), "utf8")), "the lap draft leaves an empty line, not Not yet stated (browser check N8b covers the page)");
+});
+
+
+// ---- demo-ui-vent: contract 1.3 (ventilator columns, device rows), by what each pack holds
+const sampleCsv = "t_rel_ms,hr,abp_sys,abp_dia,spo2,etco2,temp,nibp_sys,nibp_dia,nibp_map,rr,pulse,pi,fico2,n2o_et,vent_mode,vent_state,ppeak,pplat,pmean,peep,vt_insp,vt_exp,mv,ie,compl,resist,fio2,vent_rate\n"
+  + "0,,,,,,,,,,,,,0,,,Standby,,,,,,,,,,,,\n"
+  + "10000,80,,,98,35,,,,,14,82,3.5,0,1.5,VCV,Running,18,16,6,4,500,495,6.1,1:2.5,30,12,45,12\n"
+  + " ,90,,,,,,,,,,,,,,,,,,,,,,,,,,,\n"
+  + "30000,,,,,,,,,,,,,,,,Standby,,,,,,,,,,,,\n";
+check("V1 parsePhysio 1.3: new columns by name, an empty cell is null (never 0), text columns kept, a row with no time is dropped", () => {
+  const rows = parsePhysio(sampleCsv);
+  assert.equal(rows.length, 3, "the blank-time row is dropped, not read as t=0");
+  assert.deepEqual(rows.map((row) => row.t), [0, 10000, 30000]);
+  const [standby, running] = rows;
+  for (const key of ["hr", "pulse", "pi", "n2o_et", "ppeak", "pplat", "pmean", "peep", "vt_insp", "vt_exp", "mv", "compl", "resist", "fio2", "vent_rate", "vent_mode", "ie"]) assert.equal(standby[key], null, `standby ${key}`);
+  assert.equal(standby.fico2, 0, "FiCO2 0 is a reading");
+  assert.equal(standby.vent_state, "Standby");
+  assert.deepEqual([running.pulse, running.pi, running.fico2, running.n2o_et, running.ppeak, running.pplat, running.peep, running.vt_exp, running.mv, running.compl, running.fio2, running.vent_rate], [82, 3.5, 0, 1.5, 18, 16, 4, 495, 6.1, 30, 45, 12]);
+  assert.deepEqual([running.vent_mode, running.vent_state, running.ie], ["VCV", "Running", "1:2.5"]);
+  assert.equal(cellNumber(""), null); assert.equal(cellNumber("  "), null); assert.equal(cellNumber(undefined), null); assert.equal(cellNumber("abc"), null); assert.equal(cellNumber("0"), 0); assert.equal(cellNumber(" 7 "), 7);
+  // a header without the new columns still parses, new keys null
+  const old = parsePhysio("t_rel_ms,hr\n0,70\n");
+  assert.deepEqual([old[0].hr, old[0].pulse, old[0].vent_mode, old[0].ppeak], [70, null, null, null]);
+});
+check("V2 device rows: priority and code on alarms; a numeric code is not in the label; inop and state rows are apart", () => {
+  const rows = [
+    { t_rel_ms: 1000, device: "m", event: "alarm onset: NIBP high (150038)", alarm_key: "a", kind: "alarm", label: "NIBP high (150038)", priority: "medium" },
+    { t_rel_ms: 9000, device: "m", event: "alarm end: NIBP high (150038)", alarm_key: "a", kind: "alarm", label: "NIBP high (150038)", priority: "medium" },
+    { t_rel_ms: 2000, device: "m", event: "alarm onset: 150021", alarm_key: "b", kind: "alarm", label: "150021", priority: "high" },
+    { t_rel_ms: 3000, device: "m", event: "inop onset: ECG lead off", alarm_key: "c", kind: "inop", label: "ECG lead off", priority: "none" },
+    { t_rel_ms: 4000, device: "m", event: "inop end: ECG lead off", alarm_key: "c", kind: "inop", label: "ECG lead off", priority: "none" },
+    { t_rel_ms: 500, device: "ot3-monitor", kind: "state", from: "STREAMING_IDLE", to: "IN_USE" },
+    { t_rel_ms: 8000, device: "ot3-ventilator", kind: "state", from: "IN_USE", to: "STREAMING_IDLE" },
+    { t_rel_ms: 9500, device: "ot3-monitor", kind: "state", from: "IN_USE", to: "OFF" },
+  ].map((row) => JSON.stringify(row)).join("\n");
+  const alarms = parseAlarms(rows);
+  assert.deepEqual(alarms.map((a) => [a.label, a.code, a.priority, a.t_start, a.t_end]), [["NIBP high alarm", "150038", "medium", 1000, 9000], ["Alarm", "150021", "high", 2000, 9000]]);
+  assert.equal(alarms[1].still_active, true);
+  assert.deepEqual(parseInops(rows).map((a) => [a.label, a.t_start, a.t_end]), [["ECG lead off", 3000, 4000]]);
+  assert.deepEqual(parseDeviceStates(rows).map((d) => d.label), ["Monitor in use", "Ventilator idle", "Monitor off"]);
+  assert.deepEqual(alarmLabel("NIBP LOW"), { label: "NIBP LOW alarm" }, "plain labels keep the old form");
+  assert.deepEqual(alarmLabel("SpO2 low"), { label: "SpO2 low alarm" });
+  // old 1.1 rows (no kind, label or priority) read as before
+  const old = parseAlarms('{"t_rel_ms": 5, "device": "u", "event": "alarm onset: NIBP LOW", "alarm_key": "K"}\n{"t_rel_ms": 9, "device": "u", "event": "alarm end: NIBP LOW", "alarm_key": "K"}\n');
+  assert.deepEqual(old.map((a) => [a.label, a.priority, a.code]), [["NIBP LOW alarm", undefined, undefined]]);
+});
+const ventPacks = Object.entries(all).filter(([, pack]) => hasVentilator(pack.physio));
+check("V3 packs with ventilator columns: at least one found; modeRuns agree with the pack's own mode events; Standby runs bracket the case", () => {
+  assert.ok(ventPacks.length >= 1, "no pack with ventilator values");
+  for (const [id, pack] of ventPacks) {
+    const runs = modeRuns(pack.physio);
+    const running = runs.filter((run) => run.mode !== "Standby");
+    assert.ok(running.length >= 1, id);
+    for (let i = 1; i < runs.length; i += 1) assert.ok(runs[i].t_start >= runs[i - 1].t_end - 1, `${id}: runs overlap`);
+    for (const run of runs) assert.ok(run.t_end > run.t_start && run.t_end <= pack.manifest.clock.duration_ms + 20000, `${id}: ${run.mode}`);
+    // every ventilator mode event the pack carries matches a run start (the contract's 60 s rule is the same)
+    const events = pack.events.filter((event) => /^Ventilator mode/i.test(event.label));
+    for (const event of events) assert.ok(running.some((run) => Math.abs(run.t_start - event.t_start) <= 11000), `${id}: event ${event.label} at ${event.t_start} has no run`);
+    assert.equal(running.length, events.length, `${id}: ${running.length} runs vs ${events.length} mode events`);
+    console.log(`  ${id}: ${running.map((run) => run.mode).join(" > ")}`);
+  }
+});
+check("V3b modeRuns rules: a run under 60 s is no change; Standby is a run; the last run is kept; a frame gap over 30 s splits", () => {
+  const rows = parsePhysio("t_rel_ms,vent_mode,vent_state,ppeak\n" + [
+    ...Array.from({ length: 10 }, (_, i) => `${i * 10000},,Standby,`),
+    ...Array.from({ length: 8 }, (_, i) => `${100000 + i * 10000},Manual,Running,5`),
+    ...Array.from({ length: 3 }, (_, i) => `${180000 + i * 10000},VCV,Running,15`),
+    ...Array.from({ length: 8 }, (_, i) => `${210000 + i * 10000},Manual,Running,6`),
+    ...Array.from({ length: 12 }, (_, i) => `${290000 + i * 10000},VCV,Running,15`),
+    `${410000},SIMV+PS,Running,12`,
+  ].join("\n") + "\n");
+  const runs = modeRuns(rows);
+  assert.deepEqual(runs.map((run) => run.mode), ["Standby", "Manual", "VCV", "SIMV+PS"], "the 30 s VCV blip is absorbed; the single last frame is kept");
+  assert.equal(runs[1].t_start, 100000);
+  assert.equal(runs[2].t_start, 290000);
+  assert.equal(runs[3].t_start, 410000);
+  assert.equal(modeAt(rows, 105000), "Manual");
+  assert.equal(modeAt(rows, 45000), "Standby");
+  assert.equal(modeAt(rows, 600000), null, "older than 30 s is no mode");
+  assert.deepEqual(modeRuns([]), []);
+  assert.equal(hasVentilator(parsePhysio("t_rel_ms,hr\n0,70\n")), false);
+  assert.equal(hasVentilator(rows), true);
+});
+check("V4 pulse beside HR only when they differ by more than 5; last recorded values with times; ventilator at the end", () => {
+  const rows = parsePhysio("t_rel_ms,hr,spo2,pulse,nibp_sys,nibp_dia,etco2,rr,vent_mode,vent_state\n0,80,98,80,,,,,Manual,Running\n10000,82,98,76,,,,,Manual,Running\n20000,82,98,75,120,70,33,14,Manual,Running\n30000,,,,,,,,,Standby\n");
+  assert.equal(differingPulse(rows, 5000), null, "equal");
+  assert.deepEqual(differingPulse(rows, 12000), { hr: 82, pulse: 76 }, "82 vs 76 differ by 6");
+  assert.deepEqual(differingPulse(rows, 10000), { hr: 82, pulse: 76 });
+  assert.deepEqual(differingPulse(rows, 20000), { hr: 82, pulse: 75 }, "the current row is the latest one with both");
+  assert.equal(differingPulse(parsePhysio("t_rel_ms,hr,pulse\n0,80,85\n"), 0), null, "exactly 5 is not more than 5");
+  assert.equal(differingPulse(parsePhysio("t_rel_ms,hr,pulse\n0,,85\n"), 0), null, "hr missing");
+  assert.equal(differingPulse(rows, 100000), null, "older than 30 s");
+  const last = lastRecorded(rows);
+  assert.deepEqual(last.map((item) => [item.label, item.text, item.t]), [["HR", "82", 20000], ["SpO₂", "98%", 20000], ["NIBP", "120/70", 20000], ["EtCO₂", "33", 20000], ["RR", "14", 20000]]);
+  assert.deepEqual(ventAtEnd(rows), { mode: "Manual", since: 0, standbySince: 30000 });
+  assert.equal(ventAtEnd(parsePhysio("t_rel_ms,hr\n0,70\n")), null);
+});
+check("V5 alarm clusters: overlapping or near marks merge into one chip with a count; priority is the highest; singles stay singles", () => {
+  const mk = (id, a, b, priority) => ({ id, t_start: a, t_end: b, label: id, priority });
+  const clusters = clusterAlarms([mk("a", 0, 5000, "low"), mk("b", 4000, 9000, "high"), mk("c", 200000, 201000, "medium"), mk("d", 50000, 52000, "none")], 10000);
+  assert.deepEqual(clusters.map((c) => [c.items.length, c.priority]), [[2, "high"], [1, "none"], [1, "medium"]]);
+  assert.deepEqual(clusters[0].items.map((i) => i.id), ["a", "b"]);
+  assert.deepEqual(clusterAlarms([], 1000), []);
+  assert.equal(clusterAlarms([{ id: "x", t_start: 0, t_end: 1, label: "x" }], 10)[0].priority, undefined, "no priority in the rows, none claimed");
+  assert.deepEqual(alarmCounts([mk("a", 0, 1), mk("a", 5, 6), mk("b", 7, 8)]).map((c) => [c.label, c.count]), [["a", 2], ["b", 1]]);
+  assert.equal(isAlarmEcho([mk("a", 1000, 5000)], { kind: "physio", t_start: 1500, t_end: 5200 }), true);
+  assert.equal(isAlarmEcho([mk("a", 1000, 5000)], { kind: "process", t_start: 1000, t_end: 5000 }), false);
+  assert.equal(isAlarmEcho([mk("a", 1000, 5000)], { kind: "physio", t_start: 9000, t_end: 9500 }), false);
+});
+check("V6 packs with device rows: alarm count equals the onset rows; technical notices stay out of alarms; no bare code in a label", () => {
+  let seen = 0;
+  for (const [id] of Object.entries(all)) {
+    const file = join(folderOf(id), "tracks/devices.jsonl");
+    if (!existsSync(file)) continue;
+    const rows = readFileSync(file, "utf8").split("\n").filter(Boolean).flatMap((line) => { try { return [JSON.parse(line)]; } catch { return []; } });
+    const onsets = rows.filter((row) => /^alarm onset:/.test(row.event ?? "")).length;
+    const inopOnsets = rows.filter((row) => /^inop onset:/.test(row.event ?? "")).length;
+    const pack = all[id];
+    const orphanEnds = pack.alarms.filter((alarm) => alarm.t_start === rows.find((row) => /^(alarm|inop) /.test(row.event ?? ""))?.t_rel_ms && !alarm.still_active).length;
+    assert.ok(pack.alarms.length >= onsets && pack.alarms.length <= onsets + orphanEnds + 2, `${id}: ${pack.alarms.length} alarms vs ${onsets} onsets`);
+    assert.ok(pack.inops.length >= inopOnsets, `${id}: inops`);
+    assert.ok(pack.alarms.every((alarm) => !/\(\d{3,}\)|\b\d{4,}\b/.test(alarm.label)), `${id}: a bare code is in a label`);
+    assert.ok(!pack.alarms.some((alarm) => /lead off|sensor off|no pulse$/i.test(alarm.label) && rows.some((row) => row.kind === "inop" && row.label && alarm.label.startsWith(row.label))), `${id}: an inop in alarms`);
+    assert.equal(pack.deviceStates.length, rows.filter((row) => row.kind === "state").length, `${id}: state rows`);
+    if (rows.some((row) => row.kind === "alarm")) { assert.ok(pack.alarms.every((alarm) => alarm.priority), `${id}: priorities`); seen += 1; }
+  }
+  assert.ok(seen >= 1, "no pack with 1.3 alarm rows");
+});
+check("V7 Night chat from the rows: ventilator modes and changes, peak airway pressure, lowest SpO2, alarms by label with counts, the table times", () => {
+  assert.ok(ventPacks.length >= 1);
+  for (const [id, pack] of ventPacks) {
+    const csv = readFileSync(join(folderOf(id), "tracks/physio.csv"), "utf8").trim().split("\n");
+    const head = csv[0].split(",");
+    const col = (name) => head.indexOf(name);
+    const values = (name) => csv.slice(1).map((line) => line.split(",")[col(name)]).filter((cell) => cell !== "" && cell !== undefined).map(Number);
+    const peak = Math.max(...values("ppeak"));
+    const rawPeakRow = csv.slice(1).find((line) => Number(line.split(",")[col("ppeak")]) === peak);
+    const a = extractiveAnswer("What was the peak airway pressure?", pack);
+    assert.ok(a.answer.includes(`${peak} cmH2O`), `${id}: ${a.answer}`);
+    assert.ok(a.citations.length === 1 && Math.abs(a.citations[0].t_start + 5000 - Number(rawPeakRow.split(",")[0])) < 1, `${id}: citation at the peak row`);
+    const low = Math.min(...values("spo2"));
+    const b = extractiveAnswer("What was the lowest SpO2?", pack);
+    assert.ok(b.answer.includes(`${low}%`), `${id}: ${b.answer}`);
+    const runs = modeRuns(pack.physio).filter((run) => run.mode !== "Standby");
+    const v = extractiveAnswer("How was the patient ventilated?", pack);
+    for (const run of runs) assert.ok(v.answer.includes(run.mode), `${id}: ${run.mode} in ${v.answer}`);
+    const changes = runs.filter((run, i) => i > 0 && run.mode !== runs[i - 1].mode).length;
+    assert.ok(new RegExp(`changed ${changes} ${changes === 1 ? "time" : "times"}|no change`).test(v.answer), `${id}: ${v.answer}`);
+    assert.ok(/\b\d\d:\d\d:\d\d\b/.test(v.answer), `${id}: times on the room clock`);
+    const mode = extractiveAnswer("What were the ventilator modes and when did they change?", pack);
+    assert.equal(mode.answer, v.answer);
+    // alarms by label with counts equal the rows
+    const counts = {};
+    for (const alarm of pack.alarms) counts[alarm.label] = (counts[alarm.label] ?? 0) + 1;
+    const al = extractiveAnswer("Any alarms?", pack);
+    assert.ok(al.answer.startsWith(`${pack.alarms.length} alarms:`), `${id}: ${al.answer.slice(0, 80)}`);
+    for (const [label, n] of Object.entries(counts)) assert.ok(al.answer.includes(`${label} ${n}`), `${id}: "${label} ${n}" in ${al.answer}`);
+    assert.ok(!/\(\d{3,}\)/.test(al.answer), `${id}: no bare code in the alarm answer`);
+    assert.ok(al.citations.length >= 1 && al.citations.every((c) => c.t_end >= c.t_start));
+    // the table
+    const on = pack.milestones.find((m) => m.kind === "patient_on_table");
+    const off = pack.milestones.find((m) => m.kind === "table_empty");
+    const t = extractiveAnswer("When did the patient come onto the table and when did they leave it?", pack);
+    if (on || off) {
+      if (on) assert.ok(/came onto the table at \d\d:\d\d:\d\d/.test(t.answer), `${id}: ${t.answer}`);
+      if (off) assert.ok(/table was empty from \d\d:\d\d:\d\d/.test(t.answer), `${id}: ${t.answer}`);
+    }
+  }
+});
+check("V7b the row answers fall back where the rows are missing: no ventilator rows, the old answers stay; a pack without 1.3 alarm rows keeps its authored alarm answer", () => {
+  const plain = { ...packs.tkr, physio: packs.tkr.physio.map((row) => ({ ...row, ppeak: null, vent_mode: null, vent_state: null })) };
+  assert.equal(extractiveAnswer("What was the peak airway pressure?", plain).answer === "Not in this record." || !/cmH2O/.test(extractiveAnswer("What was the peak airway pressure?", plain).answer), true);
+  assert.ok(!/ventilator mode changed/i.test(extractiveAnswer("How was the patient ventilated?", plain).answer));
+  const tkrAlarm = extractiveAnswer("Any alarms?", packs.tkr).answer;
+  assert.ok(!/^\d+ alarms:/.test(tkrAlarm) || packs.tkr.alarms.some((alarm) => alarm.priority), tkrAlarm);
+});
+check("V8 case list: private packs in manifest order (by the clock start), labelled with their procedure; no id is named", () => {
+  const privateItems = list.filter((item) => item.private);
+  const starts = privateItems.map((item) => Date.parse(JSON.parse(readFileSync(join(folderOf(item.id), "manifest.json"), "utf8")).clock.t0));
+  assert.deepEqual(starts, [...starts].sort((a, b) => a - b), "private packs are listed by start time");
+  assert.ok(list.findIndex((item) => item.private) > list.findLastIndex((item) => !item.private) || !list.some((item) => item.private), "public packs first");
+  for (const item of privateItems) {
+    const meta = JSON.parse(readFileSync(join(folderOf(item.id), "meta.json"), "utf8"));
+    assert.equal(item.label, meta.case_label?.trim() || JSON.parse(readFileSync(join(folderOf(item.id), "manifest.json"), "utf8")).procedure, item.id);
+  }
+});
+check("V9 the viewer reads no pack id: no id in src (except the public default list), check-packs names none", () => {
+  const src = [readFileSync(join(root, "src/components/or-box.tsx"), "utf8"), readFileSync(join(root, "src/app/page.tsx"), "utf8"), readFileSync(join(root, "src/lib/vent.ts"), "utf8")].join("\n");
+  assert.ok(!/x7TDbyB4H9FOgRwUZDWl|open-maxfac-hyled|ot3-2026/.test(src));
+  assert.ok(!/useState\("sim-lap-chole"\)|readCase\("sim-lap-chole"\)/.test(src), "the first listed pack opens, not a named one");
+  const self = readFileSync(join(root, "scripts/check-packs.mjs"), "utf8");
+  assert.ok(!/const IDS\s*=/.test(self) && !/readCase\("(x7TD|open-max|sim-lap|track-a)/.test(self));
 });
 
 console.log(failures ? `\n${failures} check(s) FAILED` : "\nall checks passed");

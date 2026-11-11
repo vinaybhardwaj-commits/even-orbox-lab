@@ -9,7 +9,7 @@ import {
   emptyState,
   keywordUpdate,
   layoutDraft,
-  sheetById,
+  resolveNoteSheet,
   unresolvedConflicts,
   type BeatSheet,
   type NoteAgentState,
@@ -49,10 +49,9 @@ type Context = { sheet: BeatSheet; noteCase: string; seed: NoteSeed | null };
 async function contextFor(caseId: string | null | undefined): Promise<Context | null> {
   if (!caseId) return null;
   const found = await readNoteContext(caseId);
-  const declared = found?.manifest.note_agent;
-  const sheet = sheetById(declared?.sheet);
-  if (!found || !declared || !sheet) return null;
-  return { sheet, noteCase: declared.case, seed: found.seed };
+  const resolved = found ? resolveNoteSheet(found.manifest) : null;
+  if (!found || !resolved) return null;
+  return { sheet: resolved.sheet, noteCase: resolved.noteCase, seed: found.seed };
 }
 
 /** Rebuild from the pack, then take over only what is valid in the client's copy. Used when the server has no session. */

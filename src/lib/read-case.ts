@@ -16,6 +16,8 @@ import type {
   NoteSeed,
   NoteSeedItem,
   Clip,
+  DeviceState,
+  NumericPhysioKey,
   Phase,
   PhysioSample,
   RoleData,
@@ -83,17 +85,29 @@ export function resolveVideo(manifest: CaseManifest, clips: Clip[]): VideoSpec {
     : { kind: "none", label: "No surgical video", camera: "" };
 }
 
+/** Private packs in manifest order: by the pack's clock start, then by id. A pack with an unreadable start goes last. */
+export async function privateCasesInOrder(ids: string[], dir: string): Promise<string[]> {
+  const starts = await Promise.all(ids.map(async (id) => {
+    const manifest = await json<CaseManifest>(join(dir, id, "manifest.json")).catch(() => null);
+    const t = Date.parse(manifest?.clock?.t0 ?? "");
+    return { id, t: Number.isFinite(t) ? t : Number.POSITIVE_INFINITY };
+  }));
+  return starts.sort((a, b) => (a.t === b.t ? a.id.localeCompare(b.id) : a.t - b.t)).map((item) => item.id);
+}
+
 export async function listCases(): Promise<CaseListItem[]> {
   const index = await json<{ cases: string[] }>(join(casesRoot, "index.json"));
+  const dir = privateCasesDir();
+  const privateIds = dir ? await privateCasesInOrder((await privateCaseIds()).filter((id) => !index.cases.includes(id)), dir) : [];
   const entries = [
     ...index.cases.map((id) => ({ id, base: join(casesRoot, id), isPrivate: false })),
-    ...(await privateCaseIds()).filter((id) => !index.cases.includes(id)).map((id) => ({ id, base: join(privateCasesDir()!, id), isPrivate: true })),
+    ...privateIds.map((id) => ({ id, base: join(dir!, id), isPrivate: true })),
   ];
   return Promise.all(entries.map(async ({ id, base, isPrivate }) => {
     const manifest = await json<CaseManifest>(join(base, "manifest.json"));
     const meta = await json<CaseMeta>(join(base, "meta.json"));
     const clips = await json<Clip[]>(join(base, "derived", "clips.json")).catch(() => [] as Clip[]);
-    return { id, label: meta.case_label, kind: resolveVideo(manifest, clips).kind, private: isPrivate };
+    return { id, label: meta.case_label?.trim() || manifest.procedure, kind: resolveVideo(manifest, clips).kind, private: isPrivate };
   }));
 }
 
@@ -118,7 +132,7 @@ function parseJsonl<T>(value: string | null): T[] | null {
     .map((line) => JSON.parse(line) as T);
 }
 
-const PHYSIO_COLUMNS: Record<string, keyof PhysioSample> = {
+const PHYSIO_NUMERIC: Record<string, Exclude<NumericPhysioKey, "t">> = {
   hr: "hr",
   abp_sys: "sys",
   sys: "sys",
@@ -131,82 +145,162 @@ const PHYSIO_COLUMNS: Record<string, keyof PhysioSample> = {
   nibp_dia: "nibp_dia",
   nibp_map: "nibp_map",
   rr: "rr",
+  pulse: "pulse",
+  pi: "pi",
+  fico2: "fico2",
+  n2o_et: "n2o_et",
+  ppeak: "ppeak",
+  pplat: "pplat",
+  pmean: "pmean",
+  peep: "peep",
+  vt_insp: "vt_insp",
+  vt_exp: "vt_exp",
+  mv: "mv",
+  compl: "compl",
+  resist: "resist",
+  fio2: "fio2",
+  vent_rate: "vent_rate",
 };
+const PHYSIO_TEXT: Record<string, "vent_mode" | "vent_state" | "ie"> = { vent_mode: "vent_mode", vent_state: "vent_state", ie: "ie" };
 
-/** Parse by header name. An empty field is null, never 0. */
+/** A cell as a number: an empty or blank cell and anything that is not a finite number is null, never 0. */
+export function cellNumber(cell: string | undefined): number | null {
+  const text = cell?.trim() ?? "";
+  if (text === "") return null;
+  const number = Number(text);
+  return Number.isFinite(number) ? number : null;
+}
+
+/** Parse by header name. An empty field is null, never 0. A row with no time is dropped. */
 export function parsePhysio(value: string): PhysioSample[] {
   const [header, ...lines] = value.trim().split("\n");
   if (!header) return [];
   const names = header.split(",").map((name) => name.trim().toLowerCase());
   const tIndex = names.indexOf("t_rel_ms") >= 0 ? names.indexOf("t_rel_ms") : names.indexOf("t");
   if (tIndex < 0) return [];
-  return lines
-    .map((line) => {
-      const cells = line.split(",");
-      const sample: PhysioSample = {
-        t: Number(cells[tIndex]),
-        hr: null, sys: null, dia: null, spo2: null, etco2: null, temp: null,
-        nibp_sys: null, nibp_dia: null, nibp_map: null, rr: null,
-      };
-      names.forEach((name, index) => {
-        const key = PHYSIO_COLUMNS[name];
-        const cell = cells[index]?.trim() ?? "";
-        if (!key || key === "t" || cell === "") return;
-        const number = Number(cell);
-        if (Number.isFinite(number)) sample[key] = number;
-      });
-      return sample;
-    })
-    .filter((sample) => Number.isFinite(sample.t))
-    .sort((a, b) => a.t - b.t);
+  const rows: PhysioSample[] = [];
+  for (const line of lines) {
+    if (!line.trim()) continue;
+    const cells = line.replace(/\r$/, "").split(",");
+    const t = cellNumber(cells[tIndex]);
+    if (t === null) continue;
+    const sample: PhysioSample = {
+      t,
+      hr: null, sys: null, dia: null, spo2: null, etco2: null, temp: null,
+      nibp_sys: null, nibp_dia: null, nibp_map: null, rr: null,
+      pulse: null, pi: null, fico2: null, n2o_et: null,
+      vent_mode: null, vent_state: null, ppeak: null, pplat: null, pmean: null, peep: null,
+      vt_insp: null, vt_exp: null, mv: null, ie: null, compl: null, resist: null, fio2: null, vent_rate: null,
+    };
+    names.forEach((name, index) => {
+      if (index === tIndex) return;
+      const numeric = PHYSIO_NUMERIC[name];
+      const text = PHYSIO_TEXT[name];
+      if (numeric) sample[numeric] = cellNumber(cells[index]);
+      else if (text) sample[text] = cells[index]?.trim() || null;
+    });
+    rows.push(sample);
+  }
+  return rows.sort((a, b) => a.t - b.t);
 }
 
+const PRIORITIES = new Set(["high", "medium", "low", "none"]);
+
 /**
- * Pair "alarm onset: X" with "alarm end: X" of the same alarm_key, in order (first onset with first end).
- * An end with no onset starts at the first row of the file; an onset with no end runs to the last row and is
- * marked still_active. A line that is not valid JSON is skipped.
+ * A label that carries a bare numeric code, "NIBP high (150038)" or "150038", is shown without it ("NIBP high alarm");
+ * the code goes to the hover title. A label that is only a code reads "Alarm".
  */
-export function parseAlarms(value: string | null): AlarmSpan[] {
-  const rows = (value ?? "")
+export function alarmLabel(name: string, suffix = "alarm"): { label: string; code?: string } {
+  const text = name.replace(/^MDC_EVT_/, "").replace(/_/g, " ").trim();
+  const match = /^(.*?)\s*(?:\((\d{3,})\)|\b(\d{4,}))$/.exec(text);
+  const named = (base: string) => (suffix && !/\balarm$/i.test(base) ? `${base} ${suffix}` : base);
+  if (!match) return { label: named(text) };
+  const base = match[1].trim();
+  return { label: base ? named(base) : "Alarm", code: match[2] ?? match[3] };
+}
+
+type DeviceRow = { t_rel_ms?: unknown; event?: unknown; alarm_key?: unknown; kind?: unknown; label?: unknown; priority?: unknown; device?: unknown; from?: unknown; to?: unknown };
+
+function deviceRows(value: string | null): DeviceRow[] {
+  return (value ?? "")
     .split("\n")
     .filter((line) => line.trim())
     .flatMap((line) => {
       try {
-        const row = JSON.parse(line) as { t_rel_ms?: unknown; event?: unknown; alarm_key?: unknown } | null;
+        const row = JSON.parse(line) as DeviceRow | null;
         return row && typeof row === "object" ? [row] : [];
       } catch {
         return [];
       }
     })
-    .filter((row) => typeof row.t_rel_ms === "number" && Number.isFinite(row.t_rel_ms) && typeof row.event === "string")
+    .filter((row) => typeof row.t_rel_ms === "number" && Number.isFinite(row.t_rel_ms))
     .sort((a, b) => Number(a.t_rel_ms) - Number(b.t_rel_ms));
+}
+
+/**
+ * Pair "<word> onset: X" with "<word> end: X" of the same alarm_key, in order (first onset with first end).
+ * An end with no onset starts at the first row of the file; an onset with no end runs to the last row and is
+ * marked still_active. A line that is not valid JSON is skipped. `word` is "alarm" for alarms and "inop" for
+ * technical records (kind inop); each reader ignores the other's rows.
+ */
+function pairSpans(value: string | null, word: "alarm" | "inop", idPrefix: string): AlarmSpan[] {
+  const rows = deviceRows(value).filter((row) => typeof row.event === "string");
   if (!rows.length) return [];
   const first = Number(rows[0].t_rel_ms);
   const last = Number(rows[rows.length - 1].t_rel_ms);
   const open = new Map<string, AlarmSpan[]>();
   const spans: AlarmSpan[] = [];
-  const labelOf = (name: string) => `${name.replace(/^MDC_EVT_/, "").replace(/_/g, " ")} alarm`;
+  const onsetRe = new RegExp(`^${word} onset:\\s*(.+)$`, "i");
+  const endRe = new RegExp(`^${word} end:\\s*(.+)$`, "i");
   for (const row of rows) {
     const text = String(row.event);
-    const onset = /^alarm onset:\s*(.+)$/i.exec(text);
-    const end = /^alarm end:\s*(.+)$/i.exec(text);
+    const onset = onsetRe.exec(text);
+    const end = endRe.exec(text);
     const name = (onset ?? end)?.[1].trim();
     if (!name) continue;
     const key = typeof row.alarm_key === "string" && row.alarm_key ? row.alarm_key : name;
     const t = Number(row.t_rel_ms);
+    const priority = typeof row.priority === "string" && PRIORITIES.has(row.priority) ? (row.priority as AlarmSpan["priority"]) : undefined;
+    const shown = alarmLabel(typeof row.label === "string" && row.label.trim() ? row.label.trim() : name, word === "alarm" ? "alarm" : "");
+    const label = shown.label;
+    const extra = { ...(priority ? { priority } : {}), ...(shown.code ? { code: shown.code } : {}) };
     if (onset) {
-      const span: AlarmSpan = { id: "", t_start: t, t_end: last, label: labelOf(name), still_active: true };
+      const span: AlarmSpan = { id: "", t_start: t, t_end: last, label, still_active: true, ...extra };
       open.set(key, [...(open.get(key) ?? []), span]);
       spans.push(span);
     } else {
       const span = open.get(key)?.shift();
       if (span) { span.t_end = Math.max(span.t_start, t); span.still_active = false; }
-      else spans.push({ id: "", t_start: first, t_end: t, label: labelOf(name) });
+      else spans.push({ id: "", t_start: first, t_end: t, label, ...extra });
     }
   }
   spans.sort((a, b) => a.t_start - b.t_start || a.t_end - b.t_end);
-  spans.forEach((span, index) => { span.id = `alarm-${index + 1}`; });
+  spans.forEach((span, index) => { span.id = `${idPrefix}-${index + 1}`; });
   return spans;
+}
+
+export function parseAlarms(value: string | null): AlarmSpan[] {
+  return pairSpans(value, "alarm", "alarm");
+}
+
+/** Technical alarms (lead off, sensor off): rows "inop onset: X" / "inop end: X". */
+export function parseInops(value: string | null): AlarmSpan[] {
+  return pairSpans(value, "inop", "inop");
+}
+
+const STATE_WORDS: Record<string, string> = { IN_USE: "in use", STREAMING_IDLE: "idle", OFF: "off", ON: "on" };
+
+/** State rows {kind:"state", device, to}: "Monitor in use", "Ventilator idle", "Monitor off". Other rows are skipped. */
+export function parseDeviceStates(value: string | null): DeviceState[] {
+  const states: DeviceState[] = [];
+  for (const row of deviceRows(value)) {
+    if (row.kind !== "state" || typeof row.to !== "string" || !row.to) continue;
+    const device = typeof row.device === "string" ? row.device : "";
+    const noun = /monitor/i.test(device) ? "Monitor" : /vent/i.test(device) ? "Ventilator" : device.replace(/^ot\d+-/i, "") || "Device";
+    const word = STATE_WORDS[row.to] ?? row.to.toLowerCase().replace(/_/g, " ");
+    states.push({ id: `state-${states.length + 1}`, t: Number(row.t_rel_ms), device, label: `${noun} ${word}` });
+  }
+  return states;
 }
 
 const MILESTONE_LABELS: Record<MilestoneKind, string> = {
@@ -480,6 +574,8 @@ export async function readCase(caseId: string): Promise<CasePack> {
     transcript,
     physio: parsePhysio(physioText),
     alarms: parseAlarms(devicesText),
+    inops: parseInops(devicesText),
+    deviceStates: parseDeviceStates(devicesText),
     milestones: parseMilestones(milestonesText),
     noteSeed: parseNoteSeed(noteSeedText, { lineIds: new Set((transcript ?? []).map((line) => line.id)), durationMs: manifest.clock.duration_ms }),
     familySummary: familySummary?.trim() ?? "Not in this record.",

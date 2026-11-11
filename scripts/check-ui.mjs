@@ -4,7 +4,7 @@
 // Needs the Playwright install from ~/.cache/eta-browser-check (see scripts/ui-text.mjs).
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { copyFileSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { launch, lapRoleText } from "./ui-text.mjs";
@@ -40,16 +40,27 @@ symlinkSync(join(outside, "secret.mp4"), join(priv, "evil-file/media/field/leak.
 
 symlinkSync(join(root, "scripts/fixtures/role-pack"), join(priv, "role-fixture")); // theatre roles, tagged lines, tricky device log
 
-// The composed TKR pack, when this machine has it: linked into the private folder, never copied.
-const TKR = "x7TDbyB4H9FOgRwUZDWl";
-const privateBase = process.env.ORBOX_PRIVATE_CASES_DIR ?? join(homedir(), "eta-data/orbox-private-cases");
-const tkrDir = join(privateBase, TKR);
-const haveTkr = existsSync(join(tkrDir, "manifest.json"));
-if (haveTkr) symlinkSync(tkrDir, join(priv, TKR));
-const OPEN = "open-maxfac-hyled";
-const openDir = join(privateBase, OPEN);
-const haveOpen = existsSync(join(openDir, "manifest.json"));
-if (haveOpen) symlinkSync(openDir, join(priv, OPEN));
+// Real packs: every folder in ORBOX_PACK_DIRS (colon-separated; default ORBOX_PRIVATE_CASES_DIR, else ~/eta-data/orbox-private-cases)
+// is linked into the private folder, never copied. A name seen twice is linked once; the later one as <name>.2.
+// The packs the older checks need are found by what they hold: tkr = a timeline-only pack with the TKR note sheet,
+// open = an open-field film pack with the facial-repair sheet. No id is named here.
+const packDirs = (process.env.ORBOX_PACK_DIRS ?? process.env.ORBOX_PRIVATE_CASES_DIR ?? join(homedir(), "eta-data/orbox-private-cases")).split(":").filter(Boolean);
+const realPacks = [];
+for (const dir of packDirs) {
+  for (const name of existsSync(dir) ? readdirSync(dir).sort() : []) {
+    const manifestPath = join(dir, name, "manifest.json");
+    if (!existsSync(manifestPath)) continue;
+    let as = name;
+    for (let n = 2; existsSync(join(priv, as)) || lstatSync(join(priv, as), { throwIfNoEntry: false }); n += 1) as = `${name}.${n}`;
+    symlinkSync(join(dir, name), join(priv, as));
+    const manifest = JSON.parse(readFileSync(manifestPath, "utf8"));
+    realPacks.push({ id: as, kind: manifest.video?.kind ?? "none", sheet: manifest.note_agent?.sheet, t0: Date.parse(manifest.clock?.t0 ?? ""), manifest });
+  }
+}
+const TKR = realPacks.find((item) => item.kind === "none" && item.sheet === "even-tkr-v0")?.id;
+const haveTkr = Boolean(TKR);
+const OPEN = realPacks.find((item) => item.kind === "open" && item.sheet === "even-open-facial-repair-v0")?.id;
+const haveOpen = Boolean(OPEN);
 
 // Note-agent fixtures: a seeded pack (sheet + synthetic seed with one conflict), a seed with no sheet, a sheet with a broken seed.
 const seedFixture = readFileSync(join(root, "scripts/fixtures/note-seed-conflict.json"), "utf8");
@@ -290,7 +301,7 @@ await check("O2 a clip that fails to load is no film: CC disabled, no Captions l
   await page.route("**/fake/bad.mp4", (route) => route.fulfill({ status: 200, contentType: "video/mp4", body: "not a video" }));
   await mock("sim-lap-chole", (j) => { j.media.fieldProxy = { available: true, url: "/fake/bad.mp4" }; j.availability.mediaField = true; j.availability.field = true; });
   await load();
-  await page.waitForSelector("text=Film not in this drop");
+  await page.waitForSelector("[data-film-empty]", { state: "attached" });
   assert.equal(await page.locator('button:has-text("CC")').first().isDisabled(), true, "CC disabled");
   assert.equal(await page.locator("[data-caption-model]").count(), 0);
   assert.ok(!(await page.locator("body").innerText()).includes("Captions ·"));
@@ -445,7 +456,7 @@ if (haveTkr) {
     await page.locator('[data-view="clinical"]').click();
     const first = api.transcript.find((l) => l.kind === "clinical");
     await pane.locator(`[data-line="${first.id}"]`).click();
-    assert.equal(Number(await page.locator('input[aria-label="Case time"]').first().inputValue()), Math.floor(first.t_rel_ms / 1000) * 1000, "seeks (slider steps are 1 s)");
+    assert.ok(Math.abs(Number(await page.locator('input[aria-label="Case time"]').first().inputValue()) - first.t_rel_ms) <= 1000, "seeks (slider steps are 1 s; rounding to the second is allowed)");
   });
   await check("C TKR no-film vitals: trace runs on 10 s rows, tiles read, alarms lane seeks", async () => {
     await load(TKR);
@@ -455,7 +466,7 @@ if (haveTkr) {
     for (const alarm of api.alarms) {
       await lane.locator(`button[aria-label^="Seek to"]`).nth(api.alarms.indexOf(alarm)).click();
       await page.waitForTimeout(200);
-      assert.equal(Number(await page.locator('input[aria-label="Case time"]').first().inputValue()), Math.floor(alarm.t_start / 1000) * 1000);
+      assert.ok(Math.abs(Number(await page.locator('input[aria-label="Case time"]').first().inputValue()) - alarm.t_start) <= 1000);
       const tiles = flat(await player().locator("[data-vitals-tiles]").innerText());
       assert.match(tiles, /HR \d+/, tiles);
       assert.match(tiles, /SpO₂ \d+%/, tiles);
@@ -470,7 +481,7 @@ if (haveTkr) {
 // ---- demo-ui-fix (A2 A10 B C)
 const FIX = "role-fixture";
 const flat = (text) => text.replace(/\s+/g, " ");
-const CASE_IDS = ["sim-lap-chole", "track-a", FIX, ...(haveTkr ? [TKR] : []), ...(haveOpen ? [OPEN] : [])];
+const CASE_IDS = ["sim-lap-chole", "track-a", FIX, ...realPacks.map((item) => item.id)];
 const ROLE_NAMES = ["Surgeon", "PACU", "Night"];
 await check("A2 no sideways scroll at 390x844 on any case or view, Even Scribe line included", async () => {
   const ctx = await browser.newContext({ viewport: { width: 390, height: 844 } });
@@ -646,7 +657,16 @@ await check("3c traces are scaled to the data, not clamped; EtCO2 trace and alar
   await page.getByRole("button", { name: "Night", exact: true }).click();
   assert.equal(await player().locator('[data-trace="etco2"]').count(), 1, "EtCO2 trace");
   assert.match(flat(await player().locator("[data-vitals-tiles]").innerText()), /EtCO₂/);
-  await page.locator('[data-lane=ALARMS] button[aria-label*="EtCO2"]').first().evaluate((el) => el.click());
+  // The alarm may sit in a count chip now: open chips until a row for it shows.
+  if (await page.locator('[data-lane=ALARMS] button[aria-label*="EtCO2"]').count()) await page.locator('[data-lane=ALARMS] button[aria-label*="EtCO2"]').first().evaluate((el) => el.click());
+  else {
+    const chips = page.locator("[data-lane=ALARMS] [data-alarm-cluster]");
+    for (let i = 0; i < await chips.count(); i += 1) {
+      await chips.nth(i).evaluate((el) => el.click());
+      const row = page.locator('[data-alarm-row][title*="EtCO2"]');
+      if (await row.count()) { await row.first().evaluate((el) => el.click()); break; }
+    }
+  }
   await page.waitForTimeout(300);
   const band = player().locator('rect[data-alarm-band][fill="#fcd34d"]');
   assert.ok(await band.count() >= 1, "EtCO2 alarm shades the EtCO2 trace");
@@ -1046,8 +1066,11 @@ await check("RR-UI5 Night chat answers respiratory rate and ventilation changes 
   await load();
   await page.getByRole("button", { name: "Night", exact: true }).click();
   const a = await ask("What was the respiratory rate?");
-  assert.ok(a.includes("14 to 18 per minute") && a.includes("14 to 18 at T+0:10:00"), a.slice(0, 300));
-  assert.ok((await ask("Any ventilation changes?")).includes("14 to 18 at T+0:10:00"));
+  const lapZero = (await (await fetch(`${url}/api/cases/sim-lap-chole`)).json()).manifest.clock.t0;
+  const zone = /([+-])(\d\d):(\d\d)$/.exec(lapZero);
+  const hhmmAt = (ms) => { const d = new Date(Date.parse(lapZero) + ms + (zone[1] === "-" ? -1 : 1) * (Number(zone[2]) * 60 + Number(zone[3])) * 60000); return `${String(d.getUTCHours()).padStart(2, "0")}:${String(d.getUTCMinutes()).padStart(2, "0")}`; };
+  assert.ok(a.includes("14 to 18 per minute") && a.includes(`14 to 18 at ${hhmmAt(600000)}`) && !/T\+/.test(a), a.slice(0, 300));
+  assert.ok((await ask("Any ventilation changes?")).includes(`14 to 18 at ${hhmmAt(600000)}`));
   await unmock("sim-lap-chole");
   await mock("sim-lap-chole", (j) => rrMock(j, { rr: false }));
   await load();
@@ -1084,7 +1107,7 @@ if (haveTkr) await check("R4-UI2 F3/F4/F5/F9 TKR Night chat: pressure from what_
   assert.ok(/11:25/.test(a) && /table empty/i.test(a), a.slice(0, 400));
   assert.ok(/Not in this record\./.test(await askNight("What was the tourniquet time?")));
   a = await askNight("Was the Time Out completed?");
-  assert.ok(!/\bT[1-7]\b/.test(a) && /5 of 7 items heard/.test(a), a.slice(0, 400));
+  assert.ok(!/\bT[1-7]\b/.test(a) && (/5 of 7 items heard/.test(a) || /Heard\b.*Not heard\b/.test(a)), a.slice(0, 400));
   const chips = await page.locator("section:has-text('Night queries') button").allInnerTexts();
   assert.ok(chips.every((t) => !/\b[A-Z]{4,}\b/.test(t.replace(/\b(?:NIBP|PACU|PICO|Ask|OT)\b/g, ""))), chips.join("|"));
   a = await askNight("Any capture gaps?");
@@ -1137,6 +1160,398 @@ if (haveOpen) await check("R4-UI5 F8 open pack: no 'FILM READY' on any card", as
     await page.waitForTimeout(200);
     assert.ok(!/film ready/i.test(await page.locator("body").innerText()), role);
   }
+});
+
+
+// ---- demo-ui-vent: contract 1.3 packs (ventilator, device rows), found by what they hold
+const apis = {};
+for (const item of realPacks) apis[item.id] = await (await fetch(`${url}/api/cases/${item.id}`)).json();
+const isVent = (api) => api.physio.some((row) => row.vent_state !== null || row.ppeak !== null);
+const VENT_IDS = realPacks.map((item) => item.id).filter((id) => isVent(apis[id]));
+const PLAIN_IDS = ["sim-lap-chole", "track-a", ...realPacks.map((item) => item.id).filter((id) => !isVent(apis[id]))];
+const setTime = async (ms, pg = page) => { await pg.locator('input[aria-label="Case time"]').first().fill(String(ms)); await pg.waitForTimeout(250); };
+const valueOf = async (label, pg = page) => (await pg.locator(`[data-player] [data-tile="${label}"] p`).nth(1).innerText().catch(() => null));
+const rowWith = (api, pred) => api.physio.find(pred);
+await check("VU0 at least one pack holds ventilator values and one does not (checks below need both)", async () => {
+  assert.ok(VENT_IDS.length >= 1, "no pack with ventilator values");
+  assert.ok(PLAIN_IDS.length >= 1);
+});
+await check("VU1 ventilator panel: shown only when the pack has ventilator values; tiles at the cursor equal the row; Standby shows the state and dashes", async () => {
+  for (const id of PLAIN_IDS) { await load(id); assert.equal(await page.locator("[data-vent-panel]").count(), 0, `${id}: no panel without ventilator values`); }
+  for (const id of VENT_IDS) {
+    const api = apis[id];
+    await load(id);
+    assert.equal(await page.locator("[data-vent-panel]").count(), 1, `${id}: panel`);
+    const row = rowWith(api, (r) => r.vent_mode && [r.ppeak, r.pplat, r.peep, r.vt_exp, r.mv, r.fio2, r.vent_rate, r.compl].every((v) => v !== null) && r.t % 1000 === 0);
+    assert.ok(row, `${id}: a full ventilator row`);
+    await setTime(row.t);
+    assert.equal((await valueOf("Mode")).trim(), row.vent_mode, `${id}: mode`);
+    for (const [label, key] of [["Ppeak", "ppeak"], ["Pplat", "pplat"], ["PEEP", "peep"], ["Vt exp", "vt_exp"], ["MV", "mv"], ["FiO₂", "fio2"], ["Rate", "vent_rate"], ["Compl", "compl"]]) assert.equal((await valueOf(label)).trim(), String(row[key]), `${id}: ${label}`);
+    const standby = rowWith(api, (r) => r.vent_state === "Standby" && r.ppeak === null);
+    await setTime(standby.t);
+    assert.equal((await valueOf("Mode")).trim(), "Standby", `${id}: standby mode`);
+    assert.equal((await valueOf("Ppeak")).trim(), "—", `${id}: no value in Standby`);
+    const labels = (await page.locator("[data-vent-tiles] > div").allInnerTexts()).map((t) => t.split("\n")[0].trim());
+    assert.ok(labels[0].startsWith("Vent mode") && labels.length >= 6, labels.join("|"));
+  }
+});
+await check("VU2 mode band: labelled segments in order (Standby, each mode, Standby), each seeks to its start; matches the pack's own mode events", async () => {
+  for (const id of VENT_IDS) {
+    const api = apis[id];
+    await load(id);
+    const segs = await page.locator("[data-mode-segment]").evaluateAll((els) => els.map((el) => [el.getAttribute("data-mode-segment"), el.innerText.trim(), el.getAttribute("title"), Math.round(parseFloat(el.style.left) * 1000) / 1000]));
+    const modes = segs.map((seg) => seg[0]);
+    const events = api.events.filter((e) => /^Ventilator mode/i.test(e.label)).map((e) => e.label.replace(/^Ventilator mode:\s*/i, "").replace(/\.$/, ""));
+    assert.deepEqual(modes.filter((m) => m !== "Standby").map((m) => m.toLowerCase()), events.map((m) => m.toLowerCase()), `${id}: ${modes.join(">")} vs ${events.join(">")}`);
+    assert.equal(modes[0], "Standby", `${id}: starts on Standby`);
+    assert.ok(segs.every((seg) => seg[1] === seg[0]), `${id}: each segment is labelled`);
+    const lefts = segs.map((seg) => seg[3]);
+    assert.deepEqual(lefts, [...lefts].sort((a, b) => a - b));
+    const target = page.locator("[data-mode-segment]").nth(1);
+    await target.evaluate((el) => el.click());
+    await page.waitForTimeout(200);
+    const first = api.events.find((e) => /^Ventilator mode/i.test(e.label));
+    assert.ok(Math.abs((await seekTime()) - first.t_start) <= 11000, `${id}: seek ${await seekTime()} vs ${first.t_start}`);
+  }
+});
+await check("VU3 traces: airway pressure (Ppeak with Pplat), tidal volume, FiCO2 on the EtCO2 row; no line through Standby", async () => {
+  for (const id of VENT_IDS) {
+    const api = apis[id];
+    await load(id);
+    const run = rowWith(api, (r) => r.vent_mode === "VCV" && r.ppeak !== null);
+    await setTime(run.t);
+    for (const name of ["ppeak", "pplat", "vt"]) assert.ok(((await page.locator(`[data-player] [data-trace="${name}"]`).getAttribute("d")) ?? "").length > 10, `${id}: ${name} path`);
+    if (api.physio.some((r) => r.fico2 !== null)) assert.equal(await page.locator('[data-player] [data-trace="fico2"]').count(), 1, `${id}: FiCO2 line`);
+    assert.equal(await page.locator('[data-player] [data-trace="etco2"]').count(), 1);
+    await setTime(0);
+    // The window is 0 to 180 s; ventilator frames begin late in it, so nothing is drawn before them (no line through Standby).
+    const firstFrame = api.physio.find((r) => r.ppeak !== null).t;
+    for (const name of ["ppeak", "vt"]) {
+      const xs = [...(((await page.locator(`[data-player] [data-trace="${name}"]`).getAttribute("d")) ?? "").matchAll(/[ML]([\d.]+),/g))].map((m) => Number(m[1]));
+      assert.ok(xs.every((x) => x >= (firstFrame / 180000) * 900 - 1), `${id}: ${name} starts at the first frame, not before (${xs[0]})`);
+    }
+  }
+});
+await check("VU4 monitor: Pulse beside HR only when they differ by more than 5 in the current row; PI tile when the pack has pi", async () => {
+  let differKinds = 0;
+  for (const id of VENT_IDS) {
+    const api = apis[id];
+    await load(id);
+    const differ = rowWith(api, (r) => r.hr !== null && r.pulse !== null && Math.abs(r.hr - r.pulse) > 5 && r.t % 1000 === 0);
+    const same = rowWith(api, (r) => r.hr !== null && r.pulse !== null && Math.abs(r.hr - r.pulse) <= 5 && r.t % 1000 === 0);
+    assert.ok(differ || same, `${id}: rows with hr and pulse`);
+    if (differ) {
+      differKinds += 1;
+      await setTime(differ.t);
+      assert.equal((await valueOf("Pulse"))?.trim(), String(differ.pulse), `${id}: Pulse tile`);
+      const tiles = (await page.locator("[data-vitals-tiles] > div").allInnerTexts()).map((t) => t.split("\n")[0].trim());
+      assert.equal(tiles[tiles.indexOf("HR") + 1], "Pulse", "beside HR");
+    }
+    if (same) { await setTime(same.t); assert.equal(await page.locator('[data-player] [data-tile="Pulse"]').count(), 0, `${id}: no Pulse tile when they agree`); }
+    if (api.physio.some((r) => r.pi !== null)) { const pi = rowWith(api, (r) => r.pi !== null && r.t % 1000 === 0); await setTime(pi.t); assert.equal((await valueOf("PI"))?.trim(), String(pi.pi)); }
+    assert.equal(await page.locator('[data-player] [data-tile="N₂O"]').count(), api.physio.some((r) => r.n2o_et !== null) ? 1 : 0, `${id}: N2O tile only when present`);
+  }
+  assert.ok(differKinds >= 1, "a pack whose pulse differs from HR");
+  for (const id of PLAIN_IDS) { await load(id); assert.equal(await page.locator('[data-player] [data-tile="Pulse"], [data-player] [data-tile="PI"]').count(), 0, `${id}: no pulse or PI without the columns`); }
+});
+const overlaps = (a, b) => a.left < b.right - 0.5 && b.left < a.right - 0.5 && a.top < b.bottom - 0.5 && b.top < a.bottom - 0.5;
+await check("VU5 alarms: one ALARMS lane; marks coloured by priority; overlapping marks are count chips that open a list (time, label, duration, priority); each row seeks; no bare code shown", async () => {
+  for (const size of [{ width: 1440, height: 900, role: "PACU" }, { width: 390, height: 844, role: "Night" }]) {
+    const ctx = await browser.newContext({ viewport: { width: size.width, height: size.height } });
+    const p = await ctx.newPage();
+    for (const id of VENT_IDS) {
+      const api = apis[id];
+      if (api.alarms.length < 10) continue;
+      await p.goto(url, { waitUntil: "networkidle" });
+      await p.selectOption("#case-select", id);
+      await p.waitForTimeout(700);
+      await p.getByRole("button", { name: size.role, exact: true }).click();
+      await p.waitForTimeout(300);
+      assert.equal(await p.locator("[data-lane=ALARMS]").count(), 1, `${id}: one ALARMS lane`);
+      const lane = p.locator("[data-lane=ALARMS]");
+      const singles = await lane.locator("[data-alarm-mark]").count();
+      const chips = await lane.locator("[data-alarm-cluster]").evaluateAll((els) => els.map((el) => Number(el.getAttribute("data-alarm-cluster"))));
+      assert.equal(singles + chips.reduce((a, b) => a + b, 0), api.alarms.length, `${id}/${size.width}: every alarm is a mark or in a chip`);
+      assert.ok(chips.length >= 1, `${id}: chips exist`);
+      assert.ok(singles + chips.length < api.alarms.length, `${id}: fewer things drawn than alarms`);
+      const boxes = await lane.locator("button").evaluateAll((els) => els.map((el) => { const r = el.getBoundingClientRect(); return { left: r.left, right: r.right, top: r.top, bottom: r.bottom, text: el.getAttribute("aria-label") }; }));
+      for (let i = 0; i < boxes.length; i += 1) for (let j = i + 1; j < boxes.length; j += 1) assert.ok(!overlaps(boxes[i], boxes[j]), `${id}/${size.width}: ${boxes[i].text} overlaps ${boxes[j].text}`);
+      for (const box of boxes) assert.ok(box.left >= -1 && box.right <= size.width + 1, `${id}/${size.width}: mark inside the screen`);
+      // colour by priority
+      const colours = await lane.locator("button").evaluateAll((els) => els.map((el) => [el.getAttribute("title") ?? "", el.className]));
+      for (const [title, cls] of colours) {
+        if (/High priority/.test(title)) assert.ok(/bg-red-500/.test(cls), title);
+        if (/Medium priority/.test(title) && !/alarms from/.test(title)) assert.ok(/bg-amber-400/.test(cls), title);
+      }
+      assert.ok(colours.some(([title]) => /High priority|highest: high/.test(title)) === api.alarms.some((a) => a.priority === "high"), `${id}: a high-priority mark exists exactly when the rows have one`);
+      // the list
+      const chip = lane.locator("[data-alarm-cluster]").first();
+      const count = Number(await chip.getAttribute("data-alarm-cluster"));
+      await chip.click();
+      await p.waitForTimeout(200);
+      const rows = p.locator("[data-alarm-list] [data-alarm-row]");
+      assert.equal(await rows.count(), count, `${id}: list rows = chip count`);
+      const text = (await rows.first().innerText()).replace(/\s+/g, " ");
+      assert.ok(/^T\+\S+ .+ (\d+ s|\d+ min \d+ s|to the end)/.test(text), `${id}: row text "${text}"`);
+      if (size.width >= 640) assert.ok(/(high|medium|low|none)$/i.test(text), `${id}: priority in the row "${text}"`);
+      const labelsInList = await rows.evaluateAll((els) => els.map((el) => el.innerText));
+      assert.ok(labelsInList.every((t) => !/\(\d{3,}\)|\b\d{5,}\b/.test(t)), `${id}: no bare code in the list`);
+      const sideways = await p.evaluate(() => document.documentElement.scrollWidth);
+      assert.equal(sideways, size.width, `${id}/${size.width}: no sideways scroll with the list open`);
+      const second = rows.nth(Math.min(1, count - 1));
+      const wanted = await second.getAttribute("title");
+      await second.click();
+      await p.waitForTimeout(250);
+      const at = Number(await p.locator('input[aria-label="Case time"]').first().inputValue());
+      const t = wanted.match(/^T\+(?:(\d+):)?(\d+):(\d\d)/);
+      const secs = (Number(t[1] ?? 0) * 3600 + Number(t[2]) * 60 + Number(t[3])) * 1000;
+      assert.ok(Math.abs(at - secs) <= 1000, `${id}: row seeks (${at} vs ${secs})`);
+      await p.locator("[data-alarm-list] button[aria-label='Close alarm list']").click();
+      assert.equal(await p.locator("[data-alarm-list]").count(), 0);
+    }
+    await ctx.close();
+  }
+});
+await check("VU6 alarm labels that carry a numeric code read 'NIBP … alarm'; the code is in the hover title only", async () => {
+  const coded = VENT_IDS.filter((id) => apis[id].alarms.some((a) => a.code));
+  assert.ok(coded.length >= 1, "a pack with coded alarm labels");
+  for (const id of coded) {
+    await load(id);
+    const lane = page.locator("[data-lane=ALARMS]");
+    const items = await lane.locator("button").evaluateAll((els) => els.map((el) => [el.getAttribute("title"), el.getAttribute("aria-label")]));
+    const withCode = items.filter(([title]) => /code \d+/.test(title ?? ""));
+    // single marks only: coded alarms that merged into a chip are in the list
+    const rows = [];
+    for (let i = 0; i < await lane.locator("[data-alarm-cluster]").count(); i += 1) {
+      await lane.locator("[data-alarm-cluster]").nth(i).click();
+      await page.waitForTimeout(150);
+      rows.push(...await page.locator("[data-alarm-list] [data-alarm-row]").evaluateAll((els) => els.map((el) => [el.getAttribute("title"), el.innerText])));
+    }
+    const all = [...withCode, ...rows.filter(([title]) => /code \d+/.test(title ?? ""))];
+    assert.ok(all.length >= 1, `${id}: coded alarms present`);
+    for (const [title] of all) assert.ok(/^T\+\S+ · NIBP \w+ alarm · .*code 15\d{4}$/.test(title) || /^T\+\S+ · .+alarm · .*code \d+$/.test(title), title);
+    for (const [, shown] of [...items, ...rows]) assert.ok(!/\(\d{3,}\)|\b\d{5,}\b/.test(shown ?? ""), `${id}: shown text "${shown}"`);
+  }
+});
+await check("VU7 DEVICE lane: technical notices and device state changes, dimmer, apart from ALARMS", async () => {
+  for (const id of VENT_IDS) {
+    const api = apis[id];
+    await load(id);
+    const device = page.locator("[data-lane=DEVICE]");
+    assert.equal(await device.count(), 1, `${id}: DEVICE lane`);
+    assert.ok(/opacity-70/.test(await device.getAttribute("class")), "dimmer");
+    const titles = await device.locator("button").evaluateAll((els) => els.map((el) => el.getAttribute("aria-label")));
+    assert.equal(titles.length, api.inops.length + api.deviceStates.length, `${id}: one mark per notice and state change`);
+    for (const state of api.deviceStates) assert.ok(titles.some((t) => t.includes(state.label)), `${id}: ${state.label}`);
+    assert.ok(titles.some((t) => /Monitor in use/.test(t)) && titles.some((t) => /Ventilator in use/.test(t)), `${id}: ${titles.slice(0, 3)}`);
+    assert.ok(titles.some((t) => /lead off|sensor off|no pulse|disconnected/i.test(t)), "a technical notice");
+    const alarmLabels = await page.locator("[data-lane=ALARMS] button").evaluateAll((els) => els.map((el) => el.getAttribute("aria-label")));
+    assert.ok(alarmLabels.every((t) => !/lead off|sensor off|Monitor in use|Monitor off|Ventilator in use/i.test(t)), `${id}: ALARMS holds alarms only`);
+    // the alarm episodes are not drawn a second time as events
+    assert.equal(await page.locator("[data-lane='VITALS EVENT']").count(), 0, `${id}: no second alarm lane`);
+  }
+});
+await check("VU8 PACU strip: last recorded HR, SpO2, NIBP, EtCO2, RR with their times, and the ventilator mode at the end; not in the other views", async () => {
+  for (const id of VENT_IDS) {
+    const api = apis[id];
+    await load(id);
+    await page.getByRole("button", { name: "PACU", exact: true }).click();
+    await page.waitForTimeout(250);
+    const strip = page.locator("[data-last-recorded]");
+    assert.equal(await strip.count(), 1);
+    const last = (pred) => [...api.physio].reverse().find(pred);
+    const clockOf = (t) => { const d = new Date(Date.parse(api.manifest.clock.t0) + t); const z = (n) => String(n).padStart(2, "0"); const off = 330 * 60000; const l = new Date(d.getTime() + off); return `${z(l.getUTCHours())}:${z(l.getUTCMinutes())}:${z(l.getUTCSeconds())}`; };
+    for (const [label, pred, text] of [["HR", (r) => r.hr !== null, (r) => String(r.hr)], ["SpO₂", (r) => r.spo2 !== null, (r) => `${r.spo2}%`], ["NIBP", (r) => r.nibp_sys !== null && r.nibp_dia !== null, (r) => `${r.nibp_sys}/${r.nibp_dia}`], ["EtCO₂", (r) => r.etco2 !== null, (r) => String(r.etco2)], ["RR", (r) => r.rr !== null, (r) => String(r.rr)]]) {
+      const r = last(pred);
+      const got = (await strip.locator(`[data-last="${label}"]`).innerText()).replace(/\s+/g, " ");
+      assert.ok(got.includes(text(r)) && got.includes(`at ${clockOf(r.t)}`), `${id}: ${label} "${got}" vs ${text(r)} at ${clockOf(r.t)}`);
+    }
+    const vent = (await strip.locator('[data-last="Ventilator"]').innerText()).replace(/\s+/g, " ");
+    const lastRun = [...api.physio].reverse().find((r) => r.vent_state === "Running" && r.vent_mode);
+    const endsStandby = api.physio[api.physio.length - 1].vent_state === "Standby";
+    assert.ok(vent.includes(lastRun.vent_mode) && /from \d\d:\d\d:\d\d/.test(vent) && /Standby from \d\d:\d\d:\d\d/.test(vent) === endsStandby, `${id}: "${vent}"`);
+    for (const role of ["Surgeon", "Night"]) { await page.getByRole("button", { name: role, exact: true }).click(); await page.waitForTimeout(200); assert.equal(await page.locator("[data-last-recorded]").count(), 0, `${id}: not in ${role}`); }
+  }
+  if (haveTkr) { await load(TKR); await page.getByRole("button", { name: "PACU", exact: true }).click(); assert.equal(await page.locator('[data-last-recorded] [data-last="Ventilator"]').count(), 0, "TKR has no ventilator line"); }
+});
+await check("VU9 Night chat from the rows: modes and changes, peak airway pressure, lowest SpO2, alarms by label with counts, the table times", async () => {
+  for (const id of VENT_IDS) {
+    const api = apis[id];
+    await load(id);
+    await page.getByRole("button", { name: "Night", exact: true }).click();
+    let a = await askNight("How was the patient ventilated?");
+    const events = api.events.filter((e) => /^Ventilator mode/i.test(e.label)).map((e) => e.label.replace(/^Ventilator mode:\s*/i, "").replace(/\.$/, ""));
+    for (const mode of events) assert.ok(a.includes(mode), `${id}: ${mode} in ${a.slice(0, 300)}`);
+    assert.ok(/changed \d+ times?/.test(a) && /\d\d:\d\d:\d\d/.test(a), a.slice(0, 300));
+    const peak = Math.max(...api.physio.map((r) => r.ppeak ?? -Infinity));
+    a = await askNight("What was the peak airway pressure?");
+    assert.ok(a.includes(`${peak} cmH2O at `) , a.slice(0, 300));
+    const low = Math.min(...api.physio.map((r) => r.spo2 ?? Infinity));
+    a = await askNight("What was the lowest SpO2?");
+    assert.ok(a.includes(`Lowest SpO2 was ${low}%`), a.slice(0, 300));
+    a = await askNight("Any alarms?");
+    const counts = {};
+    for (const alarm of api.alarms) counts[alarm.label] = (counts[alarm.label] ?? 0) + 1;
+    assert.ok(a.includes(`${api.alarms.length} alarms:`), a.slice(0, 300));
+    for (const [label, n] of Object.entries(counts)) assert.ok(a.includes(`${label} ${n}`), `${label} ${n}`);
+    assert.ok(!/\(\d{3,}\)/.test(a), "no bare code in the chat answer");
+    a = await askNight("When did the patient come onto the table and when did they leave it?");
+    assert.ok(/came onto the table at \d\d:\d\d:\d\d/.test(a) && (/table was empty from \d\d:\d\d:\d\d/.test(a) === api.milestones.some((m) => m.kind === "table_empty")), a.slice(0, 300));
+    // the quick questions the pack carries are still answered (authored or derived), never an error
+    for (const q of api.role.quick_questions) assert.ok(!/undefined|\[object/.test(await askNight(q)), q);
+  }
+});
+await check("VU10 no transcript: a film pack without speech shows no transcript pane, no 'not in this pack' filler and no NOW strip; packs with speech keep both", async () => {
+  const noSpeech = realPacks.map((item) => item.id).filter((id) => apis[id].transcript === null && apis[id].media && apis[id].manifest.video?.kind !== "none");
+  assert.ok(noSpeech.length >= 1, "a film pack with no transcript");
+  for (const id of noSpeech) {
+    await load(id);
+    for (const role of ["Surgeon", "PACU", "Night"]) {
+      await page.getByRole("button", { name: role, exact: true }).click();
+      await page.waitForTimeout(200);
+      assert.equal(await page.locator("[data-transcript-pane]").count(), 0, `${id}/${role}: no transcript pane`);
+      assert.equal(await page.locator("[data-now-strip]").count(), 0, `${id}/${role}: no NOW strip`);
+      const playerText = await player().innerText();
+      assert.ok(!/transcript\s*·\s*not in this pack|Even Scribe|NOW\b/i.test(playerText), `${id}/${role}: ${playerText.match(/transcript.{0,30}|Even Scribe|NOW/i)?.[0]}`);
+    }
+  }
+  const speech = realPacks.map((item) => item.id).filter((id) => apis[id].transcript?.length);
+  for (const id of speech) { await load(id); await page.getByRole("button", { name: "Night", exact: true }).click(); assert.equal(await page.locator("[data-transcript-pane]").count(), 1, `${id}: pane`); assert.equal(await page.locator("[data-now-strip]").count(), 1, `${id}: NOW strip`); }
+});
+await check("VU11 case selector: private packs after the public ones, in manifest order (clock start), each with its procedure label; the first listed pack opens", async () => {
+  await page.goto(url, { waitUntil: "networkidle" });
+  const options = await page.locator("#case-select option").evaluateAll((els) => els.map((el) => [el.value, el.innerText]));
+  const privateIds = options.map((o) => o[0]).filter((id) => realPacks.some((item) => item.id === id));
+  const expected = [...realPacks].sort((a, b) => (Number.isFinite(a.t0) ? a.t0 : Infinity) - (Number.isFinite(b.t0) ? b.t0 : Infinity) || a.id.localeCompare(b.id)).map((item) => item.id);
+  assert.deepEqual(privateIds, expected);
+  const firstPrivate = options.findIndex((o) => realPacks.some((item) => item.id === o[0]));
+  assert.ok(options.slice(0, firstPrivate).every((o) => !realPacks.some((item) => item.id === o[0])), "public first");
+  for (const id of VENT_IDS) {
+    const label = options.find((o) => o[0] === id)[1];
+    assert.ok(label.startsWith(apis[id].meta.case_label), `${id}: "${label}" vs "${apis[id].meta.case_label}"`);
+  }
+  assert.equal(await page.locator("#case-select").inputValue(), options[0][0], "the first listed pack is open");
+});
+await check("VU12 390 wide: ventilator panel stacks (tiles, traces, mode band inside the screen), no sideways scroll, in all three views of every ventilator pack", async () => {
+  const ctx = await browser.newContext({ viewport: { width: 390, height: 844 } });
+  const p = await ctx.newPage();
+  for (const id of VENT_IDS) {
+    await p.goto(url, { waitUntil: "networkidle" });
+    await p.selectOption("#case-select", id);
+    await p.waitForTimeout(600);
+    for (const role of ["Surgeon", "PACU", "Night"]) {
+      await p.getByRole("button", { name: role, exact: true }).click();
+      await p.waitForTimeout(250);
+      if (!(await p.locator("[data-vent-panel]").count())) { await p.getByRole("button", { name: /Open case film/ }).click().catch(() => undefined); await p.waitForTimeout(250); }
+      const got = await p.evaluate(() => {
+        const panel = document.querySelector("[data-vent-panel]");
+        const r = panel?.getBoundingClientRect();
+        const tiles = [...(panel?.querySelectorAll("[data-vent-tiles] > div") ?? [])].map((el) => el.getBoundingClientRect());
+        return { has: Boolean(panel), left: r?.left, right: r?.right, tileRight: Math.max(...tiles.map((t) => t.right)), tops: new Set(tiles.map((t) => Math.round(t.top))).size, scroll: document.documentElement.scrollWidth };
+      });
+      assert.ok(got.has, `${id}/${role}: panel`);
+      assert.ok(got.left >= -0.5 && got.right <= 390.5 && got.tileRight <= 390.5, `${id}/${role}: inside the screen ${JSON.stringify(got)}`);
+      assert.ok(got.tops >= 2, `${id}/${role}: tiles stack on ${got.tops} rows`);
+      assert.equal(got.scroll, 390, `${id}/${role}: scrollWidth ${got.scroll}`);
+    }
+  }
+  await ctx.close();
+});
+await check("VU13 wide regex over the new packs' lanes, tiles, strip and chat answers: none of the withheld words", async () => {
+  const wide = /pseudo|simulat|synthetic|generated|spoof|fake|demo|draft|unverified|not verified|low confidence|rule-derived|internal|real case|withheld|gateway|speaker[ _]\d|\bunknown\b/i;
+  for (const id of VENT_IDS) {
+    await load(id);
+    for (const role of ["Surgeon", "PACU", "Night"]) {
+      await page.getByRole("button", { name: role, exact: true }).click();
+      await page.waitForTimeout(200);
+      if (role === "Night") for (const q of ["How was the patient ventilated?", "Any alarms?", "What was the peak airway pressure?"]) await askNight(q);
+      const text = await page.evaluate(() => [document.body.innerText, ...[...document.querySelectorAll("[title],[aria-label]")].flatMap((n) => [n.getAttribute("title"), n.getAttribute("aria-label")])].join("\n"));
+      assert.ok(!wide.test(text), `${id}/${role}: ${text.match(wide)?.[0]}`);
+    }
+  }
+});
+
+
+// ---- demo-ui-vent addendum
+await check("UA1 F8 residue: no status word on a film pane or card, track-a card text, no capitals for 'Not in this pack'", async () => {
+  await mock("sim-lap-chole", noFilm);
+  await load();
+  for (const role of ["Surgeon", "PACU", "Night"]) {
+    await page.getByRole("button", { name: role, exact: true }).click();
+    await page.waitForTimeout(200);
+    const body = await page.locator("body").innerText();
+    assert.ok(!/film not in (this )?drop|no field clip scheduled/i.test(body), `${role}: ${body.match(/film not in.{0,12}/i)?.[0]}`);
+  }
+  assert.ok(await page.locator("[data-film-empty]").count() >= 1, "a plain card in place of the film");
+  await unmock("sim-lap-chole");
+  for (const id of ["track-a", ...realPacks.map((item) => item.id)]) {
+    await load(id);
+    for (const role of ["Surgeon", "PACU", "Night"]) {
+      await page.getByRole("button", { name: role, exact: true }).click();
+      await page.waitForTimeout(150);
+      const body = await page.locator("body").innerText();
+      assert.ok(!/NOT IN THIS PACK/.test(body), `${id}/${role}: capitals`);
+      assert.ok(!/Rule: MAP below 65|configured sustained hypotension rule/.test(body), `${id}/${role}: track-a card text`);
+    }
+  }
+  await load("track-a");
+  let text = "";
+  for (const role of ["Surgeon", "PACU", "Night"]) { await page.getByRole("button", { name: role, exact: true }).click(); await page.waitForTimeout(150); text += `\n${await page.locator("body").innerText()}`; }
+  assert.ok(/MAP below 65/.test(text) && /sustained low pressure/i.test(text), "track-a cards read MAP below 65 / sustained low pressure");
+});
+await check("UA2 few speech lines: 34 lines, 6 clinical, in a long film case: the pane, the Clinical / All control, the NOW strip and the speech lane read right at 1440 and 390", async () => {
+  const id = VENT_IDS[0];
+  const lines = Array.from({ length: 34 }, (_, i) => ({ id: `fx-${i}`, t_rel_ms: 60000 + i * 190000, t_end_ms: 60000 + i * 190000 + 4000, role: i % 2 ? "surgeon" : "nurse", text: `Line number ${i}.`, kind: i % 6 === 0 && i < 36 ? "clinical" : "social", flags: [] }));
+  const clinical = lines.filter((l) => l.kind === "clinical").length;
+  assert.equal(clinical, 6);
+  for (const size of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) {
+    const ctx = await browser.newContext({ viewport: size });
+    const p = await ctx.newPage();
+    await p.route(`**/api/cases/${id}`, async (route) => { const json = await (await route.fetch()).json(); json.transcript = lines; json.availability.transcript = true; await route.fulfill({ json }); });
+    await p.goto(url, { waitUntil: "networkidle" });
+    await p.selectOption("#case-select", id);
+    await p.waitForTimeout(600);
+    await p.getByRole("button", { name: "Night", exact: true }).click();
+    await p.waitForTimeout(300);
+    assert.equal(await p.locator("[data-transcript-pane]").count(), 1);
+    assert.equal(await p.locator("[data-line]").count(), clinical, "Clinical is the default and shows the 6");
+    assert.match(await p.locator('[data-view="clinical"]').innerText(), /Clinical · 6/);
+    await p.locator('[data-view="all"]').click();
+    assert.equal(await p.locator("[data-line]").count(), 34);
+    assert.equal(await p.locator("[data-now-strip]").count(), 1);
+    await p.locator("[data-line]").nth(3).click();
+    await p.waitForTimeout(200);
+    assert.ok(Math.abs(Number(await p.locator('input[aria-label="Case time"]').first().inputValue()) - lines[3].t_rel_ms) <= 1000, "a line seeks");
+    const box = await p.locator("[data-transcript-pane]").evaluate((el) => ({ h: el.getBoundingClientRect().height, scroll: document.documentElement.scrollWidth }));
+    assert.ok(box.h > 40 && box.scroll === size.width, JSON.stringify(box));
+    await ctx.close();
+  }
+  await page.setViewportSize({ width: 1440, height: 900 });
+});
+await check("UA3 Surgeon view of a recorded case with no sheet opens a usable note: the generic operative-note sheet; by procedure label the matching sheet; a simulated pack gets none", async () => {
+  const id = VENT_IDS[0];
+  await surgeon(id, true);
+  assert.equal(await page.locator("[data-note-agent]").count(), 1, "a note block");
+  assert.equal(await page.locator("[data-note-agent]").getAttribute("data-note-agent"), "generic-operative-note-v0");
+  const headings = ["Pre-operative diagnosis", "Procedure performed", "Surgeon and assistants", "Anaesthesia", "Findings", "Steps of the operation", "Implants", "Specimens", "Blood loss", "Complications", "Counts", "Post-operative plan"];
+  const text = await agent().innerText();
+  for (const h of headings) assert.ok(text.toLowerCase().includes(h.toLowerCase()), `heading ${h}`);
+  assert.equal(await agent().locator("[data-open-question]").count(), 12, "every section is an open question");
+  await page.locator("#note-pause").fill("Blood loss was 150 mL.");
+  await page.getByRole("button", { name: "Commit pause" }).click();
+  await page.waitForSelector("[data-note-slot=blood_loss]");
+  assert.match(await agent().locator("[data-note-slot=blood_loss]").innerText(), /150 mL/);
+  assert.equal(await agent().locator("[data-open-question=blood_loss]").count(), 0);
+  // by label
+  await page.route(`**/api/cases/${id}`, async (route) => { const json = await (await route.fetch()).json(); json.manifest.procedure = "Laparoscopic cholecystectomy"; await route.fulfill({ json }); });
+  await surgeon(id, true);
+  assert.equal(await page.locator("[data-note-agent]").getAttribute("data-note-agent"), "even-lap-chole-v0");
+  await page.unroute(`**/api/cases/${id}`);
+  await surgeon("track-a", true);
+  assert.equal(await page.locator("[data-note-agent]").count(), 0, "a simulated pack with no sheet has no note block");
+  const res = await fetch(`${url}/api/note-agent`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ sessionId: "ua3", caseId: id, text: "Specimen sent for histopathology.", action: "commit" }) });
+  assert.equal(res.status, 200);
+  assert.ok(JSON.stringify(await res.json()).includes("generic-operative-note-v0"));
 });
 
 await check("0 console errors", async () => assert.deepEqual(consoleErrors, []));

@@ -2,6 +2,7 @@ import { englishText, hasEnglish, speakerPrefix } from "./transcript";
 import { processKind, MILESTONE_WINDOW_MS, roomClock } from "./milestones";
 import { sentenceLabel } from "./label";
 import type { AssistantAnswer, CasePack, Citation, PackAnswer } from "./case-types";
+import { alarmCounts, hasVentilator, maxOf, minOf, modeRuns } from "./vent";
 
 /** Shown in the Night chat when a pack carries no quick_questions of its own. */
 export const GENERIC_QUESTIONS = [
@@ -150,29 +151,61 @@ function findRecord(pack: CasePack, pattern: RegExp, kinds: RegExp | null, limit
 /** A question about respiratory rate or ventilation changes. */
 const RESP_Q = /respiratory rate|resp(iration)? rate|breathing rate|\brr\b|ventilat\w*/i;
 
-/** Respiratory rate from the physio rows: its range, and where it changed by 2 or more and stayed. */
+/** A respiratory-rate change counts when the new level is more than this far from the old one... */
+const RR_STEP = 2;
+/** ...and holds (stays within RR_STEP of itself) for at least this long. */
+const RR_HOLD_MS = 3 * 60000;
+const RR_MAX_LISTED = 5;
+
+/**
+ * Respiratory rate from the physio rows: its range, and where it moved by more than 2 and held for 3 minutes or more.
+ * Flips between adjacent values are not changes. Times are on the room clock.
+ */
 function respiratoryAnswer(pack: CasePack): Found {
-  const rows = pack.physio.filter((sample) => sample.rr !== null) as (typeof pack.physio[number] & { rr: number })[];
+  const rows = pack.physio.filter((sample) => sample.rr != null) as (typeof pack.physio[number] & { rr: number })[];
   if (!rows.length) return miss;
   const values = rows.map((row) => row.rr);
   const lo = Math.min(...values);
   const hi = Math.max(...values);
+  const lastT = rows[rows.length - 1].t;
   const changes: string[] = [];
   let base = rows[0].rr;
-  rows.forEach((row, i) => {
-    const next = rows[i + 1];
-    // A change stays when the next row is still near the new value.
-    if (Math.abs(row.rr - base) >= 2 && next && Math.abs(next.rr - row.rr) < 2) {
-      changes.push(`${base} to ${row.rr} at ${clock(row.t)}`);
-      base = row.rr;
-    }
+  rows.forEach((row) => {
+    if (Math.abs(row.rr - base) <= RR_STEP) return;
+    // The new level must be followed for RR_HOLD_MS by rows that stay near it, and the record must reach that far.
+    const held = row.t + RR_HOLD_MS <= lastT && rows.filter((other) => other.t >= row.t && other.t <= row.t + RR_HOLD_MS).every((other) => Math.abs(other.rr - row.rr) <= RR_STEP);
+    if (!held) return;
+    changes.push(`${base} to ${row.rr} at ${at(pack, row.t)}`);
+    base = row.rr;
   });
   const range = lo === hi ? `Respiratory rate ${lo} per minute throughout.` : `Respiratory rate ranged ${lo} to ${hi} per minute.`;
-  const shown = changes.slice(0, 6);
+  const shown = changes.slice(0, RR_MAX_LISTED);
   const more = changes.length > shown.length ? ` and ${changes.length - shown.length} more` : "";
-  return { answer: shown.length ? `${range} Changed by 2 or more and stayed: ${shown.join("; ")}${more}.` : `${range} No change of 2 or more that stayed.`, ids: [] };
+  return { answer: shown.length ? `${range} Changed by more than 2 and held for 3 minutes or more: ${shown.join("; ")}${more}.` : `${range} No change of more than 2 that held for 3 minutes.`, ids: [] };
 }
 
+/** Blood loss (and the drain, when asked): the recorded value first, then what was said beforehand. */
+const BLOOD_Q = /blood.?loss|\bebl\b|how much blood/;
+const SAID_Q = /\b(said|say|mention\w*|stated|told|heard|expect\w*)\b/;
+
+function bloodDrainAnswer(pack: CasePack, q: string): Found | null {
+  if (!BLOOD_Q.test(q) || SAID_Q.test(q)) return null;
+  const ebl = pack.meta.ebl?.trim();
+  if (!ebl || /^not in this (pack|record)/i.test(ebl)) return null;
+  const parts = [`${ebl.replace(/\.$/, "")} recorded.`];
+  const drain = pack.meta.drain?.trim();
+  if (/\bdrain\b/.test(q) && drain && !/^not in this (pack|record)/i.test(drain)) parts.push(`${drain.replace(/\.$/, "")}.`);
+  const authored = fromEntry(pack, pack.role?.answers?.blood_loss);
+  let ids: string[] = [];
+  if (authored) {
+    // Keep the sentence about what was expected; the recorded total is already first. "about" stays only if a cited line says it.
+    const cited = authored.ids.map((id) => pack.transcript?.find((line) => line.id === id)?.text ?? "").join(" ");
+    const kept = authored.answer.split(/(?<=\.)\s+/).filter((sentence) => !/\b(in all|was recorded|were recorded)\b/i.test(sentence)).map((sentence) => (/\babout\b/i.test(cited) ? sentence : sentence.replace(/\babout\s+/gi, "")));
+    parts.push(...kept);
+    ids = authored.ids;
+  }
+  return { answer: parts.join(" "), ids };
+}
 
 /** A time on the room clock, or the case clock when the pack has no room clock. */
 const at = (pack: CasePack, ms: number) => roomClock(pack, ms) ?? clock(ms);
@@ -226,6 +259,97 @@ function operationTimes(pack: CasePack, q: string): Found | null {
   return parts.length ? { answer: parts.join(" "), ids } : null;
 }
 
+/** Questions the physio and device rows answer. */
+const VENT_Q = /ventilat|\bvent\b|\bmodes?\b|\bvcv\b|\bsimv\b|mechanical/;
+const PEAK_Q = /(\b(peak|max(imum)?|highest)\b[^?]*\bpressure)|\bppeak\b|peak airway|airway pressure/;
+const LOW_SPO2_Q = /\b(lowest|minimum|min|nadir|worst)\b[^?]*(spo2|sp02|saturation|\bsats?\b)|(spo2|saturation|\bsats?\b)[^?]*\b(lowest|minimum|nadir)\b/;
+const TABLE_Q = /\btable\b/;
+
+const rowCite = (artefact_id: string, t: number, label: string, pack: CasePack, after = 10000): Citation => ({
+  t_start: Math.max(0, t - 5000),
+  t_end: Math.min(pack.manifest.clock.duration_ms, t + after),
+  artefact_id,
+  label,
+});
+
+/** A time on the room clock with seconds, or the case clock. */
+const atSec = (pack: CasePack, ms: number) => roomClock(pack, ms, true) ?? clock(ms);
+
+function ventilationAnswer(pack: CasePack): Found {
+  const runs = modeRuns(pack.physio);
+  const running = runs.filter((run) => run.mode !== "Standby");
+  if (!running.length) return miss;
+  const changes = running.filter((run, i) => i > 0 && run.mode !== running[i - 1].mode).length;
+  const parts = running.map((run, i) => `${run.mode} from ${atSec(pack, run.t_start)}${i === 0 ? "" : ` (changed from ${running[i - 1].mode})`}`);
+  const standby = runs.filter((run) => run.mode === "Standby" && run.t_start > running[0].t_start);
+  const tail = standby.length ? ` Standby from ${atSec(pack, standby[standby.length - 1].t_start)}.` : "";
+  const lead = changes === 0 ? "The ventilator stayed in one mode, no change." : `The ventilator mode changed ${changes} ${changes === 1 ? "time" : "times"}.`;
+  const ids: string[] = [];
+  const extra: Citation[] = [];
+  running.slice(0, 8).forEach((run, i) => {
+    const event = pack.events.find((item) => /ventilator mode/i.test(item.label) && Math.abs(item.t_start - run.t_start) <= 30000);
+    if (event) ids.push(event.id);
+    else extra.push(rowCite(`vent-${i + 1}`, run.t_start, `Ventilator ${run.mode}`, pack, Math.max(10000, run.t_end - run.t_start)));
+  });
+  return { answer: `${lead} ${parts.join("; ")}.${tail}`, ids, extra };
+}
+
+function peakPressureAnswer(pack: CasePack): Found {
+  const best = maxOf(pack.physio, "ppeak");
+  if (!best) return miss;
+  return { answer: `Peak airway pressure reached a maximum of ${best.value} cmH2O at ${atSec(pack, best.t)}.`, ids: [], extra: [rowCite("physio-ppeak-max", best.t, `Peak airway pressure ${best.value}`, pack)] };
+}
+
+function lowestSpo2Answer(pack: CasePack): Found {
+  const best = minOf(pack.physio, "spo2");
+  if (!best) return miss;
+  return { answer: `Lowest SpO2 was ${best.value}% at ${atSec(pack, best.t)}.`, ids: [], extra: [rowCite("physio-spo2-min", best.t, `Lowest SpO2 ${best.value}%`, pack)] };
+}
+
+function tableAnswer(pack: CasePack): Found | null {
+  const on = pack.milestones.find((item) => item.kind === "patient_on_table");
+  const off = [...pack.milestones].reverse().find((item) => item.kind === "table_empty");
+  if (!on && !off) return null;
+  const parts = [on ? `The patient came onto the table at ${atSec(pack, on.t_rel_ms)}.` : "", off ? `The table was empty from ${atSec(pack, off.t_rel_ms)}.` : ""].filter(Boolean);
+  const marks = [on, off].filter((item): item is NonNullable<typeof on> => Boolean(item));
+  return { answer: parts.join(" "), ids: [], extra: marks.map((item) => rowCite(item.id, item.t_rel_ms, item.label, pack)) };
+}
+
+const countText = (items: { label: string; count: number }[], limit = 12) => {
+  const shown = items.slice(0, limit).map((item) => `${item.label} ${item.count}`).join(", ");
+  return items.length > limit ? `${shown} and ${items.length - limit} more kinds` : shown;
+};
+
+/** Alarms by label with counts from the device rows (contract 1.3 rows carry a priority), technical notices apart. */
+function alarmRowsAnswer(pack: CasePack): Found | null {
+  const alarms = pack.alarms ?? [];
+  if (!alarms.length || !alarms.some((item) => item.priority)) return null;
+  const counts = alarmCounts(alarms);
+  const high = alarms.filter((item) => item.priority === "high").length;
+  const open = alarms.filter((item) => item.still_active);
+  const inops = alarmCounts(pack.inops ?? []);
+  const text = [
+    `${alarms.length} ${alarms.length === 1 ? "alarm" : "alarms"}: ${countText(counts)}.`,
+    high ? `${high} of high priority.` : "",
+    open.length ? `Still active at the end of the record: ${[...new Set(open.map((item) => item.label))].join(", ")}.` : "",
+    inops.length ? `Technical notices: ${countText(inops)}.` : "",
+  ].filter(Boolean).join(" ");
+  const first = counts.slice(0, 4).flatMap((item) => item.ids.slice(0, 1));
+  return { answer: text, ids: first };
+}
+
+function rowAnswer(pack: CasePack, q: string): Found | null {
+  if (PEAK_Q.test(q) && !/blood|\bbp\b|nibp|arterial|abp/.test(q) && pack.physio.some((row) => row.ppeak !== null)) return peakPressureAnswer(pack);
+  if (LOW_SPO2_Q.test(q) && pack.physio.some((row) => row.spo2 !== null)) return lowestSpo2Answer(pack);
+  if (TABLE_Q.test(q) && /\b(on|onto|come|came|arriv\w*|brought|wheeled|off|left|leave|empty|out)\b/.test(q) && !/operating table|table[- ]?top/.test(q)) {
+    const found = tableAnswer(pack);
+    if (found) return found;
+  }
+  if (VENT_Q.test(q) && hasVentilator(pack.physio)) return ventilationAnswer(pack);
+  if (ALARM.test(q) && !/capture gaps?/.test(q)) return alarmRowsAnswer(pack);
+  return null;
+}
+
 function answerFor(question: string, pack: CasePack): Found {
   const q = question.toLowerCase().trim();
   if (blame.test(q)) {
@@ -250,6 +374,8 @@ function answerFor(question: string, pack: CasePack): Found {
     if (NOT_HELD.test(q)) return miss;
     return afterOpAntibiotic(pack);
   }
+  const fromRows = rowAnswer(pack, q) ?? bloodDrainAnswer(pack, q);
+  if (fromRows) return fromRows;
   if (RESP_Q.test(q)) return respiratoryAnswer(pack);
   const authored = questionAnswer(pack, question) ?? topicAnswers(pack, question);
   if (authored) return authored;

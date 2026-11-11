@@ -11,7 +11,7 @@ import {
   bySlot,
   conflicts,
   emptyState,
-  sheetById,
+  resolveNoteSheet,
   shownLines,
   slotLabel,
   unresolvedConflicts,
@@ -81,9 +81,9 @@ type Props = { pack: CasePack; onSigned?: () => void; onSeek?: (ms: number) => v
 
 /** The agent block for the sheet the manifest names; nothing at all when there is none. */
 export default function NoteAgent(props: Props) {
-  const sheet = sheetById(props.pack.manifest.note_agent?.sheet);
-  if (!sheet || !props.pack.manifest.note_agent) return null;
-  return <Agent key={`${props.pack.manifest.case_id}:${sheet.id}`} {...props} sheet={sheet} noteCase={props.pack.manifest.note_agent.case} />;
+  const resolved = resolveNoteSheet(props.pack.manifest);
+  if (!resolved) return null;
+  return <Agent key={`${props.pack.manifest.case_id}:${resolved.sheet.id}`} {...props} sheet={resolved.sheet} noteCase={resolved.noteCase} />;
 }
 
 function SourceMark({ source, who }: { source: NoteSeedSource; who?: string }) {

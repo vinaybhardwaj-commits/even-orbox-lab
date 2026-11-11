@@ -1,0 +1,22 @@
+# REPORT demo-ui-vent (Builder), branch demo/ui-vent from demo/ui-fix4 (88aa82b). 11 Nov 2026
+Served by: Sonnet 5.5 (global.anthropic.claude-sonnet-5-5). No push, deploy, restart, port 43127, private-cases or ~/srv write, no new dependency, no model call. Nothing denied. All servers killed by PID, ports 43910-43919 free.
+Packs: case1, case2, staging TKR from ~/eta-data/orbox-staging/demo-ui-vent/cases (read only); the gate's TKR (words for Time Out, seed) and open pack from demo-roll2-oref/cases (read only) for the seeded checks.
+## Verify
+typecheck 0, lint 0, build pass. check-packs 93 PASS / 0 FAIL. check-ui (100.86.4.104:43912) 77 PASS / 0 FAIL / 0 SKIP, 0 console errors. 18 shots (case1, case2, TKR x 3 views x 1440/390), 0 console errors, in .bc/shots-ui-vent/ (not committed: they show pack text).
+Base (88aa82b, new scripts copied in, base built): check-ui 60 PASS / 17 FAIL (VU1-VU12, UA1-UA3, plus O2 and RR-UI5 whose expectations changed); check-packs fails V1, V2 (V3 on stop the script: no vent.ts), G2, F8, N-G, RR1, RR2, raw-CSV cross-check. VU13 (wide regex) passes on both: a guard, not a fix.
+## Brief 1
+1 Reader: 18 optional columns, empty = null (cellNumber; a row with no time is dropped, it was t=0), devices.jsonl kinds alarm/inop/state (parseAlarms, parseInops, parseDeviceStates). Checks V1, V2, cross-check over every pack.
+2 Vent panel (src/lib/vent.ts, or-box VentPanel) only when the pack has vent values: mode band over the whole case (Standby, each mode, Standby; runs under 60 s are no change, same rule as the pack's phases; they match the pack's mode events, V3), 9 tiles at the cursor, Paw (Ppeak + Pplat) and Vt traces over the vitals window, FiCO2 dashed on the EtCO2 row (shares its scale), N2O tile only when present. Stacks at 390 (VU12).
+3 Pulse tile beside HR only when |HR-pulse| > 5 in the latest row with both; PI tile when present (VU4).
+4 One ALARMS lane, marks by priority, marks within 26 px (measured lane width) merge into a count chip that opens a list (time, label, duration, priority), rows seek (VU5). INOP + device states on a dim DEVICE lane (VU7). The alarm episodes the pack also lists as physio events are not drawn twice. Coded labels: "NIBP high (150038)" shows "NIBP high alarm", code in the hover title; a bare code reads "Alarm" (VU6).
+5 PACU strip "Last recorded" (HR, SpO2, NIBP, EtCO2, RR with room-clock times; ventilator mode at the end, then Standby from) (VU8). Night chat from rows: modes and changes, peak Paw, lowest SpO2, alarms by label with counts + technical notices, table on/off (VU9, V7).
+6 Film without transcript: no pane, no filler, no NOW strip (VU10). 7 Selector: private packs after public ones by manifest clock start, label = case_label (VU11); first listed pack opens; check-packs/check-ui take ORBOX_PACK_DIRS and find packs by capability, no id named (V9).
+## Brief 2
+G1 RR answer: room-clock HH:MM, change = more than 2 and held 3 min, at most 5, adjacent flips ignored (RR1, RR2, RR-UI5). G2 "500 mL recorded. No drain." first, then the expectation, "about" only if a cited line says it (G2 check). G4 R4-7, R4-UI2 accept the word form (Heard / Not heard) and still reject T-codes; seek checks allow 1 s.
+F8: film pane with no film is a plain card (no text); "Rule: MAP below 65" -> "MAP below 65", "configured sustained hypotension rule" -> "sustained low pressure" (public track-a files + generate-cases); capitals gone (UA1). Fixture scripts/fixtures/role-pack keeps the old wording.
+Few speech lines: 34 lines / 6 clinical mocked on case1: pane, Clinical 6 / All 34, NOW strip, seek, no overflow (UA2). Note: recorded ("real") packs with no declared sheet get the sheet their procedure label matches, else lib/note-agent/generic-operative-note-sheet.json (12 NABH headings); simulated packs get none (UA3).
+## Decisions
+- Coded alarm labels keep high/low ("NIBP high alarm"), not bare "NIBP alarm". Alarm answers from rows only when rows carry a priority (1.3); older packs keep the authored text.
+- PACU strip only for flag "real" (the lap baseline text check forbids a change there). FiCO2/N2O rows do not count as a vital row for lifting the pen.
+## Open / not done
+- Pack text with raw codes (role.json what_changed, room record) is unchanged. case2 is a dry run: no table-empty, no final Standby. Staging TKR has no seed, so seeded checks ran on the roll2-oref TKR/open. G3 (a role tag in pack text) not in this brief.

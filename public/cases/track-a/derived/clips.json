@@ -1,7 +1,7 @@
 [
   {
     "id": "ta-clip",
-    "title": "Rule: MAP below 65",
+    "title": "MAP below 65",
     "t_start": 2460000,
     "t_end": 2700000,
     "source": "physio",

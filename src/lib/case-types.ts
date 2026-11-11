@@ -156,7 +156,33 @@ export type PhysioSample = {
   nibp_dia: number | null;
   nibp_map: number | null;
   rr: number | null;
+  /** Contract 1.3 monitor columns. Empty cell = null; a reading of 0 is kept as 0 only where the writer wrote 0. */
+  pulse: number | null;
+  pi: number | null;
+  fico2: number | null;
+  n2o_et: number | null;
+  /** Contract 1.3 ventilator columns, as sent. */
+  vent_mode: string | null;
+  vent_state: string | null;
+  ppeak: number | null;
+  pplat: number | null;
+  pmean: number | null;
+  peep: number | null;
+  vt_insp: number | null;
+  vt_exp: number | null;
+  mv: number | null;
+  /** Text such as "1:2.5". */
+  ie: string | null;
+  compl: number | null;
+  resist: number | null;
+  fio2: number | null;
+  vent_rate: number | null;
 };
+
+/** Keys of PhysioSample that hold a number or null. */
+export type NumericPhysioKey = {
+  [K in keyof PhysioSample]: PhysioSample[K] extends number | null ? K : never;
+}[Exclude<keyof PhysioSample, "t">] & string;
 
 export type RoleRow = { event_id: string; text: string; alert?: boolean };
 
@@ -198,7 +224,23 @@ export type MilestoneKind = "patient_on_table" | "draped" | "table_empty";
 /** Room-clock milestone from derived/milestones.json. */
 export type Milestone = { id: string; kind: MilestoneKind; t_rel_ms: number; label: string };
 
-export type AlarmSpan = { id: string; t_start: number; t_end: number; label: string; still_active?: boolean };
+export type AlarmPriority = "high" | "medium" | "low" | "none";
+
+export type AlarmSpan = {
+  id: string;
+  t_start: number;
+  t_end: number;
+  /** What the lane and the chat show. A bare numeric code is not part of it. */
+  label: string;
+  still_active?: boolean;
+  /** Contract 1.3 rows only. */
+  priority?: AlarmPriority;
+  /** A numeric code that was part of the device label, shown in the hover title only. */
+  code?: string;
+};
+
+/** One state change of a device (devwatch row): `device` as written, `to` as a plain phrase. */
+export type DeviceState = { id: string; t: number; device: string; label: string };
 
 export type CasePack = {
   manifest: CaseManifest;
@@ -212,6 +254,10 @@ export type CasePack = {
   transcript: TranscriptLine[] | null;
   physio: PhysioSample[];
   alarms: AlarmSpan[];
+  /** Technical alarms (kind inop): lead off, sensor off. Drawn on the DEVICE lane. */
+  inops: AlarmSpan[];
+  /** Device state changes (monitor in use, ventilator in use, off). */
+  deviceStates: DeviceState[];
   milestones: Milestone[];
   /** derived/note_seed.json. Null when the file is absent or malformed. */
   noteSeed: NoteSeed | null;

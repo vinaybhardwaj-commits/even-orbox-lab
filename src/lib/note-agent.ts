@@ -1,7 +1,8 @@
 import lapCholeSheet from "../../lib/note-agent/lap-chole-beat-sheet.json";
 import tkrSheet from "../../lib/note-agent/tkr-beat-sheet.json";
 import openFacialSheet from "../../lib/note-agent/open-facial-repair-beat-sheet.json";
-import type { NoteSeed, NoteSeedSource } from "./case-types";
+import genericSheet from "../../lib/note-agent/generic-operative-note-sheet.json";
+import type { CaseManifest, NoteSeed, NoteSeedSource } from "./case-types";
 
 export type SlotStatus = "empty" | "asked" | "heard" | "affirmed" | "denied";
 
@@ -58,12 +59,38 @@ export type BeatSheet = {
 export const LAP_SHEET_ID = "even-lap-chole-v0";
 
 const SHEETS: Record<string, BeatSheet> = Object.fromEntries(
-  ([lapCholeSheet, tkrSheet, openFacialSheet] as BeatSheet[]).map((sheet) => [sheet.id, sheet]),
+  ([lapCholeSheet, tkrSheet, openFacialSheet, genericSheet] as BeatSheet[]).map((sheet) => [sheet.id, sheet]),
 );
 
 /** The sheet a manifest names, or null. */
 export function sheetById(id: string | undefined | null): BeatSheet | null {
   return id && Object.hasOwn(SHEETS, id) ? SHEETS[id] : null;
+}
+
+export const GENERIC_SHEET_ID = "generic-operative-note-v0";
+
+/** Sheets chosen by procedure label for a recorded case that names none, in order. */
+const SHEET_BY_LABEL: [RegExp, string][] = [
+  [/cholecystectomy/i, LAP_SHEET_ID],
+  [/knee (replacement|arthroplasty)/i, "even-tkr-v0"],
+  [/facial|laceration|maxillofacial|wound repair/i, "even-open-facial-repair-v0"],
+];
+
+/**
+ * The sheet and note-case id for a pack. A manifest that declares a sheet gets it (or nothing, if the name is unknown).
+ * A recorded case ("real") that declares none gets the sheet its procedure label matches, else the generic operative-note
+ * sheet. Other packs get no note.
+ */
+export function resolveNoteSheet(manifest: Pick<CaseManifest, "note_agent" | "flag" | "procedure" | "case_id">): { sheet: BeatSheet; noteCase: string } | null {
+  const declared = manifest.note_agent;
+  if (declared) {
+    const sheet = sheetById(declared.sheet);
+    return sheet ? { sheet, noteCase: declared.case } : null;
+  }
+  if (manifest.flag !== "real") return null;
+  const id = SHEET_BY_LABEL.find(([pattern]) => pattern.test(manifest.procedure ?? ""))?.[1] ?? GENERIC_SHEET_ID;
+  const sheet = sheetById(id);
+  return sheet ? { sheet, noteCase: manifest.case_id } : null;
 }
 
 export function bySlot(sheet: BeatSheet) {

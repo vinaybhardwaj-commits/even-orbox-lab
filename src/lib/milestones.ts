@@ -21,13 +21,14 @@ export function isMilestoneEcho(pack: Pick<CasePack, "milestones">, event: Pick<
   return Boolean(kind) && pack.milestones.some((mark) => mark.kind === kind && Math.abs(mark.t_rel_ms - event.t_start) <= MILESTONE_WINDOW_MS);
 }
 
-/** Wall-clock HH:MM of case time `ms`, in the offset t0 is written with. Null when t0 cannot be read. */
-export function roomClock(pack: Pick<CasePack, "manifest">, ms: number): string | null {
+/** Wall-clock HH:MM (HH:MM:SS with `seconds`) of case time `ms`, in the offset t0 is written with. Null when t0 cannot be read. */
+export function roomClock(pack: Pick<CasePack, "manifest">, ms: number, seconds = false): string | null {
   const t0 = pack.manifest.clock.t0;
   const start = Date.parse(t0);
   if (!Number.isFinite(start)) return null;
   const zone = /([+-])(\d\d):?(\d\d)$/.exec(t0);
   const offset = zone ? (zone[1] === "-" ? -1 : 1) * (Number(zone[2]) * 60 + Number(zone[3])) * 60000 : 0;
   const at = new Date(start + ms + offset);
-  return `${String(at.getUTCHours()).padStart(2, "0")}:${String(at.getUTCMinutes()).padStart(2, "0")}`;
+  const pad = (value: number) => String(value).padStart(2, "0");
+  return `${pad(at.getUTCHours())}:${pad(at.getUTCMinutes())}${seconds ? `:${pad(at.getUTCSeconds())}` : ""}`;
 }
