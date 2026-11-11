@@ -219,7 +219,7 @@ await check("F1 vitals tiles: em dash in a hole and ahead of the first sample, n
   const tiles = async (ms) => {
     await page.locator('input[aria-label="Case time"]').first().fill(String(ms));
     await page.waitForTimeout(150);
-    return (await player().locator(".grid-cols-4").innerText()).replace(/\s+/g, " ");
+    return (await player().locator("[data-vitals-tiles]").innerText()).replace(/\s+/g, " ");
   };
   assert.match(await tiles(25 * 60000), /HR — .*SpO₂ — EtCO₂ —/, "mid-hole");
   assert.match(await tiles(35 * 60000 - 1000), /HR — .*SpO₂ — EtCO₂ —/, "1 s before the next sample");
@@ -456,7 +456,7 @@ if (haveTkr) {
       await lane.locator(`button[aria-label^="Seek to"]`).nth(api.alarms.indexOf(alarm)).click();
       await page.waitForTimeout(200);
       assert.equal(Number(await page.locator('input[aria-label="Case time"]').first().inputValue()), Math.floor(alarm.t_start / 1000) * 1000);
-      const tiles = flat(await player().locator(".grid-cols-4").innerText());
+      const tiles = flat(await player().locator("[data-vitals-tiles]").innerText());
       assert.match(tiles, /HR \d+/, tiles);
       assert.match(tiles, /SpO₂ \d+%/, tiles);
       const green = await player().locator('path[stroke="#68d391"]').first().getAttribute("d");
@@ -628,7 +628,7 @@ await check("3b films with a transcript get the Clinical / All pane; a line seek
     await first.click();
     await page.waitForTimeout(400);
     assert.notEqual(await seekTime(), before, "open seek moved the clock");
-    const tiles = flat(await player().locator(".grid-cols-4").innerText());
+    const tiles = flat(await player().locator("[data-vitals-tiles]").innerText());
     assert.match(tiles, /HR/);
   }
 });
@@ -645,7 +645,7 @@ await check("3c traces are scaled to the data, not clamped; EtCO2 trace and alar
   await load(FIX);
   await page.getByRole("button", { name: "Night", exact: true }).click();
   assert.equal(await player().locator('[data-trace="etco2"]').count(), 1, "EtCO2 trace");
-  assert.match(flat(await player().locator(".grid-cols-4").innerText()), /EtCO₂/);
+  assert.match(flat(await player().locator("[data-vitals-tiles]").innerText()), /EtCO₂/);
   await page.locator('[data-lane=ALARMS] button[aria-label*="EtCO2"]').first().evaluate((el) => el.click());
   await page.waitForTimeout(300);
   const band = player().locator('rect[data-alarm-band][fill="#fcd34d"]');
@@ -957,6 +957,102 @@ await check("R3-13 note header reads OT note: no 'agent', no 'live collector'", 
   const header = flat(await agent().first().textContent());
   assert.ok(header.includes("OT note"), "header");
   assert.ok(!/OT Note Agent|live collector/i.test(header), header.match(/OT Note Agent|live collector/i)?.[0]);
+});
+
+// ---- demo-ui-rr: respiratory rate tiles, trace, Night chat
+const rrMock = (j, { etco2 = true, rr = true } = {}) => {
+  noFilm(j);
+  const rows = [];
+  for (let t = 0; t <= 20 * 60000; t += 10000) rows.push({ t, hr: 70, sys: null, dia: null, spo2: 98, etco2: etco2 ? 35 : null, temp: null, nibp_sys: null, nibp_dia: null, nibp_map: null, rr: rr ? (t < 600000 ? 14 : 18) : null });
+  j.physio = rows;
+};
+const tileLabels = async () => (await player().locator("[data-vitals-tiles] > div").allInnerTexts()).map((t) => t.split("\n")[0].trim());
+await check("RR-UI1 tiles: RR beside HR, NIBP/ABP, SpO2, EtCO2 when the pack has rr; trace row present", async () => {
+  await mock("sim-lap-chole", (j) => rrMock(j));
+  await load();
+  await page.getByRole("button", { name: "Night", exact: true }).click();
+  await page.locator('input[aria-label="Case time"]').first().fill(String(15 * 60000));
+  await page.waitForTimeout(200);
+  const tiles = flat(await player().locator("[data-vitals-tiles]").innerText());
+  assert.match(tiles, /HR 70 .*SpO₂ 98% EtCO₂ 35 RR 18/, tiles);
+  assert.equal(await player().locator('[data-trace="rr"]').count(), 1, "RR trace");
+  await unmock("sim-lap-chole");
+});
+await check("RR-UI2 no rr values: no RR tile, no RR trace; no etco2 values: no EtCO2 tile", async () => {
+  await mock("sim-lap-chole", (j) => rrMock(j, { rr: false }));
+  await load();
+  assert.ok((await tileLabels()).includes("EtCO₂"), "EtCO2 tile with values");
+  assert.ok(!(await tileLabels()).includes("RR"), "no RR tile");
+  assert.equal(await player().locator('[data-trace="rr"]').count(), 0, "no RR trace");
+  await unmock("sim-lap-chole");
+  await mock("sim-lap-chole", (j) => rrMock(j, { etco2: false }));
+  await load();
+  const labels = await tileLabels();
+  assert.ok(!labels.includes("EtCO₂") && labels.includes("RR"), labels.join(","));
+  assert.equal(await player().locator('[data-trace="etco2"]').count(), 0);
+  await unmock("sim-lap-chole");
+});
+await check("RR-UI3 RR trace scales to its data with minimum span 8", async () => {
+  await mock("sim-lap-chole", (j) => rrMock(j));
+  await load();
+  await page.getByRole("button", { name: "Night", exact: true }).click();
+  await page.locator('input[aria-label="Case time"]').first().fill(String(10 * 60000));
+  await page.waitForTimeout(200);
+  const d = await player().locator('[data-trace="rr"]').getAttribute("d");
+  const ys = [...d.matchAll(/[ML]([\d.]+),(-?[\d.]+)/g)].map((m) => Number(m[2]));
+  // rr 14 and 18 in a 5-row band: span 4 is widened to 8, so the two levels differ by half the band height, not all of it
+  const spread = Math.max(...ys) - Math.min(...ys);
+  const band = (132 - 18) / 5 - 4;
+  assert.ok(spread > 0.3 * band && spread < 0.7 * band, `spread ${spread} of band ${band}`);
+  await unmock("sim-lap-chole");
+});
+await check("RR-UI4 five tiles fit at 1440 and 390 with no sideways scroll", async () => {
+  await mock("sim-lap-chole", (j) => rrMock(j));
+  for (const size of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) {
+    const ctx = await browser.newContext({ viewport: size });
+    const p = await ctx.newPage();
+    await p.route("**/api/cases/sim-lap-chole", async (route) => { const json = await (await route.fetch()).json(); rrMock(json); await route.fulfill({ json }); });
+    await p.goto(url, { waitUntil: "networkidle" });
+    await p.waitForTimeout(500);
+    const got = await p.evaluate(() => {
+      const box = document.querySelector("[data-vitals-tiles]");
+      const kids = [...box.children].map((c) => c.getBoundingClientRect());
+      return { n: kids.length, right: Math.max(...kids.map((k) => k.right)), left: Math.min(...kids.map((k) => k.left)), tops: new Set(kids.map((k) => Math.round(k.top))).size, scroll: document.documentElement.scrollWidth - document.documentElement.clientWidth, boxScroll: box.scrollWidth - box.clientWidth };
+    });
+    assert.equal(got.n, 5, `${size.width}: tiles`);
+    assert.ok(got.left >= -0.5 && got.right <= size.width + 0.5, `${size.width}: tiles inside the screen`);
+    assert.ok(got.scroll <= 0 && got.boxScroll <= 0, `${size.width}: sideways scroll ${got.scroll}/${got.boxScroll}`);
+    assert.ok(size.width >= 1000 ? got.tops === 1 : got.tops <= 2, `${size.width}: rows ${got.tops}`);
+    await ctx.close();
+  }
+  await unmock("sim-lap-chole");
+});
+await check("RR-UI5 Night chat answers respiratory rate and ventilation changes from the rows, or Not in this record.", async () => {
+  const ask = async (q) => {
+    await page.getByPlaceholder("Ask the case record…").fill(q);
+    await page.getByRole("button", { name: "Ask case record" }).click();
+    await page.waitForTimeout(200);
+    return flat(await page.locator("section:has-text('Night queries')").first().innerText());
+  };
+  await mock("sim-lap-chole", (j) => rrMock(j));
+  await load();
+  await page.getByRole("button", { name: "Night", exact: true }).click();
+  const a = await ask("What was the respiratory rate?");
+  assert.ok(a.includes("14 to 18 per minute") && a.includes("14 to 18 at T+0:10:00"), a.slice(0, 300));
+  assert.ok((await ask("Any ventilation changes?")).includes("14 to 18 at T+0:10:00"));
+  await unmock("sim-lap-chole");
+  await mock("sim-lap-chole", (j) => rrMock(j, { rr: false }));
+  await load();
+  await page.getByRole("button", { name: "Night", exact: true }).click();
+  for (const q of ["What was the respiratory rate?", "Any ventilation changes?"]) assert.ok((await ask(q)).includes("Not in this record."), q);
+  await unmock("sim-lap-chole");
+});
+if (haveTkr) await check("RR-UI6 TKR: no EtCO2 tile (pack has none), RR tile and RR trace shown", async () => {
+  await load(TKR);
+  const labels = await tileLabels();
+  assert.ok(!labels.includes("EtCO₂"), labels.join(","));
+  const hasRr = (await (await fetch(`${url}/api/cases/${TKR}`)).json()).physio.some((r) => r.rr !== null);
+  if (hasRr) { assert.ok(labels.includes("RR"), labels.join(",")); assert.equal(await player().locator('[data-trace="rr"]').count(), 1); }
 });
 
 await check("0 console errors", async () => assert.deepEqual(consoleErrors, []));

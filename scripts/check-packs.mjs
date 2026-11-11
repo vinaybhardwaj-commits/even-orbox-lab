@@ -839,5 +839,38 @@ check("R3-9 seeded packs on disk: blood-loss reconcile value and Heard cites amo
   }
 });
 
+// ---- demo-ui-rr: respiratory rate
+const rrRows = (pairs) => pairs.map(([t, rr]) => sample(t * 1000, { hr: 70, rr }));
+const rrPack = (rows) => ({ ...bare(null), physio: rows });
+check("RR1 'What was the respiratory rate?' gives the range and the changes of 2 or more that stayed", () => {
+  const pack = rrPack(rrRows([[0, 14], [60, 14], [120, 15], [180, 18], [240, 18], [300, 18], [360, 12], [420, 12], [480, 13]]));
+  const range = extractiveAnswer("What was the respiratory rate?", pack).answer;
+  assert.ok(range.includes("12 to 18"), range);
+  assert.ok(range.includes("14 to 18 at T+0:03:00") && range.includes("18 to 12 at T+0:06:00"), range);
+  assert.ok(!range.includes("T+0:02:00"), "a change of 1 is not listed");
+  const vent = extractiveAnswer("Any ventilation changes?", pack).answer;
+  assert.ok(vent.includes("12 to 18") && vent.includes("T+0:06:00"), vent);
+});
+check("RR2 a spike that does not stay is not a change; steady rate has none", () => {
+  const spike = rrPack(rrRows([[0, 14], [60, 14], [120, 20], [180, 14], [240, 14]]));
+  const a = extractiveAnswer("Any ventilation changes?", spike).answer;
+  assert.ok(a.includes("14 to 20") && a.includes("No change of 2 or more"), a);
+  const flat = extractiveAnswer("What was the respiratory rate?", rrPack(rrRows([[0, 12], [60, 12]]))).answer;
+  assert.ok(flat.includes("12 per minute throughout"), flat);
+});
+check("RR3 no rr values: Not in this record.", () => {
+  const none = rrPack([sample(0, { hr: 70 }), sample(60000, { hr: 71 })]);
+  for (const q of ["What was the respiratory rate?", "Any ventilation changes?"]) assert.equal(extractiveAnswer(q, none).answer, MISS, q);
+});
+check("RR4 on disk: TKR and open packs carry rr values and answer from them; tracePath draws rr", () => {
+  for (const key of ["tkr", "open"]) {
+    if (!packs[key].physio.some((row) => row.rr !== null)) continue;
+    const a = extractiveAnswer("What was the respiratory rate?", packs[key]).answer;
+    assert.ok(/ranged \d+ to \d+ per minute|throughout/.test(a), `${key}: ${a}`);
+  }
+  const d = tracePath(rrRows([[0, 14], [10, 15], [20, 16]]), "rr", xy);
+  assert.equal((d.match(/L/g) ?? []).length, 2);
+});
+
 console.log(failures ? `\n${failures} check(s) FAILED` : "\nall checks passed");
 process.exit(failures ? 1 : 0);

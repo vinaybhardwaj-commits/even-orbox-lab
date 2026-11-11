@@ -59,7 +59,7 @@ function emptyRow(sample: PhysioSample): boolean {
  */
 export function tracePath(
   samples: PhysioSample[],
-  key: "hr" | "sys" | "dia" | "spo2" | "etco2",
+  key: "hr" | "sys" | "dia" | "spo2" | "etco2" | "rr",
   point: (t: number, value: number) => [number, number],
 ): string {
   const valid: PhysioSample[] = [];

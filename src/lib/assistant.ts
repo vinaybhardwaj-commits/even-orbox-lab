@@ -145,6 +145,32 @@ function findRecord(pack: CasePack, pattern: RegExp, kinds: RegExp | null, limit
   return picked.length ? { answer: picked.map((item) => item.answer).join(" "), ids: picked.map((item) => item.id) } : null;
 }
 
+/** A question about respiratory rate or ventilation changes. */
+const RESP_Q = /respiratory rate|resp(iration)? rate|breathing rate|\brr\b|ventilat\w*/i;
+
+/** Respiratory rate from the physio rows: its range, and where it changed by 2 or more and stayed. */
+function respiratoryAnswer(pack: CasePack): Found {
+  const rows = pack.physio.filter((sample) => sample.rr !== null) as (typeof pack.physio[number] & { rr: number })[];
+  if (!rows.length) return miss;
+  const values = rows.map((row) => row.rr);
+  const lo = Math.min(...values);
+  const hi = Math.max(...values);
+  const changes: string[] = [];
+  let base = rows[0].rr;
+  rows.forEach((row, i) => {
+    const next = rows[i + 1];
+    // A change stays when the next row is still near the new value.
+    if (Math.abs(row.rr - base) >= 2 && next && Math.abs(next.rr - row.rr) < 2) {
+      changes.push(`${base} to ${row.rr} at ${clock(row.t)}`);
+      base = row.rr;
+    }
+  });
+  const range = lo === hi ? `Respiratory rate ${lo} per minute throughout.` : `Respiratory rate ranged ${lo} to ${hi} per minute.`;
+  const shown = changes.slice(0, 6);
+  const more = changes.length > shown.length ? ` and ${changes.length - shown.length} more` : "";
+  return { answer: shown.length ? `${range} Changed by 2 or more and stayed: ${shown.join("; ")}${more}.` : `${range} No change of 2 or more that stayed.`, ids: [] };
+}
+
 function answerFor(question: string, pack: CasePack): Found {
   const q = question.toLowerCase().trim();
   if (blame.test(q)) {
@@ -169,6 +195,7 @@ function answerFor(question: string, pack: CasePack): Found {
     if (NOT_HELD.test(q)) return miss;
     return afterOpAntibiotic(pack);
   }
+  if (RESP_Q.test(q)) return respiratoryAnswer(pack);
   const authored = questionAnswer(pack, question) ?? topicAnswers(pack, question);
   if (authored) return authored;
   if (/capture gaps?|gaps? in (the )?(capture|record)/.test(q)) {
