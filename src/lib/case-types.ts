@@ -178,7 +178,7 @@ export type PackAnswer = {
 };
 
 /** One alarm span from the device log (onset to end). */
-export type AlarmSpan = { id: string; t_start: number; t_end: number; label: string };
+export type AlarmSpan = { id: string; t_start: number; t_end: number; label: string; still_active?: boolean };
 
 export type CasePack = {
   manifest: CaseManifest;

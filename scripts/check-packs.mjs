@@ -27,13 +27,14 @@ const privateBase = process.env.ORBOX_PRIVATE_CASES_DIR;
 const linked = mkdtempSync(join(tmpdir(), "orbox-check-private-"));
 for (const name of existsSync(privateBase) ? readdirSync(privateBase) : []) symlinkSync(join(privateBase, name), join(linked, name));
 if (existsSync(MONITOR_SRC)) symlinkSync(MONITOR_SRC, join(linked, "test-monitor-20261110"));
+symlinkSync(join(process.cwd(), "scripts/fixtures/role-pack"), join(linked, "role-fixture"));
 process.env.ORBOX_PRIVATE_CASES_DIR = linked;
 
 const { readCase, listCases, parsePhysio, parseAlarms } = require(join(build, "read-case.js"));
 const { extractiveAnswer, GENERIC_QUESTIONS } = require(join(build, "assistant.js"));
 const { latestVital, latestArterial, tracePath } = require(join(build, "physio.js"));
 const { captionModelLine } = require(join(build, "captions.js"));
-const { hasKinds, isClinical, kindWord, topicLabel } = require(join(build, "transcript.js"));
+const { hasKinds, isClinical, kindWord, topicLabel, speakerLabel, speakerPrefix } = require(join(build, "transcript.js"));
 
 let failures = 0;
 const check = (name, fn) => {
@@ -45,6 +46,7 @@ const kindOf = Object.fromEntries(list.map((item) => [item.id, item.kind]));
 const IDS = { tkr: "x7TDbyB4H9FOgRwUZDWl", lap: "sim-lap-chole", open: "open-maxfac-hyled", trackA: "track-a" };
 const packs = {};
 for (const [key, id] of Object.entries(IDS)) packs[key] = await readCase(id);
+packs.fixture = await readCase("role-fixture");
 if (existsSync(MONITOR_SRC)) packs.monitor = await readCase("test-monitor-20261110");
 
 check("four packs listed", () => {
@@ -380,9 +382,9 @@ check("C TKR: 10 s monitor rows and cuff readings; alarm spans from the device l
   assert.ok(/Monitor alarms: /.test(text), text);
   assert.deepEqual(extractiveAnswer("Any alarms?", { ...packs.tkr, role: null }).citations.map((c) => c.artefact_id), alarms.map((item) => item.id));
 });
-check("C parseAlarms: pairs onset and end by alarm_key; unmatched onset is a point", () => {
+check("C parseAlarms: pairs onset and end by alarm_key; unmatched onset runs to the last row", () => {
   const spans = parseAlarms('{"t_rel_ms":1000,"event":"alarm onset: HR HIGH","alarm_key":"A"}\n{"t_rel_ms":2000,"event":"alarm onset: SpO2 LOW","alarm_key":"B"}\n{"t_rel_ms":5000,"event":"alarm end: HR HIGH","alarm_key":"A"}\n');
-  assert.deepEqual(spans.map((item) => [item.label, item.t_start, item.t_end]), [["HR HIGH alarm", 1000, 5000], ["SpO2 LOW alarm", 2000, 2000]]);
+  assert.deepEqual(spans.map((item) => [item.label, item.t_start, item.t_end]), [["HR HIGH alarm", 1000, 5000], ["SpO2 LOW alarm", 2000, 5000]]);
   assert.deepEqual(parseAlarms(null), []);
 });
 check("D1 trace limit: median of spacings that did not lift, capped at 120 s", () => {
@@ -436,6 +438,68 @@ check("D3 time out and alarm patterns are word-bounded", () => {
 check("D7 Night heading keys on film available", () => {
   const source = readFileSync(join(root, "src/components/or-box.tsx"), "utf8");
   assert.ok(/pack\.video\.kind === "none" \|\| !pack\.availability\.mediaField \? "Case timeline and case record chat"/.test(source));
+});
+
+// ---- demo-ui-fix: A1 A3 A4 A5 C, B source checks
+const bare = (roleData, extra = {}) => ({ ...packs.fixture, role: roleData, alarms: [], events: [], clips: [], timeline: [], watchlist: [], handoff: { summary: "", actions: [] }, meta: { ...packs.fixture.meta, medications: [] }, transcript: [], ...extra });
+check("A1 out-of-record guard runs before pack answers", () => {
+  const pack = bare({ answers: { antibiotics: { answer: "Cefazolin 2 g at incision." } } });
+  assert.equal(extractiveAnswer("What antibiotics were mentioned?", pack).answer, "Cefazolin 2 g at incision.");
+  for (const q of ["Were antibiotics continued on the ward?", "Any antibiotics after handover?"]) assert.equal(extractiveAnswer(q, pack).answer, MISS, q);
+});
+check("A4 a question naming two topics answers both; the unanswered topic says Not in this record.", () => {
+  const pack = bare({ answers: { blood_loss: { answer: "Blood loss 150 mL." } } });
+  const both = extractiveAnswer("What was the blood loss and was a drain left?", pack).answer;
+  assert.ok(both.includes("Blood loss 150 mL.") && both.includes("Drain: Not in this record."), both);
+  assert.equal(extractiveAnswer("What was the blood loss?", pack).answer, "Blood loss 150 mL.");
+  const two = bare({ answers: { blood_loss: { answer: "Blood loss 150 mL." }, drain: { answer: "One drain left." } } });
+  assert.equal(extractiveAnswer("What was the blood loss and was a drain left?", two).answer, "Blood loss 150 mL. One drain left.");
+});
+check("A3 a lasting change of cadence is learned: 10 s rows then 60 s rows draw a line", () => {
+  for (const [fast, slow] of [[10000, 60000], [1000, 60000]]) {
+    const rows = [];
+    for (let t = 0; t <= 600000; t += fast) rows.push(sample(t, { hr: 70 }));
+    for (let t = 660000; t <= 3600000; t += slow) rows.push(sample(t, { hr: 70 }));
+    const d = tracePath(rows, "hr", xy);
+    const dots = (d.match(/h0/g) ?? []).length;
+    assert.ok(dots <= 3, `${fast}->${slow}: ${dots} dots`);
+    assert.ok((d.match(/L/g) ?? []).length > 40, `${fast}->${slow}: slow rows are joined`);
+  }
+  const lone = [];
+  for (let t = 0; t <= 100000; t += 10000) lone.push(sample(t, { hr: 70 }));
+  lone.push(sample(400000, { hr: 70 }));
+  for (let t = 410000; t <= 500000; t += 10000) lone.push(sample(t, { hr: 70 }));
+  assert.equal(starts(tracePath(lone, "hr", xy)), 2, "one hole still lifts the pen");
+});
+check("A5 alarm pairing: in order, end without onset, onset without end, malformed line", () => {
+  const row = (t, event, key) => JSON.stringify({ t_rel_ms: t, event, alarm_key: key });
+  const two = parseAlarms([row(1000, "alarm onset: HR HIGH", "A"), row(2000, "alarm onset: HR HIGH", "A"), row(5000, "alarm end: HR HIGH", "A"), row(8000, "alarm end: HR HIGH", "A")].join("\n"));
+  assert.deepEqual(two.map((a) => [a.t_start, a.t_end]), [[1000, 5000], [2000, 8000]]);
+  const lone = parseAlarms([row(3000, "other"), row(4000, "alarm end: SpO2 LOW", "B"), row(9000, "alarm onset: APNEA", "C"), row(12000, "tail")].join("\n"));
+  const end = lone.find((a) => /SpO2/.test(a.label)), onset = lone.find((a) => /APNEA/.test(a.label));
+  assert.deepEqual([end.t_start, end.t_end], [3000, 4000]);
+  assert.deepEqual([onset.t_start, onset.t_end, onset.still_active], [9000, 12000, true]);
+  assert.equal(parseAlarms(`{bad\n${row(1, "alarm onset: X", "X")}\n${row(2, "alarm end: X", "X")}`).length, 1);
+  const chat = extractiveAnswer("Any alarms?", { ...packs.fixture, role: null }).answer;
+  assert.ok(/APNEA alarm at T\+0:01:10, still active at the end/.test(chat), chat);
+  assert.equal(packs.fixture.alarms.length, 4, "fixture device log loads despite its malformed line");
+});
+check("C speakerLabel maps theatre roles; speaker_N, unknown, empty and others have no label", () => {
+  const want = { surgeon: "Surgeon", assistant_surgeon: "Assistant", anaesthetist: "Anaesthetist", scrub_nurse: "Scrub nurse", circulating_nurse: "Circulating nurse", technician: "Technician", patient: "Patient" };
+  for (const [role, label] of Object.entries(want)) assert.equal(speakerLabel(role), label);
+  for (const role of ["speaker_0", "speaker_12", "unknown", "", "S1", undefined]) assert.equal(speakerLabel(role), "", String(role));
+  assert.equal(speakerPrefix("speaker_3"), "");
+  const said = extractiveAnswer("What was said about blood loss?", bare(null, { transcript: [{ id: "q1", t_rel_ms: 9000, role: "speaker_0", text: "blood loss is small", flags: [] }, { id: "q2", t_rel_ms: 19000, role: "surgeon", text: "blood loss is 100", flags: [] }] }));
+  assert.ok(!/speaker|Speaker/i.test(said.answer + said.citations.map((c) => c.label).join()), said.answer);
+  assert.ok(said.answer.includes("Surgeon: blood loss is 100"), said.answer);
+});
+check("B/A10 source: no flag words, no subline hedges, speech choice lives above the role switch", () => {
+  const ui = readFileSync(join(root, "src/components/or-box.tsx"), "utf8");
+  for (const text of ["low confidence", "Rule-derived", "Extractive reduction", "Scheduled chips remain", "Speaker "]) assert.ok(!ui.includes(text), text);
+  assert.ok(/useState<SpeechView \| null>/.test(ui) && !/const \[speechView, setSpeechView\]/.test(ui));
+  for (const file of ["public/cases/sim-lap-chole/meta.json", "public/cases/track-a/meta.json", "scripts/generate-cases.mjs"]) assert.ok(!/PSEUDO-LC|PSEUDONYMIZED ·/.test(readFileSync(join(root, file), "utf8")), file);
+  assert.equal(packs.lap.meta.patient, "73 M");
+  assert.equal(packs.trackA.meta.banner, "Mindray");
 });
 
 console.log(failures ? `\n${failures} check(s) FAILED` : "\nall checks passed");

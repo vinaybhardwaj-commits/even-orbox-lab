@@ -156,13 +156,31 @@ export function parsePhysio(value: string): PhysioSample[] {
     .sort((a, b) => a.t - b.t);
 }
 
-/** Pair "alarm onset: X" with the next "alarm end: X" of the same alarm_key. An onset with no end ends where it began. */
+/**
+ * Pair "alarm onset: X" with "alarm end: X" of the same alarm_key, in order (first onset with first end).
+ * An end with no onset starts at the first row of the file; an onset with no end runs to the last row and is
+ * marked still_active. A line that is not valid JSON is skipped.
+ */
 export function parseAlarms(value: string | null): AlarmSpan[] {
-  const rows = (parseJsonl<{ t_rel_ms?: unknown; event?: unknown; alarm_key?: unknown }>(value) ?? [])
-    .filter((row) => Number.isFinite(row.t_rel_ms) && typeof row.event === "string")
+  const rows = (value ?? "")
+    .split("\n")
+    .filter((line) => line.trim())
+    .flatMap((line) => {
+      try {
+        const row = JSON.parse(line) as { t_rel_ms?: unknown; event?: unknown; alarm_key?: unknown } | null;
+        return row && typeof row === "object" ? [row] : [];
+      } catch {
+        return [];
+      }
+    })
+    .filter((row) => typeof row.t_rel_ms === "number" && Number.isFinite(row.t_rel_ms) && typeof row.event === "string")
     .sort((a, b) => Number(a.t_rel_ms) - Number(b.t_rel_ms));
-  const open = new Map<string, AlarmSpan>();
+  if (!rows.length) return [];
+  const first = Number(rows[0].t_rel_ms);
+  const last = Number(rows[rows.length - 1].t_rel_ms);
+  const open = new Map<string, AlarmSpan[]>();
   const spans: AlarmSpan[] = [];
+  const labelOf = (name: string) => `${name.replace(/^MDC_EVT_/, "").replace(/_/g, " ")} alarm`;
   for (const row of rows) {
     const text = String(row.event);
     const onset = /^alarm onset:\s*(.+)$/i.exec(text);
@@ -172,14 +190,17 @@ export function parseAlarms(value: string | null): AlarmSpan[] {
     const key = typeof row.alarm_key === "string" && row.alarm_key ? row.alarm_key : name;
     const t = Number(row.t_rel_ms);
     if (onset) {
-      const span = { id: `alarm-${spans.length + 1}`, t_start: t, t_end: t, label: `${name.replace(/^MDC_EVT_/, "").replace(/_/g, " ")} alarm` };
-      open.set(key, span);
+      const span: AlarmSpan = { id: "", t_start: t, t_end: last, label: labelOf(name), still_active: true };
+      open.set(key, [...(open.get(key) ?? []), span]);
       spans.push(span);
     } else {
-      const span = open.get(key);
-      if (span) { span.t_end = Math.max(span.t_end, t); open.delete(key); }
+      const span = open.get(key)?.shift();
+      if (span) { span.t_end = Math.max(span.t_start, t); span.still_active = false; }
+      else spans.push({ id: "", t_start: first, t_end: t, label: labelOf(name) });
     }
   }
+  spans.sort((a, b) => a.t_start - b.t_start || a.t_end - b.t_end);
+  spans.forEach((span, index) => { span.id = `alarm-${index + 1}`; });
   return spans;
 }
 

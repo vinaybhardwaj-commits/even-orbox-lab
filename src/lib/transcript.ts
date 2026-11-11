@@ -28,3 +28,24 @@ export function kindWord(line: Tagged): string | null {
 export function topicLabel(topic: string | undefined): string {
   return (topic ?? "").replace(/[_]+/g, " ").trim();
 }
+
+const ROLE_LABELS: Record<string, string> = {
+  surgeon: "Surgeon",
+  assistant_surgeon: "Assistant",
+  anaesthetist: "Anaesthetist",
+  scrub_nurse: "Scrub nurse",
+  circulating_nurse: "Circulating nurse",
+  technician: "Technician",
+  patient: "Patient",
+};
+
+/** Theatre role for a transcript line. Empty for speaker_N, unknown, empty or anything else: no label is better than a number. */
+export function speakerLabel(role: string | undefined): string {
+  return ROLE_LABELS[(role ?? "").trim().toLowerCase()] ?? "";
+}
+
+/** "Surgeon: " before quoted speech, or nothing when the role is not a theatre role. */
+export function speakerPrefix(role: string | undefined): string {
+  const label = speakerLabel(role);
+  return label ? `${label}: ` : "";
+}

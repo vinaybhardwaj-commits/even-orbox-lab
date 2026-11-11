@@ -1,0 +1,10 @@
+{"id": "r0", "t_rel_ms": 60000, "t_end_ms": 65000, "role": "surgeon", "text": "Fixture line 0", "kind": "clinical", "clinical_topic": "fixture topic", "flags": ["low_conf_vad", "loop"]}
+{"id": "r1", "t_rel_ms": 90000, "t_end_ms": 95000, "role": "assistant_surgeon", "text": "Fixture line one is deliberately long so the Even Scribe line would widen the layout if it could. Fixture line one is deliberately long so the Even Scribe line would widen the layout if it could. Fixture line one is deliberately long so the Even Scribe line would widen the layout if it could. Fixture line one is deliberately long so the Even Scribe line would widen the layout if it could. ", "kind": "clinical", "clinical_topic": "fixture topic", "flags": []}
+{"id": "r2", "t_rel_ms": 120000, "t_end_ms": 125000, "role": "anaesthetist", "text": "Fixture line 2", "kind": "clinical", "clinical_topic": "fixture topic", "flags": []}
+{"id": "r3", "t_rel_ms": 150000, "t_end_ms": 155000, "role": "scrub_nurse", "text": "Fixture line 3", "kind": "chatter", "flags": []}
+{"id": "r4", "t_rel_ms": 180000, "t_end_ms": 185000, "role": "circulating_nurse", "text": "Fixture line 4", "kind": "chatter", "flags": []}
+{"id": "r5", "t_rel_ms": 210000, "t_end_ms": 215000, "role": "technician", "text": "Fixture line 5", "kind": "chatter", "flags": []}
+{"id": "r6", "t_rel_ms": 240000, "t_end_ms": 245000, "role": "patient", "text": "Fixture line 6", "kind": "chatter", "flags": []}
+{"id": "r7", "t_rel_ms": 270000, "t_end_ms": 275000, "role": "unknown", "text": "Fixture line 7", "kind": "chatter", "flags": []}
+{"id": "r8", "t_rel_ms": 300000, "t_end_ms": 305000, "role": "speaker_3", "text": "Fixture line 8", "kind": "chatter", "flags": []}
+{"id": "r9", "t_rel_ms": 330000, "t_end_ms": 335000, "role": "", "text": "Fixture line 9", "kind": "chatter", "flags": []}

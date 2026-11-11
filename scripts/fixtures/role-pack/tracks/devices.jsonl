@@ -1,0 +1,8 @@
+{"t_rel_ms": 10000, "event": "alarm onset: HR HIGH", "alarm_key": "A"}
+{"t_rel_ms": 20000, "event": "alarm onset: HR HIGH", "alarm_key": "A"}
+{not json
+{"t_rel_ms": 30000, "event": "alarm end: HR HIGH", "alarm_key": "A"}
+{"t_rel_ms": 40000, "event": "alarm end: HR HIGH", "alarm_key": "A"}
+{"t_rel_ms": 50000, "event": "alarm end: SpO2 LOW", "alarm_key": "B"}
+{"t_rel_ms": 70000, "event": "alarm onset: APNEA", "alarm_key": "C"}
+{"t_rel_ms": 90000, "event": "lead check"}

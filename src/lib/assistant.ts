@@ -1,4 +1,4 @@
-import { englishText, hasEnglish } from "./transcript";
+import { englishText, hasEnglish, speakerPrefix } from "./transcript";
 import type { AssistantAnswer, CasePack, Citation, PackAnswer } from "./case-types";
 
 /** Shown in the Night chat when a pack carries no quick_questions of its own. */
@@ -35,7 +35,7 @@ const cite = (pack: CasePack, id: string): Citation | null => {
     t_start: Math.max(0, turn.t_rel_ms - 5000),
     t_end: Math.min(pack.manifest.clock.duration_ms, turn.t_rel_ms + 10000),
     artefact_id: turn.id,
-    label: `${turn.role}: ${englishText(turn)}`,
+    label: `${speakerPrefix(turn.role)}${englishText(turn)}`,
   } : null;
 };
 
@@ -94,10 +94,21 @@ const TOPICS: [string, RegExp][] = [
   ["antibiotics", /antibiotic|antimicrobial|\bcef\w*/i],
 ];
 
-/** Every topic the question names that the pack answers itself; joined when there are several. */
+/** Every topic the question names, answered from the pack; joined when there are several. A named topic the pack does not answer says so. */
 function topicAnswers(pack: CasePack, question: string): Found | null {
-  const found = TOPICS.map(([key, pattern]) => (pattern.test(question) ? packAnswer(pack, key) : null)).filter((item): item is Found => Boolean(item));
+  const named = TOPICS.filter(([, pattern]) => pattern.test(question)).map(([key]) => ({ key, found: packAnswer(pack, key) }));
+  const found = named.map((item) => item.found).filter((item): item is Found => Boolean(item));
   if (!found.length) return null;
+  if (named.length > found.length) {
+    const missing = named.filter((item) => !item.found).map((item) => ({ name: item.key.replace(/_/g, " "), result: answerFor(item.key.replace(/_/g, " "), pack) }));
+    const rest = missing.map((item) => item.result);
+    const text = missing.map((item) => (item.result.answer === miss.answer ? `${item.name[0].toUpperCase()}${item.name.slice(1)}: ${miss.answer}` : item.result.answer));
+    return {
+      answer: [...found.map((item) => item.answer), ...text].join(" "),
+      ids: [...new Set([...found, ...rest].flatMap((item) => item.ids))],
+      extra: found.flatMap((item) => item.extra ?? []),
+    };
+  }
   const antibiotic = TOPICS[5][1].test(question) ? pack.role?.answers?.antibiotics?.derived_by : undefined;
   const answer = found.map((item) => item.answer).join(" ");
   return {
@@ -113,7 +124,7 @@ function findRecord(pack: CasePack, pattern: RegExp, kinds: RegExp | null, limit
   const lines = (pack.transcript ?? []).filter((line) => pattern.test(`${hasEnglish(line) ? line.text_en : ""} ${line.text}`));
   const picked = [
     ...events.map((item) => ({ answer: item.note || item.label, id: item.id })),
-    ...lines.map((line) => ({ answer: `${line.role}: ${englishText(line)}`, id: line.id })),
+    ...lines.map((line) => ({ answer: `${speakerPrefix(line.role)}${englishText(line)}`, id: line.id })),
   ].slice(0, limit);
   return picked.length ? { answer: picked.map((item) => item.answer).join(" "), ids: picked.map((item) => item.id) } : null;
 }
@@ -123,9 +134,9 @@ function answerFor(question: string, pack: CasePack): Found {
   if (blame.test(q)) {
     return { answer: "This record can describe documented events and responses, but it does not score people or determine fault.", ids: [] };
   }
+  if (notInRecord.test(q)) return miss;
   const authored = questionAnswer(pack, question) ?? topicAnswers(pack, question);
   if (authored) return authored;
-  if (notInRecord.test(q)) return miss;
   if (/capture gaps?|gaps? in (the )?(capture|record)/.test(q)) {
     const gaps = pack.events.filter((item) => /gap/i.test(item.kind)).slice(0, 4);
     return gaps.length ? { answer: gaps.map((item) => item.note || item.label).join(" "), ids: gaps.map((item) => item.id) } : miss;
@@ -135,7 +146,7 @@ function answerFor(question: string, pack: CasePack): Found {
     if (alarms.length) {
       const shown = alarms.slice(0, 4);
       const more = alarms.length > shown.length ? ` and ${alarms.length - shown.length} more` : "";
-      return { answer: `Monitor alarms: ${shown.map((item) => `${item.label} at ${clock(item.t_start)}`).join("; ")}${more}.`, ids: shown.map((item) => item.id) };
+      return { answer: `Monitor alarms: ${shown.map((item) => `${item.label} at ${clock(item.t_start)}${item.still_active ? ", still active at the end of the record" : ""}`).join("; ")}${more}.`, ids: shown.map((item) => item.id) };
     }
     return findRecord(pack, ALARM, /process|device|gap/i) ?? miss;
   }
@@ -243,7 +254,7 @@ function answerFor(question: string, pack: CasePack): Found {
     ...pack.events.map((item) => ({ answer: item.note, id: item.id, text: `${item.label} ${item.note}` })),
     ...pack.clips.map((item) => ({ answer: item.note, id: item.id, text: `${item.title} ${item.note}` })),
     ...pack.timeline.map((item) => ({ answer: item.text, id: item.id, text: item.text })),
-    ...(pack.transcript ?? []).map((item) => ({ answer: `${item.role}: ${englishText(item)}`, id: item.id, text: `${hasEnglish(item) ? item.text_en : ""} ${item.text}` })),
+    ...(pack.transcript ?? []).map((item) => ({ answer: `${speakerPrefix(item.role)}${englishText(item)}`, id: item.id, text: `${hasEnglish(item) ? item.text_en : ""} ${item.text}` })),
     ...pack.watchlist.map((item) => ({ answer: item.detail, id: item.source, text: `${item.title} ${item.detail}` })),
     ...pack.handoff.actions.map((answer) => ({ answer, id: "", text: answer })),
     ...pack.meta.medications.map((medication) => ({ answer: `${medication} was given.`, id: "", text: medication })),

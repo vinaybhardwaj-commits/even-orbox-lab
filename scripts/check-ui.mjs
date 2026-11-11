@@ -11,7 +11,8 @@ import { launch, lapRoleText } from "./ui-text.mjs";
 
 const root = process.cwd();
 const port = Number(process.env.PORT ?? 43391);
-const url = `http://localhost:${port}`;
+const host = process.env.HOST ?? "localhost";
+const url = `http://${host}:${port}`;
 const work = mkdtempSync(join(tmpdir(), "orbox-ui-"));
 const priv = join(work, "private");
 const store = join(work, "store");
@@ -36,6 +37,8 @@ symlinkSync(outside, join(priv, "evil-dir/media"));
 pack(join(priv, "evil-file"));                       // a file inside media/ is a symlink out of the pack
 mkdirSync(join(priv, "evil-file/media/field"), { recursive: true });
 symlinkSync(join(outside, "secret.mp4"), join(priv, "evil-file/media/field/leak.mp4"));
+
+symlinkSync(join(root, "scripts/fixtures/role-pack"), join(priv, "role-fixture")); // theatre roles, tagged lines, tricky device log
 
 // The composed TKR pack, when this machine has it: linked into the private folder, never copied.
 const TKR = "x7TDbyB4H9FOgRwUZDWl";
@@ -197,7 +200,7 @@ await check("F2 trace path is broken across a gap with no rows", async () => {
   await unmock("sim-lap-chole");
 });
 
-await check("F10 + text_en: flags in words or a dot; English main line with original beneath", async () => {
+await check("F10 + text_en: flags only as a dot; English main line with original beneath", async () => {
   await mock("track-a", (j) => {
     j.availability.transcript = true;
     j.transcript = [
@@ -210,9 +213,9 @@ await check("F10 + text_en: flags in words or a dot; English main line with orig
   const pane = page.locator("[data-transcript-pane]");
   const text = await pane.innerText();
   for (const raw of ["roof_empty", "low_conf_vad", "run_collapsed", "roof empty"]) assert.ok(!text.includes(raw), raw);
-  assert.ok(/low confidence/i.test(text) && /loop/i.test(text));
-  assert.equal(await pane.locator('[data-flag="hidden"]').count(), 1);
-  assert.equal(await pane.locator('[data-flag="hidden"]').getAttribute("title"), "Capture note");
+  assert.ok(!/low confidence|loop/i.test(text), "no flag words");
+  assert.equal(await pane.locator('[data-flag="hidden"]').count(), 2, "one dot per flagged line");
+  assert.equal(await pane.locator('[data-flag="hidden"]').first().getAttribute("title"), "Capture note");
   const first = pane.locator("[data-line=a1]");
   assert.ok((await first.innerText()).startsWith("T+0:00") && (await first.innerText()).includes("hello wound"));
   assert.equal(await first.locator("[data-original]").innerText(), "नमस्ते घाव");
@@ -421,6 +424,127 @@ if (haveTkr) {
     assert.ok((await page.locator("body").innerText()).includes("NIBP"), "cuff label");
   });
 }
+
+// ---- demo-ui-fix (A2 A10 B C)
+const FIX = "role-fixture";
+const flat = (text) => text.replace(/\s+/g, " ");
+const CASE_IDS = ["sim-lap-chole", "track-a", FIX, ...(haveTkr ? [TKR] : [])];
+const ROLE_NAMES = ["Surgeon", "PACU", "Night"];
+await check("A2 no sideways scroll at 390x844 on any case or view, Even Scribe line included", async () => {
+  const ctx = await browser.newContext({ viewport: { width: 390, height: 844 } });
+  const p = await ctx.newPage();
+  for (const id of CASE_IDS) {
+    await p.goto(url, { waitUntil: "networkidle" });
+    if (id !== "sim-lap-chole") await p.selectOption("#case-select", id);
+    await p.waitForTimeout(600);
+    for (const role of ROLE_NAMES) {
+      await p.getByRole("button", { name: role, exact: true }).click();
+      await p.waitForTimeout(300);
+      const lane = p.locator("[data-lane=SPEECH] button");
+      if (await lane.count() > 1) { await lane.nth(1).evaluate((el) => el.click()); await p.waitForTimeout(300); }
+      const width = await p.evaluate(() => document.documentElement.scrollWidth);
+      assert.equal(width, 390, `${id}/${role} scrollWidth ${width}`);
+    }
+  }
+  await ctx.close();
+});
+await check("C roles: lines carry theatre roles, speaker_N/unknown/empty carry none, no gap; NOW line and select", async () => {
+  await load(FIX);
+  await page.getByRole("button", { name: "Night", exact: true }).click();
+  await page.waitForTimeout(300);
+  await page.locator('[data-view="all"]').click();
+  const rows = page.locator("[data-transcript-pane] [data-line]");
+  assert.equal(await rows.count(), 10);
+  const want = ["Surgeon", "Assistant", "Anaesthetist", "Scrub nurse", "Circulating nurse", "Technician", "Patient", "", "", ""];
+  for (let i = 0; i < want.length; i += 1) {
+    const text = flat(await rows.nth(i).innerText());
+    if (want[i]) assert.ok(text.toUpperCase().includes(want[i].toUpperCase()), `row ${i}: ${text}`);
+    else assert.ok(!/speaker|unknown/i.test(text), `row ${i}: ${text}`);
+  }
+  assert.ok(!/speaker \d|unknown/i.test(await page.locator("main").innerText()), "no speaker numbers anywhere");
+  await page.locator("[data-lane=SPEECH] button").nth(0).evaluate((el) => el.click());
+  await page.waitForTimeout(300);
+  assert.match(flat(await page.locator("main").innerText()), /Assistant NOW ?Fixture line one/i);
+  await page.locator("[data-lane=SPEECH] button").nth(9).evaluate((el) => el.click());
+  await page.waitForTimeout(300);
+  const now = flat(await page.locator("main").innerText());
+  assert.ok(/NOW ?Fixture line 9/.test(now), "unlabelled NOW line");
+  assert.ok(!/(Surgeon|Assistant|Patient|Speaker \d|Unknown) NOW ?Fixture line 9/i.test(now));
+  const fit = await page.evaluate(() => {
+    const select = document.querySelector("#case-select");
+    const style = getComputedStyle(select);
+    const ctx = document.createElement("canvas").getContext("2d");
+    ctx.font = `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+    const text = select.selectedOptions[0].textContent;
+    return { need: ctx.measureText(text).width + parseFloat(style.paddingLeft) + parseFloat(style.paddingRight) + 12, have: select.getBoundingClientRect().width, title: select.title, text };
+  });
+  assert.ok(fit.have >= fit.need, `select ${fit.have}px for ${Math.round(fit.need)}px: ${fit.text}`);
+  assert.ok(fit.title.includes("Role fixture"), "select has a title");
+});
+await check("A10 Clinical / All choice survives a role switch; a pack with no clinical lines opens on All", async () => {
+  await load(FIX);
+  await page.getByRole("button", { name: "Night", exact: true }).click();
+  await page.waitForTimeout(300);
+  assert.equal(await page.locator("[data-transcript-pane] [data-line]").count(), 3, "opens on Clinical");
+  await page.locator('[data-view="all"]').click();
+  for (const role of ["Surgeon", "Night"]) {
+    await page.getByRole("button", { name: role, exact: true }).click();
+    await page.waitForTimeout(300);
+    assert.equal(await page.locator('[data-view="all"]').first().getAttribute("aria-pressed"), "true", `${role} keeps All`);
+  }
+  await page.locator('[data-view="clinical"]').click();
+  await page.getByRole("button", { name: "PACU", exact: true }).click();
+  await page.getByRole("button", { name: "Night", exact: true }).click();
+  await page.waitForTimeout(300);
+  assert.equal(await page.locator('[data-view="clinical"]').first().getAttribute("aria-pressed"), "true", "keeps Clinical");
+  await mock(FIX, (j) => { j.transcript.forEach((l) => { l.kind = "chatter"; }); });
+  await load(FIX);
+  await page.getByRole("button", { name: "Night", exact: true }).click();
+  await page.waitForTimeout(300);
+  assert.equal(await page.locator('[data-view="all"]').first().getAttribute("aria-pressed"), "true");
+  assert.equal(await page.locator("[data-transcript-pane] [data-line]").count(), 10);
+  await unmock(FIX);
+});
+await check("B no flag words on transcript lines; capture-note dot stays; hedge sublines gone", async () => {
+  await load(FIX);
+  await page.getByRole("button", { name: "Night", exact: true }).click();
+  await page.waitForTimeout(300);
+  const pane = page.locator("[data-transcript-pane]");
+  assert.ok(!/low confidence|loop/i.test(await pane.innerText()));
+  assert.ok(await pane.locator('[title="Capture note"]').count() >= 1);
+  for (const role of ROLE_NAMES) {
+    await page.getByRole("button", { name: role, exact: true }).click();
+    await page.waitForTimeout(250);
+    assert.ok(!/Rule-derived|Extractive reduction|Scheduled chips remain/i.test(await page.locator("main").innerText()), role);
+  }
+  await load();
+  await page.getByRole("button", { name: "PACU", exact: true }).click();
+  assert.ok(!(await page.locator("main").innerText()).includes("Rule-derived"));
+});
+await check("B wide regex over text, title, aria-label, alt, placeholder: 4 cases x 3 views x 1440/390", async () => {
+  const wide = /pseudo|simulat|synthetic|generated|spoof|fake|demo|draft|unverified|not verified|low confidence|rule-derived|internal|real case/i;
+  const hits = new Set();
+  for (const size of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) {
+    const ctx = await browser.newContext({ viewport: size });
+    const p = await ctx.newPage();
+    for (const id of CASE_IDS) {
+      await p.goto(url, { waitUntil: "networkidle" });
+      if (id !== "sim-lap-chole") await p.selectOption("#case-select", id);
+      await p.waitForTimeout(500);
+      for (const role of ROLE_NAMES) {
+        await p.getByRole("button", { name: role, exact: true }).click();
+        await p.waitForTimeout(250);
+        const text = await p.evaluate(() => [document.body.innerText, ...[...document.querySelectorAll("[title],[aria-label],[alt],[placeholder]")].flatMap((n) => [n.getAttribute("title"), n.getAttribute("aria-label"), n.getAttribute("alt"), n.getAttribute("placeholder")])].join("\n"));
+        for (const line of text.split("\n")) { const m = line.match(wide); if (m) hits.add(`${m[0].toLowerCase()} @ ${id}/${role}/${size.width}: ${line.trim().slice(0, 60)}`); }
+      }
+    }
+    await ctx.close();
+  }
+  // "draft" in the note agent belongs to another lane; everything else must be gone.
+  const rest = [...hits].filter((hit) => !/^draft @ /.test(hit));
+  if (hits.size) console.log(`  wide-regex hits left: ${[...hits].join(" | ")}`);
+  assert.deepEqual(rest, []);
+});
 
 await check("0 console errors", async () => assert.deepEqual(consoleErrors, []));
 if (process.env.UI_DEBUG) console.log(consoleErrors.slice(0, 5));

@@ -31,7 +31,7 @@ import type {
 import { extractiveAnswer, GENERIC_QUESTIONS } from "@/lib/assistant";
 import { loadCase } from "@/lib/load-case";
 import { captionModelLine } from "@/lib/captions";
-import { englishText, hasEnglish, hasKinds, isClinical, kindWord, topicLabel } from "@/lib/transcript";
+import { englishText, hasEnglish, hasKinds, isClinical, kindWord, speakerLabel, topicLabel } from "@/lib/transcript";
 import { latestArterial, latestVital, tracePath } from "@/lib/physio";
 
 const KIND_TAG = { none: "No video", lap: "Lap", open: "Open field" } as const;
@@ -68,7 +68,7 @@ function TopBar({
           <span className="hidden text-xs font-semibold tracking-[0.16em] text-zinc-300 sm:block">EVEN / BOX</span>
         </div>
         <label className="sr-only" htmlFor="case-select">Case</label>
-        <select id="case-select" value={caseId} onChange={(event) => onCase(event.target.value)} className="h-11 min-w-0 flex-1 rounded-sm border border-zinc-700 bg-zinc-900 px-2 text-sm font-medium text-zinc-100 outline-none focus:border-zinc-500 sm:h-8 sm:max-w-80 sm:flex-none sm:text-xs">
+        <select id="case-select" title={cases.find((item) => item.id === caseId)?.label} value={caseId} onChange={(event) => onCase(event.target.value)} className="h-11 min-w-0 flex-1 rounded-sm border border-zinc-700 bg-zinc-900 px-2 text-sm font-medium text-zinc-100 outline-none focus:border-zinc-500 sm:h-8 sm:max-w-[44rem] sm:flex-none sm:text-xs">
           {cases.map((item) => <option key={item.id} value={item.id}>{item.label} · {KIND_TAG[item.kind]}</option>)}
         </select>
         <div className="flex w-full gap-0.5 rounded-sm border border-zinc-700 bg-zinc-900 p-0.5 sm:w-auto sm:gap-0" aria-label="Role switcher">
@@ -388,15 +388,9 @@ function speechItems(pack: CasePack) {
     id: line.id,
     t_start: line.t_rel_ms,
     t_end: Math.max(line.t_rel_ms, line.t_end_ms ?? line.t_rel_ms),
-    label: `${speakerLabel(line.role)}`,
+    label: speakerLabel(line.role),
     clinical: hasKinds(pack.transcript ?? []) ? isClinical(line) : undefined,
   }));
-}
-
-function speakerLabel(role: string) {
-  const match = /^speaker_(\d+)$/i.exec(role);
-  if (match) return `Speaker ${match[1]}`;
-  return role === "unknown" ? "Unknown" : role;
 }
 
 function buildLanes(pack: CasePack): Lane[] {
@@ -442,7 +436,7 @@ function BlendedTimeline({ pack, playhead, onSeek, tall = false, speechView }: {
   const activeTranscript = lines.filter((line) => (!clinicalOnly || isClinical(line)) && Math.abs(line.t_rel_ms - playhead) < 45000).at(-1);
   const lanes = buildLanes(pack);
   return (
-    <div className="border-y border-zinc-800 bg-[#090b0c]">
+    <div className="min-w-0 overflow-hidden border-y border-zinc-800 bg-[#090b0c]">
       <Trace pack={pack} playhead={playhead} onSeek={onSeek} tall={tall} />
       <div className="relative">
         {lanes.map((lane) => (
@@ -452,7 +446,7 @@ function BlendedTimeline({ pack, playhead, onSeek, tall = false, speechView }: {
               {lane.items.map((item) => {
                 const wide = item.t_end - item.t_start > 5000;
                 return (
-                  <button key={item.id} data-clinical={item.clinical === undefined ? undefined : String(item.clinical)} onClick={() => onSeek(item.t_start)} title={`${timecode(item.t_start, true)} · ${item.label}`} aria-label={`Seek to ${timecode(item.t_start, true)} · ${item.label}`} className={`absolute top-1 h-6 min-w-px border border-black/40 sm:h-4 ${laneMarkColour(lane, item)} ${wide ? "rounded-sm opacity-75" : "w-px opacity-80 sm:w-px"}`} style={{ left: `${(item.t_start / duration) * 100}%`, width: wide ? `${Math.max(0.4, ((item.t_end - item.t_start) / duration) * 100)}%` : undefined }} />
+                  <button key={item.id} data-clinical={item.clinical === undefined ? undefined : String(item.clinical)} onClick={() => onSeek(item.t_start)} title={[timecode(item.t_start, true), item.label].filter(Boolean).join(" · ")} aria-label={["Seek to", timecode(item.t_start, true), ...(item.label ? ["·", item.label] : [])].join(" ")} className={`absolute top-1 h-6 min-w-px border border-black/40 sm:h-4 ${laneMarkColour(lane, item)} ${wide ? "rounded-sm opacity-75" : "w-px opacity-80 sm:w-px"}`} style={{ left: `${(item.t_start / duration) * 100}%`, width: wide ? `${Math.max(0.4, ((item.t_end - item.t_start) / duration) * 100)}%` : undefined }} />
                 );
               })}
               {lane.items.length === 0 && <span className="absolute inset-y-0 left-2 flex items-center font-mono text-[8px] uppercase tracking-wider text-zinc-700">none in this pack</span>}
@@ -461,31 +455,28 @@ function BlendedTimeline({ pack, playhead, onSeek, tall = false, speechView }: {
           </div>
         ))}
       </div>
-      <div className="flex min-h-9 items-center gap-2 border-t border-zinc-800 px-3 py-2">
+      <div className="flex min-h-9 min-w-0 items-center gap-2 overflow-hidden border-t border-zinc-800 px-3 py-2">
         <Mic2 className={`size-3 ${activeTranscript ? "text-emerald-300" : "text-zinc-700"}`} />
         <span className="font-mono text-[8px] font-bold uppercase tracking-widest text-zinc-600">Even Scribe</span>
-        {activeTranscript ? <p className="truncate text-[10px] text-zinc-300"><span className="mr-2 font-mono font-bold text-emerald-300">{speakerLabel(activeTranscript.role)} NOW</span>{englishText(activeTranscript)}</p> : <p className="text-[10px] text-zinc-700">{clinicalOnly ? "No clinical speech at this minute" : "No speaker at this minute"}</p>}
+        {activeTranscript ? <p className="min-w-0 flex-1 truncate text-[10px] text-zinc-300"><span className="mr-2 font-mono font-bold text-emerald-300">{speakerLabel(activeTranscript.role) ? `${speakerLabel(activeTranscript.role)} NOW` : "NOW"}</span>{englishText(activeTranscript)}</p> : <p className="text-[10px] text-zinc-700">{clinicalOnly ? "No clinical speech at this minute" : "No speaker at this minute"}</p>}
       </div>
     </div>
   );
 }
 
-const FLAG_WORDS: Record<string, string> = { loop: "loop", low_conf_vad: "low confidence", low_confidence: "low confidence" };
-
-/** Known diarizer flags in plain words; the rest sit behind a small dot with a title. Never raw flag text. */
+/** Diarizer flags sit behind a small dot with a title. Never flag words or raw flag text. */
 function Flags({ flags }: { flags?: string[] }) {
   if (!flags?.length) return null;
-  const known = [...new Set(flags.filter((flag) => FLAG_WORDS[flag]).map((flag) => FLAG_WORDS[flag]))];
-  const other = flags.filter((flag) => !FLAG_WORDS[flag]);
-  return (
-    <>
-      {known.map((word) => <span key={word} className="ml-2 font-mono text-[8px] uppercase text-amber-400" data-flag="known">{word}</span>)}
-      {other.length > 0 && <span className="ml-2 inline-block size-1.5 rounded-full bg-zinc-600 align-middle" title="Capture note" data-flag="hidden" />}
-    </>
-  );
+  return <span className="ml-2 inline-block size-1.5 rounded-full bg-zinc-600 align-middle" title="Capture note" data-flag="hidden" />;
 }
 
 type SpeechView = "clinical" | "all";
+
+/** The view a pack opens on: Clinical, or All speech when no line is clinical. */
+function defaultSpeechView(pack: CasePack): SpeechView {
+  const lines = pack.transcript ?? [];
+  return hasKinds(lines) && !lines.some(isClinical) ? "all" : "clinical";
+}
 
 /** Scrolling transcript synced to the playhead. Clicking a line seeks. Tagged packs open on clinical lines. */
 function TranscriptPane({ pack, playhead, onSeek, view, onView }: { pack: CasePack; playhead: number; onSeek: (ms: number) => void; view: SpeechView; onView: (view: SpeechView) => void }) {
@@ -494,6 +485,7 @@ function TranscriptPane({ pack, playhead, onSeek, view, onView }: { pack: CasePa
   const clinicalCount = tagged ? all.filter(isClinical).length : 0;
   const clinicalOnly = tagged && view === "clinical";
   const lines = clinicalOnly ? all.filter(isClinical) : all;
+  const labelled = lines.some((line) => speakerLabel(line.role));
   const containerRef = useRef<HTMLDivElement>(null);
   const activeIndex = lines.reduce((found, line, index) => (line.t_rel_ms <= playhead ? index : found), -1);
   const activeId = activeIndex >= 0 ? lines[activeIndex].id : "";
@@ -539,10 +531,10 @@ function TranscriptPane({ pack, playhead, onSeek, view, onView }: { pack: CasePa
                 data-line={line.id}
                 data-kind={line.kind}
                 onClick={() => onSeek(line.t_rel_ms)}
-                className={`grid min-h-9 w-full grid-cols-[56px_76px_1fr] items-start gap-2 px-3 py-1.5 text-left text-[11px] leading-4 hover:bg-zinc-800/70 ${line.id === activeId ? "bg-zinc-800 text-white" : tagged && !isClinical(line) ? "text-zinc-500" : "text-zinc-400"}`}
+                className={`grid min-h-9 w-full ${labelled ? "grid-cols-[56px_76px_minmax(0,1fr)]" : "grid-cols-[56px_minmax(0,1fr)]"} items-start gap-2 px-3 py-1.5 text-left text-[11px] leading-4 hover:bg-zinc-800/70 ${line.id === activeId ? "bg-zinc-800 text-white" : tagged && !isClinical(line) ? "text-zinc-500" : "text-zinc-400"}`}
               >
                 <span className="pt-px font-mono text-[9px] font-bold text-sky-300">{timecode(line.t_rel_ms, true)}</span>
-                <span className="pt-px font-mono text-[9px] font-bold uppercase tracking-wide text-emerald-300">{speakerLabel(line.role)}</span>
+                {labelled && <span className="pt-px font-mono text-[9px] font-bold uppercase tracking-wide text-emerald-300">{speakerLabel(line.role)}</span>}
                 <span>
                   {englishText(line)}
                   {word && <span className="ml-2 font-mono text-[8px] uppercase tracking-wider text-zinc-600" data-kind-word>{word}</span>}
@@ -569,6 +561,8 @@ function FilmPlayer({
   spanEnd,
   onSpanComplete,
   close,
+  speechChoice,
+  onSpeechChoice,
 }: {
   pack: CasePack;
   playhead: number;
@@ -580,6 +574,8 @@ function FilmPlayer({
   spanEnd: number | null;
   onSpanComplete: () => void;
   close?: () => void;
+  speechChoice: SpeechView | null;
+  onSpeechChoice: (view: SpeechView) => void;
 }) {
   const duration = pack.manifest.clock.duration_ms;
   const timelineOnly = pack.video.kind === "none";
@@ -589,7 +585,8 @@ function FilmPlayer({
   stopAtRef.current = spanEnd ?? duration;
   const videoClock = useRef(false);
   const [captionsOn, setCaptionsOn] = useState(false);
-  const [speechView, setSpeechView] = useState<SpeechView>("clinical");
+  const speechView = speechChoice ?? defaultSpeechView(pack);
+  const setSpeechView = onSpeechChoice;
   const [failedUrl, setFailedUrl] = useState("");
   const onDriving = useCallback((driving: boolean) => { videoClock.current = driving; }, []);
   const captionsAvailable = !timelineOnly && Boolean(pack.captions?.cues.length) && playableFilmAt(pack, playhead, failedUrl) !== null;
@@ -772,7 +769,7 @@ function Clips({
 }) {
   return (
     <section className="@container border border-zinc-300 bg-white">
-      <div className="border-b border-zinc-200 px-4 py-3"><p className="text-sm font-semibold text-zinc-900">{pack.video.kind === "none" ? "Spoken spans" : pack.video.kind === "open" ? "Open-field film" : "Field film"}</p><p className="mt-0.5 text-[11px] text-zinc-500">{pack.video.kind === "none" ? "Open a span on the case timeline" : "Scheduled chips remain visible when local media is absent"}</p></div>
+      <div className="border-b border-zinc-200 px-4 py-3"><p className="text-sm font-semibold text-zinc-900">{pack.video.kind === "none" ? "Spoken spans" : pack.video.kind === "open" ? "Open-field film" : "Field film"}</p>{pack.video.kind === "none" && <p className="mt-0.5 text-[11px] text-zinc-500">Open a span on the case timeline</p>}</div>
       {pack.clips.length === 0 && <p className="p-4 text-xs text-zinc-500">Not in this pack</p>}
       <div className="grid gap-2 p-3 @xl:grid-cols-2">
         {pack.clips.map((clip) => {
@@ -905,7 +902,7 @@ function RoomRecord({ pack, onOpen }: { pack: CasePack; onOpen: (clip: Clip) => 
       <div className="border-b border-zinc-200 px-4 py-3">
         <p className="font-mono text-[9px] font-bold uppercase tracking-[0.16em] text-emerald-700">Even Scribe · room record</p>
         <h2 className="mt-1 text-sm font-semibold text-zinc-900">What was said and recorded</h2>
-        <p className="mt-0.5 text-[11px] text-zinc-500">Extractive reduction from the operation record and S1/S2 turns. Select a sentence to seek.</p>
+        <p className="mt-0.5 text-[11px] text-zinc-500">Select a sentence to seek.</p>
       </div>
       {rows.length ? <SeekRows rows={rows} onOpen={onOpen} /> : <NotInPack />}
     </section>
@@ -969,7 +966,7 @@ function PacuWatch({ pack, onOpen }: { pack: CasePack; onOpen: (clip: Clip) => v
   const linked = Array.isArray(ids) && ids.length === items.length ? ids : [];
   return (
     <section className="border border-zinc-300 bg-white">
-      <div className="border-b border-zinc-200 px-4 py-3"><p className="text-sm font-semibold text-zinc-900">Watch</p><p className="mt-0.5 text-[11px] text-zinc-500">Rule-derived from this case only</p></div>
+      <div className="border-b border-zinc-200 px-4 py-3"><p className="text-sm font-semibold text-zinc-900">Watch</p></div>
       {items.length ? (
         <ul className="space-y-2 p-4">
           {items.map((item, index) => {
@@ -1072,6 +1069,7 @@ export default function OrBox({ initialPack, cases }: { initialPack: CasePack; c
   const [spanEnd, setSpanEnd] = useState<number | null>(null);
   // null = default: the player sits beside the reduction on desktop and is closed on phones.
   const [openFilm, setOpenFilm] = useState<boolean | null>(null);
+  const [speechChoice, setSpeechChoice] = useState<SpeechView | null>(null);
   const [pins, setPins] = useState<string[]>([]);
   const [status, setStatus] = useState<"draft" | "attested" | "amended">("draft");
   const [spanDescription, setSpanDescription] = useState("");
@@ -1139,6 +1137,7 @@ export default function OrBox({ initialPack, cases }: { initialPack: CasePack; c
     setPack(null);
     setLoadError("");
     setCaseId(id);
+    setSpeechChoice(null);
     setOpenFilm(role === "Night" ? true : null);
     setPlaying(false);
     setSpanEnd(null);
@@ -1162,7 +1161,7 @@ export default function OrBox({ initialPack, cases }: { initialPack: CasePack; c
               <NightRail pack={pack} />
               <div className="grid gap-3 lg:grid-cols-[minmax(0,1.5fr)_minmax(340px,0.75fr)]">
                 <div ref={filmRef} className="scroll-mt-24">
-                  <FilmPlayer pack={pack} playhead={playhead} setPlayhead={setPlayhead} onSeek={seek} seekToken={seekToken} playing={playing} setPlaying={setPlaying} spanEnd={spanEnd} onSpanComplete={clearSpan} />
+                  <FilmPlayer pack={pack} playhead={playhead} setPlayhead={setPlayhead} onSeek={seek} seekToken={seekToken} playing={playing} setPlaying={setPlaying} spanEnd={spanEnd} onSpanComplete={clearSpan} speechChoice={speechChoice} onSpeechChoice={setSpeechChoice} />
                 </div>
                 <Assistant pack={pack} attested={status !== "draft"} onSeek={cite} />
               </div>
@@ -1182,7 +1181,7 @@ export default function OrBox({ initialPack, cases }: { initialPack: CasePack; c
                 <Reduction pack={pack} role={role} pins={pins} onPin={pin} onOpen={open} setStatus={setStatus} />
               </div>
               {openFilm !== false && <div ref={filmRef} className={`${openFilm === null ? "hidden lg:block " : ""}order-1 scroll-mt-24 lg:sticky lg:top-[88px] xl:order-2`}>
-                <FilmPlayer pack={pack} playhead={playhead} setPlayhead={setPlayhead} onSeek={seek} seekToken={seekToken} playing={playing} setPlaying={setPlaying} spanEnd={spanEnd} onSpanComplete={clearSpan} close={() => { setOpenFilm(false); setPlaying(false); }} />
+                <FilmPlayer pack={pack} playhead={playhead} setPlayhead={setPlayhead} onSeek={seek} seekToken={seekToken} playing={playing} setPlaying={setPlaying} spanEnd={spanEnd} onSpanComplete={clearSpan} speechChoice={speechChoice} onSpeechChoice={setSpeechChoice} close={() => { setOpenFilm(false); setPlaying(false); }} />
                 {role === "Surgeon" && pins.length > 0 && (
                   <div className="border-x border-b border-zinc-700 bg-[#111416] p-3 text-xs text-zinc-400">
                     <div className="flex flex-wrap items-center gap-2">

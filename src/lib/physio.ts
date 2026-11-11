@@ -53,7 +53,8 @@ function emptyRow(sample: PhysioSample): boolean {
  * vital (for example a cuff-only row) does not lift the pen, but a row empty for every vital does.
  * The pen lifts between two consecutive valid samples when their gap exceeds
  * min(120 s, max(30 s, 3x the median of the last 5 spacings that did not lift)); until one has not lifted,
- * the last 5 spacings of any kind stand in. A sample with no
+ * the last 5 spacings of any kind stand in. Two consecutive spacings of similar size (within 2x) are a lasting
+ * cadence and replace that basis, so a slower or faster rhythm that stays is learned. A sample with no
  * neighbour within that limit on either side is drawn as a dot (zero-length segment, round cap).
  */
 export function tracePath(
@@ -71,7 +72,9 @@ export function tracePath(
     if (sample[key] === null) continue;
     if (valid.length) {
       const gap = sample.t - valid[valid.length - 1].t;
-      const basis = kept.length ? kept : recent;
+      const tail = recent.slice(-2);
+      const lasting = tail.length === 2 && Math.max(...tail) <= 2 * Math.min(...tail);
+      const basis = lasting ? tail : kept.length ? kept : recent;
       const limit = Math.min(MAX_TRACE_GAP_MS, Math.max(MIN_TRACE_GAP_MS, basis.length ? 3 * median(basis) : 0));
       const lift = broken || gap > limit;
       lifted[valid.length] = lift;
