@@ -22,6 +22,8 @@
     "../src/lib/watch.ts",
     "../src/lib/risk.ts",
     "../src/lib/wanderer.ts",
+    "../src/lib/given/case.ts",
+    "../src/lib/given/classify.ts",
     "../src/lib/waves.ts",
     "../src/lib/wave-types.ts",
     "../src/lib/film-masks.ts"

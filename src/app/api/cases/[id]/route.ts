@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { CaseNotFoundError, readCase } from "@/lib/read-case";
+import { withGiven } from "@/lib/given/case";
 
 export const runtime = "nodejs";
 
@@ -9,7 +10,7 @@ export async function GET(
 ) {
   const { id } = await params;
   try {
-    return NextResponse.json(await readCase(id), {
+    return NextResponse.json(await withGiven(await readCase(id)), {
       headers: { "Cache-Control": "no-store" },
     });
   } catch (error) {

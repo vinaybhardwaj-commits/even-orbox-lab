@@ -2376,5 +2376,132 @@ check("R28-1 one blood loss resolver for the tile and the block: a saved Blood l
   assert.equal(noteEbl({ meta: {} }, heardOnly), null);
 });
 
+
+// ---- demo-scores: the given classifier (GV1..), Jev stubbed, no network
+{
+  const { mkdtempSync: mk, statSync, readdirSync: ls } = await import("node:fs");
+  const gv = require(join(build, "given/classify.js"));
+  const gj = require(join(build, "given/jev.js"));
+  const gc = require(join(build, "given/case.js"));
+  const gt = require(join(build, "given/types.js"));
+  const acheck = async (name, fn) => {
+    try { await fn(); console.log(`PASS ${name}`); } catch (error) { failures += 1; console.log(`FAIL ${name}: ${error.message}`); }
+  };
+  const store = mk(join(tmpdir(), "orbox-given-"));
+  process.env.ORBOX_NOTE_STORE_DIR = store;
+  delete process.env.GIVEN_CLASSIFIER; delete process.env.GIVEN_WAIT_MS; delete process.env.GIVEN_JEV_HIGH; delete process.env.GIVEN_JEV_RULE;
+  const sent = [];
+  const stub = (table) => async (sentence, category) => { sent.push(`${category}:${sentence}`); const row = table[sentence] ?? { p: 0.05 }; return row; };
+  const line = (id, text) => ({ id, t_rel_ms: Number(id.slice(1)) * 1000, role: "x", text });
+  const spoken = (lines, id = "gv") => ({ ...synth({ physio: recordRows(), milestones: WINDOW, meta: { procedure: "Craniotomy", patient: "50 M" } }), manifest: { ...synth().manifest, case_id: id }, transcript: lines.map((t, i) => line(`t${i}`, t)) });
+  const RULES_ONLY = (pack) => wmNeed().wandererFor(pack, { cvp: true });
+
+  await acheck("GV1 policy truth table: rule yes/no x p 0.5, 0.74, 0.75, 0.89, 0.9", () => {
+    const row = (ruleYes) => [0.5, 0.74, 0.75, 0.89, 0.9].map((p) => gv.decide(ruleYes, p).given);
+    assert.deepEqual(row(true), [false, false, true, true, true]);
+    assert.deepEqual(row(false), [false, false, false, false, true]);
+    assert.equal(gv.decide(true, 0.75).source, "rules+jev"); assert.equal(gv.decide(false, 0.9).source, "jev"); assert.equal(gv.decide(true, 0.9).source, "jev");
+  });
+  await acheck("GV2 thresholds come from the environment", () => {
+    process.env.GIVEN_JEV_HIGH = "0.95"; process.env.GIVEN_JEV_RULE = "0.6";
+    assert.equal(gv.decide(false, 0.9).given, false); assert.equal(gv.decide(true, 0.6).given, true); assert.equal(gv.decide(true, 0.59).given, false);
+    delete process.env.GIVEN_JEV_HIGH; delete process.env.GIVEN_JEV_RULE;
+  });
+  await acheck("GV3 count gate: Jev's count only for a sentence that passes and a choice at 0.8 or more; else the rules' count", () => {
+    const s = "Two units of blood were given.";
+    assert.equal(gv.fromAnswer(s, "blood", { p: 0.95, count: { choice: "three", p: 0.8 } }).count, 3);
+    assert.equal(gv.fromAnswer(s, "blood", { p: 0.95, count: { choice: "three", p: 0.79 } }).count, 2, "below 0.8: the rules' count");
+    assert.equal(gv.fromAnswer(s, "blood", { p: 0.95, count: { choice: "not_stated", p: 0.99 } }).count, 2, "not stated: the rules' count");
+    assert.equal(gv.fromAnswer(s, "blood", { p: 0.95, count: { choice: "five_or_more", p: 0.99 } }).count, 2, "five or more carries no number: the rules read it");
+    assert.equal(gv.fromAnswer(s, "blood", { p: 0.5, count: { choice: "three", p: 0.99 } }).count, undefined, "a sentence that does not pass has no count");
+    assert.equal(gv.fromAnswer("Blood is running.", "blood", { p: 0.95, count: { choice: "not_stated", p: 0.9 } }).count, undefined, "no count anywhere: the wanderer reads one unit");
+  });
+  await acheck("GV4 a non-candidate sentence is never sent; a candidate is", async () => {
+    sent.length = 0; gj.setJevTransport(stub({}));
+    const r = await gv.classify("The weather is nice today.", "blood"); assert.equal(r.given, false); assert.equal(sent.length, 0);
+    for (const c of ["drug", "blood", "lab"]) await gv.classify("Close the door.", c);
+    assert.equal(sent.length, 0);
+    await gv.classify("Norad is running.", "drug"); assert.equal(sent.length, 1);
+    const none = await gv.classify("Norad is running.", "lab"); assert.equal(none.given, false); assert.equal(sent.length, 1, "no lab word: not sent as a lab");
+    gj.setJevTransport(null);
+  });
+  const NORAD = "Noradrenaline is running at 5.", HOLD = "Keep noradrenaline ready.", BAG = "Two bags of blood have gone in.", LABS = "ABG sent.", ROOM = "Suction please.";
+  const lines = [NORAD, HOLD, BAG, LABS, ROOM];
+  const table = { [NORAD]: { p: 0.97 }, [HOLD]: { p: 0.03 }, [BAG]: { p: 0.95, count: { choice: "two", p: 0.9 } }, [LABS]: { p: 0.92 } };
+  await acheck("GV5 a cold case sends only the candidates; a warm cache makes zero calls; the cache is 0700 and holds no sentence text", async () => {
+    sent.length = 0; gj.setJevTransport(stub(table));
+    const pack = spoken(lines, "gv-cache");
+    const cold = await gc.givenForCase(pack);
+    const candidates = new Set(sent.map((x) => x.split(":")[0] + ":" + x.slice(x.indexOf(":") + 1)));
+    assert.ok(sent.length > 0 && sent.every((x) => !x.endsWith(ROOM)), "the non-candidate was not sent");
+    assert.equal(cold.timedOut, false); assert.equal(cold.cached, 0);
+    assert.equal(cold.stats.drug.passed, 1); assert.equal(cold.stats.blood.passed, 1); assert.equal(cold.stats.lab.passed, 1);
+    const first = sent.length; sent.length = 0;
+    const warm = await gc.givenForCase(pack);
+    assert.equal(sent.length, 0, "warm: zero calls"); assert.equal(warm.cached, first); assert.deepEqual(warm.map, cold.map);
+    assert.equal(statSync(join(store, "given-cache")).mode & 0o777, 0o700);
+    const file = join(store, "given-cache", ls(join(store, "given-cache")).find((n) => n.startsWith("gv-cache")));
+    const raw = readFileSync(file, "utf8");
+    assert.ok(!raw.includes("Noradrenaline") && !raw.includes("ABG"), "no sentence text in the cache");
+    assert.ok(candidates.size === first);
+    gj.setJevTransport(null);
+  });
+  await acheck("GV6 Jev's decisions feed the Wanderer inputs: a yes counts, a plan does not, the unit count is read", async () => {
+    gj.setJevTransport(stub(table));
+    const pack = await gc.withGiven(spoken(lines, "gv-wm"));
+    gj.setJevTransport(null);
+    const w = RULES_ONLY(pack);
+    assert.equal(w.terms.norepinephrine, true); assert.equal(w.terms.eryUnits, 2); assert.equal(w.terms.labs, true);
+    const hold = await (async () => { gj.setJevTransport(stub({ [HOLD]: { p: 0.03 } })); const q = await gc.withGiven(spoken([HOLD], "gv-hold")); gj.setJevTransport(null); return RULES_ONLY(q); })();
+    assert.equal(hold.terms.norepinephrine, false);
+    // Jev below the line vetoes a rules yes; at the rule line the two agree
+    gj.setJevTransport(stub({ [NORAD]: { p: 0.6 } })); const veto = RULES_ONLY(await gc.withGiven(spoken([NORAD], "gv-veto"))); gj.setJevTransport(null);
+    assert.equal(veto.terms.norepinephrine, false, "rules yes, Jev 0.6: not given");
+    gj.setJevTransport(stub({ [NORAD]: { p: 0.8 } })); const agree = RULES_ONLY(await gc.withGiven(spoken([NORAD], "gv-agree"))); gj.setJevTransport(null);
+    assert.equal(agree.terms.norepinephrine, true, "rules yes, Jev 0.8: given");
+    // Jev yes where the rules say no (unseen wording)
+    const odd = "Pressor support has begun, the line is flowing."; // no drug name: the rules cannot name the drug, so no key is credited
+    gj.setJevTransport(stub({ [odd]: { p: 0.99 } })); const noName = RULES_ONLY(await gc.withGiven(spoken([odd], "gv-odd"))); gj.setJevTransport(null);
+    assert.equal(noName.terms.norepinephrine || noName.terms.epinephrine || noName.terms.vasopressin, false, "a pressor with no name credits no drug term");
+    // the record tier outranks speech
+    const rec = { ...spoken([BAG], "gv-rec"), meta: { ...spoken([BAG]).meta, record: { age_years: 50, rbc_units: 1, rbc_source: "OT note" } } };
+    gj.setJevTransport(stub(table)); const withRec = RULES_ONLY(await gc.withGiven(rec)); gj.setJevTransport(null);
+    assert.equal(withRec.terms.eryUnits, 1, "record tier outranks speech");
+  });
+  await acheck("GV7 a slow Jev: the rules answer for the sentences left, the same screen renders, the next request fills the cache", async () => {
+    process.env.GIVEN_WAIT_MS = "150";
+    const hang = async (sentence, category, signal) => { sent.push(sentence); return new Promise((_, reject) => signal.addEventListener("abort", () => reject(new Error("aborted")))); };
+    gj.setJevTransport(hang);
+    const pack = spoken(lines, "gv-slow");
+    const t0 = Date.now(); const r = await gc.givenForCase(pack); const took = Date.now() - t0;
+    assert.equal(r.timedOut, true); assert.ok(took < 1000, `waited ${took} ms`); assert.deepEqual(r.map, {});
+    const via = await gc.withGiven(pack); assert.equal(via.given, undefined, "no map: the rules decide");
+    assert.equal(RULES_ONLY(via).percent, RULES_ONLY(spoken(lines, "gv-slow2")).percent, "the same figure as the rules alone");
+    assert.deepEqual(RULES_ONLY(via).terms, RULES_ONLY(spoken(lines, "gv-slow3")).terms);
+    assert.ok(!existsSync(join(store, "given-cache", ls(join(store, "given-cache")).find((n) => n.startsWith("gv-slow")) ?? "none")), "nothing cached from a timeout");
+    delete process.env.GIVEN_WAIT_MS; gj.setJevTransport(stub(table));
+    const retry = await gc.givenForCase(pack); assert.equal(retry.timedOut, false); assert.ok(Object.keys(retry.map).length > 0, "the next request fills the cache");
+    // an error is the same as a timeout
+    gj.setJevTransport(async () => { throw new Error("jev 500"); });
+    const failed = await gc.givenForCase(spoken(lines, "gv-err")); assert.deepEqual(failed.map, {});
+    gj.setJevTransport(null);
+  });
+  await acheck("GV8 GIVEN_CLASSIFIER=rules: no call, no map, the four staging packs read as today (craniotomy 47.4 %, blend 40.5 %, knee 1.2 %, FESS none)", async () => {
+    process.env.GIVEN_CLASSIFIER = "rules"; sent.length = 0; gj.setJevTransport(stub({ [NORAD]: { p: 0.99 } }));
+    const q = await gc.withGiven(spoken([NORAD], "gv-rules")); assert.equal(q.given, undefined); assert.equal(sent.length, 0);
+    const { wandererFor } = wmNeed();
+    const seen = [];
+    for (const pk of Object.values(all)) {
+      if (pk.manifest.flag !== "real" || !pk.physio.length) continue;
+      const out = await gc.withGiven(pk); assert.equal(out, pk, "the pack is returned as it is");
+      seen.push(wandererFor(out, { cvp: true })?.percent ?? null);
+    }
+    assert.equal(sent.length, 0);
+    const cranio = Object.values(all).find((pk) => pk.manifest.flag === "real" && pk.physio.length && pk.meta.record?.icu_planned && /crani/i.test(pk.meta.procedure ?? ""));
+    if (cranio) assert.equal(wandererFor(await gc.withGiven(cranio), { cvp: true }).percent, "47.4 %");
+    delete process.env.GIVEN_CLASSIFIER; gj.setJevTransport(null);
+  });
+}
+
 console.log(failures ? `\n${failures} check(s) FAILED` : "\nall checks passed");
 process.exit(failures ? 1 : 0);

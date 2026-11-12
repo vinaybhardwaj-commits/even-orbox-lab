@@ -293,6 +293,8 @@ export type CasePack = {
   milestones: Milestone[];
   /** derived/note_seed.json. Null when the file is absent or malformed. */
   noteSeed: NoteSeed | null;
+  /** Spoken sentences Jev decided (pressor, red cells, lab given). Filled by the case route; a sentence not listed is read by the word rules. */
+  given?: import("./given/types").GivenMap;
   familySummary: string;
   captions: CaptionTrack | null;
   role: RoleData | null;
