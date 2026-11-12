@@ -221,7 +221,6 @@ function Trace({
   });
   const nibp = samples.filter((sample) => sample.nibp_sys !== null && sample.nibp_dia !== null);
   const cursorX = x(playhead);
-  const noVitals = pack.physio.length === 0;
   return (
     <div className="relative overflow-hidden border-y border-zinc-800 bg-[#090b0c]">
       <svg viewBox={`0 0 ${width} ${height}`} className={`block w-full ${tall ? "h-48 sm:h-56" : "h-32"}`} preserveAspectRatio="none" onClick={(event) => {
@@ -250,14 +249,9 @@ function Trace({
       {[[arterial ? "ABP" : "NIBP", "text-red-400"], ["SpO₂", "text-cyan-300"], ["HR", "text-emerald-300"], ...(hasGas ? [[hasEtco2 && hasFico2 ? "EtCO₂ · FiCO₂" : hasEtco2 ? "EtCO₂" : "FiCO₂", "text-amber-300"]] : []), ...(hasRr ? [["RR", "text-violet-300"]] : [])].map(([label, colour], row) => (
         <span key={label} className={`pointer-events-none absolute left-2 font-mono text-[9px] font-bold tracking-wider ${colour}`} style={{ top: `${(band(row).y / height) * 100}%` }}>{label}</span>
       ))}
-      {noVitals && (
-        <div className="hatched-dark pointer-events-none absolute inset-x-10 top-3 bottom-8 grid place-items-center">
-          <p className="bg-black/70 px-2 py-1 font-mono text-[10px] tracking-[0.12em] text-zinc-400">Not in this pack</p>
-        </div>
-      )}
       <div className="pointer-events-none absolute inset-x-0 bottom-1 flex justify-between px-2 font-mono text-[8px] tracking-wider text-zinc-600">
         <span>{timecode(from, true)}</span>
-        {!noVitals && <span>{Math.round(span / 1000)}s window</span>}
+        <span>{Math.round(span / 1000)}s window</span>
         <span>{timecode(to, true)}</span>
       </div>
     </div>
@@ -739,7 +733,7 @@ function BlendedTimeline({ pack, playhead, onSeek, tall = false, speechView }: {
   const lanes = buildLanes(pack);
   return (
     <div className="min-w-0 overflow-hidden border-y border-zinc-800 bg-[#090b0c]">
-      <Trace pack={pack} playhead={playhead} onSeek={onSeek} tall={tall} />
+      {pack.physio.length > 0 && <Trace pack={pack} playhead={playhead} onSeek={onSeek} tall={tall} />}
       {hasVentilator(pack.physio) && <VentPanel pack={pack} playhead={playhead} onSeek={onSeek} />}
       <div className="relative">
         {lanes.map((lane) => (
@@ -964,7 +958,7 @@ function FilmPlayer({
           <FilmPane pack={pack} playhead={playhead} playing={playing} seekToken={seekToken} caption={currentCaption} onClock={setPlayhead} onDriving={onDriving} onHold={onHold} failedUrl={failedUrl} markFailed={setFailedUrl} />
         </div>
       )}
-      <div data-vitals-tiles className="flex flex-wrap border-y border-zinc-800 bg-[#111416]">
+      {pack.physio.length > 0 && <div data-vitals-tiles className="flex flex-wrap border-y border-zinc-800 bg-[#111416]">
         {[
           ["HR", show(latestVital(pack.physio, playhead, "hr")), "text-emerald-300"],
           ...(pulse ? [["Pulse", String(pulse.pulse), "text-emerald-200"]] : []),
@@ -977,7 +971,7 @@ function FilmPlayer({
         ].map(([label, value, color]) => (
           <div key={label} data-tile={label} className="min-w-0 flex-1 basis-[30%] border-r border-b border-zinc-800 sm:basis-[16%] sm:border-b-0 px-2 py-2 sm:px-3"><p className="font-mono text-[9px] text-zinc-600">{label}{label === "NIBP" && cuff ? ` · ${Math.max(1, Math.round(cuff.ageMs / 60000))}m ago` : ""}</p><p className={`font-mono text-sm font-semibold ${color}`}>{value}{label === "ABP" && abp?.map != null ? <span data-abp-mean className="ml-1 text-xs font-normal opacity-80">({abp.map})</span> : null}</p></div>
         ))}
-      </div>
+      </div>}
       <WaveStrip caseId={caseId} playhead={playhead} playing={playing} />
       <BlendedTimeline pack={pack} playhead={playhead} onSeek={onSeek} tall={timelineOnly} speechView={speechView} />
       <div className="flex flex-col gap-1 border-b border-zinc-800 px-3 py-2 sm:flex-row sm:items-center sm:gap-2">
@@ -1052,7 +1046,7 @@ function EncounterHeader({ pack, role }: { pack: CasePack; role: Role }) {
     ...(held(pack.meta.drain) ? [{ label: "Drain", value: pack.meta.drain }] : []),
     ...(held(pack.meta.asa) ? [{ label: "ASA", value: pack.meta.asa }] : []),
   ];
-  const medication = pack.meta.medications.filter(held).join(", ");
+  const medication = (pack.meta.medications ?? []).filter(held).join(", ");
   const facts = [
     ...(source ? [source] : []),
     ...(held(procedureTime(pack)) ? [{ label: "Procedure time", value: procedureTime(pack) }] : []),
@@ -1275,7 +1269,7 @@ function OrdersCard({ pack, receive = false }: { pack: CasePack; receive?: boole
   const fromRole = receive ? pack.role?.orders_now : pack.role?.orders_placed;
   const orders = (fromRole ?? [
     ...(held(pack.meta.drain) ? [pack.meta.drain] : []),
-    ...pack.meta.medications.filter(held).map((medication) => `${medication} was given.`),
+    ...(pack.meta.medications ?? []).filter(held).map((medication) => `${medication} was given.`),
   ]).filter(held);
   if (!orders.length) return null;
   return (

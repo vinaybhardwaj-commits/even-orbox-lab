@@ -48,8 +48,9 @@ const cite = (pack: CasePack, id: string): Citation | null => {
 
 /** The drain event is the one whose label is the recorded drain status. */
 function drainEvent(pack: CasePack) {
-  return pack.meta.drain && pack.meta.drain !== "Not in this pack"
-    ? pack.events.find((item) => item.label === pack.meta.drain || item.label === sentenceLabel(pack.meta.drain))
+  const drain = pack.meta.drain?.trim();
+  return drain && drain !== "Not in this pack"
+    ? pack.events.find((item) => item.label === drain || item.label === sentenceLabel(drain))
     : undefined;
 }
 
@@ -524,9 +525,10 @@ function answerFor(question: string, pack: CasePack): Found {
     return held ? { answer: `Airway: ${pac.airway}. Allergies: ${pac.allergies}. Comorbidities: ${pac.comorbidities}.`, ids: [] } : miss;
   }
   if (/\bpac\b|pre.?anaesth|asa\b/.test(q)) {
-    return pack.meta.asa === "Not in this pack"
+    const asa = pack.meta.asa?.trim();
+    return !asa || /^not in this (pack|record)/i.test(asa)
       ? miss
-      : { answer: `${pack.meta.asa} is recorded. Airway, allergies and comorbidities are not in this record.`, ids: [] };
+      : { answer: `${asa} is recorded. Airway, allergies and comorbidities are not in this record.`, ids: [] };
   }
   if (/active orders?|orders? now|what.*orders?|post.?op.*(orders?|plan)|postoperative.*(orders?|plan)/.test(q)) {
     const orders = pack.role?.orders_now ?? [];
@@ -538,7 +540,7 @@ function answerFor(question: string, pack: CasePack): Found {
   }
   if (/antibiotic|antimicrobial|cefazolin|\bcef\w*/.test(q)) {
     // Only medications that are antibiotics, or spoken lines that name one; always say which.
-    const medications = pack.meta.medications.filter((value) => ANTIBIOTIC.test(value));
+    const medications = (pack.meta.medications ?? []).filter((value) => typeof value === "string" && ANTIBIOTIC.test(value));
     const spoken = findRecord({ ...pack, events: [] }, new RegExp(`antibiotic|antimicrobial|${ANTIBIOTIC.source}`, "i"), null);
     const parts: string[] = [];
     if (medications.length) {
@@ -620,7 +622,7 @@ function answerFor(question: string, pack: CasePack): Found {
     ...(pack.transcript ?? []).filter((item) => !quiet.has(item.kind ?? "")).map((item) => ({ answer: `${speakerPrefix(item.role)}${englishText(item)}`, id: item.id, text: `${hasEnglish(item) ? item.text_en : ""} ${item.text}` })),
     ...pack.watchlist.map((item) => ({ answer: item.detail, id: item.source, text: `${item.title} ${item.detail}` })),
     ...pack.handoff.actions.map((answer) => ({ answer, id: "", text: answer })),
-    ...pack.meta.medications.map((medication) => ({ answer: `${medication} was given.`, id: "", text: medication })),
+    ...(pack.meta.medications ?? []).filter((medication) => typeof medication === "string" && medication.trim()).map((medication) => ({ answer: `${medication} was given.`, id: "", text: medication })),
   ];
   const candidates = passages
     .map((passage) => ({ passage, score: terms.filter((term) => new RegExp(`\\b${term}`).test(passage.text.toLowerCase())).length }))

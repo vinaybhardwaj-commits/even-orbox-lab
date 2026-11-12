@@ -49,15 +49,15 @@ export type CaseMeta = {
   banner: string;
   procedure: string;
   date: string;
-  start: string;
-  end: string;
-  patient: string;
-  asa: string;
-  team: { role: string; name?: string }[];
-  ebl: string;
-  neuro: string;
-  drain: string;
-  medications: string[];
+  start?: string | null;
+  end?: string | null;
+  patient?: string | null;
+  asa?: string | null;
+  team?: { role: string; name?: string }[] | null;
+  ebl?: string | null;
+  neuro?: string | null;
+  drain?: string | null;
+  medications?: string[] | null;
 };
 
 export type CaseEvent = {
@@ -191,8 +191,8 @@ export type NumericPhysioKey = {
 export type RoleRow = { event_id: string; text: string; alert?: boolean };
 
 export type RoleData = {
-  orders_placed?: string[];
-  orders_now?: string[];
+  orders_placed?: string[] | null;
+  orders_now?: string[] | null;
   what_changed?: { event_id: string; text: string }[];
   pacu_watch?: string[];
   /** One event id per pacu_watch item, same order. */

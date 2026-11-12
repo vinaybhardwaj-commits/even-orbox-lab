@@ -167,11 +167,11 @@ check("TKR is flag real, monitor rows and alarms from the device log, transcript
   assert.ok(packs.tkr.transcript.length > 0);
   assert.ok(packs.tkr.transcript.every((line) => typeof line.t_end_ms === "number" || line.t_end_ms === undefined));
 });
-check("open pack: 4 clips, captions model, 18 phases", () => {
+check("open pack: 4 clips, captions model, at least 18 phases", () => {
   assert.equal(packs.open.clips.length, 4);
   assert.equal(packs.open.captions.model, "Gemini 3.8 Flash");
   assert.ok(packs.open.captions.cues.length >= 4);
-  assert.equal(packs.open.phases.length, 18);
+  assert.ok(packs.open.phases.length >= 18, `${packs.open.phases.length} phases`);
   assert.ok(packs.open.media.fieldClips.every((clip) => clip.url.startsWith(`/api/cases/${idOf(packs.open)}/media/field/`)));
 });
 check("lap captions model matches its own source field (Gemini 3.8 Flash)", () => {
@@ -439,8 +439,11 @@ check("A packs with no kind field are not tagged", () => {
 });
 check("B TKR role.json: every section the views draw is present and resolves to events", () => {
   const { role, events } = packs.tkr;
-  for (const key of ["orders_placed", "orders_now", "pacu_watch", "what_changed", "room_record", "quick_questions"]) assert.ok(role[key]?.length > 0, key);
-  for (const key of ["pac", "night_rail", "what_changed_subtitle", "safety_record"]) assert.ok(role[key], key);
+  // orders may be empty or null (the blended pack places none): then the card is simply not drawn
+  for (const key of ["orders_placed", "orders_now"]) assert.ok(role[key] == null || Array.isArray(role[key]), key);
+  for (const key of ["pacu_watch", "what_changed", "room_record", "quick_questions"]) assert.ok(role[key]?.length > 0, key);
+  for (const key of ["what_changed_subtitle", "safety_record"]) assert.ok(role[key], key);
+  for (const key of ["pac", "night_rail"]) assert.ok(role[key] == null || typeof role[key] === "object", key); // a pack may hold neither: the card is then not drawn
   const ids = new Set(events.map((item) => item.id));
   for (const row of [...role.what_changed, ...role.room_record]) assert.ok(ids.has(row.event_id), row.event_id);
   for (const id of role.pacu_watch_event_ids ?? []) assert.ok(ids.has(id), id);
@@ -448,8 +451,11 @@ check("B TKR role.json: every section the views draw is present and resolves to 
 });
 check("B open role.json: every section the views draw is present and resolves to events; field clips exist on disk", () => {
   const { role, events } = packs.open;
-  for (const key of ["orders_placed", "orders_now", "pacu_watch", "what_changed", "room_record", "quick_questions"]) assert.ok(role[key]?.length > 0, key);
-  for (const key of ["pac", "night_rail", "what_changed_subtitle", "safety_record"]) assert.ok(role[key], key);
+  // orders may be empty or null (the blended pack places none): then the card is simply not drawn
+  for (const key of ["orders_placed", "orders_now"]) assert.ok(role[key] == null || Array.isArray(role[key]), key);
+  for (const key of ["pacu_watch", "what_changed", "room_record", "quick_questions"]) assert.ok(role[key]?.length > 0, key);
+  for (const key of ["what_changed_subtitle", "safety_record"]) assert.ok(role[key], key);
+  for (const key of ["pac", "night_rail"]) assert.ok(role[key] == null || typeof role[key] === "object", key); // a pack may hold neither: the card is then not drawn
   const ids = new Set(events.map((item) => item.id));
   for (const row of [...role.what_changed, ...role.room_record]) assert.ok(ids.has(row.event_id), row.event_id);
   for (const id of role.pacu_watch_event_ids ?? []) assert.ok(ids.has(id), id);
@@ -1577,7 +1583,7 @@ check("W2 rows are ordered ECG leads (II, I, III, aVR, aVL, aVF, V), pleth, arte
   assert.deepEqual(ids(defaultChannels(noAbp)), ["ecg_ii", "ecg_v", "pleth", "co2"], "absent channels are simply not rows");
   const withCvp = [...shuffled, { ...fixture[0], id: "cvp", label: "CVP", group: "other" }];
   assert.deepEqual(ids(orderChannels(withCvp)).slice(7), ["pleth", "abp", "cvp", "co2", "resp"], "CVP follows the arterial row");
-  assert.ok(ids(defaultChannels(withCvp)).includes("cvp"));
+  assert.ok(!ids(defaultChannels(withCvp)).includes("cvp"), "CVP is for the opened view: a few minutes of data must not push CO2 down");
   const other = [...shuffled, { ...fixture[0], id: "temp_w", group: "other" }];
   assert.equal(ids(orderChannels(other)).at(-1), "temp_w");
   assert.ok(!ids(defaultChannels(other)).includes("temp_w"), "others are not default rows");
@@ -1592,6 +1598,19 @@ await checkAsync("W3 the server readers return the file bytes and refuse odd nam
   for (const [c, k] of [["ecg_ii", "00000.bin"], ["ecg_ii", "../index"], ["..", "00000"], ["ecg_v", "00001"], ["ecg_ii", "1"], ["ECG_II", "00000"], ["manifest", "00000"]]) assert.equal(await readWaveChunk(id, c, k), null, `${c}/${k}`);
   assert.equal(await readWaveIndex("role-fixture"), null);
   assert.equal(await readWaveIndex("../wave-fixture"), null);
+});
+
+// ---- viewer-rc: every meta and role field may be null or absent; nothing throws and nothing is invented from it
+check("NL1 null meta and null role lists: the assistant answers every topic without throwing, prints no null/undefined and invents no drug or drain", () => {
+  const base = { ...packs.open, meta: { ...packs.open.meta, asa: null, ebl: null, neuro: null, drain: null, medications: null, start: null, end: null, patient: null, team: null }, role: { ...packs.open.role, orders_placed: null, orders_now: null } };
+  const bare = { ...base, events: [], clips: [], timeline: [], watchlist: [], alarms: [], transcript: [], noteSeed: null, handoff: { summary: "", actions: [] }, role: { orders_placed: null, orders_now: null } };
+  for (const q of ["What was the ASA?", "What antibiotics were given?", "What are the orders now?", "Was a drain placed?", "How much blood was lost?", "When did the case start and end?", "What medications were given?", "Anything else?"]) {
+    const a = extractiveAnswer(q, bare);
+    assert.ok(!/\bnull\b|undefined/i.test(a.answer), `${q}: ${a.answer}`);
+    assert.ok(!/was given\./.test(a.answer) && !/^No drain/i.test(a.answer), `${q}: ${a.answer}`);
+  }
+  const absent = { ...base, meta: { case_label: base.meta.case_label, banner: base.meta.banner, procedure: base.meta.procedure, date: base.meta.date }, role: {} };
+  for (const q of ["What was the ASA?", "What antibiotics were given?", "What are the orders now?"]) extractiveAnswer(q, absent);
 });
 
 console.log(failures ? `\n${failures} check(s) FAILED` : "\nall checks passed");

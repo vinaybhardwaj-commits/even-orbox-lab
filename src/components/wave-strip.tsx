@@ -8,7 +8,7 @@ import { defaultChannels, orderChannels, validIndex, type WaveChannel, type Wave
    A window (start, end] holds the samples with start < time <= end. A sample equal to the index's missing value breaks the line. */
 
 const COLOUR: Record<string, string> = { ecg: "#4ade80", pleth: "#22d3ee", abp: "#f87171", co2: "#facc15", resp: "#f4f4f5", other: "#a1a1aa" };
-const ROW_H: Record<string, number> = { ecg: 64, pleth: 52, abp: 72, co2: 60, resp: 48, other: 48 };
+const ROW_H: Record<string, number> = { ecg: 64, pleth: 36, abp: 52, co2: 40, resp: 32, other: 36 };
 const LABEL_W = 52;
 const SCALE_W = 36;
 const MM = 3; // CSS px per mm of ECG paper: 10 mm/mV is 30 px per mV
@@ -19,7 +19,7 @@ function loadIndex(caseId: string): Promise<WaveIndex | null> {
   let held = indexCache.get(caseId);
   if (!held) {
     held = fetch(`/api/cases/${encodeURIComponent(caseId)}/waves/index`)
-      .then((response) => (response.ok ? response.json() : null))
+      .then((response) => (response.ok ? response.json() : response.arrayBuffer().then(() => null))) // an unread body keeps the request open, and the page never goes idle
       .then((value: unknown) => (validIndex(value) && value.channels.length ? value : null))
       .catch(() => null);
     indexCache.set(caseId, held);
@@ -71,7 +71,7 @@ export function WaveStrip({ caseId, playhead, playing }: { caseId: string; playh
     return (allLeads ? orderChannels(index.channels) : base).filter((channel) => channel.id !== "cvp" || cvpOn);
   }, [index, allLeads, cvpOn]);
   const hasExtraLeads = Boolean(index && index.channels.length > defaultChannels(index.channels).length);
-  const height = rows.reduce((sum, channel) => sum + (ROW_H[channel.group] ?? 48), 0);
+  const height = rows.reduce((sum, channel) => sum + (ROW_H[channel.group] ?? 36), 0);
 
   const live = useRef({ index, rows, windowS, width, end: playhead, height });
   useLayoutEffect(() => { live.current = { index, rows, windowS, width, end: playhead, height }; });
@@ -100,7 +100,7 @@ export function WaveStrip({ caseId, playhead, playing }: { caseId: string; playh
     const info: RowInfo[] = [];
     let top = 0;
     for (const channel of list) {
-      const rh = ROW_H[channel.group] ?? 48;
+      const rh = ROW_H[channel.group] ?? 36;
       const colour = COLOUR[channel.group] ?? COLOUR.other;
       const rate = channel.rate_hz;
       const per = Math.round(rate * chunkS);
@@ -354,9 +354,9 @@ export function WaveStrip({ caseId, playhead, playing }: { caseId: string; playh
       inflight.current.set(key, controller);
       fetch(`/api/cases/${encodeURIComponent(caseId)}/waves/${id}/${String(Number(minute)).padStart(5, "0")}`, { signal: controller.signal })
         .then(async (response) => {
+          const buffer = await response.arrayBuffer(); // read every body, also a 404's: an unread one keeps the page from going idle
           if (response.status === 404) return null;
           if (!response.ok) throw new Error("wave chunk");
-          const buffer = await response.arrayBuffer();
           return buffer.byteLength % 2 === 0 ? new Int16Array(buffer) : null;
         })
         .then((chunk) => { inflight.current.delete(key); cache.current.set(key, chunk); draw(); })

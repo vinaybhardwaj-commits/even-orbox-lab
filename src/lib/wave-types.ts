@@ -41,9 +41,9 @@ export function orderChannels(channels: WaveChannel[]): WaveChannel[] {
   return [...channels].sort((a, b) => rank(a) - rank(b));
 }
 
-/** Rows shown before the lead control is opened: II, V, pleth, arterial, CO2, respiration (those that exist). */
+/** Rows shown before the lead control is opened: II, V, pleth, arterial, CO2, respiration (those that exist). Central venous pressure is held for the opened view: it is recorded for a few minutes only, and an empty row would push CO2 down. */
 export function defaultChannels(channels: WaveChannel[]): WaveChannel[] {
-  return orderChannels(channels).filter((channel) => channel.group === "ecg" ? channel.id === "ecg_ii" || channel.id === "ecg_v" : channel.group !== "other" || channel.id === "cvp");
+  return orderChannels(channels).filter((channel) => channel.group === "ecg" ? channel.id === "ecg_ii" || channel.id === "ecg_v" : channel.group !== "other");
 }
 
 export function validIndex(value: unknown): value is WaveIndex {

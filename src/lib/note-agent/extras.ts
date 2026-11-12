@@ -41,7 +41,7 @@ export type Candidate = {
 export type RecordFacts = { procedure?: string | null; team?: { role: string; name?: string }[] | null };
 
 /** The facts the manifest and meta already hold, in the shape the proposals take them. */
-export function recordFacts(manifest: { procedure?: string }, meta?: { procedure?: string; team?: { role: string; name?: string }[] } | null): RecordFacts {
+export function recordFacts(manifest: { procedure?: string }, meta?: { procedure?: string; team?: { role: string; name?: string }[] | null } | null): RecordFacts {
   return { procedure: meta?.procedure?.trim() || manifest.procedure?.trim() || null, team: meta?.team ?? null };
 }
 
