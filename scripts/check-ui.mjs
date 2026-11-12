@@ -8,6 +8,7 @@ import { createServer } from "node:http";
 import { chmodSync, copyFileSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
+import { makeWavePack } from "./fixtures/make-wave-pack.mjs";
 import { launch, lapRoleText, codecChrome, launchCodec } from "./ui-text.mjs";
 
 const root = process.cwd();
@@ -39,6 +40,16 @@ pack(join(priv, "evil-file"));                       // a file inside media/ is 
 mkdirSync(join(priv, "evil-file/media/field"), { recursive: true });
 symlinkSync(join(outside, "secret.mp4"), join(priv, "evil-file/media/field/leak.mp4"));
 
+makeWavePack(join(priv, "wave-fixture")); // FIXTURE synthetic contract-1.5 waves (7 ECG leads, pleth, abp, co2, resp)
+// A wave pack whose channel folder and whole waves folder are symlinks out of the pack.
+cpSync(join(priv, "wave-fixture"), join(priv, "wave-evil"), { recursive: true });
+cpSync(join(priv, "wave-fixture"), join(priv, "wave-evil2"), { recursive: true });
+copyFileSync(join(priv, "wave-fixture/tracks/waves/ecg_ii/00000.bin"), join(outside, "leak.bin"));
+rmSync(join(priv, "wave-evil/tracks/waves/pleth/00000.bin"));
+symlinkSync(join(outside, "leak.bin"), join(priv, "wave-evil/tracks/waves/pleth/00000.bin"));
+cpSync(join(priv, "wave-fixture/tracks/waves"), join(outside, "waves"), { recursive: true });
+rmSync(join(priv, "wave-evil2/tracks/waves"), { recursive: true });
+symlinkSync(join(outside, "waves"), join(priv, "wave-evil2/tracks/waves"));
 symlinkSync(join(root, "scripts/fixtures/role-pack"), join(priv, "role-fixture")); // theatre roles, tagged lines, tricky device log
 
 // Real packs: every folder in ORBOX_PACK_DIRS (colon-separated; default ORBOX_PRIVATE_CASES_DIR, else ~/eta-data/orbox-private-cases)
@@ -248,7 +259,8 @@ const browser = await launch();
 const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
 const page = await context.newPage();
 const consoleErrors = [];
-page.on("console", (m) => { if (m.type() === "error") consoleErrors.push(m.text()); });
+// (a minute with no file is a 404 by contract; the browser logs it, so a refused wave chunk is not a page error)
+page.on("console", (m) => { if (m.type() === "error" && !(/status of 404/.test(m.text()) && /\/waves\//.test(m.location().url ?? ""))) consoleErrors.push(m.text()); });
 page.on("pageerror", (e) => consoleErrors.push(String(e)));
 if (process.env.UI_DEBUG) page.on("response", (r) => { if (r.status() === 404) console.log("404", r.url()); });
 await page.route("**/fake/tiny.mp4", (route) => route.fulfill({ status: 200, contentType: "video/mp4", body: readFileSync(tiny) }));
@@ -591,7 +603,7 @@ if (haveTkr) {
 // ---- demo-ui-fix (A2 A10 B C)
 const FIX = "role-fixture";
 const flat = (text) => text.replace(/\s+/g, " ");
-const CASE_IDS = ["sim-lap-chole", "track-a", FIX, ...realPacks.map((item) => item.id)];
+const CASE_IDS = ["sim-lap-chole", "track-a", FIX, "wave-fixture", ...realPacks.map((item) => item.id)];
 const ROLE_NAMES = ["Surgeon", "PACU", "Night"];
 await check("A2 no sideways scroll at 390x844 on any case or view, Even Scribe line included", async () => {
   const ctx = await browser.newContext({ viewport: { width: 390, height: 844 } });
@@ -2551,6 +2563,331 @@ await check("N24 a recorded case with no seed offers what was said in the room u
   assert.equal(await page.locator("[data-source-mark=heard]").first().isVisible(), true);
 });
 
+// ---- waves: contract 1.5 routes and the monitor strip (FIXTURE pack: synthetic, 3 minutes; ecg_v has no minute 1, co2 no minute 2, abp is missing 20-25 s)
+const WF = "wave-fixture";
+const WDIR = join(priv, WF, "tracks/waves");
+const waveGet = (path) => fetch(`${url}/api/cases/${path}`).then(async (r) => ({ status: r.status, type: r.headers.get("content-type"), cache: r.headers.get("cache-control"), bytes: Buffer.from(await r.arrayBuffer()) }));
+await check("WV1 index and chunk routes serve the contract: index.json, little-endian int16 chunks of rate*60 samples, octet-stream, cacheable; an absent minute is 404", async () => {
+  const index = await waveGet(`${WF}/waves/index`);
+  assert.equal(index.status, 200);
+  const body = JSON.parse(index.bytes.toString("utf8"));
+  assert.equal(body.contract, "1.5");
+  assert.equal(body.channels.length, 11);
+  for (const channel of body.channels) {
+    const got = await waveGet(`${WF}/waves/${channel.id}/00000`);
+    assert.equal(got.status, 200, channel.id);
+    assert.match(got.type, /application\/octet-stream/);
+    assert.match(got.cache, /max-age=\d+/);
+    assert.equal(got.bytes.length, channel.rate_hz * 60 * 2, channel.id);
+    assert.ok(got.bytes.equals(readFileSync(join(WDIR, channel.id, "00000.bin"))), `${channel.id} bytes equal the file`);
+  }
+  for (const miss of ["ecg_v/00001", "co2/00002", "ecg_ii/00099", "nope/00000"]) assert.equal((await waveGet(`${WF}/waves/${miss}`)).status, 404, miss);
+  assert.equal((await waveGet(`plain/waves/index`)).status, 404, "a pack without waves has no index");
+  assert.equal((await waveGet(`sim-lap-chole/waves/index`)).status, 404);
+});
+await check("WV2 wave routes are path safe: odd ids, channel and chunk names, traversal, and links out of the pack are refused", async () => {
+  const bad = [
+    `${WF}/waves/..%2f..%2fmanifest/00000`, `${WF}/waves/ecg_ii/..%2f..%2f..%2fmanifest`, `${WF}/waves/ecg_ii/00000.bin`, `${WF}/waves/ecg_ii/0`,
+    `${WF}/waves/ecg_ii/000000`, `${WF}/waves/ecg_ii/-0001`, `${WF}/waves/ECG_II/00000`, `${WF}/waves/ecg_ii%00/00000`, `${WF}/waves/%2e%2e/00000`, `${WF}/waves/ecg_ii/%2e%2e`,
+    `..%2f${WF}/waves/index`, `${WF}%2f..%2fplain/waves/index`, `%2e%2e/waves/index`, `${WF}%00/waves/index`, `wave-evil/waves/pleth/00000`, `wave-evil2/waves/index`, `wave-evil2/waves/ecg_ii/00000`,
+  ];
+  for (const path of bad) assert.equal((await waveGet(path)).status, 404, path);
+  assert.equal((await waveGet(`wave-evil/waves/ecg_ii/00000`)).status, 200, "a sibling channel of the linked file still serves");
+});
+
+const rowsOf = async (p = page) => p.evaluate(() => JSON.parse(document.querySelector("[data-wave-box]")?.dataset.waveRows ?? "null"));
+const endOf = async (p = page) => p.evaluate(() => Number(document.querySelector("[data-wave-box]")?.dataset.waveEnd));
+const caseSeek = async (ms, p = page) => {
+  await p.locator('input[aria-label="Case time"]').first().evaluate((el, v) => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(el, String(v));
+    el.dispatchEvent(new Event("input", { bubbles: true }));
+  }, ms);
+  await p.waitForFunction((v) => Number(document.querySelector("[data-wave-box]")?.dataset.waveEnd) === v, ms, { timeout: 5000 });
+};
+const settled = async (p = page) => { await p.waitForTimeout(500); };
+const wavePage = async (role = "Surgeon", p = page) => {
+  await p.goto(url, { waitUntil: "load" }); await p.waitForTimeout(900);
+  await p.selectOption("#case-select", WF);
+  await p.getByRole("button", { name: role, exact: true }).click();
+  await p.waitForSelector("[data-wave-box]", { timeout: 8000 });
+};
+const DEFAULT_ROWS = ["ecg_ii", "ecg_v", "pleth", "abp", "co2", "resp"];
+const ALL_LEADS = ["ecg_ii", "ecg_i", "ecg_iii", "ecg_avr", "ecg_avl", "ecg_avf", "ecg_v", "pleth", "abp", "co2", "resp"];
+
+await check("WV3 the strip is in the player of all three views when the pack has waves, and in none when it has not", async () => {
+  for (const role of ["Surgeon", "PACU", "Night"]) {
+    await wavePage(role);
+    assert.equal(await page.locator("[data-wave-strip]").count(), 1, `${role} with waves`);
+    assert.equal(await page.locator("[data-player] [data-wave-strip]").count(), 1, `${role} inside the player`);
+  }
+  for (const id of ["role-fixture", "sim-lap-chole"]) {
+    for (const role of ["Surgeon", "PACU", "Night"]) {
+      await page.goto(url, { waitUntil: "load" }); await page.waitForTimeout(900);
+      if (id !== "sim-lap-chole") await page.selectOption("#case-select", id);
+      await page.getByRole("button", { name: role, exact: true }).click();
+      await page.waitForTimeout(600);
+      assert.equal(await page.locator("[data-wave-strip]").count(), 0, `${id}/${role} without waves`);
+    }
+  }
+});
+await check("WV4 default rows are II, V, pleth, arterial, CO2, respiration; the leads control opens I, III, aVR, aVL, aVF in order; no status words", async () => {
+  await wavePage();
+  await caseSeek(100000);
+  await settled();
+  assert.deepEqual((await rowsOf()).map((r) => r.id), DEFAULT_ROWS);
+  await page.locator("[data-wave-leads]").click();
+  await page.waitForTimeout(300);
+  assert.deepEqual((await rowsOf()).map((r) => r.id), ALL_LEADS);
+  const text = (await page.locator("[data-wave-strip]").innerText()).replace(/\s+/g, " ");
+  assert.ok(!/loading|missing|no data|error|unavailable|not in|fixture|simulated|real/i.test(text), text);
+  await page.locator("[data-wave-leads]").click();
+});
+await check("WV5 the strip follows the cursor: a seek, a transcript or event or alarm mark, and the window options (5, 10, 30 s) move it; gain is 10 mm/mV on a 1 mV mark", async () => {
+  await wavePage();
+  for (const ms of [30000, 100000, 150000]) { await caseSeek(ms); await settled(); assert.equal(await endOf(), ms); }
+  for (const s of [5, 10, 30]) {
+    await page.locator(`[data-wave-window-option="${s}"]`).click();
+    await page.waitForFunction((v) => document.querySelector("[data-wave-box]").dataset.waveWindow === String(v), s);
+    const [ii] = await rowsOf();
+    assert.equal(ii.n, s * 250, `${s} s of lead II at 250 Hz`);
+  }
+  await page.locator('[data-wave-window-option="10"]').click();
+  // A mark in a lane (alarm, event or speech) seeks the case clock; the strip lands on the same time.
+  const marks = page.locator("[data-lane] button");
+  assert.ok(await marks.count() > 0, "the fixture has marks");
+  for (const nth of [0, Math.floor((await marks.count()) / 2)]) {
+    await marks.nth(nth).evaluate((el) => el.click());
+    await page.waitForTimeout(400);
+    const clock = Number(await page.locator('input[aria-label="Case time"]').first().inputValue());
+    assert.ok(Math.abs((await endOf()) - clock) <= 1000, `mark ${nth}: strip ${await endOf()} clock ${clock}`);
+  }
+  // 10 mm/mV: the 1 mV calibration pulse is 30 px tall and the trace of 1 mV is 30 px: read the pulse from the canvas.
+  await caseSeek(100000);
+  await settled();
+  const rise = await page.evaluate(() => {
+    const canvas = document.querySelector("[data-wave-strip] canvas");
+    const dpr = canvas.width / canvas.getBoundingClientRect().width;
+    const ctx = canvas.getContext("2d");
+    const x = Math.round((52 + 5) * dpr) + (dpr > 1 ? 1 : 0);
+    const col = ctx.getImageData(x, 0, 1, Math.round(64 * dpr)).data;
+    let top = -1, bottom = -1;
+    for (let y = 0; y < 64 * dpr; y += 1) { if (col[y * 4] > 80 && col[y * 4 + 1] > 80 && col[y * 4 + 2] > 80) { if (top < 0) top = y; bottom = y; } }
+    return (bottom - top) / dpr;
+  });
+  assert.ok(Math.abs(rise - 30) <= 2, `1 mV mark is ${rise} px, want 30 (10 mm at 3 px/mm)`);
+});
+await check("WV6 a missing sample breaks the line (no interpolation, no zero line); a missing minute is an empty row; present rows are drawn", async () => {
+  await wavePage();
+  await page.locator('[data-wave-window-option="10"]').click();
+  await caseSeek(25000); // window 15-25 s: arterial missing from 20 s
+  await settled();
+  const geometry = async (rowIndex) => page.evaluate((i) => {
+    const heights = { ecg: 64, pleth: 52, abp: 72, co2: 60, resp: 48 };
+    const rows = JSON.parse(document.querySelector("[data-wave-box]").dataset.waveRows);
+    const groups = { ecg_ii: "ecg", ecg_v: "ecg", pleth: "pleth", abp: "abp", co2: "co2", resp: "resp" };
+    let top = 0;
+    for (let k = 0; k < i; k += 1) top += heights[groups[rows[k].id]];
+    return { top, h: heights[groups[rows[i].id]], w: document.querySelector("[data-wave-box]").clientWidth };
+  }, rowIndex);
+  const paint = async (rowIndex, fromS, toS, endS, colour) => {
+    const g = await geometry(rowIndex);
+    return page.evaluate(({ g, fromS, toS, endS, colour }) => {
+      const canvas = document.querySelector("[data-wave-strip] canvas");
+      const dpr = canvas.width / canvas.getBoundingClientRect().width;
+      const ctx = canvas.getContext("2d");
+      const plotW = g.w - 52 - 36;
+      const xa = Math.round((52 + ((fromS - (endS - 10)) / 10) * plotW) * dpr);
+      const xb = Math.round((52 + ((toS - (endS - 10)) / 10) * plotW) * dpr);
+      const data = ctx.getImageData(xa, Math.round(g.top * dpr), Math.max(1, xb - xa), Math.round(g.h * dpr)).data;
+      let hits = 0;
+      for (let i = 0; i < data.length; i += 4) {
+        const [r, gg, b] = [data[i], data[i + 1], data[i + 2]];
+        const ok = colour === "red" ? r > 180 && gg < 140 && b < 140 : colour === "green" ? gg > 150 && r < 140 : false;
+        if (ok) hits += 1;
+      }
+      return hits;
+    }, { g, fromS, toS, endS, colour });
+  };
+  assert.ok(await paint(3, 15.5, 19.5, 25, "red") > 20, "arterial before the gap is drawn");
+  assert.equal(await paint(3, 20.3, 24.8, 25, "red"), 0, "no arterial pixels inside the 20-25 s gap");
+  assert.ok(await paint(0, 15.5, 24.5, 25, "green") > 100, "lead II is drawn across the same span");
+  await caseSeek(80000); // window 70-80 s: ecg_v has no minute 1 file
+  await settled();
+  const rows = await rowsOf();
+  const v = rows.find((r) => r.id === "ecg_v");
+  assert.equal(v.present, false);
+  assert.equal(await paint(1, 70.2, 79.8, 80, "green"), 0, "an empty row has no trace");
+  assert.ok(rows.find((r) => r.id === "ecg_ii").present);
+  assert.ok(await paint(0, 70.2, 79.8, 80, "green") > 100);
+});
+await check("WV7 fetches only the minute chunks the window needs, prefetches the next minute while playing, and cancels stale requests", async () => {
+  const seen = [];
+  const onReq = (r) => { const m = /\/waves\/([a-z_0-9]+)\/(\d{5})$/.exec(r.url()); if (m) seen.push(`${m[1]}/${m[2]}`); };
+  await wavePage();
+  page.on("request", onReq);
+  await caseSeek(100000); // 90-100 s: minute 1 only
+  await settled();
+  const minutes = [...new Set(seen.map((x) => x.split("/")[1]))];
+  assert.ok(minutes.every((m) => m === "00001"), `paused at 100 s fetches minute 1 only, got ${minutes}`);
+  assert.ok(seen.length <= 6, `at most one chunk per default row, got ${seen.length}`);
+  seen.length = 0;
+  await caseSeek(100000); await settled();
+  assert.equal(seen.length, 0, "cached chunks are not fetched again");
+  await caseSeek(63000); // 53-63 s: minutes 0 and 1
+  await settled();
+  assert.deepEqual([...new Set(seen.map((x) => x.split("/")[1]))].sort(), ["00000"], "minute 1 is cached, minute 0 is new");
+  seen.length = 0;
+  await caseSeek(115000); // 105-115 s, minute 1 cached; playing prefetches minute 2
+  await page.getByRole("button", { name: "Play", exact: true }).click();
+  await page.waitForTimeout(800);
+  await page.getByRole("button", { name: "Pause", exact: true }).click();
+  assert.ok(seen.some((x) => x.endsWith("/00002")), `minute 2 prefetched while playing: ${seen}`);
+  page.off("request", onReq);
+  // Stale requests: hold chunk answers, seek away, the held ones are aborted.
+  const held = [];
+  await page.route("**/waves/*/*", async (route) => { held.push(route.request().url()); await new Promise((r) => setTimeout(r, 1500)); await route.continue().catch(() => undefined); });
+  const failed = [];
+  const onFail = (r) => { if (/\/waves\//.test(r.url()) && /ABORTED/.test(r.failure()?.errorText ?? "")) failed.push(r.url()); };
+  page.on("requestfailed", onFail);
+  await wavePage();
+  await caseSeek(5000); // minute 0 cached? the page is new, so these are fetched and held
+  await page.waitForTimeout(200);
+  await caseSeek(130000); // minute 2: the held minute-0 requests are stale
+  await page.waitForTimeout(600);
+  page.off("requestfailed", onFail);
+  await page.unroute("**/waves/*/*");
+  assert.ok(failed.some((u) => /\/00000$/.test(u)), `stale minute-0 requests aborted, aborted: ${failed.length}`);
+});
+await check("WV8 playing sweeps in step with the case clock; paused it holds the window ending at the cursor", async () => {
+  await wavePage();
+  await caseSeek(20000);
+  await page.getByRole("button", { name: "Play", exact: true }).click();
+  await page.waitForTimeout(1500);
+  const a = await page.evaluate(() => ({ end: Number(document.querySelector("[data-wave-box]").dataset.waveEnd), clock: Number(document.querySelector('input[aria-label="Case time"]').value) * 1 }));
+  await page.waitForTimeout(1000);
+  const b = await page.evaluate(() => ({ end: Number(document.querySelector("[data-wave-box]").dataset.waveEnd), clock: Number(document.querySelector('input[aria-label="Case time"]').value) * 1 }));
+  assert.ok(b.end - a.end > 700 && b.end - a.end < 1500, `strip advanced ${b.end - a.end} ms in 1 s`);
+  assert.ok(Math.abs(b.end - b.clock) <= 1100, `strip ${b.end} clock ${b.clock}`);
+  await page.getByRole("button", { name: "Pause", exact: true }).click();
+  await page.waitForTimeout(300);
+  const c = await endOf();
+  await page.waitForTimeout(600);
+  assert.equal(await endOf(), c, "paused: the window does not move");
+});
+await check("WV9 no sideways scroll at 1440 and 390 in all three views; at 390 the strip scrolls inside its own box", async () => {
+  for (const size of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) {
+    const ctx = await browser.newContext({ viewport: size });
+    const p = await ctx.newPage();
+    for (const role of ["Surgeon", "PACU", "Night"]) {
+      await p.goto(url, { waitUntil: "load" }); await p.waitForTimeout(900);
+      await p.selectOption("#case-select", WF);
+      await p.getByRole("button", { name: role, exact: true }).click();
+      await p.waitForTimeout(400);
+      if (size.width < 500) { const open = p.getByRole("button", { name: /Open case film/ }); if (await open.count() && await open.first().isVisible()) await open.first().click(); }
+      await p.waitForSelector("[data-wave-box]", { timeout: 8000 });
+      await p.locator("[data-wave-leads]").click();
+      await p.waitForTimeout(400);
+      const m = await p.evaluate(() => { const b = document.querySelector("[data-wave-box]"); return { page: document.documentElement.scrollWidth, boxW: b.scrollWidth, boxC: b.clientWidth, boxH: b.scrollHeight, boxCH: b.clientHeight }; });
+      assert.equal(m.page, size.width, `${size.width}/${role} page scrollWidth ${m.page}`);
+      assert.ok(m.boxW <= m.boxC, `${size.width}/${role} strip is wider than its box`);
+      if (size.width < 500) assert.ok(m.boxH > m.boxCH, "390: the full stack scrolls vertically inside the strip");
+    }
+    await ctx.close();
+  }
+});
+await check("WV10 drawn window equals the file: at 6 cursor times the first and last sample values and the sample count match the decoded chunks (every wave pack found)", async () => {
+  const targets = [{ id: WF, dir: join(priv, WF) }, ...realPacks.filter((item) => existsSync(join(priv, item.id, "tracks/waves/index.json"))).map((item) => ({ id: item.id, dir: join(priv, item.id) }))];
+  for (const target of targets) {
+    const index = JSON.parse(readFileSync(join(target.dir, "tracks/waves/index.json"), "utf8"));
+    const lead = index.channels.find((c) => c.id === "ecg_ii") ?? index.channels[0];
+    const lo = lead.t0_rel_ms + 15000, hi = lead.t1_rel_ms - 1000;
+    const times = [0.05, 0.2, 0.4, 0.6, 0.8, 0.95].map((f) => Math.round((lo + f * (hi - lo)) / 1000) * 1000);
+    await page.goto(url, { waitUntil: "load" }); await page.waitForTimeout(900);
+    if (target.id !== "sim-lap-chole") await page.selectOption("#case-select", target.id);
+    await page.getByRole("button", { name: "Surgeon", exact: true }).click();
+    await page.waitForSelector("[data-wave-box]", { timeout: 10000 });
+    await page.locator("[data-wave-leads]").click().catch(() => undefined);
+    const seconds = 10;
+    for (const ms of times) {
+      await caseSeek(ms);
+      await page.waitForFunction(() => { const rows = JSON.parse(document.querySelector("[data-wave-box]").dataset.waveRows); return rows.some((r) => r.present); }, null, { timeout: 8000 }).catch(() => undefined);
+      await settled();
+      const drawn = await rowsOf();
+      for (const row of drawn) {
+        const ch = index.channels.find((c) => c.id === row.id);
+        const per = Math.round(ch.rate_hz * index.chunk_s);
+        const kEnd = Math.floor((ms * ch.rate_hz) / 1000 + 1e-9);
+        const kStart = Math.floor(((ms - seconds * 1000) * ch.rate_hz) / 1000 + 1e-9) + 1;
+        let n = 0, first = null, last = null;
+        for (let k = kStart; k <= kEnd; k += 1) {
+          const m = Math.floor(k / per);
+          const file = join(target.dir, "tracks/waves", ch.id, `${String(m).padStart(5, "0")}.bin`);
+          if (!existsSync(file)) continue;
+          const buf = readFileSync(file);
+          const at = k - m * per;
+          if (at * 2 + 2 > buf.length) continue;
+          const raw = buf.readInt16LE(at * 2);
+          n += 1; if (first === null) first = raw; last = raw;
+        }
+        assert.deepEqual({ n: row.n, first: row.first, last: row.last }, { n, first, last }, `${target.id} ${row.id} at ${ms}`);
+      }
+    }
+  }
+});
+await check("WV11 render cost: seven ECG leads plus the other rows draw in well under a frame at the pack's sample rate (frame time printed)", async () => {
+  const targets = [{ id: WF }, ...realPacks.filter((item) => existsSync(join(priv, item.id, "tracks/waves/index.json"))).map((item) => ({ id: item.id }))];
+  // The same page without a strip (a pack with no waves) is the baseline for the whole-page frame time.
+  await page.goto(url, { waitUntil: "load" }); await page.waitForTimeout(900);
+  await page.selectOption("#case-select", "role-fixture");
+  await page.getByRole("button", { name: "Surgeon", exact: true }).click();
+  await page.getByRole("button", { name: "Play", exact: true }).first().click();
+  await page.waitForTimeout(500);
+  const base = await page.evaluate(() => new Promise((resolve) => { const f = []; let last = performance.now(); const tick = (now) => { f.push(now - last); last = now; if (f.length < 180) requestAnimationFrame(tick); else { f.shift(); f.sort((a, b) => a - b); resolve({ mean: f.reduce((s, x) => s + x, 0) / f.length, p95: f[Math.floor(f.length * 0.95)] }); } }; requestAnimationFrame(tick); }));
+  console.log(`  baseline page without a strip, playing: rAF frame mean ${base.mean.toFixed(1)} ms p95 ${base.p95.toFixed(1)} ms`);
+  for (const target of targets) {
+    await page.goto(url, { waitUntil: "load" }); await page.waitForTimeout(900);
+    await page.selectOption("#case-select", target.id);
+    await page.getByRole("button", { name: "Surgeon", exact: true }).click();
+    await page.waitForSelector("[data-wave-box]", { timeout: 10000 });
+    await page.locator("[data-wave-leads]").click();
+    const index = JSON.parse(readFileSync(join(priv, target.id, "tracks/waves/index.json"), "utf8"));
+    const lead = index.channels.find((c) => c.id === "ecg_ii") ?? index.channels[0];
+    await caseSeek(Math.round((lead.t0_rel_ms + 90000) / 1000) * 1000);
+    await page.locator('[data-wave-window-option="30"]').click();
+    await page.getByRole("button", { name: "Play", exact: true }).click();
+    await page.waitForTimeout(500);
+    const stats = await page.evaluate(() => new Promise((resolve) => {
+      const box = document.querySelector("[data-wave-box]");
+      box.__drawMs.length = 0;
+      const frames = []; let last = performance.now(); let n = 0;
+      const tick = (now) => { frames.push(now - last); last = now; n += 1; if (n < 180) requestAnimationFrame(tick); else {
+        const sort = (a) => [...a].sort((x, y) => x - y);
+        const d = sort(box.__drawMs), f = sort(frames.slice(1));
+        resolve({ drawMean: d.reduce((s, x) => s + x, 0) / d.length, drawP95: d[Math.floor(d.length * 0.95)], frameMean: f.reduce((s, x) => s + x, 0) / f.length, frameP95: f[Math.floor(f.length * 0.95)], rows: JSON.parse(box.dataset.waveRows).length, draws: d.length });
+      } };
+      requestAnimationFrame(tick);
+    }));
+    await page.getByRole("button", { name: "Pause", exact: true }).click();
+    console.log(`  frame time ${target.id}: 30 s window, ${stats.rows} rows, ${stats.draws} draws: draw mean ${stats.drawMean.toFixed(2)} ms p95 ${stats.drawP95.toFixed(2)} ms; rAF frame mean ${stats.frameMean.toFixed(1)} ms p95 ${stats.frameP95.toFixed(1)} ms`);
+    assert.ok(stats.drawP95 < 12, `draw p95 ${stats.drawP95} ms`);
+  }
+});
+
+await check("WV12 a venous pressure row stands after the arterial row only while the window touches its data (packs that have it)", async () => {
+  for (const item of realPacks.filter((i) => existsSync(join(priv, i.id, "tracks/waves/index.json")))) {
+    const cvp = JSON.parse(readFileSync(join(priv, item.id, "tracks/waves/index.json"), "utf8")).channels.find((c) => c.id === "cvp");
+    if (!cvp) continue;
+    await page.goto(url, { waitUntil: "load" }); await page.waitForTimeout(900);
+    await page.selectOption("#case-select", item.id);
+    await page.getByRole("button", { name: "Surgeon", exact: true }).click();
+    await page.waitForSelector("[data-wave-box]", { timeout: 10000 });
+    await caseSeek(Math.round((cvp.t0_rel_ms + 30000) / 1000) * 1000); await settled();
+    const inside = (await rowsOf()).map((r) => r.id);
+    assert.equal(inside[inside.indexOf("abp") + 1], "cvp", `${item.id}: ${inside}`);
+    await caseSeek(Math.round((cvp.t1_rel_ms + 60000) / 1000) * 1000); await settled();
+    assert.ok(!(await rowsOf()).some((r) => r.id === "cvp"), "no cvp row outside its data");
+  }
+});
 // (a refused stale request is an HTTP 409 the browser logs; the check that causes it expects it)
 await check("0 console errors", async () => assert.deepEqual(consoleErrors.filter((text) => !/status of 409/.test(text)), []));
 if (process.env.UI_DEBUG) console.log(consoleErrors.slice(0, 5));
