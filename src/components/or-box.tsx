@@ -36,7 +36,7 @@ import { loadCase } from "@/lib/load-case";
 import { recordFacts, saidBloodLoss } from "@/lib/note-agent/extras";
 import { SourceMark } from "@/components/note-source-mark";
 import { scrubWatch } from "@/lib/watch";
-import { bandWords, medianWords, eblWords, recordAsa, recordDrain, recordEbl, riskFor, type RiskContext, type SavedNote } from "@/lib/risk";
+import { bandWords, medianWords, eblWords, headerAsa, recordDrain, recordEbl, riskFor, savedEbl, type RiskContext, type SavedNote } from "@/lib/risk";
 import { resolveNoteSheet } from "@/lib/note-agent";
 import { screeningWords, wandererFor } from "@/lib/wanderer";
 import type { NoteSeedSource, VideoSpec } from "@/lib/case-types";
@@ -1123,17 +1123,21 @@ function captureSummary(pack: CasePack) {
 }
 
 function EncounterHeader({ pack, role }: { pack: CasePack; role: Role }) {
-  // The EBL the record gives; else the one said in the room (with its source mark); else nothing.
+  // The EBL as the risk block reads it: a saved note line filed as the Blood loss element with a quantity; else the record; else the pack; else the one said in the room.
+  const saved = useContext(SavedNoteContext);
+  // A saved line that only repeats a sentence heard in the room keeps the tile's said-in-the-room reading (N24).
+  const savedLine = savedEbl(saved);
+  const fromSaved = savedLine && savedLine.lineSource !== "heard" ? savedLine : null;
   const fromRecord = recordEbl(pack);
-  const recordedEbl = fromRecord ? { value: `${fromRecord.ml} mL`, source: fromRecord.source } : held(pack.meta.ebl) ? { value: pack.meta.ebl, source: "none" as const } : null;
+  const recordedEbl = fromSaved ? { value: eblWords(fromSaved.ml), source: "ot_note" as const } : fromRecord ? { value: `${fromRecord.ml} mL`, source: fromRecord.source } : held(pack.meta.ebl) ? { value: pack.meta.ebl, source: "none" as const } : null;
   const ebl = recordedEbl ?? saidBloodLoss(pack.manifest, pack.noteSeed, pack.transcript, pack.events, recordFacts(pack.manifest, pack.meta));
   const source = sourceFact(pack);
   const drainRecord = recordDrain(pack);
-  const asaRecord = recordAsa(pack);
+  const asaTile = headerAsa(pack);
   const metrics: { label: string; value: string; mark?: NoteSeedSource | "pac" }[] = [
     ...(ebl ? [{ label: "EBL", value: ebl.value, mark: ebl.source }] : []),
     ...(drainRecord ? [{ label: "Drain", value: drainRecord, mark: "ot_note" as const }] : held(pack.meta.drain) ? [{ label: "Drain", value: pack.meta.drain }] : []),
-    ...(asaRecord ? [{ label: "ASA", value: `ASA ${asaRecord.value}`, mark: asaRecord.source }] : held(pack.meta.asa) ? [{ label: "ASA", value: pack.meta.asa }] : []),
+    ...(asaTile ? [{ label: "ASA", value: asaTile.text, ...(asaTile.source ? { mark: asaTile.source } : {}) }] : []),
   ];
   const medication = (pack.meta.medications ?? []).filter(held).join(", ");
   const facts = [
@@ -1181,7 +1185,7 @@ function useSavedNote(pack: CasePack | null, role: Role): SavedNote {
     let active = true;
     fetch(`/api/note-agent?sessionId=risk-block&caseId=${encodeURIComponent(open)}`)
       .then(async (response) => { const text = await response.text(); /* the body is always read: an unread 404 body keeps the page from going idle */ if (!response.ok) return null; try { return JSON.parse(text); } catch { return null; } })
-      .then((body: { saved?: boolean; state?: { lines?: { slot: string; text: string; value?: string }[]; picks?: Record<string, number> } } | null) => {
+      .then((body: { saved?: boolean; state?: { lines?: { slot: string; text: string; value?: string; source?: string }[]; picks?: Record<string, number> } } | null) => {
         if (!active) return;
         setSaved({ forCase: open, note: body?.saved && body.state?.lines ? { lines: body.state.lines, picks: body.state.picks } : null });
       })

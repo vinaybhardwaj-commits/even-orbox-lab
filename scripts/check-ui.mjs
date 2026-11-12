@@ -407,6 +407,32 @@ await check("WU1 the unplanned ICU figure renders on PACU and Night for every pa
   }
   if (process.env.RISK_TABLE) writeFileSync(process.env.RISK_TABLE.replace(/\.json$/, "-wanderer.json"), JSON.stringify(table, null, 1));
 });
+await check("R22-UI the planned-ICU packs read the corrected figure on PACU, Night and in the ICU answer (craniotomy 47.4 %, the blend 40.5 %); Night answers agree with the header and the block", async () => {
+  let seen = 0;
+  for (const item of riskPacks) {
+    const meta = JSON.parse(readFileSync(join(priv, item.id, "meta.json"), "utf8"));
+    const record = meta.record ?? null;
+    if (!record?.icu_planned || record.age_years < 16) continue;
+    seen += 1;
+    const want = /crani/i.test(meta.procedure ?? "") ? "47.4 %" : "40.5 %";
+    await page.goto(url, { waitUntil: "load" }); await page.waitForTimeout(900);
+    if (item.id !== (await page.locator("#case-select option").first().getAttribute("value"))) await page.selectOption("#case-select", item.id);
+    await page.waitForTimeout(700);
+    for (const role of ["PACU", "Night"]) {
+      await page.getByRole("button", { name: role, exact: true }).click();
+      await page.waitForSelector("[data-wanderer-p]", { timeout: 8000 }); await page.waitForTimeout(700);
+      assert.equal((await page.locator("[data-wanderer-p]").first().innerText()).trim(), want, `${item.id} ${role}`);
+    }
+    const ask = async (q) => { await page.getByPlaceholder("Ask the case record…").fill(q); await page.keyboard.press("Enter"); await page.waitForTimeout(500); return (await page.locator("p.text-sm.leading-6.text-zinc-200").first().textContent()).trim(); };
+    assert.ok((await ask("Is the patient going to ICU?")).includes(`${want} predicted probability`), `${item.id}: ICU answer`);
+    assert.ok((await ask("What was the ASA?")).startsWith(`ASA ${record.asa}`), `${item.id}: ASA`);
+    assert.equal(await ask("Was noradrenaline used?"), "Not in this record.", `${item.id}: pressors`);
+    assert.ok(/^Red cell units: \d+/.test(await ask("How many units?")), `${item.id}: units`);
+    assert.ok(/^Intra-operative labs: Yes/.test(await ask("Were any labs sent?")), `${item.id}: labs`);
+    assert.ok(/Surgical Apgar Score \d+ of 10/.test(await ask("Is she likely to deteriorate?")), `${item.id}: deteriorate`);
+  }
+  assert.ok(seen > 0 || riskPacks.length === 0, "a planned-ICU pack is present");
+});
 if (process.env.UI_DEBUG) page.on("response", (r) => { if (r.status() === 404) console.log("404", r.url()); });
 await page.route("**/fake/tiny.mp4", (route) => route.fulfill({ status: 200, contentType: "video/mp4", body: readFileSync(tiny) }));
 const mock = (id, fn) => page.route(`**/api/cases/${id}`, async (route) => {

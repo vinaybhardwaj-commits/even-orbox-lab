@@ -4,7 +4,7 @@ import { sentenceLabel } from "./label";
 import type { AssistantAnswer, CasePack, Citation, PackAnswer } from "./case-types";
 import { cleanRows } from "./vitals";
 import { alarmCounts, hasVentilator, maxOf, minOf, modeRuns } from "./vent";
-import { afterLine, medianWords, recordDrain, recordEbl, riskAnswer, riskFor, type RiskContext } from "./risk";
+import { afterLine, eblWords, headerAsa, medianWords, recordDrain, recordEbl, riskAnswer, riskFor, SOURCE_NAME, type RiskContext } from "./risk";
 import { screeningWords, wandererFor } from "./wanderer";
 
 /** Shown in the Night chat when a pack carries no quick_questions of its own. */
@@ -592,7 +592,7 @@ let riskContext: RiskContext = {};
 
 /** How sick, risk, apgar, ICU: the post-operative risk block. A return to theatre is answered with the time-adjusted score and the published reoperation figure. */
 const REOPERATION_Q = /\b(?:return(?:ed|ing)?|go(?:ing)? back|come back|reoperat\w*|re-?operat\w*|re-?explor\w*|unplanned)\b.*\b(?:ot|theatre|theater|operating (?:room|theatre|theater)|surgery)\b|\bback to (?:ot|theatre|theater)\b|\bre-?operation\b/;
-const RISK_Q = /how sick|\brisk(?:y|ier)?\b|apgar|\bsasa?\b|\bmsas\b|\bicu\b|intensive care|\bhdu\b|high dependency|step.?down|\bcomplication risk\b/;
+const RISK_Q = /how sick|\brisk(?:y|ier)?\b|apgar|\bsasa?\b|\bmsas\b|\bicu\b|intensive care|\bhdu\b|high dependency|step.?down|\bcomplication risk\b|\b(?:odds|chances?|likelihood|probability)\b.*\b(?:complication|problem|trouble|deteriorat\w*)|\bcomplications?\b|\bscore\b.*\b(?:surgery|operation)\b|\b(?:surgery|operation)\b.*\bscore\b|deteriorat\w*|watch(?:ed)? (?:her |him |them |the patient )?(?:closely|carefully)|closely (?:watched|monitored)/;
 
 /** Where the patient went after surgery, from the record's bed transfer ("ICU, Bed 2 from 22:59"). */
 const WHERE_Q = /\bwhere\b.*\b(?:patient|he|she|they|go|gone|went|taken|shifted|transferred|sent|now|after|post)\b|\b(?:which|what) (?:ward|bed|unit)\b|\bbed (?:number|no)\b|\b(?:shifted|transferred|shifting|transfer) to\b|\bafter (?:the )?(?:surgery|operation)\b.*\b(?:go|where|ward|icu)\b/;
@@ -601,6 +601,48 @@ function whereAnswer(pack: CasePack, q: string): Found | null {
   if (!WHERE_Q.test(q)) return null;
   const line = afterLine(pack);
   return line ? { answer: `${line}.`, ids: [] } : null;
+}
+
+/** A recorded case that shows the risk block (real, with vitals): its Night answers about the inputs come from the block's own resolvers. */
+const riskShown = (pack: CasePack) => pack.manifest.flag === "real" && pack.physio.length > 0;
+const PRESSOR_Q = /\b(?:nor-?adrenaline|norepinephrine|nor ?ad|noradr\w*|adrenaline|epinephrine|vasopressin|pitressin|vasopressors?|pressors?|inotropes?)\b/;
+const RED_CELL_Q = /\btransfus\w*|\bprbc\b|\bprpc\b|\bred (?:blood )?cells?\b|\bhow many (?:units?|bags?)\b|\b(?:units?|bags?) of (?:blood|prbc|red cells?)\b|\bblood\b.*\b(?:given|give|received|transfus\w*)\b/;
+const LAB_Q = /\blabs?\b|\babg\b|\bapg\b|blood gas|\bhb\b|h(?:a)?emoglobin|lactate|sugar report/;
+const DEST_Q = /\bwhere\b.*\b(?:go|gone|went|taken|shifted|transferred|sent|going)\b|\b(?:which|what) (?:ward|bed|unit)\b|\b(?:shifted|transferred) to\b/;
+
+/** The Night answers that must agree with the block and the header: ASA, the Wanderer inputs, blood loss, the destination. Null when the question is none of these. */
+function nightInputAnswer(pack: CasePack, q: string): Found | null {
+  if (!riskShown(pack) || SAID_Q.test(q)) return null;
+  if (/\basa\b|physical status/.test(q) && !RISK_Q.test(q)) {
+    const asa = headerAsa(pack);
+    return asa ? { answer: `${asa.text}${asa.source ? ` (${SOURCE_NAME[asa.source]})` : ""}.`, ids: [] } : miss;
+  }
+  if (DEST_Q.test(q) && !afterLine(pack)) return miss;
+  const redCells = !/loss|lost|pressure/.test(q) && RED_CELL_Q.test(q);
+  // The pack's own transfusion answer still answers a question worded "transfused".
+  if (redCells && /transfus/.test(q) && packAnswer(pack, "transfusion")) return null;
+  if (BLOOD_Q.test(q) && !redCells) {
+    const fromPack = bloodDrainAnswer(pack, q);
+    if (fromPack) return fromPack;
+    const ebl = riskFor(pack, riskContext).inputs.ebl;
+    return ebl ? { answer: `${eblWords(ebl.ml)}${SOURCE_NAME[ebl.source] ? ` (${SOURCE_NAME[ebl.source]})` : ""}.`, ids: [] } : miss;
+  }
+  const keys: string[] = [];
+  if (PRESSOR_Q.test(q)) {
+    if (/\bnor-?adrenaline|norepinephrine|nor ?ad\b|noradr\w*/.test(q)) keys.push("norepinephrine");
+    else if (/\badrenaline|epinephrine/.test(q)) keys.push("epinephrine");
+    else if (/vasopressin|pitressin/.test(q)) keys.push("vasopressin");
+    else keys.push("norepinephrine", "epinephrine", "vasopressin");
+  } else if (redCells) keys.push("eryUnits");
+  else if (LAB_Q.test(q)) keys.push("labs");
+  if (!keys.length) return null;
+  const inputs = wandererFor(pack, riskContext)?.inputs.filter((item) => keys.includes(item.key) && item.held) ?? [];
+  if (!inputs.length) return miss;
+  const words = inputs.map((item) => {
+    const when = [item.source ? SOURCE_NAME[item.source] : "", item.t !== undefined ? roomClock(pack, item.t, true) ?? clock(item.t) : ""].filter(Boolean).join(" ");
+    return `${item.label}: ${item.text}${when ? ` (${when})` : ""}.`;
+  });
+  return { answer: words.join(" "), ids: [] };
 }
 
 function riskBlockAnswer(pack: CasePack, q: string): Found | null {
@@ -651,6 +693,8 @@ function answerFor(question: string, pack: CasePack): Found {
   }
   const where = whereAnswer(pack, q);
   if (where) return where;
+  const nightInput = RISK_Q.test(q) ? null : nightInputAnswer(pack, q);
+  if (nightInput) return nightInput;
   // The drain the OT note records answers the drain question before any other source.
   const noteDrain = recordDrain(pack);
   if (noteDrain && /\bdrain\b|leave in|left in|what did they leave|retained device/.test(q) && !SAID_Q.test(q) && !BLOOD_Q.test(q)) return { answer: `${noteDrain} (OT note).`, ids: [] };

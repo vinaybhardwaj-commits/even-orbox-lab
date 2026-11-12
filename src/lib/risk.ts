@@ -8,7 +8,7 @@ import { cleanRows } from "./vitals";
 export type RiskSource = Extract<NoteSeedSource, "ot_note" | "heard"> | "anaesthesia" | "pac" | "fill";
 
 /** One saved note sentence of the Blood loss slot, as the note store holds it. */
-export type SavedNote = { lines: { slot: string; text: string; value?: string }[]; picks?: Record<string, number> } | null;
+export type SavedNote = { lines: { slot: string; text: string; value?: string; source?: string }[]; picks?: Record<string, number> } | null;
 
 /** What the pack file does not hold: the saved note (note store) and the blood loss said in the room (saidBloodLoss, "1.2 litres"). */
 export type RiskContext = {
@@ -101,6 +101,14 @@ export function recordRbc(pack: Pick<CasePack, "meta">): { units: number; source
   return record && typeof record.rbc_units === "number" && Number.isFinite(record.rbc_units) && record.rbc_units >= 0 ? { units: record.rbc_units, source: recordMark(record.rbc_source) } : null;
 }
 
+/** The ASA the header tile shows: the record's class with its mark, else the pack's own text. One resolver for the tile and the Night answer. */
+export function headerAsa(pack: Pick<CasePack, "meta">): { text: string; source: "pac" | "ot_note" | null } | null {
+  const record = recordAsa(pack);
+  if (record) return { text: `ASA ${record.value}`, source: record.source };
+  const own = pack.meta.asa?.trim();
+  return own && !/^(?:not in this (?:pack|record)|none in pack)\.?$/i.test(own) ? { text: own, source: null } : null;
+}
+
 /** The drain in the record, as the OT note words it. */
 export function recordDrain(pack: Pick<CasePack, "meta">): string | null {
   const drain = recordOf(pack)?.drain?.trim();
@@ -135,23 +143,59 @@ const BLOCK_MS = 5 * 60000;
 /** An estimate made beforehand is not a blood loss (same words the header uses). */
 const EXPECTED = /\b(?:expected|anticipated|predicted|likely|planned|allowable)\b/i;
 // A number may carry a thousands separator ("1,200", "1 200") or a decimal comma ("1,2 L"); the unit follows.
-const QUANTITY = /(\d{1,3}(?:[ ,]\d{3})+|\d+,\d{1,2}(?!\d)|\d+(?:\.\d+)?)\s*(ml|mls|cc|ccs|l|ltr|litre|litres|liter|liters)\b/gi;
 const amountOf = (digits: string) => Number(/^\d{1,3}(?:[ ,]\d{3})+$/.test(digits) ? digits.replace(/[ ,]/g, "") : digits.replace(",", "."));
 
-/** Millilitres in a text such as "500 mL", "1.2 litres", "150cc"; the last quantity wins. A bare number is millilitres. Null when none. */
+// Blood loss text is read clause by clause (split at ; . and comma-space). The quantity attached to the blood-loss words wins; a quantity in a clause
+// about another fluid (urine, drain, saline ...) or a forecast ("expected", "allowable") is not a blood loss. A range such as "400 to 500 ml" gives its
+// upper bound (both ends sit in the same clause, so both belong to the same words). Decision recorded in docs/RISK-SCORES.md.
+const NUM = String.raw`(\d{1,3}(?:[ ,]\d{3})+|\d+,\d{1,2}(?!\d)|\d+(?:\.\d+)?)`;
+const UNIT = String.raw`(ml|mls|cc|ccs|l|ltr|litre|litres|liter|liters)`;
+const AMOUNT = new RegExp(String.raw`${NUM}(?:\s*${UNIT}\b)?\s*(?:to|-|–|—)\s*${NUM}\s*${UNIT}\b|${NUM}\s*${UNIT}\b`, "gi");
+const LOSS_WORDS = /\b(?:blood loss|ebl|bleeding|bled|loss|lost)\b/i;
+const OTHER_FLUID = /\b(?:urine|uop|drain\w*|saline|fluids?|ringer\w*|crystalloid|colloid|irrigation|intake|output|ascites|aspirate|pus)\b/i;
+/** "More than expected" states what happened; a bare forecast word does not. */
+const COMPARED = /\b(?:more|less|higher|lower|greater|worse|bigger|smaller|than|exceed\w*|beyond|over)\b/i;
+const CLAUSE_BREAK = /;|\n+|(?<!\b(?:approx|appx|est|ca|abt))\.(?=\s|$)|,\s+/i;
+const isLitres = (unit: string | undefined) => (unit ? /^l/i.test(unit) && !/^ml/i.test(unit) : false);
+
+/** The quantities of a clause in mL, each with where it starts. */
+function amountsIn(clause: string): { ml: number; at: number }[] {
+  return [...clause.matchAll(AMOUNT)].map((m) => {
+    if (m[3] !== undefined) {
+      const ml = (digits: string, unit: string | undefined) => amountOf(digits) * (isLitres(unit) ? 1000 : 1);
+      return { ml: Math.max(ml(m[1], m[2] ?? m[4]), ml(m[3], m[4])), at: m.index ?? 0 };
+    }
+    return { ml: amountOf(m[5]) * (isLitres(m[6]) ? 1000 : 1), at: m.index ?? 0 };
+  });
+}
+
+/** Millilitres of blood loss in a text such as "500 mL", "1.2 litres", "150cc", "Blood loss 300 mL; urine 200 mL" (300). A bare number is millilitres. Null when none. */
 export function parseEblMl(text: string | null | undefined): number | null {
   const value = text?.trim();
-  if (!value || EXPECTED.test(value)) return null;
-  const found = [...value.matchAll(QUANTITY)].pop();
-  if (found) {
-    const amount = amountOf(found[1]);
-    const litres = /^l/i.test(found[2]) && !/^ml/i.test(found[2]);
-    return Math.round(litres ? amount * 1000 : amount);
-  }
+  if (!value) return null;
   if (/^\d+(?:\.\d+)?$/.test(value)) return Math.round(Number(value));
-  // No unit: a number the words point at ("approx 500", "~500", "blood loss 300").
-  const bare = /(?:approx\w*\.?|about|around|~|\bebl\b|blood loss|loss)\s*:?\s*(\d+(?:\.\d+)?)\s*\.?\s*$/i.exec(value);
-  return bare ? Math.round(Number(bare[1])) : null;
+  let attached: number | null = null;
+  let loose: number | null = null;
+  let pending = false;
+  for (const clause of value.split(CLAUSE_BREAK).map((part) => part.trim()).filter(Boolean)) {
+    const forecast = EXPECTED.test(clause);
+    const amounts = amountsIn(clause);
+    // No unit: a number the words point at ("approx 500", "~500", "blood loss 300").
+    const bare = amounts.length ? null : /(?:approx\w*\.?|about|around|~|\bebl\b|blood loss|loss)\s*:?\s*(\d+(?:\.\d+)?)\s*\.?\s*$/i.exec(clause);
+    const loss = LOSS_WORDS.exec(clause);
+    const wasPending = pending;
+    pending = forecast && !COMPARED.test(clause) && !amounts.length && !bare;
+    if (forecast) continue; // a forecast drops only the number in its own clause
+    if (amounts.length) {
+      if (loss) attached = (amounts.find((item) => item.at >= loss.index) ?? amounts[amounts.length - 1]).ml;
+      else if (!OTHER_FLUID.test(clause) && !wasPending) loose = amounts[amounts.length - 1].ml;
+    } else if (bare) {
+      if (loss) attached = Number(bare[1]);
+      else if (!wasPending) loose = Number(bare[1]);
+    }
+  }
+  const result = attached ?? loose;
+  return result === null ? null : Math.round(result);
 }
 
 /** ASA class 1-5 from "ASA 2", "ASA II", "II", "3E", 2. Null for anything else (ASA 6, text, nothing). */
@@ -280,7 +324,7 @@ function windowOf(pack: Pick<CasePack, "milestones" | "physio">): { start: numbe
 }
 
 /** Blood loss in the saved note: the picked sentence, else the last one with a quantity. */
-function savedEbl(saved: SavedNote | undefined): { ml: number; text: string } | null {
+export function savedEbl(saved: SavedNote | undefined): { ml: number; text: string; lineSource?: string } | null {
   if (!saved) return null;
   const rows = saved.lines.map((line, index) => ({ line, index })).filter(({ line }) => line.slot === "blood_loss");
   const picked = saved.picks?.blood_loss;
@@ -288,7 +332,7 @@ function savedEbl(saved: SavedNote | undefined): { ml: number; text: string } | 
   for (const { line } of ordered) {
     for (const text of [line.value, line.text]) {
       const ml = parseEblMl(text);
-      if (ml !== null) return { ml, text: (text as string).trim() };
+      if (ml !== null) return { ml, text: (text as string).trim(), lineSource: line.source };
     }
   }
   return null;
@@ -364,7 +408,7 @@ export function riskFor(pack: CasePack, context: RiskContext = {}): Risk {
 
 // ---- Words -------------------------------------------------------------------------------------------------------
 
-const SOURCE_NAME: Record<RiskSource, string> = { ot_note: "OT note", anaesthesia: "anaesthesia note", pac: "PAC", heard: "heard", fill: "" };
+export const SOURCE_NAME: Record<RiskSource, string> = { ot_note: "OT note", anaesthesia: "anaesthesia note", pac: "PAC", heard: "heard", fill: "" };
 
 export const eblWords = (ml: number) => `${ml} mL`;
 /** A block median in words: whole numbers as they are, 64.5 with its decimal. */

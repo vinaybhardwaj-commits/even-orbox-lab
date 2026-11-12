@@ -1981,7 +1981,7 @@ check("WM8 service table and age: neurosurgery is high risk; FESS, knee and faci
   const { ageOf } = wmNeed();
   assert.deepEqual([serviceOf("Craniotomy").highRisk, serviceOf("FESS").highRisk, serviceOf("Right Total Knee Replacement using Medial Pivot Knee System").highRisk, serviceOf("Facial trauma reconstruction / cheek and oral commissure repair").highRisk, serviceOf("Laparoscopic cholecystectomy").highRisk], [true, false, false, false, true]);
   assert.equal(serviceOf("Something unmapped"), null);
-  assert.deepEqual(["34 M", "78 F", "45 y/F", "Achint D", "S Chakravarthy", null].map(ageOf), [34, 78, 45, null, null, null]);
+  assert.deepEqual(["34 M", "78 F", "45 y/F", "Test Patient A", "Test Patient B", null].map(ageOf), [34, 78, 45, null, null, null]);
 });
 
 // ---- demo-scores rc3
@@ -2104,7 +2104,7 @@ check("RR3 a planned ICU case keeps the Wanderer figure computed from its inputs
 });
 check("RR4 under 16: no SAS, SASA, mSAS, band or Wanderer; the inputs held; the aged line; no fill value; same in the answers", () => {
   const { riskFor, riskAnswer } = need();
-  const pack = withRecord({ age_years: 10, sex: "M" }, { meta: { procedure: "FESS", patient: "Achint D", fill: { ebl_ml: 150, asa: 2 } } });
+  const pack = withRecord({ age_years: 10, sex: "M" }, { meta: { procedure: "FESS", patient: "Test Patient A", fill: { ebl_ml: 150, asa: 2 } } });
   const r = riskFor(pack, {});
   assert.deepEqual([r.sas, r.sasa, r.msas, r.band, r.childAge, r.inputs.ebl], [null, null, null, null, 10, null]);
   assert.equal(wmNeed().wandererFor(pack, {}), null);
@@ -2153,11 +2153,11 @@ check("RR8 apply-record.mjs: writes meta.record and records, keeps the first met
 const sentencesU = (text, source = "heard") => text.split(/(?<=[.!?;])\s+/).map((part, i) => ({ text: part, source, t: i }));
 check("RT1 the six transcript statements are counted (blood 2, noradrenaline, labs); local adrenaline and 12 negatives are not", () => {
   const { givenBlood, givenDrug, labsSent } = wmNeed();
-  const blood = ["We are giving two, sir, one more is reserved, that is in the blood bank itself.", "Keep it, man. In the AC, bad pass has happened, two bags have gone on, 1.5. One more PRPC.", "Disconnect the blood pump, if it stops."];
+  const blood = ["We are giving two, sir, one more is reserved, that is in the blood bank itself.", "Keep it, man. In the AC, bad pass has happened, two bags have gone on, 1.5. One more PRPC."];
   for (const line of blood) assert.ok(givenBlood(sentencesU(line)), line);
   assert.equal(givenBlood(sentencesU(blood.join(" "))).value, 2, "the largest count, not the sum of repeats");
   assert.equal(givenBlood(sentencesU("Two bags have gone on. We are giving two. Three units given. Two units given.")).value, 3);
-  assert.ok(givenDrug(sentencesU("Blood also disconnected, see. Take all the items and let's connect, except norad and apply."), "norepinephrine"));
+  assert.equal(givenDrug(sentencesU("Blood also disconnected, see. Take all the items and let's connect, except norad and apply."), "norepinephrine"), null, "r22: an exclusion is not a statement of giving");
   assert.ok(givenDrug(sentencesU("Noradrenaline is running at 5."), "norepinephrine"));
   assert.ok(labsSent(sentencesU("Has my ABG report come?")));
   assert.ok(labsSent(sentencesU("Thank you all. I got one APG. Got two. Okay.")));
@@ -2234,6 +2234,127 @@ check("RT6 no age held: no probability; the line reads Age not in this record; t
   assert.ok(!withAge.ageMissing && /^\d+\.\d %$/.test(withAge.percent));
   const ui = readFileSync(join(root, "src/components/or-box.tsx"), "utf8");
   assert.ok(/!icu\.ageMissing &&/.test(ui));
+});
+
+// ---- demo-scores: r22 (R22-.., R23-.., R24-..). Made-up sentences only; no transcript text from any pack.
+const NEG_DRUG = ["Let's connect, except norad.", "Connect everything except the noradrenaline.", "Norad syringe is on the trolley.", "Keep norad ready.", "Load adrenaline.", "Norad is there.", "Hold the norad.", "Stop norad now.", "Excluding noradrenaline, connect all.", "Everything other than vasopressin is connected.", "Apart from norad, start the rest.", "Without noradrenaline we managed.", "The vasopressin is on the shelf.", "Turn off the norad.", "Adrenaline vial is on the tray.", "Do not start vasopressin.", "Noradrenaline infusion is ready on the pump, not started.", "Syringe of norad is there on the table.", "Vasopressin if needed.", "Is the norad on?"];
+const POS_DRUG = ["Put the patient on norad.", "Norad is on at 5.", "On 6 ml per hour of norad.", "Start noradrenaline now.", "We are giving noradrenaline.", "Noradrenaline running at 4.", "Norepinephrine infusion started.", "Vasopressin given, one unit bolus.", "Vasopressin is running.", "Adrenaline bolus given.", "Epinephrine pushed.", "Increase the norad to 8.", "Norad going in at 3 ml.", "Connected the norad and started.", "We gave vasopressin.", "Noradrenaline infusion hung and running.", "Adrenaline infusion started at 2.", "Started the norad.", "Added vasopressin to the line.", "Norad is on at 10 now."];
+const NEG_BLOOD = ["Disconnect the blood pump.", "Disconnect the blood warmer.", "Two bags of blood going to the bank.", "Send the blood back.", "Return the two bags.", "Connect the blood set.", "Blood warmer is switched on.", "Keep blood ready.", "Do not give blood.", "Blood pressure is low.", "Give two units of heparin.", "Two units of blood returned to the bank.", "Excluding blood, connect everything.", "Without blood we continue.", "Is blood being given?", "Blood loss is about 300.", "Take the blood line out.", "Bring two units of blood.", "Two bags of saline running.", "Send two units back to the blood bank."];
+const POS_BLOOD = [["Two units of blood are running.", 2], ["We are giving two bags of blood.", 2], ["PRBC 3 units started.", 3], ["One unit of blood has gone in.", 1], ["Giving the blood, 2 units.", 2], ["Three bags of blood hung.", 3], ["Transfusing one unit of packed cells.", 1], ["PRBC x 2 running.", 2], ["Two units of PRBC given.", 2], ["Started the packed cells.", 1], ["Two bags have gone on, blood.", 2], ["Giving two units of red cells.", 2], ["One bag of PRBC infusing.", 1], ["Four units of blood transfused.", 4], ["The blood bank sent two units, giving now.", 2], ["Two units of blood were given.", 2], ["Blood is running, 2 units.", 2], ["PRBC is going in, one unit.", 1], ["Three units of red cells given.", 3], ["Two bags of blood have gone in.", 2]];
+const NEG_LAB = ["Sugar report came yesterday.", "The report from last week is old.", "Pre-op labs are in the file.", "Old report shows anaemia.", "Previous ABG was normal.", "ABG not sent.", "No labs sent.", "Send the lab sample if needed.", "Excluding labs, nothing else was sent.", "Without an ABG we continue.", "Pre-operative Hb was low.", "Is the ABG done?", "Hb from the ward was 9.", "Last time the lactate was high.", "Day before surgery the electrolytes were done.", "Labs are planned for later.", "We may send an ABG.", "Outside report shows a low Hb.", "Yesterday's ABG came back.", "Do not send labs."];
+const POS_LAB = ["ABG sent.", "Send an ABG now.", "The Hb result is back.", "Lactate came back high.", "Blood gas report came.", "Has my ABG report come?", "Electrolytes done.", "ABG done, result is in.", "Sample sent for Hb.", "Labs sent from the table.", "The sugar report came.", "I got one APG.", "ABG checked.", "Haemoglobin report came back.", "Lactate result got.", "Labs came back fine.", "ABG drawn and sent.", "Hb check done.", "Lactate sent.", "Blood gas taken and sent."];
+check("R22-1 drugs: 20 negatives count nothing, 20 positives count (made-up sentences)", () => {
+  const { givenDrug } = wmNeed();
+  for (const line of NEG_DRUG) for (const key of ["norepinephrine", "epinephrine", "vasopressin"]) assert.equal(givenDrug(sentencesU(line), key), null, `${key}: ${line}`);
+  for (const line of POS_DRUG) {
+    const key = /vasopressin/i.test(line) ? "vasopressin" : /\b(?:adrenaline|epinephrine)\b/i.test(line) && !/nor/i.test(line) ? "epinephrine" : "norepinephrine";
+    assert.ok(givenDrug(sentencesU(line), key), `${key}: ${line}`);
+  }
+});
+check("R22-2 blood: 20 negatives count nothing, 20 positives give the stated count", () => {
+  const { givenBlood } = wmNeed();
+  for (const line of NEG_BLOOD) assert.equal(givenBlood(sentencesU(line)), null, line);
+  for (const [line, n] of POS_BLOOD) assert.equal(givenBlood(sentencesU(line))?.value, n, line);
+});
+check("R22-3 labs: 20 negatives (another day, plan, denial) count nothing, 20 positives count", () => {
+  const { labsSent } = wmNeed();
+  for (const line of NEG_LAB) assert.equal(labsSent(sentencesU(line)), null, line);
+  for (const line of POS_LAB) assert.ok(labsSent(sentencesU(line)), line);
+});
+check("R22-4 the reviewer's probes: except norad, norad syringe on the trolley, blood warmer, bags to the bank, report from yesterday", () => {
+  const { givenBlood, givenDrug, labsSent } = wmNeed();
+  assert.equal(givenDrug(sentencesU("Connect everything except the noradrenaline."), "norepinephrine"), null);
+  assert.equal(givenDrug(sentencesU("Norad syringe is on the trolley."), "norepinephrine"), null);
+  assert.equal(givenBlood(sentencesU("Disconnect the blood warmer.")), null);
+  assert.equal(givenBlood(sentencesU("Two bags of blood going to the bank.")), null);
+  assert.equal(labsSent(sentencesU("Sugar report came yesterday.")), null);
+  assert.equal(givenBlood(sentencesU("Disconnect the blood pump, if it stops.")), null);
+  assert.equal(givenBlood(sentencesU("Two units of blood, disconnect the blood pump.")), null, "a count with no giving verb is not given");
+  assert.equal(givenBlood(sentencesU("We are giving two units through the blood warmer."))?.value, 2, "a count with a giving verb still counts when the warmer is named");
+});
+check("R22-5 the craniotomy: with no norepinephrine credit the figure is 47.4 % (logit -0.103); the blend 40.5 % (-0.385); the knee 1.2 %; the child none", () => {
+  const { wandererFor } = wmNeed();
+  const cranio = Object.values(all).find((pk) => pk.manifest.flag === "real" && pk.physio.length && pk.meta.record?.icu_planned && /crani/i.test(pk.meta.procedure ?? ""));
+  const blend = Object.values(all).find((pk) => pk.manifest.flag === "real" && pk.physio.length && pk.meta.record?.icu_planned && !/crani/i.test(pk.meta.procedure ?? ""));
+  if (cranio) { const w = wandererFor(cranio, { cvp: true }); close(w.logit, -0.103, 5e-4, "cranio logit"); assert.equal(w.percent, "47.4 %"); assert.equal(w.terms.norepinephrine, false); }
+  if (blend) { const w = wandererFor(blend, { cvp: true }); close(w.logit, -0.385, 5e-4, "blend logit"); assert.equal(w.percent, "40.5 %"); }
+  const knee = Object.values(all).find((pk) => pk.meta.ebl === "500 mL" && pk.meta.asa === "ASA 2" && pk.physio.length && !pk.meta.record);
+  if (knee) assert.equal(wandererFor(knee, {}).percent, "1.2 %");
+  for (const pk of Object.values(all)) if (pk.meta.record?.age_years < 16) assert.equal(wandererFor(pk, {}), null);
+});
+const EBL_TABLE = [
+  ["Blood loss 300 mL; urine 200 mL", 300], ["Blood loss 300 mL, urine 200 mL", 300], ["Urine 200 mL, blood loss 300 mL", 300], ["400 to 500 ml", 500], ["Blood loss 400 to 500 ml", 500], ["50-100 mL", 100], ["1-1.5 L", 1500],
+  ["Estimated blood loss 600 mL, expected further 200 mL in drain", 600], ["Blood loss more than expected, 900 mL", 900], ["Predicted 800, actual blood loss 1100 mL", 1100],
+  ["Expected blood loss 500 mL", null], ["Allowable 1200 mL", null], ["Expected blood loss, 500 mL", null], ["expected blood loss of 250 to 300 mL", null],
+  ["Blood loss 250 mL. Drain 100 mL. Urine 400 mL", 250], ["Saline 500 mL, blood loss 150 mL", 150], ["Blood loss: approx. 800 mL.", 800], ["1,500 ml", 1500], ["1 200 ml", 1200], ["1,2 L", 1200], ["0.5 L", 500], ["EBL: 1100", 1100],
+  ["Urine 200 mL", null], ["Drain 100 mL", null], ["Blood loss less than predicted, 350 mL", 350],
+];
+check("R23-1 blood loss parse: the quantity attached to the blood-loss words; ranges give the upper bound; a forecast drops only its own clause", () => {
+  const { parseEblMl } = need();
+  for (const [text, ml] of EBL_TABLE) assert.equal(parseEblMl(text), ml, text);
+});
+check("R23-2 the choice on ranges is recorded in docs/RISK-SCORES.md", () => {
+  const doc = readFileSync(join(root, "docs/RISK-SCORES.md"), "utf8");
+  assert.ok(/Ranges \(decision, r22\)[^]*upper bound/.test(doc));
+});
+const night = (q, pack, context = { cvp: true }) => extractiveAnswer(q, pack, context).answer;
+const speechPack = (lines, meta = {}) => ({ ...withRecord(ICU_RECORD, { meta }), transcript: lines.map((text, i) => ({ id: `l${i}`, t_rel_ms: 5000 + i * 4000, role: "x", text })) });
+check("R24-1 Night: ASA from the header resolver, pressors/blood/labs from the Wanderer resolver with mark and time, else Not in this record", () => {
+  const heard = speechPack(["Noradrenaline is running at 5.", "Two bags have gone on.", "I got one ABG."]);
+  const bare = withRecord(ICU_RECORD);
+  assert.equal(night("What was the ASA?", heard), "ASA 3 (PAC).");
+  assert.equal(night("ASA grade?", heard), "ASA 3 (PAC).");
+  assert.ok(/^Norepinephrine given: Yes \(heard \d\d:\d\d:\d\d\)\.$/.test(night("Was noradrenaline used?", heard)), night("Was noradrenaline used?", heard));
+  assert.ok(/Norepinephrine given: Yes/.test(night("Any pressors?", heard)));
+  assert.equal(night("Was adrenaline used?", heard), "Not in this record.");
+  assert.equal(night("Was vasopressin used?", heard), "Not in this record.");
+  assert.equal(night("Any pressors?", bare), "Not in this record.");
+  assert.equal(night("Was blood given?", bare), "Red cell units: 2 (OT note).", "the record's units beat speech");
+  assert.equal(night("How many units?", bare), "Red cell units: 2 (OT note).");
+  assert.ok(/^Intra-operative labs: Yes \(heard \d\d:\d\d:\d\d\)\.$/.test(night("Were any labs sent?", heard)));
+  assert.ok(/^Intra-operative labs: Yes/.test(night("ABG?", heard)));
+  assert.equal(night("Were any labs sent?", bare), "Not in this record.");
+  assert.equal(night("ABG?", bare), "Not in this record.");
+  const noRecord = withRecord(undefined, {});
+  assert.equal(night("Was blood given?", speechPack(["Two bags of blood going to the bank."], {})).replace(/\(.*\)/, "()"), "Red cell units: 2 ().", "record units");
+  assert.ok(noRecord);
+});
+check("R24-2 Night: odds, score, deterioration and watch-closely questions go to the risk block", () => {
+  const pack = withRecord(ICU_RECORD);
+  for (const q of ["What are the odds of complications?", "What score did the surgery get?", "Is she likely to deteriorate?", "Should she be watched closely tonight?"]) assert.ok(/Surgical Apgar Score 4 of 10/.test(night(q, pack)), q);
+  const child = withRecord({ age_years: 10, sex: "M" }, { meta: { procedure: "FESS" } });
+  for (const q of ["What are the odds of complications?", "Is she likely to deteriorate?"]) assert.ok(/^Patient aged 10\. Adult scores not applied\./.test(night(q, child)), q);
+});
+check("R24-3 Night: no unrelated line is appended or returned; a child's blood loss, a missing transfer and a missing ASA say Not in this record", () => {
+  const child = speechPack(["Suction is ready and the bleeding is controlled."], { procedure: "FESS" });
+  child.meta = { ...child.meta, record: { age_years: 10, sex: "M" } };
+  assert.equal(night("How much blood was lost?", child), "Not in this record.");
+  const noTransfer = { ...withRecord({ age_years: 50 }), transcript: [{ id: "l0", t_rel_ms: 5000, role: "x", text: "Enoxaparin will be started after surgery." }] };
+  assert.equal(night("Where did the patient go after surgery?", noTransfer), "Not in this record.");
+  assert.equal(night("What was the ASA?", noTransfer), "Not in this record.");
+  assert.equal(night("How much blood was lost?", withRecord(ICU_RECORD)), "1800 mL recorded.");
+});
+check("R24-4 the real packs: Night answers agree with the block (ASA, red cells, labs), the child gets no score", () => {
+  for (const pk of Object.values(all)) {
+    if (pk.manifest.flag !== "real" || !pk.physio.length) continue;
+    const { riskFor, headerAsa } = need();
+    const asa = headerAsa(pk);
+    const a = night("What was the ASA?", pk, {});
+    assert.equal(a === "Not in this record.", asa === null, `${idOf(pk)} ASA: ${a}`);
+    const r = riskFor(pk, {});
+    if (r.childAge !== null) { assert.ok(!/Surgical Apgar|%/.test(night("What score did the surgery get?", pk, {}))); assert.equal(night("How much blood was lost?", pk, {}), "Not in this record."); }
+  }
+});
+check("R24-5 the header EBL tile reads the saved note first, only for a Blood loss line with a quantity that is not a repeat of a heard sentence", () => {
+  const ui = readFileSync(join(root, "src/components/or-box.tsx"), "utf8");
+  assert.ok(/const savedLine = savedEbl\(saved\);/.test(ui) && /lineSource !== "heard"/.test(ui) && /headerAsa\(pack\)/.test(ui));
+  const { savedEbl, headerAsa } = need();
+  assert.equal(savedEbl({ lines: [{ slot: "findings", text: "x 900 mL" }, { slot: "blood_loss", text: "Blood loss 900 mL.", source: "ot_note" }] }).ml, 900);
+  assert.equal(savedEbl({ lines: [{ slot: "blood_loss", text: "Blood loss was minimal." }] }), null);
+  assert.equal(savedEbl({ lines: [{ slot: "findings", text: "Blood loss 900 mL." }] }), null);
+  assert.equal(savedEbl(null), null);
+  assert.deepEqual(headerAsa(withRecord(ICU_RECORD)), { text: "ASA 3", source: "pac" });
+  assert.equal(headerAsa(synth({ meta: { asa: "Not in this pack" } })), null);
 });
 
 console.log(failures ? `\n${failures} check(s) FAILED` : "\nall checks passed");
