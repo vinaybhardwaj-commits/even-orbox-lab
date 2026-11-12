@@ -1,5 +1,5 @@
 import type { CasePack } from "./case-types";
-import { parseAsa, serviceOf, type RiskContext, type RiskSource } from "./risk";
+import { ageOf, childAge, packAge, parseAsa, recordAsa, recordRbc, serviceNamed, serviceOf, type RiskContext, type RiskSource } from "./risk";
 import { patientWindowMs } from "./milestones";
 import { englishText } from "./transcript";
 import { cleanRows } from "./vitals";
@@ -151,12 +151,7 @@ export function centralLineStated(units: Unit[]): Found<true> | null {
   return null;
 }
 
-/** Age in years from the patient field when it reads like "34 M" or "78 y F". */
-export function ageOf(patient: string | null | undefined): number | null {
-  const match = /(?:^|\s)(\d{1,3})\s*(?:y(?:rs?|ears?)?\.?)?\s*[\/,]?\s*(?:m|f|male|female)\b/i.exec(patient ?? "");
-  const age = match ? Number(match[1]) : NaN;
-  return Number.isFinite(age) && age > 0 && age < 120 ? age : null;
-}
+export { ageOf };
 
 // ---- The result ------------------------------------------------------------------------------------------------
 
@@ -168,6 +163,8 @@ const pct = (p: number) => `${(p * 100).toFixed(1)} %`;
 /** The Wanderer 2013 unplanned-ICU probability of the pack. An input that is not held counts 0 and is listed in notHeld. */
 export function wandererFor(pack: CasePack, context: RiskContext = {}): Wanderer | null {
   if (!pack.physio.length) return null;
+  // The model is for adults (16 and over). A planned ICU stay is still scored (owner decision 12 Nov, amendment); the block adds the planned fact line.
+  if (childAge(pack) !== null) return null;
   const on = pack.milestones.find((item) => item.kind === "patient_on_table");
   const window = patientWindowMs(pack);
   const start = window !== null && on ? on.t_rel_ms : pack.physio[0].t;
@@ -187,14 +184,14 @@ export function wandererFor(pack: CasePack, context: RiskContext = {}): Wanderer
 
   const units = statementUnits(pack, context);
   const drugs = { norepinephrine: givenDrug(units, "norepinephrine"), epinephrine: givenDrug(units, "epinephrine"), vasopressin: givenDrug(units, "vasopressin") };
-  const blood = givenBlood(units);
+  const recordBlood = recordRbc(pack);
+  const blood: Found<number> | null = recordBlood ? { value: recordBlood.units, source: recordBlood.source, t: null } : givenBlood(units);
   const labs = labsSent(units);
   const stated = centralLineStated(units);
   const centralLine = context.cvp === true || stated !== null;
-  const age = ageOf(pack.meta.patient);
-  const asaRecord = parseAsa(pack.meta.asa);
-  const asa = asaRecord ?? parseAsa(pack.meta.fill?.asa ?? null);
-  const service = serviceOf(pack.meta.procedure || pack.manifest.procedure);
+  const age = packAge(pack);
+  const asa = recordAsa(pack)?.value ?? parseAsa(pack.meta.asa) ?? parseAsa(pack.meta.fill?.asa ?? null);
+  const service = serviceNamed(pack.meta.record?.service) ?? serviceOf(pack.meta.procedure || pack.manifest.procedure);
   const emergency = (pack.meta as { emergency?: boolean | string | null }).emergency;
   const emergencyHeld = typeof emergency === "boolean" || (typeof emergency === "string" && /^(?:emergency|elective|true|false|yes|no)$/i.test(emergency.trim()));
   const emergencyOn = emergency === true || (typeof emergency === "string" && /^(?:emergency|true|yes)$/i.test(emergency.trim()));

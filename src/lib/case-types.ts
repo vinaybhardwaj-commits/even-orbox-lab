@@ -64,6 +64,28 @@ export type CaseMeta = {
   anaesthesia?: { ebl?: string | null } | null;
   /** Values the viewer uses only when no real source exists. Never labelled on screen; each is recorded in PROVENANCE.json. */
   fill?: { ebl_ml?: number; asa?: number } | null;
+  /** Facts pulled from the hospital record (OT note, PAC, bed transfer). Written by scripts/apply-record.mjs; each is in PROVENANCE.json. */
+  record?: CaseRecord | null;
+};
+
+export type CaseRecord = {
+  age_years?: number | null;
+  sex?: string | null;
+  asa?: number | null;
+  /** Where the ASA came from, e.g. "PAC, 11 Nov 2026 11:11". */
+  asa_source?: string | null;
+  ebl_ml?: number | null;
+  /** e.g. "OT note, final 11 Nov 2026 21:51". */
+  ebl_source?: string | null;
+  rbc_units?: number | null;
+  rbc_source?: string | null;
+  drain?: string | null;
+  drain_source?: string | null;
+  service?: string | null;
+  /** The ICU stay was planned before surgery: the Wanderer 2013 model (unplanned admissions) does not apply. */
+  icu_planned?: boolean | null;
+  after?: { icu_transfer_at?: string | null; ward?: string | null; bed?: string | null; reason?: string | null } | null;
+  procedure_from_note?: string | null;
 };
 
 export type CaseEvent = {

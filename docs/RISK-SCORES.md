@@ -35,8 +35,10 @@ Regenbogen 2008 bands of the SAS: 9-10, 7-8, 5-6, 0-4. The figures shown with a 
 2. **Duration = patient window**: table-empty minus patient-on-table, in minutes (rounded), from the pack's milestones.
 
 ## Input source order
-Blood loss, first found wins; the block shows the value and the existing source mark:
-1. OT note: the saved note in the note store (the picked Blood loss sentence, else the last one with a quantity); else the pack's note seed (OT note items); else `meta.ebl`. Mark OT NOTE.
+Blood loss, first found wins; the block shows the value and the existing source mark (the header EBL tile follows the same order):
+1. OT note: the saved note in the note store (the picked Blood loss sentence, else the last one with a quantity). Mark OT NOTE.
+1a. Hospital record: `meta.record.ebl_ml` (see "Hospital record tier"). Mark OT NOTE or PAC, from its `ebl_source`.
+1b. The pack's note seed (OT note items); else `meta.ebl`. Mark OT NOTE.
 2. Anaesthesia note: `meta.anaesthesia.ebl` when the pack has it. Mark ANAESTHESIA.
 3. Speech: the spoken Blood loss span (the same value the header shows). Mark HEARD.
 4. Fill value (below). No mark.
@@ -77,3 +79,12 @@ Definitions (the paper's Methods) and the way we read them:
 - **High-risk service**: vascular, thoracic, transplant, radiology, neurosurgery, general surgery. The table `SERVICES` in `src/lib/risk.ts` maps the procedure text to a service (craniotomy = neurosurgery = high risk; FESS, knee replacement and facial repair are not). A procedure with no row is not held.
 - **Case length**: the patient window, in minutes. **Age**: from the patient field when it reads like "34 M". **ASA**: as above, with `meta.fill.asa` when the record has none. **Emergency**: `meta.emergency` when the pack has it.
 - **Erythrocyte units, norepinephrine, epinephrine, vasopressin, labs**: searched in the saved OT note, the OT note items of the pack, `meta.anaesthesia`, then speech lines. Only a clear statement that it was given counts: the drug named with a verb of giving ("started", "given", "bolus", "running") and no negation, condition or plan in the same sentence ("no pressors needed", "keep it ready" do not count). Adrenaline in a local anaesthetic mix, pledget or nasal pack does not count as epinephrine given. Blood: units of blood or red cells stated as given, the largest count in one statement (a statement with no count is one unit). Labs: ABG, gas or labs stated as sent or back.
+
+## Hospital record tier (`meta.record`)
+Owner decisions of 12 Nov 2026. The facts come from the hospital record (OT note, PAC, bed transfer) and are written by `node scripts/apply-record.mjs <cases-dir> <facts.json>` into `meta.record` and the `records` list of `PROVENANCE.json` (field, value, source, `kind: "record"`, date). The old `meta.json` is kept as `meta.json.before-record`; `meta.fill` is not touched. It is run on a copy of the packs, never on the live folder.
+Input order everywhere (block, header, answers): saved OT note, `meta.record` (mark OT NOTE or PAC from its `*_source`), the other `meta.*` note fields, `meta.anaesthesia`, speech, `meta.fill`.
+- **OT note beats speech for blood loss.** The heard "1.2 litres" stays in the transcript and the note proposals; the block and header show the OT note value.
+- **Planned ICU.** `meta.record.icu_planned` adds the line "ICU admission planned before surgery" above the Wanderer line. The Wanderer figure, threshold line, input list and not-held list are computed as for any case (age, ASA and red cell units now come from the record when the pack has none). Night ICU answers give the planned fact, the transfer, the figure, then SAS and SASA.
+- **Under 16.** Age is the pack's patient field, else `meta.record.age_years`. SAS, SASA, mSAS, the band and the Wanderer model are adult scores (the SASA study excluded 16 and under; the Wanderer model is 16 and over). A patient under 16 gets none of them: the block shows the inputs it holds (lowest MAP, lowest heart rate, minutes on the table, blood loss if held) and "Patient aged N. Adult scores not applied." The Night risk questions answer the same. A fill value is never shown for such a case.
+- **Not found means not given** (owner decision 12 Nov 2026): pressors, blood and labs that no source states count as 0 and are listed under "Not in this record". `meta.record.rbc_units` is a statement; it feeds the red cell term and leaves the list.
+- **After surgery.** `meta.record.after` gives one line, "ICU, Bed 2 from 22:59" (room clock; the date is shown when it is not the case date), in the block and in the answer to "where is the patient / after surgery". `meta.record.drain` answers the drain question (OT NOTE) and fills the Drain tile.

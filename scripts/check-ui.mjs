@@ -292,7 +292,7 @@ await check("RU1 the risk block renders on PACU and Night for every pack with ro
       if (role === "PACU") {
         const real = meta.ebl && !/^not in this/i.test(meta.ebl);
         riskRows.push({ id: item.id, ...r, all: undefined });
-        if (meta.fill?.ebl_ml != null && !real && r.mark === null) assert.ok(new RegExp(`${meta.fill.ebl_ml} mL`).test(r.ebl ?? "") || r.mark !== null, `${item.id}: fill value shown`);
+        if (meta.fill?.ebl_ml != null && !real && r.mark === null && !(meta.record?.age_years < 16) && meta.record?.ebl_ml == null) assert.ok(new RegExp(`${meta.fill.ebl_ml} mL`).test(r.ebl ?? "") || r.mark !== null, `${item.id}: fill value shown`);
       }
     }
   }
@@ -304,6 +304,8 @@ await check("RU2 a fill blood loss shows no mark; a note value shows OT NOTE; a 
   for (const row of riskRows) {
     const meta = JSON.parse(readFileSync(join(priv, row.id, "meta.json"), "utf8"));
     const real = meta.ebl && !/^not in this/i.test(meta.ebl);
+    if (meta.record?.age_years < 16) { assert.equal(row.ebl, null, `${row.id}: no blood loss cell and no fill for a child`); continue; }
+    if (meta.record?.ebl_ml != null) { assert.equal(row.mark, "ot_note", `${row.id}: record value marked`); assert.ok(new RegExp(`^Blood loss ${meta.record.ebl_ml} mL`, "i").test(row.ebl), `${row.id}: ${row.ebl}`); noteSeen += 1; continue; }
     if (real) { assert.equal(row.mark, "ot_note", `${row.id}: note value marked`); assert.ok(new RegExp(`^Blood loss ${parseInt(meta.ebl, 10)} mL`, "i").test(row.ebl), `${row.id}: ${row.ebl}`); noteSeen += 1; }
     else if (meta.fill?.ebl_ml != null && row.mark === null) { assert.ok(row.ebl.includes(`${meta.fill.ebl_ml} mL`), row.ebl); fillSeen += 1; }
     if (row.mark === "heard") assert.ok(/mL/.test(row.ebl));
@@ -313,6 +315,7 @@ await check("RU2 a fill blood loss shows no mark; a note value shows OT NOTE; a 
 await check("RU3 the SAS, SASA and mSAS cells add up from the parts shown", async () => {
   for (const row of riskRows) {
     const points = [row.ebl, row.map, row.hr].map((cell) => Number(/(\d+) points?$/.exec(cell ?? "")?.[1] ?? NaN));
+    if (row.sas === null) continue; // under 16: no adult score (RR4 and the aged line are checked in WU1)
     const sas = /^Surgical Apgar Score\s*(\d+) \/ 10$/i.exec(row.sas ?? "");
     if (!sas) { assert.match(row.sas ?? "", /Not in this record/, row.id); continue; }
     assert.equal(points.reduce((a, b) => a + b, 0), Number(sas[1]), `${row.id}: parts add to the SAS`);
@@ -334,6 +337,7 @@ await check("RU4 Night questions (how sick, risk, apgar, ICU, return to theatre)
     const row = riskRows.find((entry) => entry.id === item.id);
     const ask = async (q) => { await page.getByPlaceholder("Ask the case record…").fill(q); await page.keyboard.press("Enter"); await page.waitForTimeout(400); return page.locator("p.text-sm.leading-6.text-zinc-200").first().textContent(); };
     const computed = /^Surgical Apgar Score\s*(\d+) \/ 10$/i.exec(row.sas ?? "");
+    if (row.sas === null) { const kid = await ask("What is the risk?"); assert.ok(/^Patient aged \d+\. Adult scores not applied\./.test(kid), `${item.id}: ${kid}`); continue; }
     for (const q of ["How sick is this patient?", "What is the risk?", "What is the Apgar score?", "Any risk of ICU admission?", "Will the patient need to return to OT?", "chance of going back to theatre"]) {
       const answer = await ask(q);
       if (!computed) { if (!/ICU/.test(q)) assert.equal(answer.trim(), "Not in this record.", `${item.id}: ${q}`); continue; }
@@ -342,7 +346,7 @@ await check("RU4 Night questions (how sick, risk, apgar, ICU, return to theatre)
         assert.ok(new RegExp(`Time-adjusted score ${/(\d+) \/ 10/.exec(row.msas)?.[1] ?? "\\d+"} of 10`).test(answer), `${item.id}: ${answer}`);
       } else {
         assert.ok(new RegExp(`Surgical Apgar Score ${computed[1]} of 10`).test(answer), `${item.id}: ${q}: ${answer}`);
-        assert.ok(/SAS \d-\d+/.test(answer), `${item.id}: band in the answer`);
+        if (!/ICU/.test(q) || !/planned before surgery/.test(answer)) assert.ok(/SAS \d-\d+/.test(answer), `${item.id}: band in the answer`);
       }
     }
   }
@@ -357,9 +361,24 @@ await check("RU5 the knee with no fill shows its blood loss from the note", asyn
 await check("WU1 the unplanned ICU figure renders on PACU and Night for every pack with rows, with the screening line, the inputs that fed it and the inputs not in this record; the Night ICU question answers with it", async () => {
   const table = [];
   for (const item of riskPacks) {
+    const record = JSON.parse(readFileSync(join(priv, item.id, "meta.json"), "utf8")).record ?? null;
     await page.goto(url, { waitUntil: "load" }); await page.waitForTimeout(900);
     if (item.id !== (await page.locator("#case-select option").first().getAttribute("value"))) await page.selectOption("#case-select", item.id);
     await page.waitForTimeout(700);
+    if (record?.age_years < 16) {
+      // Under 16: no figure, the aged line, the Night risk question answers the same.
+      for (const role of ["PACU", "Night"]) {
+        await page.getByRole("button", { name: role, exact: true }).click(); await page.waitForTimeout(900);
+        assert.equal(await page.locator("[data-wanderer]").count(), 0, `${item.id} ${role}: no Wanderer line`);
+        assert.equal((await page.locator("[data-risk=aged]").innerText()).trim(), `Patient aged ${record.age_years}. Adult scores not applied.`);
+        const text = await page.locator("[data-risk-block]").innerText();
+        assert.ok(!/Surgical Apgar|SASA|Time-adjusted|58\.6|Wanderer|Screening/.test(text), `${item.id} ${role}: ${text}`);
+      }
+      await page.getByPlaceholder("Ask the case record…").fill("Any risk of ICU admission?"); await page.keyboard.press("Enter"); await page.waitForTimeout(400);
+      const kid = await page.locator("p.text-sm.leading-6.text-zinc-200").first().textContent();
+      assert.ok(kid.startsWith(`Patient aged ${record.age_years}. Adult scores not applied.`) && !/%|Surgical Apgar/.test(kid), kid);
+      continue;
+    }
     let figure = null;
     for (const role of ["PACU", "Night"]) {
       await page.getByRole("button", { name: role, exact: true }).click();
@@ -380,7 +399,11 @@ await check("WU1 the unplanned ICU figure renders on PACU and Night for every pa
     }
     await page.getByPlaceholder("Ask the case record…").fill("Any risk of ICU admission?"); await page.keyboard.press("Enter"); await page.waitForTimeout(400);
     const answer = await page.locator("p.text-sm.leading-6.text-zinc-200").first().textContent();
-    assert.ok(answer.startsWith(`${figure} predicted probability of unplanned ICU admission (Wanderer 2013); Screening threshold 5 %.`), `${item.id}: ${answer}`);
+    if (record?.icu_planned) {
+      assert.equal((await page.locator("[data-risk=icu-planned]").innerText()).trim(), "ICU admission planned before surgery", `${item.id}: planned line`);
+      assert.ok(answer.startsWith("ICU admission was planned before surgery. ICU, Bed 2 from 22:59."), `${item.id}: ${answer}`);
+      assert.ok(answer.includes(`${figure} predicted probability of unplanned ICU admission (Wanderer 2013); Screening threshold 5 %.`) && /Surgical Apgar Score \d+ of 10.* SASA \d+ of 20/.test(answer), `${item.id}: ${answer}`);
+    } else assert.ok(answer.startsWith(`${figure} predicted probability of unplanned ICU admission (Wanderer 2013); Screening threshold 5 %.`), `${item.id}: ${answer}`);
   }
   if (process.env.RISK_TABLE) writeFileSync(process.env.RISK_TABLE.replace(/\.json$/, "-wanderer.json"), JSON.stringify(table, null, 1));
 });

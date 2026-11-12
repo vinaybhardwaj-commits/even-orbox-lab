@@ -4,7 +4,7 @@ import { sentenceLabel } from "./label";
 import type { AssistantAnswer, CasePack, Citation, PackAnswer } from "./case-types";
 import { cleanRows } from "./vitals";
 import { alarmCounts, hasVentilator, maxOf, minOf, modeRuns } from "./vent";
-import { riskAnswer, riskFor, type RiskContext } from "./risk";
+import { afterLine, recordDrain, recordEbl, riskAnswer, riskFor, type RiskContext } from "./risk";
 import { screeningWords, wandererFor } from "./wanderer";
 
 /** Shown in the Night chat when a pack carries no quick_questions of its own. */
@@ -199,10 +199,11 @@ const SAID_Q = /\b(said|say|mention\w*|stated|told|heard|expect\w*)\b/;
 
 function bloodDrainAnswer(pack: CasePack, q: string): Found | null {
   if (!BLOOD_Q.test(q) || SAID_Q.test(q)) return null;
-  const ebl = pack.meta.ebl?.trim();
+  const fromRecord = recordEbl(pack);
+  const ebl = fromRecord ? `${fromRecord.ml} mL` : pack.meta.ebl?.trim();
   if (!ebl || /^not in this (pack|record)/i.test(ebl)) return null;
   const parts = [`${ebl.replace(/\.$/, "")} recorded.`];
-  const drain = pack.meta.drain?.trim();
+  const drain = recordDrain(pack) ?? pack.meta.drain?.trim();
   if (/\bdrain\b/.test(q) && drain && !/^not in this (pack|record)/i.test(drain)) parts.push(`${drain.replace(/\.$/, "")}.`);
   const authored = fromEntry(pack, pack.role?.answers?.blood_loss);
   let ids: string[] = [];
@@ -593,13 +594,28 @@ let riskContext: RiskContext = {};
 const REOPERATION_Q = /\b(?:return(?:ed|ing)?|go(?:ing)? back|come back|reoperat\w*|re-?operat\w*|re-?explor\w*|unplanned)\b.*\b(?:ot|theatre|theater|operating (?:room|theatre|theater)|surgery)\b|\bback to (?:ot|theatre|theater)\b|\bre-?operation\b/;
 const RISK_Q = /how sick|\brisk\b|apgar|\bsasa?\b|\bmsas\b|\bicu\b|intensive care|\bcomplication risk\b/;
 
+/** Where the patient went after surgery, from the record's bed transfer ("ICU, Bed 2 from 22:59"). */
+const WHERE_Q = /\bwhere\b.*\b(?:patient|he|she|they|go|gone|went|taken|shifted|transferred|sent|now|after|post)\b|\b(?:which|what) (?:ward|bed|unit)\b|\bbed (?:number|no)\b|\b(?:shifted|transferred|shifting|transfer) to\b|\bafter (?:the )?(?:surgery|operation)\b.*\b(?:go|where|ward|icu)\b/;
+
+function whereAnswer(pack: CasePack, q: string): Found | null {
+  if (!WHERE_Q.test(q)) return null;
+  const line = afterLine(pack);
+  return line ? { answer: `${line}.`, ids: [] } : null;
+}
+
 function riskBlockAnswer(pack: CasePack, q: string): Found | null {
   const reoperation = REOPERATION_Q.test(q);
   if (!reoperation && !RISK_Q.test(q)) return null;
   const risk = riskFor(pack, riskContext);
-  let text = riskAnswer(pack, risk, reoperation ? "reoperation" : "all");
-  const icu = !reoperation && /\bicu\b|intensive care/.test(q) ? wandererFor(pack, riskContext) : null;
-  if (icu) text = `${icu.percent} predicted probability of unplanned ICU admission (Wanderer 2013); ${screeningWords}.${text ? ` ${text}` : ""}${icu.notHeld.length ? ` Not in this record: ${icu.notHeld.join(", ")}.` : ""}`;
+  const icuQuestion = !reoperation && /\bicu\b|intensive care/.test(q);
+  const icu = icuQuestion ? wandererFor(pack, riskContext) : null;
+  const wanderer = icu ? `${icu.percent} predicted probability of unplanned ICU admission (Wanderer 2013); ${screeningWords}.${icu.notHeld.length ? ` Not in this record: ${icu.notHeld.join(", ")}.` : ""}` : "";
+  let text: string | null;
+  if (icu && risk.icuPlanned) text = riskAnswer(pack, risk, "icu", wanderer);
+  else {
+    text = riskAnswer(pack, risk, reoperation ? "reoperation" : "all");
+    if (icu) text = `${icu.percent} predicted probability of unplanned ICU admission (Wanderer 2013); ${screeningWords}.${text ? ` ${text}` : ""}${icu.notHeld.length ? ` Not in this record: ${icu.notHeld.join(", ")}.` : ""}`;
+  }
   if (!text) return miss;
   const extra = reoperation ? [] : [
     ...(risk.inputs.map ? [rowCite("risk-map", risk.inputs.map.t, `Lowest mean pressure ${risk.inputs.map.value}`, pack, 300000)] : []),
@@ -632,6 +648,11 @@ function answerFor(question: string, pack: CasePack): Found {
     if (NOT_HELD.test(q)) return miss;
     return afterOpAntibiotic(pack);
   }
+  const where = whereAnswer(pack, q);
+  if (where) return where;
+  // The drain the OT note records answers the drain question before any other source.
+  const noteDrain = recordDrain(pack);
+  if (noteDrain && /\bdrain\b|leave in|left in|what did they leave|retained device/.test(q) && !SAID_Q.test(q) && !BLOOD_Q.test(q)) return { answer: `${noteDrain} (OT note).`, ids: [] };
   const riskBlock = riskBlockAnswer(pack, q);
   if (riskBlock) return riskBlock;
   // The pack's own answer to this very question (derived facts, role answers) comes first; rows answer only where the pack gives none.

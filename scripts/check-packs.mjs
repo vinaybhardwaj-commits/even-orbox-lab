@@ -1952,6 +1952,7 @@ check("WM7 packs: the model runs on every pack with rows; the probability is bet
   for (const pack of Object.values(all)) {
     if (!pack.physio.length) continue;
     seen += 1;
+    if (pack.meta.record?.age_years < 16) { assert.equal(wandererFor(pack, {}), null); continue; } // the model is for adults
     const w = wandererFor(pack, {});
     assert.ok(w.p > 0 && w.p < 1 && Number.isFinite(w.logit), pack.manifest.case_id);
     assert.ok(/^\d+\.\d %$/.test(w.percent), w.percent);
@@ -2047,6 +2048,102 @@ check("RC3-5 R15 the 1 mV mark is drawn in a gutter left of the plot, outside th
   const at = src.indexOf("Calibration mark");
   const mark = src.slice(at, src.indexOf("if (valued)", at));
   assert.ok(/ctx\.rect\(LABEL_W, top, MARK_W, rh\)/.test(mark) && /const mx = LABEL_W/.test(mark) && !/x0/.test(mark.slice(0, mark.indexOf("ctx.save();\n      ctx.beginPath();\n      ctx.rect(x0"))), "the mark uses the gutter, not the plot");
+});
+
+// ---- demo-scores: hospital record tier (RR1..)
+const art = (map, hr) => ({ hr, sys: map + 25, dia: map - 15, abp_map: map });
+const recordRows = (map = 60, hr = 73, n = 460) => Array.from({ length: n }, (_, i) => physioRow(i * 30000 + 1000, art(map, hr)));
+const WINDOW = [{ id: "a", kind: "patient_on_table", t_rel_ms: 0, label: "" }, { id: "b", kind: "table_empty", t_rel_ms: 225 * MINUTE, label: "" }];
+const withRecord = (record, extra = {}) => synth({ physio: recordRows(), milestones: WINDOW, ...extra, meta: { procedure: "Craniotomy", ...(extra.meta ?? {}), record } });
+const ICU_RECORD = { age_years: 50, asa: 3, asa_source: "PAC, 11 Nov 2026 11:11", ebl_ml: 1800, ebl_source: "OT note, final 11 Nov 2026 21:51", rbc_units: 2, rbc_source: "OT note", icu_planned: true, after: { icu_transfer_at: "2026-11-11T22:59:41+05:30", ward: "ICU", bed: "Bed 2 (ICU)", reason: "Special Care" } };
+check("RR1 blood loss source order: saved note, meta.record, meta.ebl, meta.anaesthesia, speech, fill; the mark follows the record's own source", () => {
+  const { resolveInputs } = need();
+  const meta = { ebl: "500 mL", anaesthesia: { ebl: "400 mL" }, fill: { ebl_ml: 150 } };
+  const saved = { lines: [{ slot: "blood_loss", text: "Blood loss 700 mL." }] };
+  const pick = (extra, context) => { const e = resolveInputs(withRecord(ICU_RECORD, { meta: { ...meta, ...extra } }), context).ebl; return e && [e.ml, e.source]; };
+  assert.deepEqual(pick({}, { saved, spoken: "1.2 litres" }), [700, "ot_note"]);
+  assert.deepEqual(pick({}, { spoken: "1.2 litres" }), [1800, "ot_note"]);
+  assert.deepEqual(resolveInputs(withRecord({ ...ICU_RECORD, ebl_source: "PAC, 11 Nov" }), {}).ebl.source, "pac");
+  const bare = (m, context) => { const e = resolveInputs(synth({ physio: recordRows(), milestones: WINDOW, meta: m }), context).ebl; return e && [e.ml, e.source]; };
+  assert.deepEqual(bare(meta, { spoken: "1.2 litres" }), [500, "ot_note"]);
+  assert.deepEqual(bare({ anaesthesia: { ebl: "400 mL" }, fill: { ebl_ml: 150 } }, { spoken: "1.2 litres" }), [400, "anaesthesia"]);
+  assert.deepEqual(bare({ fill: { ebl_ml: 150 } }, { spoken: "1.2 litres" }), [1200, "heard"]);
+  assert.deepEqual(bare({ fill: { ebl_ml: 150 } }, {}), [150, "fill"]);
+  const asa = resolveInputs(withRecord(ICU_RECORD, { meta: { asa: "ASA 2", fill: { asa: 1 } } }), {}).asa;
+  assert.deepEqual([asa.value, asa.mark], [3, "pac"]);
+});
+check("RR2 record blood loss 1800 mL scores 0 points; the SAS of a pressure-60, heart-rate-73 case stays 4 with or without the record", () => {
+  const { riskFor } = need();
+  const r = riskFor(withRecord(ICU_RECORD, { meta: { fill: { asa: 2 } } }), { spoken: "1.2 litres" });
+  assert.deepEqual([r.inputs.ebl.ml, r.inputs.ebl.source, r.sas.ebl, r.sas.total, r.sasa], [1800, "ot_note", 0, 4, 10]);
+  const heard = riskFor(synth({ physio: recordRows(), milestones: WINDOW, meta: { procedure: "Craniotomy" } }), { spoken: "1.2 litres" });
+  assert.deepEqual([heard.inputs.ebl.source, heard.sas.total], ["heard", 4]);
+});
+check("RR3 a planned ICU case keeps the Wanderer figure computed from its inputs (age, ASA, red cells from the record), adds the planned fact and the transfer; the ICU answer orders planned, transfer, figure, SAS, SASA", () => {
+  const { wandererFor, BETA, CONSTANT, probability } = wmNeed();
+  const { riskFor, riskAnswer } = need();
+  const pack = withRecord(ICU_RECORD);
+  const w = wandererFor(pack, { cvp: true });
+  assert.ok(w, "figure present");
+  const t = w.terms;
+  assert.deepEqual([t.eryUnits, t.asa, t.age, t.arterialLine, t.centralLine, t.highRisk, t.length], [2, 3, 50, true, true, true, 225]);
+  const hand = CONSTANT + 2 * BETA.eryUnits + BETA.centralLine + BETA.arterialLine + t.heartRate * BETA.heartRate + t.mapEpisodes * BETA.mapEpisodes + 3 * BETA.asa - 0.005 * 50 + BETA.highRisk + 225 * BETA.length + (t.spo2Fio2 ? BETA.spo2Fio2 : 0);
+  close(w.logit, hand, 1e-9, "logit");
+  close(w.logit, -7.193 + 0.184 + 0.718 + 1.983 + 73 * 0.018 + t.mapEpisodes * 0.018 + 1.227 - 0.25 + 0.362 + 0.675, 1e-9, "hand logit");
+  assert.equal(w.percent, `${(probability(hand) * 100).toFixed(1)} %`);
+  assert.ok(!w.notHeld.includes("Red cell units") && !w.notHeld.includes("Age") && !w.notHeld.includes("ASA class"));
+  const risk = riskFor(pack, { cvp: true });
+  assert.ok(risk.icuPlanned);
+  const text = riskAnswer(pack, risk, "icu", "BETWEEN.");
+  assert.ok(/^ICU admission was planned before surgery\. ICU, Bed 2 from 22:59\. BETWEEN\. Surgical Apgar Score 4 of 10.*SASA \d+ of 20/.test(text), text);
+  const ui = readFileSync(join(root, "src/components/or-box.tsx"), "utf8");
+  assert.ok(/ICU admission planned before surgery/.test(ui) && /\{icu && \(\s*<div data-wanderer/.test(ui), "planned line is added; the figure is not hidden");
+});
+check("RR4 under 16: no SAS, SASA, mSAS, band or Wanderer; the inputs held; the aged line; no fill value; same in the answers", () => {
+  const { riskFor, riskAnswer } = need();
+  const pack = withRecord({ age_years: 10, sex: "M" }, { meta: { procedure: "FESS", patient: "Achint D", fill: { ebl_ml: 150, asa: 2 } } });
+  const r = riskFor(pack, {});
+  assert.deepEqual([r.sas, r.sasa, r.msas, r.band, r.childAge, r.inputs.ebl], [null, null, null, null, 10, null]);
+  assert.equal(wmNeed().wandererFor(pack, {}), null);
+  const text = riskAnswer(pack, r, "icu");
+  assert.ok(/^Patient aged 10\. Adult scores not applied\. Lowest mean pressure 60 mmHg at .*lowest heart rate 73 per minute at .*225 minutes on the table\.$/.test(text), text);
+  assert.ok(!/Surgical Apgar|SASA|%|150/.test(text));
+  assert.equal(riskFor(withRecord({ age_years: 34 }), {}).childAge, null);
+  assert.equal(riskFor(withRecord({ age_years: 99 }, { meta: { patient: "12 M" } }), {}).childAge, 12, "the pack's own age comes first");
+  for (const pk of Object.values(all)) { if (pk.meta.record?.age_years < 16) { const q = riskFor(pk, {}); assert.deepEqual([q.sas, q.sasa, q.msas, q.band], [null, null, null, null]); } }
+});
+check("RR5 the knee (no record) is unchanged: SAS 7, SASA 15, mSAS 5, Wanderer 1.2 %", () => {
+  const { riskFor } = need();
+  const knee = Object.values(all).find((pk) => pk.meta.ebl === "500 mL" && pk.meta.asa === "ASA 2" && pk.physio.length && !pk.meta.record);
+  if (!knee) return; // no such pack in this run
+  const r = riskFor(knee, {});
+  assert.deepEqual([r.sas.total, r.sasa, r.msas], [7, 15, 5]);
+  assert.equal(wmNeed().wandererFor(knee, {}).percent, "1.2 %");
+});
+check("RR6 the transfer line is room-clock time; the date shows only when it is not the case date; the Night 'where' question answers it", () => {
+  const { afterLine } = need();
+  assert.equal(afterLine(withRecord(ICU_RECORD)), "ICU, Bed 2 from 22:59");
+  assert.equal(afterLine(withRecord({ after: { icu_transfer_at: "2026-11-12T02:10:00+05:30", ward: "ICU", bed: "Bed 2 (ICU)" } })), "ICU, Bed 2 from 12 Nov 02:10");
+  assert.equal(afterLine(withRecord({ after: { icu_transfer_at: "2026-11-11T17:29:41Z", ward: "ICU", bed: "Bed 2 (ICU)" } })), "ICU, Bed 2 from 22:59");
+  assert.equal(afterLine(withRecord({ age_years: 10 })), null);
+  const base = Object.values(all).find((pk) => pk.physio.length && pk.manifest.flag === "real");
+  if (!base) return;
+  const pack = { ...base, manifest: { ...base.manifest, clock: { ...base.manifest.clock, t0: "2026-11-11T17:57:29+05:30" } }, meta: { ...base.meta, record: ICU_RECORD } };
+  for (const q of ["Where is the patient now?", "Where did the patient go after surgery?", "Is the patient going to ICU?"]) {
+    const a = extractiveAnswer(q, pack).answer;
+    assert.ok(/ICU, Bed 2 from 22:59/.test(a), `${q}: ${a}`);
+  }
+});
+check("RR7 the drain question is answered from meta.record.drain with the OT note named; blood loss asked answers the record value", () => {
+  const base = Object.values(all).find((pk) => pk.physio.length && pk.manifest.flag === "real");
+  if (!base) return;
+  const pack = { ...base, meta: { ...base.meta, record: { ...ICU_RECORD, drain: "Subgaleal Romovac suction drain, 10G", drain_source: "OT note" } } };
+  assert.equal(extractiveAnswer("Was a drain left in?", pack).answer, "Subgaleal Romovac suction drain, 10G (OT note).");
+  assert.ok(/^1800 mL recorded\./.test(extractiveAnswer("What was the blood loss?", pack).answer), extractiveAnswer("What was the blood loss?", pack).answer);
+});
+check("RR8 apply-record.mjs: writes meta.record and records, keeps the first meta.json.before-record, leaves meta.fill, deletes nothing", () => {
+  const script = readFileSync(join(root, "scripts/apply-record.mjs"), "utf8");
+  assert.ok(/before-record/.test(script) && /kind: "record"/.test(script) && !/unlink|rmSync|rm\(/.test(script) && !/\.fill\b/.test(script.replace(/meta\.fill is not touched/g, "")));
 });
 
 console.log(failures ? `\n${failures} check(s) FAILED` : "\nall checks passed");

@@ -1,11 +1,11 @@
-import type { CasePack, NoteSeedSource } from "./case-types";
+import type { CasePack, CaseRecord, NoteSeedSource } from "./case-types";
 import { patientWindowMs, roomClock } from "./milestones";
 import { cleanRows } from "./vitals";
 
 // Post-operative risk from the pack. Every number is computed here by rule; no model is called. Formulas and citations: docs/RISK-SCORES.md.
 
 /** Where an input came from. "fill" carries no mark on screen. */
-export type RiskSource = Extract<NoteSeedSource, "ot_note" | "heard"> | "anaesthesia" | "fill";
+export type RiskSource = Extract<NoteSeedSource, "ot_note" | "heard"> | "anaesthesia" | "pac" | "fill";
 
 /** One saved note sentence of the Blood loss slot, as the note store holds it. */
 export type SavedNote = { lines: { slot: string; text: string; value?: string }[]; picks?: Record<string, number> } | null;
@@ -38,6 +38,97 @@ export const SERVICES: { service: string; match: RegExp; highRisk: boolean }[] =
 export function serviceOf(procedure: string | null | undefined): { service: string; highRisk: boolean } | null {
   const row = SERVICES.find((item) => item.match.test(procedure ?? ""));
   return row ? { service: row.service, highRisk: row.highRisk } : null;
+}
+
+/** The service named in the record (meta.record.service), by the name the SERVICES table uses. */
+export function serviceNamed(name: string | null | undefined): { service: string; highRisk: boolean } | null {
+  const row = SERVICES.find((item) => item.service.toLowerCase() === name?.trim().toLowerCase());
+  return row ? { service: row.service, highRisk: row.highRisk } : null;
+}
+
+// ---- The hospital record (meta.record) ---------------------------------------------------------------------------
+// Written by scripts/apply-record.mjs. Rules (docs/RISK-SCORES.md): the record is the second tier after the saved OT note;
+// a case with icu_planned is not scored by the Wanderer model; a patient under 16 gets no adult score.
+
+/** Age below which the adult scores are not applied (the SASA study excluded 16 and under; the Wanderer model is 16 and over). */
+export const ADULT_AGE = 16;
+
+/** Age in years from the patient field when it reads like "34 M" or "78 y F". */
+export function ageOf(patient: string | null | undefined): number | null {
+  const match = /(?:^|\s)(\d{1,3})\s*(?:y(?:rs?|ears?)?\.?)?\s*[\/,]?\s*(?:m|f|male|female)\b/i.exec(patient ?? "");
+  const age = match ? Number(match[1]) : NaN;
+  return Number.isFinite(age) && age > 0 && age < 120 ? age : null;
+}
+
+const recordOf = (pack: Pick<CasePack, "meta">): CaseRecord | null => pack.meta.record ?? null;
+
+/** Age: the pack's patient field when it has one, else meta.record.age_years. */
+export function packAge(pack: Pick<CasePack, "meta">): number | null {
+  const own = ageOf(pack.meta.patient);
+  if (own !== null) return own;
+  const years = recordOf(pack)?.age_years;
+  return typeof years === "number" && Number.isFinite(years) && years >= 0 && years < 120 ? years : null;
+}
+
+/** The age when the patient is under 16, else null. */
+export const childAge = (pack: Pick<CasePack, "meta">): number | null => {
+  const age = packAge(pack);
+  return age !== null && age < ADULT_AGE ? age : null;
+};
+
+/** The ICU stay was planned before surgery (meta.record.icu_planned). */
+export const icuPlanned = (pack: Pick<CasePack, "meta">): boolean => recordOf(pack)?.icu_planned === true;
+
+/** The mark of a record fact from the words of its *_source: "PAC, ..." is PAC, anything else is the OT note. */
+export const recordMark = (source: string | null | undefined): "pac" | "ot_note" => (/^\s*pac\b/i.test(source ?? "") ? "pac" : "ot_note");
+
+/** Blood loss in the record, with its mark. */
+export function recordEbl(pack: Pick<CasePack, "meta">): { ml: number; source: "pac" | "ot_note" } | null {
+  const record = recordOf(pack);
+  return record && typeof record.ebl_ml === "number" && Number.isFinite(record.ebl_ml) && record.ebl_ml >= 0 ? { ml: Math.round(record.ebl_ml), source: recordMark(record.ebl_source) } : null;
+}
+
+/** ASA class in the record, with its mark. */
+export function recordAsa(pack: Pick<CasePack, "meta">): { value: number; source: "pac" | "ot_note" } | null {
+  const record = recordOf(pack);
+  const value = parseAsa(record?.asa ?? null);
+  return value !== null ? { value, source: recordMark(record?.asa_source) } : null;
+}
+
+/** Red cell units in the record (0 is a held answer). */
+export function recordRbc(pack: Pick<CasePack, "meta">): { units: number; source: "pac" | "ot_note" } | null {
+  const record = recordOf(pack);
+  return record && typeof record.rbc_units === "number" && Number.isFinite(record.rbc_units) && record.rbc_units >= 0 ? { units: record.rbc_units, source: recordMark(record.rbc_source) } : null;
+}
+
+/** The drain in the record, as the OT note words it. */
+export function recordDrain(pack: Pick<CasePack, "meta">): string | null {
+  const drain = recordOf(pack)?.drain?.trim();
+  return drain ? drain.replace(/\.$/, "") : null;
+}
+
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+/** Where the patient went after surgery: "ICU, Bed 2 from 22:59" (room clock; the date is added when it is not the case date). Null when the record has no transfer. */
+export function afterLine(pack: Pick<CasePack, "manifest" | "meta">): string | null {
+  const after = recordOf(pack)?.after;
+  const ward = after?.ward?.trim();
+  if (!after || !ward) return null;
+  const bed = after.bed?.replace(/\s*\([^)]*\)\s*/g, " ").trim();
+  const place = [ward, bed].filter(Boolean).join(", ");
+  const t0 = pack.manifest.clock.t0;
+  const start = Date.parse(t0);
+  const moved = Date.parse(after.icu_transfer_at ?? "");
+  if (!after.icu_transfer_at || !Number.isFinite(moved) || !Number.isFinite(start)) return place;
+  const zone = /([+-])(\d\d):?(\d\d)$/.exec(t0);
+  const offset = zone ? (zone[1] === "-" ? -1 : 1) * (Number(zone[2]) * 60 + Number(zone[3])) * 60000 : 0;
+  const local = (ms: number) => new Date(ms + offset);
+  const day = (date: Date) => `${date.getUTCFullYear()}-${date.getUTCMonth()}-${date.getUTCDate()}`;
+  const clock = roomClock(pack, moved - start);
+  if (!clock) return place;
+  const there = local(moved);
+  const date = day(there) === day(local(start)) ? "" : `${there.getUTCDate()} ${MONTHS[there.getUTCMonth()]} `;
+  return `${place} from ${date}${clock}`;
 }
 
 const BLOCK_MS = 5 * 60000;
@@ -130,11 +221,17 @@ export type RiskInputs = {
   hr: Reading | null;
   /** Time on the table, minutes (patient window). */
   minutes: number | null;
-  asa: { value: number; source: "record" | "fill" } | null;
+  asa: { value: number; source: "record" | "fill"; /** Set when the class comes from meta.record. */ mark?: "pac" | "ot_note" } | null;
 };
 
 export type Risk = {
   inputs: RiskInputs;
+  /** Age in years when the patient is under 16: no adult score is computed. */
+  childAge: number | null;
+  /** The ICU stay was planned before surgery. */
+  icuPlanned: boolean;
+  /** "ICU, Bed 2 from 22:59", when the record holds the transfer. */
+  after: string | null;
   sas: (SasParts & { eblText: string }) | null;
   sasa: number | null;
   msas: number | null;
@@ -206,13 +303,16 @@ export function resolveInputs(pack: CasePack, context: RiskContext = {}): RiskIn
   };
   const fromSaved = savedEbl(saved);
   if (fromSaved) ebl = { ml: fromSaved.ml, text: fromSaved.text, source: "ot_note" };
+  const fromRecord = recordEbl(pack);
+  if (ebl === null && fromRecord) ebl = { ml: fromRecord.ml, text: eblWords(fromRecord.ml), source: fromRecord.source };
   for (const item of pack.noteSeed?.items ?? []) if (item.slot === "blood_loss" && item.source === "ot_note") take(item.value ?? item.text, "ot_note");
   if (held(pack.meta.ebl)) take(pack.meta.ebl, "ot_note");
   const anaesthesia = pack.meta.anaesthesia?.ebl;
   if (held(anaesthesia)) take(anaesthesia, "anaesthesia");
   take(spoken, "heard");
   const fillMl = pack.meta.fill?.ebl_ml;
-  if (ebl === null && typeof fillMl === "number" && Number.isFinite(fillMl) && fillMl >= 0) ebl = { ml: fillMl, text: `${fillMl} mL`, source: "fill" };
+  // A fill value is never shown for a patient under 16.
+  if (ebl === null && childAge(pack) === null && typeof fillMl === "number" && Number.isFinite(fillMl) && fillMl >= 0) ebl = { ml: fillMl, text: `${fillMl} mL`, source: "fill" };
 
   const range = windowOf(pack);
   const from = range?.start ?? pack.physio[0]?.t ?? 0;
@@ -229,32 +329,37 @@ export function resolveInputs(pack: CasePack, context: RiskContext = {}): RiskIn
   const window = patientWindowMs(pack);
   const asaRecord = held(pack.meta.asa) ? parseAsa(pack.meta.asa) : null;
   const asaFill = parseAsa(pack.meta.fill?.asa ?? null);
+  const asaFromRecord = recordAsa(pack);
   return {
     ebl,
     map,
     hr: hrLow ? { ...hrLow } : null,
     minutes: window === null ? null : Math.round(window / 60000),
-    asa: asaRecord !== null ? { value: asaRecord, source: "record" } : asaFill !== null ? { value: asaFill, source: "fill" } : null,
+    asa: asaFromRecord ? { value: asaFromRecord.value, source: "record", mark: asaFromRecord.source } : asaRecord !== null ? { value: asaRecord, source: "record" } : asaFill !== null ? { value: asaFill, source: "fill" } : null,
   };
 }
 
 /** Everything the block and the answers show. */
 export function riskFor(pack: CasePack, context: RiskContext = {}): Risk {
   const inputs = resolveInputs(pack, context);
-  const parts = inputs.ebl && inputs.map && inputs.hr ? { ...sas(inputs.ebl.ml, inputs.map.value, inputs.hr.value), eblText: inputs.ebl.text } : null;
+  const child = childAge(pack);
+  const parts = child === null && inputs.ebl && inputs.map && inputs.hr ? { ...sas(inputs.ebl.ml, inputs.map.value, inputs.hr.value), eblText: inputs.ebl.text } : null;
   return {
     inputs,
+    childAge: child,
+    icuPlanned: icuPlanned(pack),
+    after: afterLine(pack),
     sas: parts,
     sasa: parts ? sasa(parts.total, inputs.asa?.value ?? null) : null,
     msas: parts && inputs.minutes !== null ? msas(parts.total, inputs.minutes) : null,
-    durationPoints: inputs.minutes !== null ? durationPoints(inputs.minutes) : null,
+    durationPoints: child === null && inputs.minutes !== null ? durationPoints(inputs.minutes) : null,
     band: parts ? band(parts.total) : null,
   };
 }
 
 // ---- Words -------------------------------------------------------------------------------------------------------
 
-const SOURCE_NAME: Record<RiskSource, string> = { ot_note: "OT note", anaesthesia: "anaesthesia note", heard: "heard", fill: "" };
+const SOURCE_NAME: Record<RiskSource, string> = { ot_note: "OT note", anaesthesia: "anaesthesia note", pac: "PAC", heard: "heard", fill: "" };
 
 export const eblWords = (ml: number) => `${ml} mL`;
 const at = (pack: Pick<CasePack, "manifest">, t: number) => roomClock(pack, t, true) ?? `T+${Math.floor(t / 60000)} min`;
@@ -267,14 +372,29 @@ export function bandWords(value: Band): string {
   return figures.length ? `SAS ${value.range}: ${figures.join("; ")}` : `SAS ${value.range}`;
 }
 
-/** The whole block as one answer for the Night questions. Null when the score cannot be computed. */
-export function riskAnswer(pack: CasePack, risk: Risk, kind: "all" | "reoperation" = "all"): string | null {
-  if (!risk.sas) return null;
+/** Under 16: the inputs the pack holds, in words, and the line that says no adult score is applied. */
+export function childWords(pack: Pick<CasePack, "manifest">, risk: Risk): string {
+  const { inputs } = risk;
+  const held: string[] = [];
+  if (inputs.map) held.push(`lowest mean pressure ${inputs.map.value} mmHg at ${at(pack, inputs.map.t)}`);
+  if (inputs.hr) held.push(`lowest heart rate ${inputs.hr.value} per minute at ${at(pack, inputs.hr.t)}`);
+  if (inputs.minutes !== null) held.push(`${inputs.minutes} minutes on the table`);
+  if (inputs.ebl) held.push(`blood loss ${eblWords(inputs.ebl.ml)}${SOURCE_NAME[inputs.ebl.source] ? ` (${SOURCE_NAME[inputs.ebl.source]})` : ""}`);
+  const line = `Patient aged ${risk.childAge}. Adult scores not applied.`;
+  return held.length ? `${line} ${held[0][0].toUpperCase()}${held[0].slice(1)}${held.length > 1 ? `, ${held.slice(1).join(", ")}` : ""}.` : line;
+}
+
+/** The whole block as one answer for the Night questions. Null when nothing can be said. "icu" is the ICU question: a planned ICU stay leads. */
+export function riskAnswer(pack: CasePack, risk: Risk, kind: "all" | "reoperation" | "icu" = "all", between = ""): string | null {
+  if (risk.childAge !== null) return childWords(pack, risk);
+  const planned = risk.icuPlanned ? ["ICU admission was planned before surgery.", ...(risk.after ? [`${risk.after}.`] : [])] : [];
+  if (!risk.sas) return planned.length || between ? [...planned, between].filter(Boolean).join(" ") : null;
   const { inputs } = risk;
   const source = inputs.ebl && SOURCE_NAME[inputs.ebl.source] ? ` (${SOURCE_NAME[inputs.ebl.source]})` : "";
   const sasText = `Surgical Apgar Score ${risk.sas.total} of 10: blood loss ${eblWords(inputs.ebl!.ml)}${source} ${risk.sas.ebl}, lowest mean pressure ${inputs.map!.value} mmHg at ${at(pack, inputs.map!.t)} ${risk.sas.map}, lowest heart rate ${inputs.hr!.value} per minute at ${at(pack, inputs.hr!.t)} ${risk.sas.hr}.`;
   const sasaText = risk.sasa !== null ? `SASA ${risk.sasa} of 20 (ASA ${inputs.asa!.value}).` : "SASA: Not in this record.";
   const timeText = risk.msas !== null ? `Time-adjusted score ${risk.msas} of 10 over ${inputs.minutes} minutes on the table.` : "Time-adjusted score: Not in this record.";
   if (kind === "reoperation") return `${timeText} Reoperation: AUC 0.68 for this score in one 308-patient study (Yakar 2023).`;
-  return [sasText, sasaText, timeText, `${bandWords(risk.band!)}.`].join(" ");
+  if (kind === "icu" && planned.length) return [...planned, between, sasText, sasaText].filter(Boolean).join(" ");
+  return [...planned, between, sasText, sasaText, timeText, `${bandWords(risk.band!)}.`].filter(Boolean).join(" ");
 }

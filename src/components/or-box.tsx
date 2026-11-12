@@ -35,7 +35,7 @@ import { extractiveAnswer, GENERIC_QUESTIONS } from "@/lib/assistant";
 import { loadCase } from "@/lib/load-case";
 import { recordFacts, saidBloodLoss } from "@/lib/note-agent/extras";
 import { SourceMark } from "@/components/note-source-mark";
-import { bandWords, eblWords, riskFor, type RiskContext, type SavedNote } from "@/lib/risk";
+import { bandWords, eblWords, recordAsa, recordDrain, recordEbl, riskFor, type RiskContext, type SavedNote } from "@/lib/risk";
 import { resolveNoteSheet } from "@/lib/note-agent";
 import { screeningWords, wandererFor } from "@/lib/wanderer";
 import type { NoteSeedSource, VideoSpec } from "@/lib/case-types";
@@ -1123,13 +1123,16 @@ function captureSummary(pack: CasePack) {
 
 function EncounterHeader({ pack, role }: { pack: CasePack; role: Role }) {
   // The EBL the record gives; else the one said in the room (with its source mark); else nothing.
-  const recordedEbl = held(pack.meta.ebl) ? { value: pack.meta.ebl, source: "none" as const } : null;
+  const fromRecord = recordEbl(pack);
+  const recordedEbl = fromRecord ? { value: `${fromRecord.ml} mL`, source: fromRecord.source } : held(pack.meta.ebl) ? { value: pack.meta.ebl, source: "none" as const } : null;
   const ebl = recordedEbl ?? saidBloodLoss(pack.manifest, pack.noteSeed, pack.transcript, pack.events, recordFacts(pack.manifest, pack.meta));
   const source = sourceFact(pack);
-  const metrics: { label: string; value: string; mark?: NoteSeedSource }[] = [
+  const drainRecord = recordDrain(pack);
+  const asaRecord = recordAsa(pack);
+  const metrics: { label: string; value: string; mark?: NoteSeedSource | "pac" }[] = [
     ...(ebl ? [{ label: "EBL", value: ebl.value, mark: ebl.source }] : []),
-    ...(held(pack.meta.drain) ? [{ label: "Drain", value: pack.meta.drain }] : []),
-    ...(held(pack.meta.asa) ? [{ label: "ASA", value: pack.meta.asa }] : []),
+    ...(drainRecord ? [{ label: "Drain", value: drainRecord, mark: "ot_note" as const }] : held(pack.meta.drain) ? [{ label: "Drain", value: pack.meta.drain }] : []),
+    ...(asaRecord ? [{ label: "ASA", value: `ASA ${asaRecord.value}`, mark: asaRecord.source }] : held(pack.meta.asa) ? [{ label: "ASA", value: pack.meta.asa }] : []),
   ];
   const medication = (pack.meta.medications ?? []).filter(held).join(", ");
   const facts = [
@@ -1225,6 +1228,7 @@ function RiskBlock({ pack, compact = false }: { pack: CasePack; compact?: boolea
   const time = (t: number) => roomClock(pack, t, true) ?? timecode(t, true);
   const none = "Not in this record";
   const parts = risk.sas;
+  const pad = compact ? "px-3 py-2" : "px-4 py-2 sm:px-5";
   const cell = (key: string, label: string, body: React.ReactNode, points?: number) => (
     <div key={key} data-risk-part={key} className={compact ? "px-3 py-2" : "px-4 py-2 sm:px-5"}>
       <p className="font-mono text-[9px] uppercase tracking-wider text-zinc-400">{label}</p>
@@ -1235,13 +1239,20 @@ function RiskBlock({ pack, compact = false }: { pack: CasePack; compact?: boolea
     <div className={`border-t border-zinc-200 ${compact ? "mb-3 border border-zinc-300 bg-white" : ""}`} data-risk-block data-compact={compact ? "true" : undefined}>
       <p className={`font-mono text-[9px] font-bold uppercase tracking-[0.16em] text-zinc-500 ${compact ? "px-3 pt-2" : "px-4 pt-3 sm:px-5"}`}>Risk after surgery</p>
       <div className={`grid grid-cols-2 divide-x divide-y divide-zinc-200 ${compact ? "md:grid-cols-6" : "sm:grid-cols-3 sm:divide-y-0 md:grid-cols-6"}`}>
+        {risk.childAge === null && (
+          <>
         <div data-risk="sas" className={compact ? "px-3 py-2" : "px-4 py-2 sm:px-5"}>
           <p className="font-mono text-[9px] uppercase tracking-wider text-zinc-400">Surgical Apgar Score</p>
           <p className="mt-0.5 text-sm font-semibold text-zinc-900">{parts ? `${parts.total} / 10` : none}</p>
         </div>
-        {cell("ebl", "Blood loss", inputs.ebl ? <>{eblWords(inputs.ebl.ml)}{inputs.ebl.source !== "fill" ? <SourceMark source={inputs.ebl.source} /> : null}</> : none, parts?.ebl)}
+          </>
+        )}
+        {(risk.childAge === null || inputs.ebl) && cell("ebl", "Blood loss", inputs.ebl ? <>{eblWords(inputs.ebl.ml)}{inputs.ebl.source !== "fill" ? <SourceMark source={inputs.ebl.source} /> : null}</> : none, parts?.ebl)}
         {cell("map", inputs.map?.kind === "cuff" ? "Lowest cuff mean pressure" : "Lowest mean pressure", inputs.map ? <>{inputs.map.value} mmHg <span className="font-mono text-[10px] font-normal text-zinc-500">at {time(inputs.map.t)}</span></> : none, parts?.map)}
         {cell("hr", "Lowest heart rate", inputs.hr ? <>{inputs.hr.value} per minute <span className="font-mono text-[10px] font-normal text-zinc-500">at {time(inputs.hr.t)}</span></> : none, parts?.hr)}
+        {risk.childAge !== null && inputs.minutes !== null && cell("minutes", "Minutes on the table", <>{inputs.minutes} min</>)}
+        {risk.childAge === null && (
+          <>
         <div data-risk="sasa" className={compact ? "px-3 py-2" : "px-4 py-2 sm:px-5"}>
           <p className="font-mono text-[9px] uppercase tracking-wider text-zinc-400">SASA</p>
           <p className="mt-0.5 text-sm font-semibold text-zinc-900">{risk.sasa !== null ? `${risk.sasa} / 20` : none}</p>
@@ -1250,10 +1261,15 @@ function RiskBlock({ pack, compact = false }: { pack: CasePack; compact?: boolea
           <p className="font-mono text-[9px] uppercase tracking-wider text-zinc-400">Time-adjusted SAS</p>
           <p className="mt-0.5 text-sm font-semibold text-zinc-900">{risk.msas !== null ? `${risk.msas} / 10` : none}{inputs.minutes !== null ? <> <span className="ml-1.5 font-mono text-[10px] font-normal text-zinc-500">{inputs.minutes} min on the table</span></> : null}</p>
         </div>
+          </>
+        )}
       </div>
-      {risk.band && <p data-risk="band" className={`border-t border-zinc-200 text-xs text-zinc-700 ${compact ? "px-3 py-2" : "px-4 py-2 sm:px-5"}`}>{bandWords(risk.band)}</p>}
+      {risk.childAge !== null && <p data-risk="aged" className={`border-t border-zinc-200 text-xs text-zinc-700 ${pad}`}>Patient aged {risk.childAge}. Adult scores not applied.</p>}
+      {risk.band && <p data-risk="band" className={`border-t border-zinc-200 text-xs text-zinc-700 ${pad}`}>{bandWords(risk.band)}</p>}
+      {risk.icuPlanned && risk.childAge === null && <p data-risk="icu-planned" className={`border-t border-zinc-200 text-xs font-semibold text-zinc-900 ${pad}`}>ICU admission planned before surgery</p>}
+      {risk.after && <p data-risk="after" className={`border-t border-zinc-200 text-xs text-zinc-700 ${pad}`}>{risk.after}</p>}
       {icu && (
-        <div data-wanderer className={`border-t border-zinc-200 ${compact ? "px-3 py-2" : "px-4 py-2 sm:px-5"}`}>
+        <div data-wanderer className={`border-t border-zinc-200 ${pad}`}>
           <p className="text-xs text-zinc-700"><span className="font-semibold text-zinc-900">Unplanned ICU admission (Wanderer 2013): <span data-wanderer-p>{icu.percent}</span></span>{" "}<span data-wanderer-threshold className="ml-3 font-mono text-[10px] text-zinc-500">{screeningWords}</span></p>
           <ul data-wanderer-inputs className="mt-1 flex flex-wrap gap-x-4 gap-y-0.5 text-[11px] text-zinc-600">
             {icu.inputs.filter((item) => item.held).map((item) => <li key={item.key} data-wanderer-input={item.key}>{item.label} {item.text}{item.source ? <SourceMark source={item.source === "fill" ? "none" : item.source} /> : null}{item.t !== undefined ? <> <span className="ml-1 font-mono text-[10px] text-zinc-500">at {time(item.t)}</span></> : null}</li>)}
@@ -1286,7 +1302,7 @@ function LastRecorded({ pack }: { pack: CasePack }) {
   );
 }
 
-function Metric({ label, value, mark }: { label: string; value: string; mark?: NoteSeedSource }) {
+function Metric({ label, value, mark }: { label: string; value: string; mark?: NoteSeedSource | "pac" }) {
   return <div className="min-w-20 px-3 py-2"><p className="font-mono text-[9px] uppercase tracking-wider text-zinc-400">{label}</p><p className="mt-1 text-xs font-semibold text-zinc-800">{value}{mark ? <SourceMark source={mark} /> : null}</p></div>;
 }
 function Fact({ label, value, alert }: { label: string; value: string; alert?: boolean }) {
