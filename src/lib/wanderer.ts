@@ -2,7 +2,7 @@ import type { CasePack } from "./case-types";
 import { parseAsa, serviceOf, type RiskContext, type RiskSource } from "./risk";
 import { patientWindowMs } from "./milestones";
 import { englishText } from "./transcript";
-import { cleanRow } from "./vitals";
+import { cleanRows } from "./vitals";
 
 // Unplanned ICU admission after anaesthesia, Wanderer 2013 (Anesthesiology 119:516-24, doi 10.1097/ALN.0b013e31829ce8fd, Table 3).
 // Computed here by rule; no model is called. Definitions and our readings: docs/RISK-SCORES.md.
@@ -172,7 +172,7 @@ export function wandererFor(pack: CasePack, context: RiskContext = {}): Wanderer
   const window = patientWindowMs(pack);
   const start = window !== null && on ? on.t_rel_ms : pack.physio[0].t;
   const end = window !== null && on ? on.t_rel_ms + window : pack.physio[pack.physio.length - 1].t;
-  const rows = pack.physio.filter((row) => row.t >= start && row.t <= end).map(cleanRow);
+  const rows = cleanRows(pack.physio).filter((row) => row.t >= start && row.t <= end);
 
   const rates = rows.flatMap((row) => (row.hr != null ? [row.hr] : []));
   const heart = rates.length ? rates : rows.flatMap((row) => (row.pulse != null ? [row.pulse] : []));

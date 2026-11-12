@@ -59,3 +59,25 @@ export function cleanRow(s: PhysioSample): CleanRow {
 }
 
 export const MAX_LAST_WINDOW_MS = 5 * 60000;
+
+/** An SpO2 whose pulse differs from the nearest ECG heart rate (within this window) by more than PROBE_OFF_BPM is a probe coming off, not a saturation. */
+export const PROBE_WINDOW_MS = 60000;
+export const PROBE_OFF_BPM = 30;
+
+/**
+ * Every row with the pack's bounds applied (cleanRow) and the probe-off rule: an SpO2 is dropped when the same bucket's pulse differs from the nearest
+ * ECG heart rate within 60 s by more than 30 per minute. Needs the neighbouring rows, so it takes the whole series.
+ */
+export function cleanRows(samples: PhysioSample[]): CleanRow[] {
+  const rows = samples.map(cleanRow);
+  const beats: { t: number; hr: number }[] = [];
+  for (const row of rows) if (row.hr != null) beats.push({ t: row.t, hr: row.hr });
+  let at = 0;
+  return rows.map((row) => {
+    if (row.spo2 == null || row.pulse == null || !beats.length) return row;
+    while (at + 1 < beats.length && Math.abs(beats[at + 1].t - row.t) <= Math.abs(beats[at].t - row.t)) at += 1;
+    while (at > 0 && Math.abs(beats[at - 1].t - row.t) < Math.abs(beats[at].t - row.t)) at -= 1;
+    const near = beats[at];
+    return Math.abs(near.t - row.t) <= PROBE_WINDOW_MS && Math.abs(near.hr - row.pulse) > PROBE_OFF_BPM ? { ...row, spo2: null } : row;
+  });
+}

@@ -1,6 +1,6 @@
 import type { AlarmSpan, PhysioSample } from "./case-types";
 import { MAX_VITAL_AGE_MS, VENT_KEYS } from "./physio";
-import { cleanRow, MAX_LAST_WINDOW_MS, type CleanRow, type Pressure } from "./vitals";
+import { cleanRows, MAX_LAST_WINDOW_MS, type CleanRow, type Pressure } from "./vitals";
 
 /** A ventilator mode run shorter than this does not count as a change (the contract's rule for phases). */
 export const MIN_MODE_RUN_MS = 60000;
@@ -101,7 +101,7 @@ export type LastValue = { label: string; text: string; t: number };
 export function lastRecorded(physio: PhysioSample[], window?: { start: number; end: number } | null): LastValue[] {
   const endT = window?.end ?? (physio.length ? physio[physio.length - 1].t : 0);
   const startT = window?.start ?? endT - MAX_LAST_WINDOW_MS;
-  const rows = physio.filter((sample) => sample.t >= startT && sample.t <= endT).map(cleanRow);
+  const rows = cleanRows(physio).filter((sample) => sample.t >= startT && sample.t <= endT);
   const out: LastValue[] = [];
   const last = (pick: (row: CleanRow) => string | null) => {
     for (let i = rows.length - 1; i >= 0; i -= 1) {

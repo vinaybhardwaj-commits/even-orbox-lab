@@ -42,7 +42,8 @@ process.env.ORBOX_PRIVATE_CASES_DIR = linked;
 
 const { resolveVideo } = require(join(build, "read-case.js"));
 const { readCase, listCases, parsePhysio, parseAlarms, parseInops, parseDeviceStates, alarmLabel, cellNumber, parseMilestones, parseNoteSeed } = require(join(build, "read-case.js"));
-const { lastValueWindow } = require(join(build, "milestones.js"));
+const { lastValueWindow, roomClock: roomClockOf0 } = require(join(build, "milestones.js"));
+const roomClockOf = (pack, t) => roomClockOf0(pack, t, true);
 const { hasVentilator, modeRuns, modeAt, differingPulse, lastRecorded, ventAtEnd, clusterAlarms, alarmCounts, isAlarmEcho } = require(join(build, "vent.js"));
 const { extractiveAnswer, GENERIC_QUESTIONS } = require(join(build, "assistant.js"));
 const { latestVital, latestArterial, tracePath } = require(join(build, "physio.js"));
@@ -58,6 +59,13 @@ const check = (name, fn) => {
   try { fn(); console.log(`PASS ${name}`); } catch (error) { failures += 1; console.log(`FAIL ${name}: ${error.message}`); }
 };
 
+// R13: an SpO2 is a probe off the finger when its pulse differs from the nearest ECG heart rate within 60 s by more than 30 per minute.
+const withProbeRule = (rows) => rows.map((r) => {
+  if (r.spo2 === null || r.pulse === null) return r;
+  let best = null;
+  for (const o of rows) if (o.hr !== null && Math.abs(o.t - r.t) <= 60000 && (best === null || Math.abs(o.t - r.t) < Math.abs(best.t - r.t))) best = o;
+  return best && Math.abs(best.hr - r.pulse) > 30 ? { ...r, spo2: null } : r;
+});
 const list = await listCases();
 const kindOf = Object.fromEntries(list.map((item) => [item.id, item.kind]));
 // Every pack the folders hold, by folder id. Nothing below names one.
@@ -1189,7 +1197,7 @@ check("V7 Night chat from the rows: ventilator modes and changes, peak airway pr
     const a = extractiveAnswer("What was the peak airway pressure?", pack);
     assert.ok(a.answer.includes(`${peak} cmH2O`), `${id}: ${a.answer}`);
     assert.ok(a.citations.length === 1 && Math.abs(a.citations[0].t_start + 5000 - Number(rawPeakRow.split(",")[0])) < 1, `${id}: citation at the peak row`);
-    const low = Math.min(...values("spo2"));
+    const low = Math.min(...withProbeRule(pack.physio).map((r) => r.spo2).filter((v) => v !== null && v >= 50));
     const b = extractiveAnswer("What was the lowest SpO2?", pack);
     assert.ok(b.answer.includes(`${low}%`), `${id}: ${b.answer}`);
     const runs = modeRuns(pack.physio).filter((run) => run.mode !== "Standby");
@@ -1628,7 +1636,7 @@ check("LR1 R1 'Last recorded' takes only the last 5 minutes inside the patient w
     const on = pack.milestones.find((m) => m.kind === "patient_on_table");
     const end = off ? off.t_rel_ms : pack.physio.at(-1).t;
     const start = Math.max(end - 300000, on ? on.t_rel_ms : -Infinity);
-    const inWin = pack.physio.filter((r) => r.t >= start && r.t <= end);
+    const inWin = withProbeRule(pack.physio).filter((r) => r.t >= start && r.t <= end);
     const shown = Object.fromEntries(lastRecorded(pack.physio, lastValueWindow(pack)).map((item) => [item.label, item]));
     const expect = (label, pick) => { const row = [...inWin].reverse().find(pick); if (!row) assert.equal(shown[label], undefined, `${id}: ${label} must not be shown (nothing valid in the window)`); else { assert.ok(shown[label], `${id}: ${label} missing`); assert.equal(shown[label].t, row.t, `${id}: ${label} time`); } };
     expect("HR", (r) => inb(r.hr, BOUND.hr));
@@ -1654,7 +1662,7 @@ const VQ = [["BP", "bp"], ["What was the BP?", "bp"], ["BP range?", "bp"], ["blo
 check("VQ1 R2 plain vital-sign questions are answered from the rows: lowest, highest and last with room-clock times, bounds applied; never an alarm or a spoken line", () => {
   assert.ok(recordedPacks.length > 0);
   for (const [id, pack] of recordedPacks) {
-    const clean = pack.physio.map((r) => ({ ...r, spo2: inb(r.spo2, BOUND.spo2) && !(r.pulse !== null && !inb(r.pulse, BOUND.pulse)) ? r.spo2 : null, hr: inb(r.hr, BOUND.hr) ? r.hr : null, etco2: inb(r.etco2, BOUND.etco2) ? r.etco2 : null, rr: inb(r.rr, BOUND.rr) ? r.rr : null }));
+    const clean = withProbeRule(pack.physio).map((r) => ({ ...r, spo2: inb(r.spo2, BOUND.spo2) && !(r.pulse !== null && !inb(r.pulse, BOUND.pulse)) ? r.spo2 : null, hr: inb(r.hr, BOUND.hr) ? r.hr : null, etco2: inb(r.etco2, BOUND.etco2) ? r.etco2 : null, rr: inb(r.rr, BOUND.rr) ? r.rr : null }));
     const art = pack.physio.filter((r) => inb(r.sys, BOUND.sys) && inb(r.dia, BOUND.dia) && r.dia < r.sys);
     for (const [q, kind] of VQ) {
       const a = extractiveAnswer(q, pack).answer;
@@ -1970,6 +1978,75 @@ check("WM8 service table and age: neurosurgery is high risk; FESS, knee and faci
   assert.deepEqual([serviceOf("Craniotomy").highRisk, serviceOf("FESS").highRisk, serviceOf("Right Total Knee Replacement using Medial Pivot Knee System").highRisk, serviceOf("Facial trauma reconstruction / cheek and oral commissure repair").highRisk, serviceOf("Laparoscopic cholecystectomy").highRisk], [true, false, false, false, true]);
   assert.equal(serviceOf("Something unmapped"), null);
   assert.deepEqual(["34 M", "78 F", "45 y/F", "Achint D", "S Chakravarthy", null].map(ageOf), [34, 78, 45, null, null, null]);
+});
+
+// ---- demo-scores rc3
+const PQ = ["How was the pressure?", "Pressure range?", "Pressure?", "What was the pressure?", "BP trend?", "Hypotension?", "Hypotensive?", "Was there low pressure?", "blood pressure trend", "What was the last pressure?"];
+check("RC3-1 R16 'pressure' alone, BP trend and hypotension are answered from the rows (arterial else cuff), never with an alarm of another kind; hypotension adds the 5-minute blocks with a median mean pressure under 65", () => {
+  assert.ok(recordedPacks.length > 0);
+  for (const [id, pack] of recordedPacks) {
+    const art = pack.physio.some((r) => inb(r.sys, BOUND.sys) && inb(r.dia, BOUND.dia) && r.dia < r.sys);
+    const cuff = pack.physio.some((r) => r.nibp_sys !== null);
+    for (const q of PQ) {
+      const a = extractiveAnswer(q, pack).answer;
+      assert.ok(!/alarm/i.test(a) && !/^(Anaesthetist|Surgeon|Circulating nurse|Scrub nurse|Assistant):/.test(a), `${id} ${q}: ${a}`);
+      if (!art && !cuff) { assert.match(a, /^Not in this record\./, `${id} ${q}: ${a}`); continue; }
+      assert.ok(/Lowest \d+\/\d+/.test(a) && /highest \d+\/\d+/.test(a) && /last \d+\/\d+/.test(a), `${id} ${q}: ${a}`);
+      assert.ok((a.match(/\d\d:\d\d:\d\d/g) ?? []).length >= 5, `${id} ${q}: times: ${a}`);
+      assert.ok(art ? /^Arterial pressure/.test(a) : /^Cuff pressure/.test(a), `${id} ${q}: which pressure: ${a}`);
+      if (/hypotens|low pressure/i.test(q)) assert.match(a, /(\d+ blocks? of 5 minutes had a median (?:arterial|cuff) mean pressure under 65, starting at \d\d:\d\d:\d\d|No block of 5 minutes had a median (?:arterial|cuff) mean pressure under 65)/, `${id} ${q}: ${a}`);
+      else assert.ok(!/blocks? of 5 minutes/.test(a), `${id} ${q}`);
+    }
+    // Other pressures keep their own answers.
+    assert.ok(!/^Arterial pressure|^Cuff pressure/.test(extractiveAnswer("What was the peak airway pressure?", pack).answer), `${id}: airway pressure is not blood pressure`);
+  }
+});
+check("RC3-2 'Pulse rate?' names the ECG heart rate and adds the SpO2 pulse rate where the rows hold it", () => {
+  for (const [id, pack] of recordedPacks) {
+    const a = extractiveAnswer("Pulse rate?", pack).answer;
+    if (pack.physio.some((r) => inb(r.hr, BOUND.hr))) assert.ok(/^ECG heart rate/.test(a), `${id}: ${a}`);
+    if (pack.physio.some((r) => inb(r.hr, BOUND.hr)) && pack.physio.some((r) => inb(r.pulse, BOUND.pulse))) assert.ok(/SpO2 pulse rate/.test(a), `${id}: ${a}`);
+    assert.ok(!/alarm/i.test(a), `${id}: ${a}`);
+  }
+});
+check("RC3-3 R13 an SpO2 whose pulse is 30+ per minute from the nearest ECG heart rate is dropped (Last recorded, Night answers, the risk rows); a close pulse is kept; synthetic rows", () => {
+  const { cleanRows } = require(join(build, "vitals.js"));
+  const rows = parsePhysio("t_rel_ms,hr,spo2,pulse\n0,160,,\n30000,,93,107\n100000,80,97,81\n300000,,95,75\n330000,,95,70\n");
+  const out = cleanRows(rows);
+  assert.deepEqual(out.map((r) => r.spo2), [null, null, 97, 95, 95], "93 (pulse 107 vs HR 160) goes; 95 with no heart rate within 60 s stays; 97 stays");
+  // 31 apart goes, 30 apart stays; the nearest heart rate decides, not an earlier one
+  const edge = cleanRows(parsePhysio("t_rel_ms,hr,spo2,pulse\n0,100,98,131\n10000,100,98,130\n100000,60,98,80\n"));
+  assert.deepEqual(edge.map((r) => r.spo2), [null, 98, 98]);
+  for (const [id, pack] of recordedPacks) {
+    const sp = cleanRows(pack.physio).filter((r) => r.spo2 !== null && r.pulse !== null);
+    const hr = pack.physio.filter((r) => r.hr !== null);
+    for (const r of sp) {
+      const near = hr.reduce((b, o) => (Math.abs(o.t - r.t) < Math.abs((b?.t ?? Infinity) - r.t) ? o : b), null);
+      if (near && Math.abs(near.t - r.t) <= 60000) assert.ok(Math.abs(near.hr - r.pulse) <= 30, `${id}: SpO2 ${r.spo2} at ${r.t} with pulse ${r.pulse} vs HR ${near.hr}`);
+    }
+  }
+  const fess = recordedPacks.find(([, pack]) => pack.meta.procedure === "FESS");
+  if (fess) {
+    const [, pack] = fess;
+    const sp = cleanRows(pack.physio).filter((r) => r.spo2 !== null);
+    assert.equal(Math.min(...sp.map((r) => r.spo2)), 96, "FESS lowest SpO2 is 96");
+    assert.equal(roomClockOf(pack, sp.reduce((b, r) => (r.spo2 < b.spo2 ? r : b)).t), "15:56:04");
+    assert.ok(!sp.some((r) => roomClockOf(pack, r.t) === "17:41:44"), "17:41:44 is gone");
+    assert.ok(!/at 17:41:44/.test(lastRecorded(pack.physio, lastValueWindow(pack)).find((i) => i.label === "SpO₂")?.text ?? "") );
+    assert.ok(/Lowest SpO2 was 96% at 15:56:04/.test(extractiveAnswer("Lowest SpO2?", pack).answer), extractiveAnswer("Lowest SpO2?", pack).answer);
+  }
+});
+check("RC3-4 R14 role labels: PACU · receive and Night review carry no T+20 or 02:00; the pack prose is not touched", () => {
+  const ui = readFileSync(join(root, "src/components/or-box.tsx"), "utf8");
+  assert.ok(!/T\+20 receive|Night review · 02:00|Night · 02:00/.test(ui));
+  assert.ok(/"PACU · receive"/.test(ui) && /Night review</.test(ui));
+});
+check("RC3-5 R15 the 1 mV mark is drawn in a gutter left of the plot, outside the clip the trace uses", () => {
+  const src = readFileSync(join(root, "src/components/wave-strip.tsx"), "utf8");
+  assert.ok(/const MARK_W = \d+/.test(src) && /const x0 = LABEL_W \+ MARK_W/.test(src));
+  const at = src.indexOf("Calibration mark");
+  const mark = src.slice(at, src.indexOf("if (valued)", at));
+  assert.ok(/ctx\.rect\(LABEL_W, top, MARK_W, rh\)/.test(mark) && /const mx = LABEL_W/.test(mark) && !/x0/.test(mark.slice(0, mark.indexOf("ctx.save();\n      ctx.beginPath();\n      ctx.rect(x0"))), "the mark uses the gutter, not the plot");
 });
 
 console.log(failures ? `\n${failures} check(s) FAILED` : "\nall checks passed");

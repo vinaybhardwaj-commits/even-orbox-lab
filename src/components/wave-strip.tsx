@@ -10,6 +10,8 @@ import { defaultChannels, orderChannels, validIndex, type WaveChannel, type Wave
 const COLOUR: Record<string, string> = { ecg: "#4ade80", pleth: "#22d3ee", abp: "#f87171", co2: "#facc15", resp: "#f4f4f5", other: "#a1a1aa" };
 const ROW_H: Record<string, number> = { ecg: 64, pleth: 36, abp: 52, co2: 40, resp: 32, other: 36 };
 const LABEL_W = 52;
+/** Gutter between the labels and the plot that holds the 1 mV mark, so the trace never covers it. */
+const MARK_W = 28;
 const SCALE_W = 36;
 const MM = 3; // CSS px per mm of ECG paper: 10 mm/mV is 30 px per mV
 const WINDOWS = [5, 10, 30];
@@ -99,8 +101,8 @@ export function WaveStrip({ caseId, playhead, playing }: { caseId: string; playh
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.fillStyle = "#05090a";
     ctx.fillRect(0, 0, w, h);
-    const x0 = LABEL_W;
-    const plotW = Math.max(10, w - LABEL_W - SCALE_W);
+    const x0 = LABEL_W + MARK_W;
+    const plotW = Math.max(10, w - LABEL_W - MARK_W - SCALE_W);
     const spanMs = seconds * 1000;
     const start = end - spanMs;
     const chunkS = idx.chunk_s;
@@ -230,25 +232,31 @@ export function WaveStrip({ caseId, playhead, playing }: { caseId: string; playh
         }
       }
 
-      // Calibration mark: 1 mV, 5 mm wide, at the start of the plot.
-      ctx.save();
-      ctx.beginPath();
-      ctx.rect(x0, top, plotW, rh);
-      ctx.clip();
+      // Calibration mark: 1 mV, 5 mm wide, in the gutter left of the plot (outside the clip the trace is drawn in).
       if (isMv) {
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(LABEL_W, top, MARK_W, rh);
+        ctx.clip();
         const mid = top + rh / 2;
         ctx.strokeStyle = "rgba(244,244,245,0.55)";
         ctx.lineWidth = 1;
         ctx.beginPath();
         const my = Math.round(mid) + 0.5;
-        ctx.moveTo(x0 + 2, my);
-        ctx.lineTo(x0 + 5.5, my);
-        ctx.lineTo(x0 + 5.5, my - gain * MM);
-        ctx.lineTo(x0 + 5.5 + 5 * MM, my - gain * MM);
-        ctx.lineTo(x0 + 5.5 + 5 * MM, my);
-        ctx.lineTo(x0 + 8 + 5 * MM, my);
+        const mx = LABEL_W;
+        ctx.moveTo(mx + 2, my);
+        ctx.lineTo(mx + 5.5, my);
+        ctx.lineTo(mx + 5.5, my - gain * MM);
+        ctx.lineTo(mx + 5.5 + 5 * MM, my - gain * MM);
+        ctx.lineTo(mx + 5.5 + 5 * MM, my);
+        ctx.lineTo(mx + 8 + 5 * MM, my);
         ctx.stroke();
+        ctx.restore();
       }
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(x0, top, plotW, rh);
+      ctx.clip();
       if (valued) {
         ctx.strokeStyle = "rgba(161,161,170,0.16)";
         ctx.lineWidth = 1;

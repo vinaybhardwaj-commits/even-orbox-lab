@@ -1639,6 +1639,13 @@ await check("VU7 DEVICE lane: technical notices and device state changes, dimmer
     assert.equal(await page.locator("[data-lane='VITALS EVENT']").count(), 0, `${id}: no second alarm lane`);
   }
 });
+// R13: an SpO2 is a probe off the finger when its pulse differs from the nearest ECG heart rate within 60 s by more than 30 per minute.
+const probeRule = (rows) => rows.map((r) => {
+  if (r.spo2 === null || r.spo2 === undefined || r.pulse === null || r.pulse === undefined) return r;
+  let best = null;
+  for (const o of rows) if (o.hr !== null && o.hr !== undefined && Math.abs(o.t - r.t) <= 60000 && (best === null || Math.abs(o.t - r.t) < Math.abs(best.t - r.t))) best = o;
+  return best && Math.abs(best.hr - r.pulse) > 30 ? { ...r, spo2: null } : r;
+});
 await check("VU8 PACU strip: last recorded HR, SpO2, NIBP, EtCO2, RR with their times, and the ventilator mode at the end; not in the other views", async () => {
   for (const id of VENT_IDS) {
     const api = apis[id];
@@ -1652,7 +1659,7 @@ await check("VU8 PACU strip: last recorded HR, SpO2, NIBP, EtCO2, RR with their 
     const wEnd = off ? off.t_rel_ms : api.physio[api.physio.length - 1].t;
     const wStart = Math.max(wEnd - 300000, on && on.t_rel_ms < wEnd ? on.t_rel_ms : -Infinity);
     // The pack rule: the last 5 minutes inside the patient window, inside the plausibility bounds, an SpO2 from a bucket with a bad pulse dropped.
-    const last = (pred) => [...api.physio].reverse().find((r) => r.t >= wStart && r.t <= wEnd && pred(r));
+    const last = (pred) => [...probeRule(api.physio)].reverse().find((r) => r.t >= wStart && r.t <= wEnd && pred(r));
     const clockOf = (t) => { const d = new Date(Date.parse(api.manifest.clock.t0) + t); const z = (n) => String(n).padStart(2, "0"); const off = 330 * 60000; const l = new Date(d.getTime() + off); return `${z(l.getUTCHours())}:${z(l.getUTCMinutes())}:${z(l.getUTCSeconds())}`; };
     for (const [label, pred, text] of [["HR", (r) => inb(r.hr, 30, 250), (r) => String(r.hr)], ["SpO₂", (r) => inb(r.spo2, 50, 100) && !(r.pulse !== null && !inb(r.pulse, 30, 250)), (r) => `${r.spo2}%`], ["NIBP", (r) => inb(r.nibp_sys, 50, 260) && inb(r.nibp_dia, 20, 160) && r.nibp_dia < r.nibp_sys, (r) => `${r.nibp_sys}/${r.nibp_dia}`], ["EtCO₂", (r) => inb(r.etco2, 10, 100), (r) => String(r.etco2)], ["RR", (r) => inb(r.rr, 4, 60), (r) => String(r.rr)]]) {
       const r = last(pred);
@@ -1680,7 +1687,7 @@ await check("VU9 Night chat from the rows: modes and changes, peak airway pressu
     const peak = Math.max(...api.physio.map((r) => r.ppeak ?? -Infinity));
     a = await askNight("What was the peak airway pressure?");
     assert.ok(a.includes(`${peak} cmH2O at `) , a.slice(0, 300));
-    const low = Math.min(...api.physio.map((r) => r.spo2 ?? Infinity));
+    const low = Math.min(...probeRule(api.physio).map((r) => r.spo2 ?? Infinity));
     a = await askNight("What was the lowest SpO2?");
     assert.ok(a.includes(`Lowest SpO2 was ${low}%`), a.slice(0, 300));
     a = await askNight("Any alarms?");
@@ -3073,6 +3080,38 @@ await check("EG1 R3 ECG rows do not clip: each row scales to its data (10, then 
     }
   }
   assert.ok(scaled > 0, "some row needed a smaller gain (the fixture lead II has a 1.2 mV R wave)");
+});
+await check("EG4 R15 the 1 mV mark sits in a gutter left of the plot: no trace pixel is ever drawn there, on every wave pack at five times, all ECG rows", async () => {
+  let marks = 0;
+  for (const target of waveTargets()) {
+    await openWaves(target.id);
+    const index = await page.evaluate((id) => fetch(`/api/cases/${id}/waves/index`).then((r) => r.json()), target.id);
+    const lead = index.channels.find((c) => c.id === "ecg_ii") ?? index.channels[0];
+    const span = lead.t1_rel_ms - lead.t0_rel_ms;
+    for (const f of [0.1, 0.3, 0.5, 0.7, 0.9]) {
+      await caseSeek(Math.round((lead.t0_rel_ms + span * f) / 1000) * 1000); await settled();
+      const found = await page.evaluate(() => {
+        const box = document.querySelector("[data-wave-box]"); const canvas = box.querySelector("canvas");
+        const k = canvas.width / canvas.getBoundingClientRect().width; const ctx = canvas.getContext("2d");
+        const rows = JSON.parse(box.dataset.waveRows); const out = []; let top = 0;
+        const HEIGHT = { ecg: 64, pleth: 36, abp: 52, co2: 40 };
+        for (const row of rows) {
+          const rh = row.id.startsWith("ecg") ? 64 : HEIGHT[row.id] ?? 36;
+          if (row.id.startsWith("ecg")) {
+            // the gutter: from the label column (52 px) for 28 px; trace green must not appear, the white mark must
+            const data = ctx.getImageData(Math.round(52 * k), Math.round(top * k), Math.round(28 * k), Math.round(rh * k)).data;
+            let trace = 0, mark = 0;
+            for (let i = 0; i < data.length; i += 4) { if (data[i + 1] > 150 && data[i] < 120) trace += 1; if (data[i] > 120 && data[i + 1] > 120 && data[i + 2] > 120) mark += 1; }
+            out.push({ id: row.id, trace, mark });
+          }
+          top += rh;
+        }
+        return out;
+      });
+      for (const r of found) { assert.equal(r.trace, 0, `${target.id} ${r.id} at ${f}: ${r.trace} trace pixels in the mark gutter`); if (r.mark > 0) marks += 1; }
+    }
+  }
+  assert.ok(marks > 0, "the mark is drawn");
 });
 await check("EG2 R3 the gain is drawn beside the lead label and the 1 mV calibration mark has the height of the gain (30, 15, 7.5 px)", async () => {
   await openWaves(WF);

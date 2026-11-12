@@ -2,7 +2,7 @@ import { englishText, hasEnglish, speakerPrefix } from "./transcript";
 import { processKind, MILESTONE_WINDOW_MS, roomClock } from "./milestones";
 import { sentenceLabel } from "./label";
 import type { AssistantAnswer, CasePack, Citation, PackAnswer } from "./case-types";
-import { cleanRow } from "./vitals";
+import { cleanRows } from "./vitals";
 import { alarmCounts, hasVentilator, maxOf, minOf, modeRuns } from "./vent";
 import { riskAnswer, riskFor, type RiskContext } from "./risk";
 import { screeningWords, wandererFor } from "./wanderer";
@@ -168,7 +168,7 @@ const RR_MAX_LISTED = 5;
  */
 function respiratoryAnswer(pack: CasePack): Found {
   // Rows inside the plausibility bounds only (4 to 60 per minute).
-  const rows = pack.physio.map(cleanRow).filter((sample) => sample.rr != null) as { t: number; rr: number }[];
+  const rows = cleanRows(pack.physio).filter((sample) => sample.rr != null) as { t: number; rr: number }[];
   if (!rows.length) return miss;
   const values = rows.map((row) => row.rr);
   const lo = Math.min(...values);
@@ -383,7 +383,7 @@ function withoutSpikes(rows: PressureRow[]): PressureRow[] {
 function pressureRows(pack: CasePack): { kind: "arterial" | "cuff"; rows: PressureRow[] } | null {
   // A monitor "lead off" span is not a flush or a zeroing: the numbers inside it are the pack's accepted readings (the pack range starts with them).
   const ibp = (pack.inops ?? []).filter((span) => /ibp|arterial|\babp\b|invasive|transducer/i.test(span.label) && !/lead.?off/i.test(span.label)).map((span) => ({ start: span.t_start, end: span.t_end }));
-  const clean = pack.physio.map(cleanRow);
+  const clean = cleanRows(pack.physio);
   const raw: PressureRow[] = clean.flatMap((c) => (c.art ? [{ t: c.t, sys: c.art.sys, dia: c.art.dia, map: c.art.map }] : []));
   const arterial = withoutSpikes(raw.filter((row) => !arterialArtefact(row, ibp)));
   if (arterial.length) return { kind: "arterial", rows: arterial };
@@ -434,8 +434,10 @@ const VITAL_Q: [VitalKind, RegExp][] = [
   ["rr", /respiratory rate|resp(?:iration)? rate|breathing rate|\brr\b/],
   ["temp", /\btemp(?:erature)?\b/],
 ];
-const VITAL_NOT_PLAIN = /\b(when|after|before|during|while|since|why|who|said|say|told|mention\w*|spoke|spoken|discuss\w*|change[sd]?|trend\w*|held|varied|drop(?:ped)?|rose|fell|started|first|time)\b/;
-const VITAL_NAME: Record<Exclude<VitalKind, "bp">, { name: string; unit: string }> = {
+const VITAL_NOT_PLAIN = /\b(when|after|before|during|while|since|why|who|said|say|told|mention\w*|spoke|spoken|discuss\w*|change[sd]?|held|varied|drop(?:ped)?|rose|fell|started|first|time)\b/;
+type RowKind = Exclude<VitalKind, "bp"> | "pulse";
+const VITAL_NAME: Record<RowKind, { name: string; unit: string }> = {
+  pulse: { name: "SpO2 pulse rate", unit: " per minute" },
   hr: { name: "Heart rate", unit: " per minute" },
   spo2: { name: "SpO2", unit: "%" },
   etco2: { name: "EtCO2", unit: " mmHg" },
@@ -443,8 +445,8 @@ const VITAL_NAME: Record<Exclude<VitalKind, "bp">, { name: string; unit: string 
   temp: { name: "Temperature", unit: " °C" },
 };
 
-function singleVitalAnswer(pack: CasePack, kind: Exclude<VitalKind, "bp">, low: boolean, high: boolean): Found {
-  const clean = pack.physio.map(cleanRow);
+function singleVitalAnswer(pack: CasePack, kind: RowKind, low: boolean, high: boolean): Found {
+  const clean = cleanRows(pack.physio);
   let rows: { t: number; v: number }[] = clean.flatMap((c) => (c[kind] != null ? [{ t: c.t, v: c[kind] as number }] : []));
   const { unit } = VITAL_NAME[kind];
   let name = VITAL_NAME[kind].name;
@@ -471,15 +473,63 @@ function singleVitalAnswer(pack: CasePack, kind: Exclude<VitalKind, "bp">, low: 
   };
 }
 
+/** The word "pressure" on its own, or low pressure: a question about the patient's pressure, unless it is about the airway, the ventilator or the like. */
+const PRESSURE_WORD = /\bpressures?\b|hypotens\w*/;
+const PRESSURE_OTHER = /airway|peak|plateau|\bplat\b|ventilat|\bvent\b|insuffl|intracranial|\bicp\b|\bpeep\b|tourniquet|pneumo|oxygen|compress|dressing|bandage|sore|ulcer|injur|pack(?:ing)?\b|haemostas|hemostas/;
+const HYPOTENSION_Q = /hypotens\w*|low (?:blood )?pressures?|pressure (?:was |is |went |got )?(?:low|dropp\w*)/;
+
+/** 5-minute blocks (from the start of the patient window) whose median mean pressure is under 65: the starts, from the arterial rows, else the cuff. */
+function lowPressureBlocks(pack: CasePack): { starts: number[]; kind: "arterial" | "cuff" } | null {
+  const found = pressureRows(pack);
+  if (!found) return null;
+  const on = pack.milestones.find((item) => item.kind === "patient_on_table");
+  const off = [...pack.milestones].reverse().find((item) => item.kind === "table_empty");
+  const inWindow = on && off && off.t_rel_ms > on.t_rel_ms ? found.rows.filter((row) => row.t >= on.t_rel_ms && row.t <= off.t_rel_ms) : found.rows;
+  const from = on && off && off.t_rel_ms > on.t_rel_ms ? on.t_rel_ms : (inWindow[0]?.t ?? 0);
+  const blocks = new Map<number, number[]>();
+  for (const row of inWindow) {
+    const index = Math.floor((row.t - from) / 300000);
+    blocks.set(index, [...(blocks.get(index) ?? []), row.map ?? Math.round((row.sys + 2 * row.dia) / 3)]);
+  }
+  const starts = [...blocks.entries()].sort((a, b) => a[0] - b[0]).filter(([, values]) => {
+    const sorted = [...values].sort((a, b) => a - b);
+    const mid = sorted.length >> 1;
+    return (sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2) < 65;
+  }).map(([index]) => from + index * 300000);
+  return { starts, kind: found.kind };
+}
+
 function vitalRowsAnswer(pack: CasePack, q: string): Found | null {
-  if (BP_BY_EVENT_Q.test(q) || VITAL_NOT_PLAIN.test(q) || MAP_Q.test(q)) return null;
+  // The wordings "pressure" alone, trend and hypotension are routed to the rows for recorded cases; an authored (simulated) case keeps its own answers to them.
+  const recorded = pack.manifest.flag === "real";
+  if (BP_BY_EVENT_Q.test(q) || VITAL_NOT_PLAIN.test(q) || MAP_Q.test(q) || (!recorded && /trend/.test(q))) return null;
   const kinds = VITAL_Q.filter(([, pattern]) => pattern.test(q)).map(([kind]) => kind);
+  if (recorded && !kinds.includes("bp") && PRESSURE_WORD.test(q) && !PRESSURE_OTHER.test(q)) kinds.unshift("bp");
   if (!kinds.length) return null;
   const low = BP_LOW_Q.test(q);
   const high = BP_HIGH_Q.test(q);
+  const pulseOnly = /\bpulse\b/.test(q) && !/heart rate|\bhr\b/.test(q);
   const parts = kinds.map((kind) => (kind === "bp" ? pressureRowsAnswer(pack, q, true) ?? miss : kind === "rr" && !low && !high ? respiratoryAnswer(pack) : singleVitalAnswer(pack, kind, low, high)));
+  if (pulseOnly && kinds.includes("hr")) {
+    // The ECG heart rate named as such, with the pulse rate of the SpO2 probe where the rows hold it.
+    const at = kinds.indexOf("hr");
+    parts[at] = { ...parts[at], answer: parts[at].answer.replace(/^Heart rate/, "ECG heart rate") };
+    const probe = singleVitalAnswer(pack, "pulse", low, high);
+    if (probe.answer !== miss.answer && !/^SpO2 pulse rate/.test(parts[at].answer)) parts.splice(at + 1, 0, probe);
+  }
   const held = parts.filter((part) => part.answer !== miss.answer);
   if (!held.length) return miss;
+  if (recorded && HYPOTENSION_Q.test(q)) {
+    const blocks = lowPressureBlocks(pack);
+    if (blocks) {
+      const shown = blocks.starts.slice(0, 8).map((t) => atSec(pack, t));
+      const more = blocks.starts.length > shown.length ? ` and ${blocks.starts.length - shown.length} more` : "";
+      const text = blocks.starts.length
+        ? `${blocks.starts.length} ${blocks.starts.length === 1 ? "block" : "blocks"} of 5 minutes had a median ${blocks.kind} mean pressure under 65, starting at ${shown.join(", ")}${more}.`
+        : `No block of 5 minutes had a median ${blocks.kind} mean pressure under 65.`;
+      held.push({ answer: text, ids: [] });
+    }
+  }
   return { answer: held.map((part) => part.answer).join(" "), ids: [], extra: held.flatMap((part) => part.extra ?? []) };
 }
 

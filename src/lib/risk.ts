@@ -1,6 +1,6 @@
 import type { CasePack, NoteSeedSource } from "./case-types";
 import { patientWindowMs, roomClock } from "./milestones";
-import { cleanRow } from "./vitals";
+import { cleanRows } from "./vitals";
 
 // Post-operative risk from the pack. Every number is computed here by rule; no model is called. Formulas and citations: docs/RISK-SCORES.md.
 
@@ -216,7 +216,7 @@ export function resolveInputs(pack: CasePack, context: RiskContext = {}): RiskIn
 
   const range = windowOf(pack);
   const from = range?.start ?? pack.physio[0]?.t ?? 0;
-  const rows = pack.physio.filter((row) => (range ? row.t >= range.start && row.t <= range.end : true)).map(cleanRow);
+  const rows = cleanRows(pack.physio).filter((row) => (range ? row.t >= range.start && row.t <= range.end : true));
   const arterial = rows.flatMap((row) => (row.art ? [{ t: row.t, v: row.art.map ?? Math.round((row.art.sys + 2 * row.art.dia) / 3) }] : []));
   const cuff = rows.flatMap((row) => (row.cuff ? [{ t: row.t, v: row.cuff.map ?? Math.round((row.cuff.sys + 2 * row.cuff.dia) / 3) }] : []));
   const arterialLow = lowestBlock(arterial, from, 2);
