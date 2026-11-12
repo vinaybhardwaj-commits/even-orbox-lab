@@ -35,6 +35,9 @@ import { extractiveAnswer, GENERIC_QUESTIONS } from "@/lib/assistant";
 import { loadCase } from "@/lib/load-case";
 import { recordFacts, saidBloodLoss } from "@/lib/note-agent/extras";
 import { SourceMark } from "@/components/note-source-mark";
+import { bandWords, eblWords, riskFor, type RiskContext, type SavedNote } from "@/lib/risk";
+import { resolveNoteSheet } from "@/lib/note-agent";
+import { screeningWords, wandererFor } from "@/lib/wanderer";
 import type { NoteSeedSource, VideoSpec } from "@/lib/case-types";
 import { englishText, hasEnglish, hasKinds, isClinical, kindWord, nowLine, speakerLabel, topicLabel } from "@/lib/transcript";
 import { WaveStrip } from "@/components/wave-strip";
@@ -1156,7 +1159,109 @@ function EncounterHeader({ pack, role }: { pack: CasePack; role: Role }) {
         </div>
       )}
       {role === "PACU" && pack.manifest.flag === "real" && <LastRecorded pack={pack} />}
+      {role === "PACU" && <RiskBlock pack={pack} />}
     </section>
+  );
+}
+
+
+/** The saved note of the open case (its Blood loss sentences), read from the note store; null until read or when the case has no note. */
+const SavedNoteContext = createContext<SavedNote>(null);
+
+function useSavedNote(pack: CasePack | null, role: Role): SavedNote {
+  const [saved, setSaved] = useState<{ forCase: string; note: SavedNote } | null>(null);
+  const open = pack?.manifest.case_id ?? null;
+  const hasNote = Boolean(pack && pack.manifest.flag === "real" && resolveNoteSheet(pack.manifest));
+  useEffect(() => {
+    if (!open || !hasNote) return;
+    let active = true;
+    fetch(`/api/note-agent?sessionId=risk-block&caseId=${encodeURIComponent(open)}`)
+      .then(async (response) => { const text = await response.text(); /* the body is always read: an unread 404 body keeps the page from going idle */ if (!response.ok) return null; try { return JSON.parse(text); } catch { return null; } })
+      .then((body: { saved?: boolean; state?: { lines?: { slot: string; text: string; value?: string }[]; picks?: Record<string, number> } } | null) => {
+        if (!active) return;
+        setSaved({ forCase: open, note: body?.saved && body.state?.lines ? { lines: body.state.lines, picks: body.state.picks } : null });
+      })
+      .catch(() => { if (active) setSaved({ forCase: open, note: null }); });
+    return () => { active = false; };
+  }, [open, hasNote, role]); // read again when the role changes: the note may have been written meanwhile
+  return saved && saved.forCase === open ? saved.note : null;
+}
+
+/** True when the open case has a CVP wave channel (a central line), read from the wave index. */
+const CvpContext = createContext<boolean>(false);
+
+function useCvp(pack: CasePack | null): boolean {
+  const [seen, setSeen] = useState<{ forCase: string; cvp: boolean } | null>(null);
+  const open = pack?.manifest.flag === "real" ? pack.manifest.case_id : null; // the risk block is drawn for recorded cases only
+  useEffect(() => {
+    if (!open) return;
+    let active = true;
+    fetch(`/api/cases/${encodeURIComponent(open)}/waves/index`)
+      .then(async (response) => { const text = await response.text(); /* the body is always read: an unread 404 body keeps the page from going idle */ if (!response.ok) return null; try { return JSON.parse(text); } catch { return null; } })
+      .then((body: { channels?: { id: string }[] } | null) => { if (active) setSeen({ forCase: open, cvp: Boolean(body?.channels?.some((channel) => channel.id === "cvp")) }); })
+      .catch(() => { if (active) setSeen({ forCase: open, cvp: false }); });
+    return () => { active = false; };
+  }, [open]);
+  return seen !== null && seen.forCase === open && seen.cvp;
+}
+
+/** The blood loss said in the room, as the header words it ("1.2 litres"), for the score. */
+const spokenBloodLoss = (pack: CasePack) => saidBloodLoss(pack.manifest, pack.noteSeed, pack.transcript, pack.events, recordFacts(pack.manifest, pack.meta))?.value ?? null;
+
+/** Saved note and spoken blood loss, the two inputs the pack file does not hold. */
+function useRiskContext(pack: CasePack): RiskContext {
+  const saved = useContext(SavedNoteContext);
+  const cvp = useContext(CvpContext);
+  return useMemo(() => ({ saved, spoken: spokenBloodLoss(pack), cvp }), [saved, pack, cvp]);
+}
+
+/** Risk after surgery: the Surgical Apgar Score with its three parts, SASA, the time-adjusted score and the band. Computed in code from the pack. */
+function RiskBlock({ pack, compact = false }: { pack: CasePack; compact?: boolean }) {
+  const context = useRiskContext(pack);
+  const risk = useMemo(() => riskFor(pack, context), [pack, context]);
+  const icu = useMemo(() => wandererFor(pack, context), [pack, context]);
+  if (!pack.physio.length || pack.manifest.flag !== "real") return null;
+  const { inputs } = risk;
+  const time = (t: number) => roomClock(pack, t, true) ?? timecode(t, true);
+  const none = "Not in this record";
+  const parts = risk.sas;
+  const cell = (key: string, label: string, body: React.ReactNode, points?: number) => (
+    <div key={key} data-risk-part={key} className={compact ? "px-3 py-2" : "px-4 py-2 sm:px-5"}>
+      <p className="font-mono text-[9px] uppercase tracking-wider text-zinc-400">{label}</p>
+      <p className="mt-0.5 text-xs font-semibold text-zinc-800">{body}{points !== undefined ? <> <span className="ml-1.5 font-mono text-[10px] font-normal text-zinc-500">{points} {points === 1 ? "point" : "points"}</span></> : null}</p>
+    </div>
+  );
+  return (
+    <div className={`border-t border-zinc-200 ${compact ? "mb-3 border border-zinc-300 bg-white" : ""}`} data-risk-block data-compact={compact ? "true" : undefined}>
+      <p className={`font-mono text-[9px] font-bold uppercase tracking-[0.16em] text-zinc-500 ${compact ? "px-3 pt-2" : "px-4 pt-3 sm:px-5"}`}>Risk after surgery</p>
+      <div className={`grid grid-cols-2 divide-x divide-y divide-zinc-200 ${compact ? "md:grid-cols-6" : "sm:grid-cols-3 sm:divide-y-0 md:grid-cols-6"}`}>
+        <div data-risk="sas" className={compact ? "px-3 py-2" : "px-4 py-2 sm:px-5"}>
+          <p className="font-mono text-[9px] uppercase tracking-wider text-zinc-400">Surgical Apgar Score</p>
+          <p className="mt-0.5 text-sm font-semibold text-zinc-900">{parts ? `${parts.total} / 10` : none}</p>
+        </div>
+        {cell("ebl", "Blood loss", inputs.ebl ? <>{eblWords(inputs.ebl.ml)}{inputs.ebl.source !== "fill" ? <SourceMark source={inputs.ebl.source} /> : null}</> : none, parts?.ebl)}
+        {cell("map", inputs.map?.kind === "cuff" ? "Lowest cuff mean pressure" : "Lowest mean pressure", inputs.map ? <>{inputs.map.value} mmHg <span className="font-mono text-[10px] font-normal text-zinc-500">at {time(inputs.map.t)}</span></> : none, parts?.map)}
+        {cell("hr", "Lowest heart rate", inputs.hr ? <>{inputs.hr.value} per minute <span className="font-mono text-[10px] font-normal text-zinc-500">at {time(inputs.hr.t)}</span></> : none, parts?.hr)}
+        <div data-risk="sasa" className={compact ? "px-3 py-2" : "px-4 py-2 sm:px-5"}>
+          <p className="font-mono text-[9px] uppercase tracking-wider text-zinc-400">SASA</p>
+          <p className="mt-0.5 text-sm font-semibold text-zinc-900">{risk.sasa !== null ? `${risk.sasa} / 20` : none}</p>
+        </div>
+        <div data-risk="msas" className={compact ? "px-3 py-2" : "px-4 py-2 sm:px-5"}>
+          <p className="font-mono text-[9px] uppercase tracking-wider text-zinc-400">Time-adjusted SAS</p>
+          <p className="mt-0.5 text-sm font-semibold text-zinc-900">{risk.msas !== null ? `${risk.msas} / 10` : none}{inputs.minutes !== null ? <> <span className="ml-1.5 font-mono text-[10px] font-normal text-zinc-500">{inputs.minutes} min on the table</span></> : null}</p>
+        </div>
+      </div>
+      {risk.band && <p data-risk="band" className={`border-t border-zinc-200 text-xs text-zinc-700 ${compact ? "px-3 py-2" : "px-4 py-2 sm:px-5"}`}>{bandWords(risk.band)}</p>}
+      {icu && (
+        <div data-wanderer className={`border-t border-zinc-200 ${compact ? "px-3 py-2" : "px-4 py-2 sm:px-5"}`}>
+          <p className="text-xs text-zinc-700"><span className="font-semibold text-zinc-900">Unplanned ICU admission (Wanderer 2013): <span data-wanderer-p>{icu.percent}</span></span>{" "}<span data-wanderer-threshold className="ml-3 font-mono text-[10px] text-zinc-500">{screeningWords}</span></p>
+          <ul data-wanderer-inputs className="mt-1 flex flex-wrap gap-x-4 gap-y-0.5 text-[11px] text-zinc-600">
+            {icu.inputs.filter((item) => item.held).map((item) => <li key={item.key} data-wanderer-input={item.key}>{item.label} {item.text}{item.source ? <SourceMark source={item.source === "fill" ? "none" : item.source} /> : null}{item.t !== undefined ? <> <span className="ml-1 font-mono text-[10px] text-zinc-500">at {time(item.t)}</span></> : null}</li>)}
+          </ul>
+          {icu.notHeld.length > 0 && <p data-wanderer-missing className="mt-1 text-[11px] text-zinc-500">Not in this record: {icu.notHeld.join(", ")}</p>}
+        </div>
+      )}
+    </div>
   );
 }
 
@@ -1241,6 +1346,7 @@ function Assistant({
 }) {
   const stamp = useStamp();
   const [question, setQuestion] = useState("");
+  const riskContext = useRiskContext(pack);
   const [answer, setAnswer] = useState<AssistantAnswer | null>(null);
 
   const ask = (value: string) => {
@@ -1250,7 +1356,7 @@ function Assistant({
       setAnswer({ answer: "Family summary is held until a surgeon attests the case reduction.", citations: [], mode: "extractive" });
       return;
     }
-    setAnswer(extractiveAnswer(value, pack));
+    setAnswer(extractiveAnswer(value, pack, riskContext));
   };
 
   return (
@@ -1511,6 +1617,8 @@ export default function OrBox({ initialPack, cases }: { initialPack: CasePack; c
   const [caseId, setCaseId] = useState(initialPack.manifest.case_id);
   const [role, setRole] = useState<Role>("PACU");
   const [pack, setPack] = useState<CasePack | null>(initialPack);
+  const savedNote = useSavedNote(pack, role);
+  const cvp = useCvp(pack);
   const [loadError, setLoadError] = useState("");
   const [playhead, setPlayhead] = useState(initialPack.clips[0]?.t_start ?? 0);
   const [playing, setPlaying] = useState(false);
@@ -1604,6 +1712,8 @@ export default function OrBox({ initialPack, cases }: { initialPack: CasePack; c
 
   return (
     <ClockContext.Provider value={pack?.manifest.clock.t0 ?? null}>
+    <SavedNoteContext.Provider value={savedNote}>
+    <CvpContext.Provider value={cvp}>
     <main className="min-h-screen bg-[#e8e9e7] text-zinc-900">
       <TopBar cases={cases} caseId={caseId} role={role} onCase={changeCase} onRole={changeRole} />
       {!pack && !loadError && <LoadingSurface />}
@@ -1613,6 +1723,7 @@ export default function OrBox({ initialPack, cases }: { initialPack: CasePack; c
           {role === "Night" ? (
             <>
               <div className="mb-3 hidden items-end justify-between lg:flex"><div><p className="font-mono text-[10px] font-bold uppercase tracking-[0.2em] text-zinc-500">Night review · 02:00</p><h1 className="mt-1 text-xl font-semibold tracking-tight">{pack.video.kind === "none" || !pack.availability.mediaField ? "Case timeline and case record chat" : "Operation film and grounded assistant"}</h1></div><p className="max-w-sm text-right text-xs leading-5 text-zinc-500">The reduction stays available below. Citations seek the same case clock.</p></div>
+              <RiskBlock pack={pack} compact />
               <NightRail pack={pack} />
               <div className="grid gap-3 lg:grid-cols-[minmax(0,1.5fr)_minmax(340px,0.75fr)]">
                 <div ref={filmRef} className="min-w-0 scroll-mt-24">
@@ -1656,6 +1767,8 @@ export default function OrBox({ initialPack, cases }: { initialPack: CasePack; c
         </div>
       )}
     </main>
+    </CvpContext.Provider>
+    </SavedNoteContext.Provider>
     </ClockContext.Provider>
   );
 }

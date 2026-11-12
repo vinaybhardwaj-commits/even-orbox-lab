@@ -1,0 +1,247 @@
+import type { CasePack } from "./case-types";
+import { parseAsa, serviceOf, type RiskContext, type RiskSource } from "./risk";
+import { patientWindowMs } from "./milestones";
+import { englishText } from "./transcript";
+import { cleanRow } from "./vitals";
+
+// Unplanned ICU admission after anaesthesia, Wanderer 2013 (Anesthesiology 119:516-24, doi 10.1097/ALN.0b013e31829ce8fd, Table 3).
+// Computed here by rule; no model is called. Definitions and our readings: docs/RISK-SCORES.md.
+
+export const CONSTANT = -7.193;
+/** The paper's coefficients (Table 3). */
+export const BETA = {
+  eryUnits: 0.092,
+  norepinephrine: 0.917,
+  epinephrine: 2.295,
+  vasopressin: 0.845,
+  centralLine: 0.718,
+  arterialLine: 1.983,
+  arterialDelay: 0.183,
+  heartRate: 0.018,
+  mapEpisodes: 0.018,
+  labs: 0.414,
+  spo2Fio2: 0.401,
+  asa: 0.409,
+  emergency: 1.699,
+  age: -0.005,
+  highRisk: 0.362,
+  length: 0.003,
+} as const;
+/** The paper's screening threshold: predicted probability of 5 %. */
+export const THRESHOLD = 0.05;
+
+export type WandererTerms = {
+  eryUnits: number; norepinephrine: boolean; epinephrine: boolean; vasopressin: boolean; centralLine: boolean; arterialLine: boolean; arterialDelay: boolean;
+  heartRate: number; mapEpisodes: number; labs: boolean; spo2Fio2: boolean; asa: number; emergency: boolean; age: number; highRisk: boolean; length: number;
+};
+
+const ZERO: WandererTerms = { eryUnits: 0, norepinephrine: false, epinephrine: false, vasopressin: false, centralLine: false, arterialLine: false, arterialDelay: false, heartRate: 0, mapEpisodes: 0, labs: false, spo2Fio2: false, asa: 0, emergency: false, age: 0, highRisk: false, length: 0 };
+
+/** c + sum(beta x). */
+export function logit(terms: Partial<WandererTerms>): number {
+  const t = { ...ZERO, ...terms };
+  return CONSTANT + (Object.keys(BETA) as (keyof typeof BETA)[]).reduce((sum, key) => sum + BETA[key] * Number(t[key]), 0);
+}
+export const probability = (value: number) => 1 / (1 + Math.exp(-value));
+
+// ---- Inputs from the rows --------------------------------------------------------------------------------------
+
+const median = (values: number[]) => {
+  const sorted = [...values].sort((a, b) => a - b);
+  const mid = sorted.length >> 1;
+  return sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+};
+
+/** Blocks of `ms` from `from`: the values of each block, in block order. */
+function blocks(rows: { t: number; v: number }[], from: number, ms: number): { start: number; values: number[] }[] {
+  const map = new Map<number, number[]>();
+  for (const row of rows) { const k = Math.floor((row.t - from) / ms); map.set(k, [...(map.get(k) ?? []), row.v]); }
+  return [...map.entries()].sort((a, b) => a[0] - b[0]).map(([k, values]) => ({ start: from + k * ms, values }));
+}
+
+/** 6-minute blocks; the median of every MAP value (cuff and invasive) in the block; the number of blocks whose median is under 65. */
+export function mapEpisodes(rows: { t: number; v: number }[], from: number): number {
+  return blocks(rows, from, 6 * 60000).filter((block) => median(block.values) < 65).length;
+}
+
+/** 5-minute blocks; a block needs at least 3 SpO2 and 3 FiO2 values (both in percent); the lowest block ratio, with the block start. */
+export function lowestSpo2Fio2(spo2: { t: number; v: number }[], fio2: { t: number; v: number }[], from: number): { ratio: number; t: number } | null {
+  const a = new Map(blocks(spo2, from, 5 * 60000).map((block) => [block.start, block.values]));
+  let lowest: { ratio: number; t: number } | null = null;
+  for (const block of blocks(fio2, from, 5 * 60000)) {
+    const s = a.get(block.start);
+    if (!s || s.length < 3 || block.values.length < 3) continue;
+    const ratio = median(s) / median(block.values);
+    if (!lowest || ratio < lowest.ratio) lowest = { ratio, t: block.start };
+  }
+  return lowest;
+}
+
+// ---- Statements: given drugs, blood, labs, a central line ---------------------------------------------------------
+
+const NEGATION = /\b(?:no|not|nil|none|without|never|n't|didn't|dont|don't|wasn't|isn't|aren't|if|in case|incase|might|may|should|maybe|ready|prepare[d]?|stand ?by|plan(?:ned)?|will|shall|need(?:ed)?|want|ask(?:ed)? for|bring|get)\b/i;
+const GIVEN = /\b(?:start(?:ed|ing)?|begin|began|commenc\w*|giv(?:en|ing|e)|gave|run(?:ning)?|infus\w*|bolus\w*|push(?:ed)?|added|adding|increas\w*|hung|on)\b/i;
+const DRUGS: { key: "norepinephrine" | "epinephrine" | "vasopressin"; name: RegExp }[] = [
+  { key: "norepinephrine", name: /\b(?:nor-?adrenaline|norepinephrine|nor ?ad|noradr\w*)\b/i },
+  { key: "epinephrine", name: /\b(?:adrenaline|epinephrine)\b/i },
+  { key: "vasopressin", name: /\b(?:vasopressin|pitressin)\b/i },
+];
+/** Adrenaline in a local anaesthetic mix, a pledget or a nasal pack is not a vasopressor given. */
+const LOCAL_ADRENALINE = /\b(?:lignocaine|lidocaine|xylocaine|bupivacaine|pledget\w*|patt?ie?s?|topical|soaked|infiltrat\w*|local|cotton|nasal|packing|1\s*(?:in|:|\/)\s*\d{3,})\b/i;
+const NUMBER_WORDS: Record<string, number> = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, a: 1, single: 1 };
+const BLOOD = /\b(?:prbc|prc|rbc|packed (?:red )?cells?|red (?:blood )?cells?|blood)\b/i;
+const BLOOD_GIVEN = /\b(?:transfus\w*|giv(?:en|ing|e)|gave|started|running|hung|put|received|infus\w*|going in|went in|on the way in)\b/i;
+const LAB = /\b(?:abg|blood gas|labs?|hb check|haemoglobin|hemoglobin|lactate|sample sent)\b/i;
+const LAB_DONE = /\b(?:sent|done|came|back|result\w*|report\w*|checked|drawn|taken|send)\b/i;
+const CENTRAL = /\b(?:central line|central venous|cvc|cvp line|triple lumen|ij(?:v)? line|subclavian line|picc)\b/i;
+const CENTRAL_DONE = /\b(?:placed|inserted|in situ|secured|already|has|had|there is|present|put in|fixed|cvp)\b/i;
+
+type Unit = { text: string; source: RiskSource; t: number | null };
+type Found<T> = { value: T; source: RiskSource; t: number | null };
+
+/** Sentences of a text, each judged alone: a negation in one sentence does not cancel a statement in the next. */
+const sentencesOf = (text: string) => text.split(/(?<=[.!?;])\s+|\n+/).map((part) => part.trim()).filter(Boolean);
+
+/** Every sentence the pack holds, by source in the order they are read: saved OT note, note seed, anaesthesia note, then speech. */
+export function statementUnits(pack: CasePack, context: RiskContext): Unit[] {
+  const units: Unit[] = [];
+  for (const line of context.saved?.lines ?? []) for (const text of sentencesOf(line.text)) units.push({ text, source: "ot_note", t: null });
+  for (const item of pack.noteSeed?.items ?? []) if (item.source === "ot_note") for (const text of sentencesOf(item.text)) units.push({ text, source: "ot_note", t: item.t_rel_ms });
+  const anaesthesia = pack.meta.anaesthesia;
+  if (anaesthesia && typeof anaesthesia === "object") for (const value of Object.values(anaesthesia)) for (const text of Array.isArray(value) ? value.map(String) : typeof value === "string" ? sentencesOf(value) : []) units.push({ text, source: "anaesthesia", t: null });
+  for (const line of pack.transcript ?? []) if (line.kind !== "noise" && line.kind !== "social") for (const text of sentencesOf(englishText(line))) units.push({ text, source: "heard", t: line.t_rel_ms });
+  return units;
+}
+
+/** A clear statement: the verb is there, no negation, condition or plan, and it is not a question. */
+const positive = (text: string, verb: RegExp) => verb.test(text) && !NEGATION.test(text) && !/\?\s*$/.test(text);
+
+/** A vasopressor given: a clear statement that names it with a verb of giving and no negation, condition or plan. */
+export function givenDrug(units: Unit[], key: (typeof DRUGS)[number]["key"]): Found<true> | null {
+  const drug = DRUGS.find((item) => item.key === key)!;
+  for (const unit of units) {
+    if (!drug.name.test(unit.text) || !positive(unit.text, GIVEN)) continue;
+    if (key === "epinephrine" && LOCAL_ADRENALINE.test(unit.text)) continue;
+    return { value: true, source: unit.source, t: unit.t };
+  }
+  return null;
+}
+
+/** Units of red cells given: the largest count in a clear statement ("2 units of blood given"); a statement of blood given with no count is one unit. */
+export function givenBlood(units: Unit[]): Found<number> | null {
+  let best: Found<number> | null = null;
+  for (const unit of units) {
+    if (!BLOOD.test(unit.text) || !positive(unit.text, BLOOD_GIVEN)) continue;
+    if (/\b(?:blood loss|blood pressure|bleed\w*|suction\w*|bloody)\b/i.test(unit.text) && !/\b(?:units?|bags?|prbc|prc|rbc|packed)\b/i.test(unit.text)) continue;
+    const count = /\b(\d+|one|two|three|four|five|six|seven|eight|nine|ten|a|single)\s+(?:units?|bags?|u\b|pints?)\b/i.exec(unit.text) ?? /\b(?:prbc|prc|rbc)\s*(?:x|×)?\s*(\d+)\b/i.exec(unit.text);
+    if (!count && !/\b(?:units?|bags?|prbc|prc|rbc|packed)\b/i.test(unit.text)) continue;
+    const n = count ? (Number(count[1]) || NUMBER_WORDS[count[1].toLowerCase()] || 1) : 1;
+    if (!best || n > best.value) best = { value: n, source: unit.source, t: unit.t };
+  }
+  return best;
+}
+
+export function labsSent(units: Unit[]): Found<true> | null {
+  for (const unit of units) if (LAB.test(unit.text) && positive(unit.text, LAB_DONE)) return { value: true, source: unit.source, t: unit.t };
+  return null;
+}
+
+export function centralLineStated(units: Unit[]): Found<true> | null {
+  for (const unit of units) if (CENTRAL.test(unit.text) && positive(unit.text, CENTRAL_DONE)) return { value: true, source: unit.source, t: unit.t };
+  return null;
+}
+
+/** Age in years from the patient field when it reads like "34 M" or "78 y F". */
+export function ageOf(patient: string | null | undefined): number | null {
+  const match = /(?:^|\s)(\d{1,3})\s*(?:y(?:rs?|ears?)?\.?)?\s*[\/,]?\s*(?:m|f|male|female)\b/i.exec(patient ?? "");
+  const age = match ? Number(match[1]) : NaN;
+  return Number.isFinite(age) && age > 0 && age < 120 ? age : null;
+}
+
+// ---- The result ------------------------------------------------------------------------------------------------
+
+export type WandererInput = { key: string; label: string; text: string; source?: RiskSource; t?: number; held: boolean };
+export type Wanderer = { logit: number; p: number; percent: string; terms: WandererTerms; inputs: WandererInput[]; notHeld: string[] };
+
+const pct = (p: number) => `${(p * 100).toFixed(1)} %`;
+
+/** The Wanderer 2013 unplanned-ICU probability of the pack. An input that is not held counts 0 and is listed in notHeld. */
+export function wandererFor(pack: CasePack, context: RiskContext = {}): Wanderer | null {
+  if (!pack.physio.length) return null;
+  const on = pack.milestones.find((item) => item.kind === "patient_on_table");
+  const window = patientWindowMs(pack);
+  const start = window !== null && on ? on.t_rel_ms : pack.physio[0].t;
+  const end = window !== null && on ? on.t_rel_ms + window : pack.physio[pack.physio.length - 1].t;
+  const rows = pack.physio.filter((row) => row.t >= start && row.t <= end).map(cleanRow);
+
+  const rates = rows.flatMap((row) => (row.hr != null ? [row.hr] : []));
+  const heart = rates.length ? rates : rows.flatMap((row) => (row.pulse != null ? [row.pulse] : []));
+  // Every MAP value, cuff and invasive: a row that carries both gives both.
+  const everyMap = rows.flatMap((row) => [...(row.art ? [{ t: row.t, v: row.art.map ?? Math.round((row.art.sys + 2 * row.art.dia) / 3) }] : []), ...(row.cuff ? [{ t: row.t, v: row.cuff.map ?? Math.round((row.cuff.sys + 2 * row.cuff.dia) / 3) }] : [])]);
+  const arterialRows = rows.filter((row) => row.art);
+  const arterialLine = arterialRows.length > 0;
+  const arterialDelay = arterialLine && arterialRows[0].t - start >= 90 * 60000;
+  const spo2 = rows.flatMap((row) => (row.spo2 != null ? [{ t: row.t, v: row.spo2 }] : []));
+  const fio2 = pack.physio.filter((row) => row.t >= start && row.t <= end && row.fio2 != null && row.fio2 >= 15 && row.fio2 <= 100).map((row) => ({ t: row.t, v: row.fio2 as number }));
+  const ratio = fio2.length ? lowestSpo2Fio2(spo2, fio2, start) : null;
+
+  const units = statementUnits(pack, context);
+  const drugs = { norepinephrine: givenDrug(units, "norepinephrine"), epinephrine: givenDrug(units, "epinephrine"), vasopressin: givenDrug(units, "vasopressin") };
+  const blood = givenBlood(units);
+  const labs = labsSent(units);
+  const stated = centralLineStated(units);
+  const centralLine = context.cvp === true || stated !== null;
+  const age = ageOf(pack.meta.patient);
+  const asaRecord = parseAsa(pack.meta.asa);
+  const asa = asaRecord ?? parseAsa(pack.meta.fill?.asa ?? null);
+  const service = serviceOf(pack.meta.procedure || pack.manifest.procedure);
+  const emergency = (pack.meta as { emergency?: boolean | string | null }).emergency;
+  const emergencyHeld = typeof emergency === "boolean" || (typeof emergency === "string" && /^(?:emergency|elective|true|false|yes|no)$/i.test(emergency.trim()));
+  const emergencyOn = emergency === true || (typeof emergency === "string" && /^(?:emergency|true|yes)$/i.test(emergency.trim()));
+  const minutes = window === null ? null : Math.round(window / 60000);
+
+  const terms: WandererTerms = {
+    eryUnits: blood?.value ?? 0,
+    norepinephrine: drugs.norepinephrine !== null,
+    epinephrine: drugs.epinephrine !== null,
+    vasopressin: drugs.vasopressin !== null,
+    centralLine,
+    arterialLine,
+    arterialDelay,
+    heartRate: heart.length ? heart.reduce((a, b) => a + b, 0) / heart.length : 0,
+    mapEpisodes: everyMap.length ? mapEpisodes(everyMap, start) : 0,
+    labs: labs !== null,
+    spo2Fio2: ratio !== null && ratio.ratio < 1,
+    asa: asa ?? 0,
+    emergency: emergencyOn,
+    age: age ?? 0,
+    highRisk: service?.highRisk ?? false,
+    length: minutes ?? 0,
+  };
+
+  const inputs: WandererInput[] = [];
+  const add = (key: string, label: string, text: string | null, held: boolean, extra: Partial<WandererInput> = {}) => inputs.push({ key, label, text: text ?? "", held, ...extra });
+  add("age", "Age", age !== null ? `${age}` : null, age !== null);
+  add("asa", "ASA class", asa !== null ? `${asa}` : null, asa !== null);
+  add("emergency", "Emergency case", emergencyHeld ? (emergencyOn ? "Yes" : "No") : null, emergencyHeld);
+  add("service", "Surgical service", service ? `${service.service}${service.highRisk ? ", high risk" : ""}` : null, service !== null);
+  add("heartRate", "Average heart rate", heart.length ? `${Math.round(terms.heartRate)} per minute` : null, heart.length > 0);
+  add("mapEpisodes", "MAP below 65 in 6-minute blocks", everyMap.length ? `${terms.mapEpisodes} ${terms.mapEpisodes === 1 ? "episode" : "episodes"}` : null, everyMap.length > 0);
+  add("arterialLine", "Arterial line", rows.length ? (arterialLine ? "Yes" : "No") : null, rows.length > 0);
+  if (arterialLine) add("arterialDelay", "Arterial line after 90 minutes", arterialDelay ? "Yes" : "No", true);
+  add("length", "Case length", minutes !== null ? `${minutes} min` : null, minutes !== null);
+  add("spo2Fio2", "Lowest SpO2/FiO2", ratio ? `${ratio.ratio.toFixed(2)}` : null, ratio !== null, ratio ? { t: ratio.t } : {});
+  add("centralLine", "Central line", centralLine ? "Yes" : null, centralLine, context.cvp === true ? {} : stated ? { source: stated.source, ...(stated.t !== null ? { t: stated.t } : {}) } : {});
+  add("norepinephrine", "Norepinephrine given", drugs.norepinephrine ? "Yes" : null, drugs.norepinephrine !== null, drugs.norepinephrine ? { source: drugs.norepinephrine.source } : {});
+  add("epinephrine", "Epinephrine given", drugs.epinephrine ? "Yes" : null, drugs.epinephrine !== null, drugs.epinephrine ? { source: drugs.epinephrine.source } : {});
+  add("vasopressin", "Vasopressin given", drugs.vasopressin ? "Yes" : null, drugs.vasopressin !== null, drugs.vasopressin ? { source: drugs.vasopressin.source } : {});
+  add("eryUnits", "Red cell units", blood ? `${blood.value}` : null, blood !== null, blood ? { source: blood.source } : {});
+  add("labs", "Intra-operative labs", labs ? "Yes" : null, labs !== null, labs ? { source: labs.source } : {});
+
+  const value = logit(terms);
+  const p = probability(value);
+  return { logit: value, p, percent: pct(p), terms, inputs, notHeld: inputs.filter((item) => !item.held).map((item) => item.label) };
+}
+
+/** The screening line: the paper's threshold and whether the figure is above it. */
+export const screeningWords = `Screening threshold ${THRESHOLD * 100} %`;

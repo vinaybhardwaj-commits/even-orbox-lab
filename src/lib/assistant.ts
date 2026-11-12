@@ -4,6 +4,8 @@ import { sentenceLabel } from "./label";
 import type { AssistantAnswer, CasePack, Citation, PackAnswer } from "./case-types";
 import { cleanRow } from "./vitals";
 import { alarmCounts, hasVentilator, maxOf, minOf, modeRuns } from "./vent";
+import { riskAnswer, riskFor, type RiskContext } from "./risk";
+import { screeningWords, wandererFor } from "./wanderer";
 
 /** Shown in the Night chat when a pack carries no quick_questions of its own. */
 export const GENERIC_QUESTIONS = [
@@ -534,6 +536,28 @@ function transfusionAnswer(pack: CasePack): Found {
   return events.length ? { answer: events.map((item) => (item.note || item.label).replace(/\s+$/, "")).join(" "), ids: events.map((item) => item.id) } : miss;
 }
 
+/** The saved note and the spoken blood loss for the question being answered (set by extractiveAnswer for the length of the call). */
+let riskContext: RiskContext = {};
+
+/** How sick, risk, apgar, ICU: the post-operative risk block. A return to theatre is answered with the time-adjusted score and the published reoperation figure. */
+const REOPERATION_Q = /\b(?:return(?:ed|ing)?|go(?:ing)? back|come back|reoperat\w*|re-?operat\w*|re-?explor\w*|unplanned)\b.*\b(?:ot|theatre|theater|operating (?:room|theatre|theater)|surgery)\b|\bback to (?:ot|theatre|theater)\b|\bre-?operation\b/;
+const RISK_Q = /how sick|\brisk\b|apgar|\bsasa?\b|\bmsas\b|\bicu\b|intensive care|\bcomplication risk\b/;
+
+function riskBlockAnswer(pack: CasePack, q: string): Found | null {
+  const reoperation = REOPERATION_Q.test(q);
+  if (!reoperation && !RISK_Q.test(q)) return null;
+  const risk = riskFor(pack, riskContext);
+  let text = riskAnswer(pack, risk, reoperation ? "reoperation" : "all");
+  const icu = !reoperation && /\bicu\b|intensive care/.test(q) ? wandererFor(pack, riskContext) : null;
+  if (icu) text = `${icu.percent} predicted probability of unplanned ICU admission (Wanderer 2013); ${screeningWords}.${text ? ` ${text}` : ""}${icu.notHeld.length ? ` Not in this record: ${icu.notHeld.join(", ")}.` : ""}`;
+  if (!text) return miss;
+  const extra = reoperation ? [] : [
+    ...(risk.inputs.map ? [rowCite("risk-map", risk.inputs.map.t, `Lowest mean pressure ${risk.inputs.map.value}`, pack, 300000)] : []),
+    ...(risk.inputs.hr ? [rowCite("risk-hr", risk.inputs.hr.t, `Lowest heart rate ${risk.inputs.hr.value}`, pack, 300000)] : []),
+  ];
+  return { answer: text, ids: [], extra };
+}
+
 function answerFor(question: string, pack: CasePack): Found {
   const q = question.toLowerCase().trim();
   if (blame.test(q)) {
@@ -558,6 +582,8 @@ function answerFor(question: string, pack: CasePack): Found {
     if (NOT_HELD.test(q)) return miss;
     return afterOpAntibiotic(pack);
   }
+  const riskBlock = riskBlockAnswer(pack, q);
+  if (riskBlock) return riskBlock;
   // The pack's own answer to this very question (derived facts, role answers) comes first; rows answer only where the pack gives none.
   // That holds for the pressure and the blood questions (the ones whose rows carry flushes and zeroings); the other row answers keep their order.
   const plainVital = vitalRowsAnswer(pack, q);
@@ -754,8 +780,10 @@ function clean(text: string): string {
     .trim();
 }
 
-export function extractiveAnswer(question: string, pack: CasePack): AssistantAnswer {
-  const result = answerFor(question, pack);
+export function extractiveAnswer(question: string, pack: CasePack, context: RiskContext = {}): AssistantAnswer {
+  riskContext = context;
+  let result: Found;
+  try { result = answerFor(question, pack); } finally { riskContext = {}; }
   return {
     answer: clean(result.answer) || miss.answer,
     citations: [...result.ids.map((id) => cite(pack, id)).filter((item): item is Citation => Boolean(item)), ...(result.extra ?? [])],

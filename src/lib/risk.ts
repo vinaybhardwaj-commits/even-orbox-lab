@@ -1,0 +1,280 @@
+import type { CasePack, NoteSeedSource } from "./case-types";
+import { patientWindowMs, roomClock } from "./milestones";
+import { cleanRow } from "./vitals";
+
+// Post-operative risk from the pack. Every number is computed here by rule; no model is called. Formulas and citations: docs/RISK-SCORES.md.
+
+/** Where an input came from. "fill" carries no mark on screen. */
+export type RiskSource = Extract<NoteSeedSource, "ot_note" | "heard"> | "anaesthesia" | "fill";
+
+/** One saved note sentence of the Blood loss slot, as the note store holds it. */
+export type SavedNote = { lines: { slot: string; text: string; value?: string }[]; picks?: Record<string, number> } | null;
+
+/** What the pack file does not hold: the saved note (note store) and the blood loss said in the room (saidBloodLoss, "1.2 litres"). */
+export type RiskContext = {
+  saved?: SavedNote;
+  spoken?: string | null;
+  /** The pack has a CVP wave channel with data (central line, Wanderer model). Read from the wave index. */
+  cvp?: boolean;
+};
+
+/**
+ * Service of the operation, from the procedure text, and whether the source hospital of the Wanderer model counted it high risk
+ * (vascular, thoracic, transplant, radiology, neurosurgery, general surgery). First row that matches wins. One table; add rows here.
+ */
+export const SERVICES: { service: string; match: RegExp; highRisk: boolean }[] = [
+  { service: "neurosurgery", match: /craniotom|craniectom|neurosurg|burr hole|laminectom|ventricul|aneurysm|tumou?r resection/i, highRisk: true },
+  { service: "vascular", match: /vascular|aneurysm repair|endarterectom|bypass graft|fistula/i, highRisk: true },
+  { service: "thoracic", match: /thoracic|thoracotom|lobectom|pneumonectom|oesophagectom|esophagectom/i, highRisk: true },
+  { service: "transplant", match: /transplant/i, highRisk: true },
+  { service: "radiology", match: /radiolog|embolis|emboliz/i, highRisk: true },
+  { service: "general surgery", match: /cholecystectom|hernia|appendic|laparotom|colectom|gastrectom|hepatectom|whipple|mastectom/i, highRisk: true },
+  { service: "ENT", match: /\bfess\b|sinus|septoplast|tonsillectom|tympano|mastoid|laryng|thyroid/i, highRisk: false },
+  { service: "orthopaedics", match: /knee|hip|arthroplast|osteotom|fracture|ligament|shoulder|tibia|femur/i, highRisk: false },
+  { service: "maxillofacial", match: /facial|maxillo|mandib|cheek|oral commissure|orbital|zygom/i, highRisk: false },
+];
+
+/** The service a procedure belongs to, or null when the table has no row for it. */
+export function serviceOf(procedure: string | null | undefined): { service: string; highRisk: boolean } | null {
+  const row = SERVICES.find((item) => item.match.test(procedure ?? ""));
+  return row ? { service: row.service, highRisk: row.highRisk } : null;
+}
+
+const BLOCK_MS = 5 * 60000;
+/** An estimate made beforehand is not a blood loss (same words the header uses). */
+const EXPECTED = /\b(?:expected|anticipated|estimated|predicted|likely|planned|allowable)\b/i;
+const QUANTITY = /(\d+(?:\.\d+)?)\s*(ml|mls|cc|ccs|l|ltr|litre|litres|liter|liters)\b/gi;
+
+/** Millilitres in a text such as "500 mL", "1.2 litres", "150cc"; the last quantity wins. A bare number is millilitres. Null when none. */
+export function parseEblMl(text: string | null | undefined): number | null {
+  const value = text?.trim();
+  if (!value || EXPECTED.test(value)) return null;
+  const found = [...value.matchAll(QUANTITY)].pop();
+  if (found) {
+    const amount = Number(found[1]);
+    const litres = /^l/i.test(found[2]) && !/^ml/i.test(found[2]);
+    return Math.round(litres ? amount * 1000 : amount);
+  }
+  return /^\d+(?:\.\d+)?$/.test(value) ? Math.round(Number(value)) : null;
+}
+
+/** ASA class 1-5 from "ASA 2", "ASA II", "II", "3E", 2. Null for anything else (ASA 6, text, nothing). */
+export function parseAsa(value: string | number | null | undefined): number | null {
+  if (typeof value === "number") return Number.isInteger(value) && value >= 1 && value <= 5 ? value : null;
+  const text = value?.trim();
+  if (!text) return null;
+  const match = /^(?:asa\s*)?(?:class\s*|grade\s*|physical status\s*)?(IV|V|III|II|I|[1-5])\s*-?\s*e?$/i.exec(text);
+  if (!match) return null;
+  const token = match[1].toUpperCase();
+  const roman: Record<string, number> = { I: 1, II: 2, III: 3, IV: 4, V: 5 };
+  return roman[token] ?? Number(token);
+}
+
+// ---- The scores --------------------------------------------------------------------------------------------------
+
+/** Gawande 2007 points for blood loss (mL). */
+export const eblPoints = (ml: number) => (ml > 1000 ? 0 : ml > 600 ? 1 : ml > 100 ? 2 : 3);
+/** Gawande 2007 points for the lowest mean arterial pressure (mmHg). */
+export const mapPoints = (map: number) => (map < 40 ? 0 : map < 55 ? 1 : map < 70 ? 2 : 3);
+/** Gawande 2007 points for the lowest heart rate (per minute). */
+export const hrPoints = (hr: number) => (hr > 85 ? 0 : hr > 75 ? 1 : hr > 65 ? 2 : hr > 55 ? 3 : 4);
+
+export type SasParts = { ebl: number; map: number; hr: number; total: number };
+
+/** Surgical Apgar Score, 0-10. */
+export function sas(eblMl: number, lowestMap: number, lowestHr: number): SasParts {
+  const ebl = eblPoints(eblMl);
+  const map = mapPoints(lowestMap);
+  const hr = hrPoints(lowestHr);
+  return { ebl, map, hr, total: ebl + map + hr };
+}
+
+/** SASA (Kinoshita 2017): SAS + (6 - ASA) x 2, 0-20. Null outside ASA 1-5. */
+export function sasa(sasTotal: number, asa: number | null): number | null {
+  return asa !== null && Number.isInteger(asa) && asa >= 1 && asa <= 5 ? sasTotal + (6 - asa) * 2 : null;
+}
+
+/** Duration points of the time-adjusted score (Yakar 2023), minutes on the table. */
+export const durationPoints = (minutes: number) => (minutes > 480 ? 4 : minutes > 420 ? 3 : minutes > 300 ? 2 : minutes > 180 ? 1 : 0);
+
+/** Time-adjusted SAS: SAS minus the duration points, never below 0. */
+export const msas = (sasTotal: number, minutes: number) => Math.max(0, sasTotal - durationPoints(minutes));
+
+export type Band = {
+  range: "9-10" | "7-8" | "5-6" | "0-4";
+  /** Major complication or death within 30 days, the published percentage of the band (Gawande 2007). */
+  complication?: { percent: number; cite: string };
+  /** ICU admission odds against SAS 7-8 (Sobol 2013), for the SAS group the score falls in. */
+  icu?: { odds: number; group: string; cite: string };
+};
+
+/** Complication and ICU band of a SAS. Only the published figures are carried. */
+export function band(sasTotal: number): Band {
+  if (sasTotal >= 9) return { range: "9-10", complication: { percent: 3.6, cite: "Gawande 2007" } };
+  if (sasTotal >= 7) return { range: "7-8" };
+  if (sasTotal >= 5) return { range: "5-6", icu: { odds: 2.6, group: "5-6", cite: "Sobol 2013" } };
+  return {
+    range: "0-4",
+    complication: { percent: 58.6, cite: "Gawande 2007" },
+    icu: sasTotal >= 3 ? { odds: 4.4, group: "3-4", cite: "Sobol 2013" } : { odds: 14.4, group: "0-2", cite: "Sobol 2013" },
+  };
+}
+
+// ---- The inputs --------------------------------------------------------------------------------------------------
+
+export type Reading = { value: number; /** Start of the 5-minute block, case ms. */ t: number; /** Which pressure: arterial rows, else cuff. */ kind?: "arterial" | "cuff"; name?: string };
+
+export type RiskInputs = {
+  ebl: { ml: number; text: string; source: RiskSource } | null;
+  map: Reading | null;
+  hr: Reading | null;
+  /** Time on the table, minutes (patient window). */
+  minutes: number | null;
+  asa: { value: number; source: "record" | "fill" } | null;
+};
+
+export type Risk = {
+  inputs: RiskInputs;
+  sas: (SasParts & { eblText: string }) | null;
+  sasa: number | null;
+  msas: number | null;
+  durationPoints: number | null;
+  band: Band | null;
+};
+
+const median = (values: number[]) => {
+  const sorted = [...values].sort((a, b) => a - b);
+  const mid = sorted.length >> 1;
+  return sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
+};
+
+/**
+ * Lowest 5-minute block median. Blocks start at `from` (the start of the patient window) and run 5 minutes.
+ * A block with fewer than `minReadings` readings is skipped. Medians are rounded to whole units, as the charted record is.
+ */
+export function lowestBlock(readings: { t: number; v: number }[], from: number, minReadings: number): { value: number; t: number } | null {
+  const blocks = new Map<number, number[]>();
+  for (const reading of readings) {
+    const index = Math.floor((reading.t - from) / BLOCK_MS);
+    blocks.set(index, [...(blocks.get(index) ?? []), reading.v]);
+  }
+  let lowest: { value: number; t: number } | null = null;
+  for (const [index, values] of blocks) {
+    if (values.length < minReadings) continue;
+    const value = Math.round(median(values));
+    if (!lowest || value < lowest.value || (value === lowest.value && from + index * BLOCK_MS < lowest.t)) lowest = { value, t: from + index * BLOCK_MS };
+  }
+  return lowest;
+}
+
+const held = (value: string | null | undefined): value is string => Boolean(value?.trim()) && !/^(?:not in this (?:pack|record)|none in pack)\.?$/i.test(value!.trim());
+
+/** The patient window in case ms (on the table to table empty), or null when the pack has not both marks. */
+function windowOf(pack: Pick<CasePack, "milestones" | "physio">): { start: number; end: number } | null {
+  const on = pack.milestones.find((item) => item.kind === "patient_on_table");
+  const off = [...pack.milestones].reverse().find((item) => item.kind === "table_empty");
+  if (on && off && off.t_rel_ms > on.t_rel_ms) return { start: on.t_rel_ms, end: off.t_rel_ms };
+  return null;
+}
+
+/** Blood loss in the saved note: the picked sentence, else the last one with a quantity. */
+function savedEbl(saved: SavedNote | undefined): { ml: number; text: string } | null {
+  if (!saved) return null;
+  const rows = saved.lines.map((line, index) => ({ line, index })).filter(({ line }) => line.slot === "blood_loss");
+  const picked = saved.picks?.blood_loss;
+  const ordered = [...rows.filter(({ index }) => index === picked), ...[...rows].reverse().filter(({ index }) => index !== picked)];
+  for (const { line } of ordered) {
+    for (const text of [line.value, line.text]) {
+      const ml = parseEblMl(text);
+      if (ml !== null) return { ml, text: (text as string).trim() };
+    }
+  }
+  return null;
+}
+
+/**
+ * Every input of the score with its source. Blood loss: OT note (saved note, else the pack's note seed, else meta.ebl), then the
+ * anaesthesia note (meta.anaesthesia.ebl), then speech, then the pack's fill value. Lowest MAP and lowest HR: the 5-minute block
+ * medians of the rows inside the patient window after the bounds and the artefact rule.
+ */
+export function resolveInputs(pack: CasePack, context: RiskContext = {}): RiskInputs {
+  const { saved, spoken } = context;
+  let ebl: RiskInputs["ebl"] = null;
+  const take = (text: string | null | undefined, source: RiskSource) => {
+    const ml = parseEblMl(text);
+    if (ebl === null && ml !== null) ebl = { ml, text: text!.trim(), source };
+  };
+  const fromSaved = savedEbl(saved);
+  if (fromSaved) ebl = { ml: fromSaved.ml, text: fromSaved.text, source: "ot_note" };
+  for (const item of pack.noteSeed?.items ?? []) if (item.slot === "blood_loss" && item.source === "ot_note") take(item.value ?? item.text, "ot_note");
+  if (held(pack.meta.ebl)) take(pack.meta.ebl, "ot_note");
+  const anaesthesia = pack.meta.anaesthesia?.ebl;
+  if (held(anaesthesia)) take(anaesthesia, "anaesthesia");
+  take(spoken, "heard");
+  const fillMl = pack.meta.fill?.ebl_ml;
+  if (ebl === null && typeof fillMl === "number" && Number.isFinite(fillMl) && fillMl >= 0) ebl = { ml: fillMl, text: `${fillMl} mL`, source: "fill" };
+
+  const range = windowOf(pack);
+  const from = range?.start ?? pack.physio[0]?.t ?? 0;
+  const rows = pack.physio.filter((row) => (range ? row.t >= range.start && row.t <= range.end : true)).map(cleanRow);
+  const arterial = rows.flatMap((row) => (row.art ? [{ t: row.t, v: row.art.map ?? Math.round((row.art.sys + 2 * row.art.dia) / 3) }] : []));
+  const cuff = rows.flatMap((row) => (row.cuff ? [{ t: row.t, v: row.cuff.map ?? Math.round((row.cuff.sys + 2 * row.cuff.dia) / 3) }] : []));
+  const arterialLow = lowestBlock(arterial, from, 2);
+  const cuffLow = arterial.length ? null : lowestBlock(cuff, from, 1);
+  const map: Reading | null = arterialLow ? { ...arterialLow, kind: "arterial" } : cuffLow ? { ...cuffLow, kind: "cuff" } : null;
+  const heartRows = rows.flatMap((row) => (row.hr != null ? [{ t: row.t, v: row.hr }] : []));
+  const rateRows = heartRows.length ? heartRows : rows.flatMap((row) => (row.pulse != null ? [{ t: row.t, v: row.pulse }] : []));
+  const hrLow = lowestBlock(rateRows, from, 2);
+
+  const window = patientWindowMs(pack);
+  const asaRecord = held(pack.meta.asa) ? parseAsa(pack.meta.asa) : null;
+  const asaFill = parseAsa(pack.meta.fill?.asa ?? null);
+  return {
+    ebl,
+    map,
+    hr: hrLow ? { ...hrLow } : null,
+    minutes: window === null ? null : Math.round(window / 60000),
+    asa: asaRecord !== null ? { value: asaRecord, source: "record" } : asaFill !== null ? { value: asaFill, source: "fill" } : null,
+  };
+}
+
+/** Everything the block and the answers show. */
+export function riskFor(pack: CasePack, context: RiskContext = {}): Risk {
+  const inputs = resolveInputs(pack, context);
+  const parts = inputs.ebl && inputs.map && inputs.hr ? { ...sas(inputs.ebl.ml, inputs.map.value, inputs.hr.value), eblText: inputs.ebl.text } : null;
+  return {
+    inputs,
+    sas: parts,
+    sasa: parts ? sasa(parts.total, inputs.asa?.value ?? null) : null,
+    msas: parts && inputs.minutes !== null ? msas(parts.total, inputs.minutes) : null,
+    durationPoints: inputs.minutes !== null ? durationPoints(inputs.minutes) : null,
+    band: parts ? band(parts.total) : null,
+  };
+}
+
+// ---- Words -------------------------------------------------------------------------------------------------------
+
+const SOURCE_NAME: Record<RiskSource, string> = { ot_note: "OT note", anaesthesia: "anaesthesia note", heard: "heard", fill: "" };
+
+export const eblWords = (ml: number) => `${ml} mL`;
+const at = (pack: Pick<CasePack, "manifest">, t: number) => roomClock(pack, t, true) ?? `T+${Math.floor(t / 60000)} min`;
+
+/** The band line: the range and the published figures that belong to it. */
+export function bandWords(value: Band): string {
+  const figures: string[] = [];
+  if (value.complication) figures.push(`major complication or death within 30 days ${value.complication.percent} % (${value.complication.cite})`);
+  if (value.icu) figures.push(`ICU admission odds ${value.icu.odds} against SAS 7-8 (${value.icu.cite})`);
+  return figures.length ? `SAS ${value.range}: ${figures.join("; ")}` : `SAS ${value.range}`;
+}
+
+/** The whole block as one answer for the Night questions. Null when the score cannot be computed. */
+export function riskAnswer(pack: CasePack, risk: Risk, kind: "all" | "reoperation" = "all"): string | null {
+  if (!risk.sas) return null;
+  const { inputs } = risk;
+  const source = inputs.ebl && SOURCE_NAME[inputs.ebl.source] ? ` (${SOURCE_NAME[inputs.ebl.source]})` : "";
+  const sasText = `Surgical Apgar Score ${risk.sas.total} of 10: blood loss ${eblWords(inputs.ebl!.ml)}${source} ${risk.sas.ebl}, lowest mean pressure ${inputs.map!.value} mmHg at ${at(pack, inputs.map!.t)} ${risk.sas.map}, lowest heart rate ${inputs.hr!.value} per minute at ${at(pack, inputs.hr!.t)} ${risk.sas.hr}.`;
+  const sasaText = risk.sasa !== null ? `SASA ${risk.sasa} of 20 (ASA ${inputs.asa!.value}).` : "SASA: Not in this record.";
+  const timeText = risk.msas !== null ? `Time-adjusted score ${risk.msas} of 10 over ${inputs.minutes} minutes on the table.` : "Time-adjusted score: Not in this record.";
+  if (kind === "reoperation") return `${timeText} Reoperation: AUC 0.68 for this score in one 308-patient study (Yakar 2023).`;
+  return [sasText, sasaText, timeText, `${bandWords(risk.band!)}.`].join(" ");
+}

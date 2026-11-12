@@ -60,6 +60,10 @@ export type CaseMeta = {
   neuro?: string | null;
   drain?: string | null;
   medications?: string[] | null;
+  /** The anaesthesia note, when the pack holds one. Only ebl is read (risk scores). */
+  anaesthesia?: { ebl?: string | null } | null;
+  /** Values the viewer uses only when no real source exists. Never labelled on screen; each is recorded in PROVENANCE.json. */
+  fill?: { ebl_ml?: number; asa?: number } | null;
 };
 
 export type CaseEvent = {

@@ -1720,5 +1720,257 @@ check("MK0 video.masks: a manifest list is used, a bad rect is dropped, the view
   assert.equal(resolveVideo(m({}, "other-case"), []).masks, undefined);
 });
 
+// ---- demo-scores: post-operative risk (RS1..)
+let risk = null;
+try { risk = require(join(build, "risk.js")); } catch { /* the checks below fail without it */ }
+const need = () => { assert.ok(risk, "src/lib/risk.ts is built"); return risk; };
+const MINUTE = 60000;
+const physioRow = (t, extra) => ({ t, hr: null, sys: null, dia: null, abp_map: null, spo2: null, etco2: null, temp: null, nibp_sys: null, nibp_dia: null, nibp_map: null, rr: null, pulse: null, pi: null, fico2: null, n2o_et: null, vent_mode: null, vent_state: null, ppeak: null, pplat: null, pmean: null, peep: null, vt_insp: null, vt_exp: null, mv: null, ie: null, compl: null, resist: null, fio2: null, vent_rate: null, ...extra });
+const synth = (over = {}) => ({
+  manifest: { case_id: "x", clock: { t0: "2026-11-11T08:00:00+05:30", duration_ms: 3 * 3600000 }, flag: "real", procedure: "x", sources: [], offsets: {} },
+  meta: { case_label: "x", banner: "", procedure: "x", date: "", ...(over.meta ?? {}) },
+  milestones: over.milestones ?? [{ id: "m1", kind: "patient_on_table", t_rel_ms: 0, label: "" }, { id: "m2", kind: "table_empty", t_rel_ms: 120 * MINUTE, label: "" }],
+  physio: over.physio ?? [],
+  noteSeed: over.noteSeed ?? null,
+  transcript: null, events: [],
+});
+check("RS1 SAS table edges: blood loss 100/101/600/601/1000/1001, MAP 39/40/54/55/69/70, heart rate 55/56/65/66/75/76/85/86", () => {
+  const { eblPoints, mapPoints, hrPoints, sas } = need();
+  assert.deepEqual([100, 101, 600, 601, 1000, 1001].map(eblPoints), [3, 2, 2, 1, 1, 0]);
+  assert.deepEqual([39, 40, 54, 55, 69, 70].map(mapPoints), [0, 1, 1, 2, 2, 3]);
+  assert.deepEqual([55, 56, 65, 66, 75, 76, 85, 86].map(hrPoints), [4, 3, 3, 2, 2, 1, 1, 0]);
+  assert.deepEqual(sas(100, 70, 55), { ebl: 3, map: 3, hr: 4, total: 10 });
+  assert.equal(sas(1001, 39, 86).total, 0);
+});
+check("RS2 SASA = SAS + (6 - ASA) x 2 for ASA 1-5; no ASA, 0 or 6 gives none", () => {
+  const { sasa } = need();
+  assert.deepEqual([1, 2, 3, 4, 5].map((asa) => sasa(7, asa)), [17, 15, 13, 11, 9]);
+  assert.equal(sasa(0, 5), 2);
+  assert.equal(sasa(10, 1), 20);
+  for (const bad of [null, 0, 6, 2.5]) assert.equal(sasa(7, bad), null, String(bad));
+});
+check("RS3 mSAS edges 180/181/300/301/420/421/480/481 minutes, floor at 0", () => {
+  const { durationPoints, msas } = need();
+  assert.deepEqual([180, 181, 300, 301, 420, 421, 480, 481].map(durationPoints), [0, 1, 1, 2, 2, 3, 3, 4]);
+  assert.equal(msas(8, 181), 7);
+  assert.equal(msas(8, 481), 4);
+  assert.equal(msas(3, 481), 0);
+  assert.equal(msas(1, 600), 0);
+});
+check("RS4 band edges: 10, 9 | 8, 7 | 6, 5 | 4, 0; only the published figures", () => {
+  const { band, bandWords } = need();
+  assert.deepEqual([10, 9, 8, 7, 6, 5, 4, 0].map((value) => band(value).range), ["9-10", "9-10", "7-8", "7-8", "5-6", "5-6", "0-4", "0-4"]);
+  assert.equal(band(9).complication.percent, 3.6);
+  assert.equal(band(4).complication.percent, 58.6);
+  assert.equal(band(7).complication, undefined);
+  assert.equal(band(7).icu, undefined);
+  assert.equal(band(9).icu, undefined);
+  assert.deepEqual([6, 5, 4, 3, 2, 0].map((value) => band(value).icu.odds), [2.6, 2.6, 4.4, 4.4, 14.4, 14.4]);
+  assert.match(bandWords(band(1)), /58\.6 %.*Gawande 2007.*14\.4 against SAS 7-8 \(Sobol 2013\)/);
+  assert.ok(!/estimat|approx|demo|prelim/i.test([0, 3, 5, 7, 9].map((value) => bandWords(band(value))).join(" ")));
+});
+check("RS5 ASA parse: 'ASA 2', 'II', 2, 'ASA III', '3E' read; 'Not in this pack', ASA 6, text, nothing do not", () => {
+  const { parseAsa } = need();
+  assert.deepEqual(["ASA 2", "II", 2, "ASA III", "3E", "asa iv", "5", "ASA V", "I"].map(parseAsa), [2, 2, 2, 3, 3, 4, 5, 5, 1]);
+  for (const bad of ["Not in this pack", "ASA 6", 6, 0, "", null, undefined, "ASA is unknown", "VI"]) assert.equal(parseAsa(bad), null, String(bad));
+});
+check("RS6 blood loss text: mL, cc, litres; an expected loss and a bare word are not a loss", () => {
+  const { parseEblMl } = need();
+  assert.deepEqual(["500 mL", "1.2 litres", "1 L", "150cc", "Blood loss 300 ml.", "250"].map(parseEblMl), [500, 1200, 1000, 150, 300, 250]);
+  for (const bad of ["Not in this pack", "expected blood loss of 250 to 300 mL", "minimal", "", null]) assert.equal(parseEblMl(bad), null, String(bad));
+});
+check("RS7 source order: saved note beats note seed beats meta.ebl beats anaesthesia beats speech beats fill", () => {
+  const { resolveInputs } = need();
+  const seed = { sheet: "x", items: [{ slot: "blood_loss", text: "Blood loss 400 mL.", source: "ot_note", t_rel_ms: null, value: "400 mL" }, { slot: "blood_loss", text: "Expected blood loss 900 mL.", source: "heard", t_rel_ms: 1, cite: "r-1" }] };
+  const full = synth({ meta: { ebl: "350 mL", anaesthesia: { ebl: "250 mL" }, fill: { ebl_ml: 150 } }, noteSeed: seed });
+  const saved = { lines: [{ slot: "findings", text: "x" }, { slot: "blood_loss", text: "Blood loss 450 mL." }], picks: {} };
+  const ebl = (pack, ctx) => { const e = resolveInputs(pack, ctx).ebl; return e && [e.ml, e.source]; };
+  assert.deepEqual(ebl(full, { saved, spoken: "1.2 litres" }), [450, "ot_note"]);
+  assert.deepEqual(ebl(full, { spoken: "1.2 litres" }), [400, "ot_note"]);
+  assert.deepEqual(ebl(synth({ meta: { ebl: "350 mL", anaesthesia: { ebl: "250 mL" }, fill: { ebl_ml: 150 } } }), { spoken: "1.2 litres" }), [350, "ot_note"]);
+  assert.deepEqual(ebl(synth({ meta: { ebl: "Not in this pack", anaesthesia: { ebl: "250 mL" }, fill: { ebl_ml: 150 } } }), { spoken: "1.2 litres" }), [250, "anaesthesia"]);
+  assert.deepEqual(ebl(synth({ meta: { ebl: null, fill: { ebl_ml: 150 } } }), { spoken: "1.2 litres" }), [1200, "heard"]);
+  assert.deepEqual(ebl(synth({ meta: { fill: { ebl_ml: 150 } } }), {}), [150, "fill"]);
+  assert.equal(ebl(synth({ meta: { ebl: "Not in this pack" } }), {}), null);
+  assert.deepEqual(ebl(full, { saved: { lines: [{ slot: "blood_loss", text: "Blood loss 100 mL." }, { slot: "blood_loss", text: "Blood loss 700 mL." }], picks: { blood_loss: 0 } } }), [100, "ot_note"], "the picked sentence");
+});
+check("RS8 ASA: the record before the fill; a record that does not parse falls to the fill; none gives none", () => {
+  const { resolveInputs } = need();
+  const asa = (meta) => resolveInputs(synth({ meta }), {}).asa;
+  assert.deepEqual(asa({ asa: "ASA 2", fill: { asa: 3 } }), { value: 2, source: "record" });
+  assert.deepEqual(asa({ asa: "Not in this pack", fill: { asa: 3 } }), { value: 3, source: "fill" });
+  assert.deepEqual(asa({ asa: null, fill: { asa: 4 } }), { value: 4, source: "fill" });
+  assert.equal(asa({ asa: null }), null);
+});
+check("RS9 lowest MAP and HR: 5-minute block medians; one flushed arterial sample does not move the lowest; a block under 2 readings is skipped", () => {
+  const { resolveInputs, riskFor } = need();
+  const rows = [];
+  for (let i = 0; i < 40; i += 1) rows.push(physioRow(i * 30000 + 1000, { hr: 80, sys: 120, dia: 70, abp_map: 85 }));
+  const base = resolveInputs(synth({ physio: rows }), {});
+  assert.deepEqual([base.map.value, base.map.kind, base.hr.value], [85, "arterial", 80]);
+  const flushed = rows.map((r, i) => (i === 11 ? { ...r, sys: 200, dia: 30, abp_map: 26, hr: 31 } : r));
+  const one = resolveInputs(synth({ physio: flushed }), {});
+  assert.deepEqual([one.map.value, one.hr.value], [85, 80], "a single low sample sets neither");
+  // A sustained low block does: 5 minutes of 52 / 58 bpm starting at 10:00 into the window.
+  const sustained = rows.map((r, i) => (i >= 20 && i < 30 ? { ...r, abp_map: 52, hr: 58 } : r));
+  const low = resolveInputs(synth({ physio: sustained }), {});
+  assert.deepEqual([low.map.value, low.hr.value, low.map.t, low.hr.t], [52, 58, 10 * MINUTE, 10 * MINUTE]);
+  // A block that holds one reading is skipped for arterial and heart rate.
+  const sparse = [physioRow(1000, { hr: 80, sys: 120, dia: 70, abp_map: 85 }), physioRow(31000, { hr: 80, sys: 120, dia: 70, abp_map: 85 }), physioRow(5 * MINUTE + 1000, { hr: 40, sys: 90, dia: 40, abp_map: 45 })];
+  const skipped = resolveInputs(synth({ physio: sparse }), {});
+  assert.deepEqual([skipped.map.value, skipped.hr.value], [85, 80]);
+  // Cuff only: one reading is enough; rows outside the window and out-of-bounds values are not used.
+  const cuff = [physioRow(1000, { nibp_sys: 110, nibp_dia: 60, nibp_map: 72 }), physioRow(8 * MINUTE, { nibp_sys: 90, nibp_dia: 50, nibp_map: 58 }), physioRow(130 * MINUTE, { nibp_sys: 60, nibp_dia: 30, nibp_map: 40 })];
+  const cuffed = resolveInputs(synth({ physio: cuff }), {});
+  assert.deepEqual([cuffed.map.value, cuffed.map.kind, cuffed.map.t], [58, "cuff", 5 * MINUTE]);
+  assert.equal(riskFor(synth({ physio: cuff }), {}).sas, null, "no blood loss and no heart rate: no SAS");
+  assert.equal(resolveInputs(synth({ physio: [physioRow(1000, { hr: 12 }), physioRow(31000, { hr: 12 })] }), {}).hr, null, "heart rate under 30 is an artefact");
+  assert.equal(resolveInputs(synth({ physio: rows, milestones: [] }), {}).minutes, null, "no table marks: no duration");
+});
+check("RS10 duration is the patient window; the whole score of a synthetic case adds up", () => {
+  const { riskFor } = need();
+  const rows = [];
+  for (let i = 0; i < 400; i += 1) rows.push(physioRow(i * 30000 + 1000, { hr: 70, sys: 110, dia: 60, abp_map: 77 }));
+  const pack = synth({ physio: rows, meta: { ebl: "500 mL", asa: "II" }, milestones: [{ id: "a", kind: "patient_on_table", t_rel_ms: 10 * MINUTE, label: "" }, { id: "b", kind: "table_empty", t_rel_ms: 200 * MINUTE, label: "" }] });
+  const r = riskFor(pack, {});
+  assert.equal(r.inputs.minutes, 190);
+  assert.deepEqual([r.sas.total, r.sasa, r.msas, r.durationPoints, r.band.range], [7, 15, 6, 1, "7-8"]);
+});
+check("RS11 every slot-layout sheet asks for the blood loss: a slot with a question, in the dictation order, not on the never-ask list, mapped to Estimated blood loss (the lap sheet has no slot layout; its baseline is guarded by F4 and N8)", () => {
+  const nabh = JSON.parse(readFileSync(join(root, "lib/note-agent/nabh-elements.json"), "utf8"));
+  for (const [id, file] of Object.entries(NOTE_FILES)) {
+    if (id === "even-lap-chole-v0") continue;
+    const sheet = readSheet(file);
+    const slot = sheet.slots.find((item) => item.id === "blood_loss");
+    assert.ok(slot && slot.mouth.say && slot.mouth.say.endsWith("?"), `${id}: question`);
+    assert.ok(sheet.policy.mouth_priority.includes("blood_loss") && !sheet.policy.never_mouth.includes("blood_loss"), id);
+    assert.deepEqual(nabh.sheets[id].ebl.slots, ["blood_loss"], id);
+  }
+});
+check("RS12 packs: the risk block can be built for every pack that has rows; inputs are numbers; the score adds up", () => {
+  const { riskFor } = need();
+  let seen = 0;
+  for (const pack of Object.values(all)) {
+    if (!pack.physio.length) continue;
+    seen += 1;
+    const r = riskFor(pack, {});
+    if (r.inputs.map) assert.ok(Number.isFinite(r.inputs.map.value) && r.inputs.map.t >= 0);
+    if (r.sas) assert.equal(r.sas.total, r.sas.ebl + r.sas.map + r.sas.hr);
+    if (r.sas && r.sasa !== null) assert.equal(r.sasa, r.sas.total + (6 - r.inputs.asa.value) * 2);
+  }
+  assert.ok(seen >= 1);
+});
+check("RS13 a pack's fill is read by the viewer but never named on screen; meta.fill and meta.anaesthesia are the only new fields", () => {
+  const ui = readFileSync(join(root, "src/components/or-box.tsx"), "utf8");
+  assert.ok(!/>[^<>{}]*\bfill\b[^<>{}]*</i.test(ui.slice(ui.indexOf("function RiskBlock"), ui.indexOf("function LastRecorded"))), "no text 'fill' in the block");
+  const script = readFileSync(join(root, "scripts/apply-fill.mjs"), "utf8");
+  assert.ok(/before-fill/.test(script) && /kind: "fill"/.test(script) && !/unlink|rmSync|rm\(/.test(script), "backup kept, provenance written, nothing deleted");
+});
+
+// ---- demo-scores: Wanderer 2013 unplanned ICU (WM1..)
+let wm = null;
+try { wm = require(join(build, "wanderer.js")); } catch { /* the checks below fail without it */ }
+const wmNeed = () => { assert.ok(wm, "src/lib/wanderer.ts is built"); return wm; };
+const close = (a, b, eps, what) => assert.ok(Math.abs(a - b) <= eps, `${what}: ${a} vs ${b}`);
+check("WM1 all-zero inputs with age 0 give 1/(1+e^7.193) = 0.000751", () => {
+  const { logit, probability } = wmNeed();
+  close(logit({}), -7.193, 1e-12, "logit");
+  assert.equal(probability(logit({})).toPrecision(3), "0.000751"); // 0.0007513 at 4 s.f.: the brief's 0.000751 is 3 s.f.
+});
+check("WM2 hand case: age 60, ASA 3, arterial line, average HR 80, 2 MAP episodes, 240 min: logit -2.087, p 0.1104", () => {
+  const { logit, probability } = wmNeed();
+  const value = logit({ age: 60, asa: 3, arterialLine: true, heartRate: 80, mapEpisodes: 2, length: 240 });
+  close(value, -2.087, 1e-9, "logit");
+  assert.equal(probability(value).toFixed(4), "0.1104");
+});
+check("WM3 each coefficient alone moves the logit by exactly its value (count terms by 1, per-unit terms by 1)", () => {
+  const { logit, BETA } = wmNeed();
+  const base = logit({});
+  const one = { eryUnits: 1, norepinephrine: true, epinephrine: true, vasopressin: true, centralLine: true, arterialLine: true, arterialDelay: true, heartRate: 1, mapEpisodes: 1, labs: true, spo2Fio2: true, asa: 1, emergency: true, age: 1, highRisk: true, length: 1 };
+  assert.deepEqual(Object.keys(BETA).sort(), Object.keys(one).sort());
+  for (const key of Object.keys(BETA)) close(logit({ [key]: one[key] }) - base, BETA[key], 1e-12, key);
+  assert.deepEqual(BETA, { eryUnits: 0.092, norepinephrine: 0.917, epinephrine: 2.295, vasopressin: 0.845, centralLine: 0.718, arterialLine: 1.983, arterialDelay: 0.183, heartRate: 0.018, mapEpisodes: 0.018, labs: 0.414, spo2Fio2: 0.401, asa: 0.409, emergency: 1.699, age: -0.005, highRisk: 0.362, length: 0.003 });
+  assert.equal(wm.CONSTANT, -7.193);
+});
+check("WM4 MAP episodes: 6-minute blocks, median of cuff and invasive values together, blocks under 65 counted", () => {
+  const { mapEpisodes } = wmNeed();
+  const at = (minute, v) => ({ t: minute * MINUTE, v });
+  // block 0 (0-6): 60, 60, 80 -> median 60 (episode); block 1 (6-12): 64, 66 -> 65 (not); block 2 (12-18): 64 (episode); block 3 empty; block 4 (24-30): 50, 90 -> 70 (not)
+  const rows = [at(0, 60), at(2, 60), at(5, 80), at(6, 64), at(11, 66), at(12, 64), at(24, 50), at(29, 90)];
+  assert.equal(mapEpisodes(rows, 0), 2);
+  assert.equal(mapEpisodes([at(5.9, 60), at(6, 60)], 0), 2, "the 6-minute edge starts a new block");
+  assert.equal(mapEpisodes([at(0, 64), at(1, 65), at(2, 65)], 0), 0, "median 65 is not under 65");
+  assert.equal(mapEpisodes([], 0), 0);
+});
+check("WM5 SpO2/FiO2: 5-minute blocks, each needs 3 SpO2 and 3 FiO2 values, ratio in percent, lowest block", () => {
+  const { lowestSpo2Fio2 } = wmNeed();
+  const series = (minutes, v) => minutes.map((m) => ({ t: m * MINUTE, v }));
+  const ok = lowestSpo2Fio2(series([0, 1, 2], 97), series([0, 1, 2], 50), 0);
+  assert.equal(ok.ratio.toFixed(2), "1.94");
+  assert.equal(lowestSpo2Fio2(series([0, 1], 97), series([0, 1, 2], 50), 0), null, "two SpO2 values");
+  assert.equal(lowestSpo2Fio2(series([0, 1, 2], 97), series([0, 1], 50), 0), null, "two FiO2 values");
+  const two = lowestSpo2Fio2([...series([0, 1, 2], 97), ...series([5, 6, 7], 90)], [...series([0, 1, 2], 50), ...series([5, 6, 7], 100)], 0);
+  assert.deepEqual([two.ratio, two.t], [0.9, 5 * MINUTE]);
+  assert.ok(lowestSpo2Fio2(series([0, 1, 2], 95), series([0, 1, 2], 100), 0).ratio < 1);
+});
+check("WM6 statements: 'noradrenaline started' sets norepinephrine; 'no pressors needed', a plan or a negation does not; adrenaline in a local mix does not; blood units count", () => {
+  const { givenDrug, givenBlood, labsSent, centralLineStated } = wmNeed();
+  const u = (...texts) => texts.map((text) => ({ text, source: "heard", t: null }));
+  assert.ok(givenDrug(u("Noradrenaline started at five mics."), "norepinephrine"));
+  assert.ok(givenDrug(u("we have put the patient on norad"), "norepinephrine"));
+  assert.ok(givenDrug(u("Give a bolus of vasopressin"), "vasopressin"));
+  assert.ok(givenDrug(u("adrenaline given, two ml"), "epinephrine"));
+  assert.equal(givenDrug(u("no pressors needed"), "norepinephrine"), null);
+  assert.equal(givenDrug(u("no noradrenaline needed"), "norepinephrine"), null);
+  assert.equal(givenDrug(u("keep noradrenaline ready if the pressure drops"), "norepinephrine"), null);
+  assert.equal(givenDrug(u("noradrenaline started"), "epinephrine"), null, "noradrenaline is not adrenaline");
+  assert.equal(givenDrug(u("lignocaine with adrenaline given for infiltration"), "epinephrine"), null);
+  assert.equal(givenDrug(u("pledgets soaked in adrenaline are in"), "epinephrine"), null);
+  assert.equal(givenBlood(u("two units of blood given")).value, 2);
+  assert.equal(givenBlood(u("one unit PRBC started"), ).value, 1);
+  assert.equal(givenBlood(u("one unit PRBC started", "3 units of packed cells were transfused")).value, 3);
+  assert.equal(givenBlood(u("blood loss about 500 ml")), null);
+  assert.equal(givenBlood(u("no blood transfusion needed")), null);
+  assert.ok(labsSent(u("ABG sent")));
+  assert.equal(labsSent(u("we may send an ABG")), null);
+  assert.equal(labsSent(u("Has my ABG report come?")), null, "a question is not a statement");
+  assert.equal(labsSent(u("gas flow is done")), null, "anaesthetic gas is not a blood gas");
+  assert.ok(centralLineStated(u("central line already in situ")));
+  assert.equal(centralLineStated(u("no central line")), null);
+});
+check("WM7 packs: the model runs on every pack with rows; the probability is between 0 and 1; a drug nobody states is listed, never guessed", () => {
+  const { wandererFor } = wmNeed();
+  let seen = 0;
+  for (const pack of Object.values(all)) {
+    if (!pack.physio.length) continue;
+    seen += 1;
+    const w = wandererFor(pack, {});
+    assert.ok(w.p > 0 && w.p < 1 && Number.isFinite(w.logit), pack.manifest.case_id);
+    assert.ok(/^\d+\.\d %$/.test(w.percent), w.percent);
+    for (const label of ["Norepinephrine given", "Epinephrine given", "Vasopressin given", "Red cell units", "Intra-operative labs"]) {
+      const input = w.inputs.find((item) => item.label === label);
+      assert.equal(input.held, !(input.text === ""), label);
+    }
+    assert.deepEqual(w.notHeld, w.inputs.filter((item) => !item.held).map((item) => item.label));
+  }
+  assert.ok(seen >= 1);
+  const synthetic = (extra) => ({ ...synth({ physio: [physioRow(1000, { hr: 70 }), physioRow(31000, { hr: 70 })], ...extra }), pack: null });
+  const noStatement = wandererFor(synthetic({}), {});
+  assert.deepEqual(noStatement.inputs.filter((i) => ["norepinephrine", "epinephrine", "vasopressin", "eryUnits", "labs"].includes(i.key)).map((i) => i.held), [false, false, false, false, false]);
+  const said = { ...synthetic({}), transcript: [{ id: "t1", t_rel_ms: 5000, role: "x", text: "Noradrenaline started" }] };
+  const w = wandererFor(said, {});
+  assert.equal(w.terms.norepinephrine, true);
+  assert.equal(w.inputs.find((i) => i.key === "norepinephrine").source, "heard");
+  close(w.logit - wandererFor(synthetic({}), {}).logit, wm.BETA.norepinephrine, 1e-12, "only that term moved");
+  assert.equal(wandererFor(synthetic({}), { cvp: true }).terms.centralLine, true);
+});
+check("WM8 service table and age: neurosurgery is high risk; FESS, knee and facial repair are not; '34 M' and '78 F' are ages, a name is not", () => {
+  const { serviceOf } = require(join(build, "risk.js"));
+  const { ageOf } = wmNeed();
+  assert.deepEqual([serviceOf("Craniotomy").highRisk, serviceOf("FESS").highRisk, serviceOf("Right Total Knee Replacement using Medial Pivot Knee System").highRisk, serviceOf("Facial trauma reconstruction / cheek and oral commissure repair").highRisk, serviceOf("Laparoscopic cholecystectomy").highRisk], [true, false, false, false, true]);
+  assert.equal(serviceOf("Something unmapped"), null);
+  assert.deepEqual(["34 M", "78 F", "45 y/F", "Achint D", "S Chakravarthy", null].map(ageOf), [34, 78, 45, null, null, null]);
+});
+
 console.log(failures ? `\n${failures} check(s) FAILED` : "\nall checks passed");
 process.exit(failures ? 1 : 0);

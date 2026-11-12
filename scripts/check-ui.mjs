@@ -262,6 +262,128 @@ const consoleErrors = [];
 // (a minute with no file is a 404 by contract; the browser logs it, so a refused wave chunk is not a page error)
 page.on("console", (m) => { if (m.type() === "error" && !(/status of 404/.test(m.text()) && /\/waves\//.test(m.location().url ?? ""))) consoleErrors.push(m.text()); });
 page.on("pageerror", (e) => consoleErrors.push(String(e)));
+// The risk checks come first: later checks write notes for these packs.
+
+// ---- demo-scores: risk block (RU1..)
+const riskRows = [];
+const riskPacks = realPacks.filter((item) => existsSync(join(priv, item.id, "tracks/physio.csv")));
+const readRisk = async () => page.evaluate(() => {
+  const block = document.querySelector("[data-risk-block]");
+  if (!block) return null;
+  const text = (sel) => block.querySelector(sel)?.innerText?.replace(/\s+/g, " ").trim() ?? null;
+  const part = (key) => block.querySelector(`[data-risk-part=${key}]`);
+  return { sas: text("[data-risk=sas]"), sasa: text("[data-risk=sasa]"), msas: text("[data-risk=msas]"), band: text("[data-risk=band]"), ebl: part("ebl")?.innerText?.replace(/\s+/g, " ").trim() ?? null, map: part("map")?.innerText?.replace(/\s+/g, " ").trim() ?? null, hr: part("hr")?.innerText?.replace(/\s+/g, " ").trim() ?? null, mark: part("ebl")?.querySelector("[data-source-mark]")?.getAttribute("data-source-mark") ?? null, all: block.innerText };
+});
+await check("RU1 the risk block renders on PACU and Night for every pack with rows; no status words; fill value carries no mark", async () => {
+  assert.ok(riskPacks.length >= 1);
+  for (const item of riskPacks) {
+    const meta = JSON.parse(readFileSync(join(priv, item.id, "meta.json"), "utf8"));
+    await page.goto(url, { waitUntil: "load" }); await page.waitForTimeout(900);
+    if (item.id !== (await page.locator("#case-select option").first().getAttribute("value"))) await page.selectOption("#case-select", item.id);
+    await page.waitForTimeout(700);
+    for (const role of ["PACU", "Night"]) {
+      await page.getByRole("button", { name: role, exact: true }).click();
+      await page.waitForSelector("[data-risk-block]", { timeout: 8000 });
+      await page.waitForTimeout(600);
+      const r = await readRisk();
+      assert.ok(r && /risk after surgery/i.test(r.all), `${item.id} ${role}: block`);
+      assert.ok(!/estimat|approx|demo|preliminary|fill/i.test(r.all.replace(/Estimated/g, "")), `${item.id} ${role}: no status or hedge words: ${r.all}`);
+      assert.equal(await page.locator("[data-risk-block]").getAttribute("data-compact"), role === "Night" ? "true" : null, `${item.id} ${role}`);
+      if (role === "PACU") {
+        const real = meta.ebl && !/^not in this/i.test(meta.ebl);
+        riskRows.push({ id: item.id, ...r, all: undefined });
+        if (meta.fill?.ebl_ml != null && !real && r.mark === null) assert.ok(new RegExp(`${meta.fill.ebl_ml} mL`).test(r.ebl ?? "") || r.mark !== null, `${item.id}: fill value shown`);
+      }
+    }
+  }
+  writeFileSync(join(work, "risk-table.json"), JSON.stringify(riskRows, null, 1));
+  if (process.env.RISK_TABLE) writeFileSync(process.env.RISK_TABLE, JSON.stringify(riskRows, null, 1));
+});
+await check("RU2 a fill blood loss shows no mark; a note value shows OT NOTE; a spoken value shows HEARD", async () => {
+  let fillSeen = 0, noteSeen = 0;
+  for (const row of riskRows) {
+    const meta = JSON.parse(readFileSync(join(priv, row.id, "meta.json"), "utf8"));
+    const real = meta.ebl && !/^not in this/i.test(meta.ebl);
+    if (real) { assert.equal(row.mark, "ot_note", `${row.id}: note value marked`); assert.ok(new RegExp(`^Blood loss ${parseInt(meta.ebl, 10)} mL`, "i").test(row.ebl), `${row.id}: ${row.ebl}`); noteSeen += 1; }
+    else if (meta.fill?.ebl_ml != null && row.mark === null) { assert.ok(row.ebl.includes(`${meta.fill.ebl_ml} mL`), row.ebl); fillSeen += 1; }
+    if (row.mark === "heard") assert.ok(/mL/.test(row.ebl));
+  }
+  if (!fillSeen && !noteSeen && !riskRows.some((r) => r.mark)) assert.fail("no pack exercised a source");
+});
+await check("RU3 the SAS, SASA and mSAS cells add up from the parts shown", async () => {
+  for (const row of riskRows) {
+    const points = [row.ebl, row.map, row.hr].map((cell) => Number(/(\d+) points?$/.exec(cell ?? "")?.[1] ?? NaN));
+    const sas = /^Surgical Apgar Score\s*(\d+) \/ 10$/i.exec(row.sas ?? "");
+    if (!sas) { assert.match(row.sas ?? "", /Not in this record/, row.id); continue; }
+    assert.equal(points.reduce((a, b) => a + b, 0), Number(sas[1]), `${row.id}: parts add to the SAS`);
+    assert.ok(/at \d\d:\d\d:\d\d/.test(row.map) && /at \d\d:\d\d:\d\d/.test(row.hr), `${row.id}: room-clock times`);
+    const sasa = /(\d+) \/ 20/.exec(row.sasa ?? "");
+    if (sasa) assert.ok(Number(sasa[1]) >= Number(sas[1]) && Number(sasa[1]) <= Number(sas[1]) + 10);
+    const ms = /(\d+) \/ 10/.exec(row.msas ?? "");
+    if (ms) assert.ok(Number(ms[1]) <= Number(sas[1]) && Number(ms[1]) >= Math.max(0, Number(sas[1]) - 4));
+    assert.ok(row.band && row.band.startsWith("SAS "), `${row.id}: band`);
+  }
+});
+await check("RU4 Night questions (how sick, risk, apgar, ICU, return to theatre) answer from the block, before pack text", async () => {
+  for (const item of riskPacks) {
+    await page.goto(url, { waitUntil: "load" }); await page.waitForTimeout(900);
+    if (item.id !== (await page.locator("#case-select option").first().getAttribute("value"))) await page.selectOption("#case-select", item.id);
+    await page.getByRole("button", { name: "Night", exact: true }).click();
+    await page.waitForSelector("[data-risk-block]", { timeout: 8000 });
+    await page.waitForTimeout(600);
+    const row = riskRows.find((entry) => entry.id === item.id);
+    const ask = async (q) => { await page.getByPlaceholder("Ask the case record…").fill(q); await page.keyboard.press("Enter"); await page.waitForTimeout(400); return page.locator("p.text-sm.leading-6.text-zinc-200").first().textContent(); };
+    const computed = /^Surgical Apgar Score\s*(\d+) \/ 10$/i.exec(row.sas ?? "");
+    for (const q of ["How sick is this patient?", "What is the risk?", "What is the Apgar score?", "Any risk of ICU admission?", "Will the patient need to return to OT?", "chance of going back to theatre"]) {
+      const answer = await ask(q);
+      if (!computed) { if (!/ICU/.test(q)) assert.equal(answer.trim(), "Not in this record.", `${item.id}: ${q}`); continue; }
+      if (/return|going back/.test(q)) {
+        assert.ok(/Reoperation: AUC 0\.68 for this score in one 308-patient study \(Yakar 2023\)\./.test(answer), `${item.id}: ${q}: ${answer}`);
+        assert.ok(new RegExp(`Time-adjusted score ${/(\d+) \/ 10/.exec(row.msas)?.[1] ?? "\\d+"} of 10`).test(answer), `${item.id}: ${answer}`);
+      } else {
+        assert.ok(new RegExp(`Surgical Apgar Score ${computed[1]} of 10`).test(answer), `${item.id}: ${q}: ${answer}`);
+        assert.ok(/SAS \d-\d+/.test(answer), `${item.id}: band in the answer`);
+      }
+    }
+  }
+});
+await check("RU5 the knee with no fill shows its blood loss from the note", async () => {
+  const knee = riskRows.find((row) => /500 mL/.test(row.ebl ?? "") && row.mark === "ot_note");
+  if (!knee) return; // no pack with a note value in this run
+  const meta = JSON.parse(readFileSync(join(priv, knee.id, "meta.json"), "utf8"));
+  assert.equal(meta.fill, undefined, "no fill on this pack");
+  assert.ok(/Surgical Apgar Score\s*\d+ \/ 10/i.test(knee.sas));
+});
+await check("WU1 the unplanned ICU figure renders on PACU and Night for every pack with rows, with the screening line, the inputs that fed it and the inputs not in this record; the Night ICU question answers with it", async () => {
+  const table = [];
+  for (const item of riskPacks) {
+    await page.goto(url, { waitUntil: "load" }); await page.waitForTimeout(900);
+    if (item.id !== (await page.locator("#case-select option").first().getAttribute("value"))) await page.selectOption("#case-select", item.id);
+    await page.waitForTimeout(700);
+    let figure = null;
+    for (const role of ["PACU", "Night"]) {
+      await page.getByRole("button", { name: role, exact: true }).click();
+      await page.waitForSelector("[data-wanderer]", { timeout: 8000 });
+      await page.waitForTimeout(900);
+      const w = await page.evaluate(() => {
+        const box = document.querySelector("[data-wanderer]");
+        return { text: box.innerText.replace(/\s+/g, " "), p: box.querySelector("[data-wanderer-p]").innerText.trim(), threshold: box.querySelector("[data-wanderer-threshold]").innerText.trim(), inputs: [...box.querySelectorAll("[data-wanderer-input]")].map((n) => [n.getAttribute("data-wanderer-input"), n.innerText.replace(/\s+/g, " ").trim()]), missing: box.querySelector("[data-wanderer-missing]")?.innerText.trim() ?? null };
+      });
+      assert.ok(/^\d+\.\d %$/.test(w.p), `${item.id} ${role}: ${w.p}`);
+      assert.equal(w.threshold, "Screening threshold 5 %");
+      assert.ok(/Unplanned ICU admission \(Wanderer 2013\):/.test(w.text), w.text);
+      assert.ok(w.inputs.length >= 3, `${item.id}: inputs listed`);
+      assert.ok(w.missing && /^Not in this record: .*Norepinephrine given/.test(w.missing) && /Intra-operative labs/.test(w.missing), `${item.id}: ${w.missing}`);
+      assert.ok(!/estimat|approx|demo|preliminary|fill/i.test(w.text), w.text);
+      if (role === "PACU") figure = w.p; else assert.equal(w.p, figure, `${item.id}: same figure on both views`);
+      if (role === "Night") table.push({ id: item.id, p: w.p, inputs: w.inputs, missing: w.missing });
+    }
+    await page.getByPlaceholder("Ask the case record…").fill("Any risk of ICU admission?"); await page.keyboard.press("Enter"); await page.waitForTimeout(400);
+    const answer = await page.locator("p.text-sm.leading-6.text-zinc-200").first().textContent();
+    assert.ok(answer.startsWith(`${figure} predicted probability of unplanned ICU admission (Wanderer 2013); Screening threshold 5 %.`), `${item.id}: ${answer}`);
+  }
+  if (process.env.RISK_TABLE) writeFileSync(process.env.RISK_TABLE.replace(/\.json$/, "-wanderer.json"), JSON.stringify(table, null, 1));
+});
 if (process.env.UI_DEBUG) page.on("response", (r) => { if (r.status() === 404) console.log("404", r.url()); });
 await page.route("**/fake/tiny.mp4", (route) => route.fulfill({ status: 200, contentType: "video/mp4", body: readFileSync(tiny) }));
 const mock = (id, fn) => page.route(`**/api/cases/${id}`, async (route) => {
@@ -3098,6 +3220,7 @@ await check("MK1 the film's burned-in date is covered: the pack's video.masks (o
     assert.ok(sizes[0] / sizes[1] > 1.5, `${item.id}: the patch scales with the video box (${sizes})`);
   }
 });
+
 // (a refused stale request is an HTTP 409 the browser logs; the check that causes it expects it)
 await check("0 console errors", async () => assert.deepEqual(consoleErrors.filter((text) => !/status of 409/.test(text)), []));
 if (process.env.UI_DEBUG) console.log(consoleErrors.slice(0, 5));

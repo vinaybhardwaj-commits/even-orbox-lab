@@ -1,0 +1,79 @@
+# Risk after surgery
+
+PACU and Night show a block computed by code from the pack (`src/lib/risk.ts`). No model call computes any number.
+
+## Surgical Apgar Score (SAS)
+Gawande 2007, J Am Coll Surg. Points = blood loss + lowest mean arterial pressure + lowest heart rate, 0-10.
+
+| Blood loss (mL) | pts | Lowest MAP (mmHg) | pts | Lowest HR (/min) | pts |
+|---|---|---|---|---|---|
+| > 1000 | 0 | < 40 | 0 | > 85 | 0 |
+| 601-1000 | 1 | 40-54 | 1 | 76-85 | 1 |
+| 101-600 | 2 | 55-69 | 2 | 66-75 | 2 |
+| <= 100 | 3 | >= 70 | 3 | 56-65 | 3 |
+| | | | | <= 55 | 4 |
+
+## SASA
+Kinoshita 2017, J Anesth, doi 10.1007/s00540-016-2290-2. SASA = SAS + (6 - ASA class) x 2, 0-20. ASA 1-5 only; any other class gives no SASA.
+ASA reads "ASA 2", "II" and 2 as 2.
+
+## Time-adjusted SAS (mSAS)
+Yakar 2023. mSAS = SAS minus duration points, never below 0. Duration points: > 480 min = 4; 421-480 = 3; 301-420 = 2; 181-300 = 1; <= 180 = 0.
+Reoperation: AUC 0.68 for this score in one 308-patient study (Yakar 2023).
+
+## Bands
+Regenbogen 2008 bands of the SAS: 9-10, 7-8, 5-6, 0-4. The figures shown with a band are these and no others:
+- SAS 0-4: major complication or death within 30 days 58.6 % (Gawande 2007). SAS 9-10: 3.6 % (Gawande 2007).
+- ICU admission odds against SAS 7-8 (Sobol 2013): SAS 0-2 = 14.4, 3-4 = 4.4, 5-6 = 2.6.
+
+## Our two computation rules
+1. **5-minute block median.** The published score used the charted anaesthesia record, which holds 5-minute entries, so a single flushed arterial sample must not set the score.
+   Rows inside the patient window (after the bounds and the artefact rule in `src/lib/vitals.ts`) are grouped into 5-minute blocks starting at the start of the window.
+   Each block is reduced to its median (rounded to a whole unit); the lowest block median is the value, and the block start is shown as the room clock (HH:MM:SS).
+   Arterial MAP and heart rate need at least 2 accepted readings in a block, otherwise the block is skipped. Arterial MAP is used where the case has arterial rows, else cuff MAP (a cuff block may hold 1 reading).
+   Heart rate comes from the ECG heart-rate column; a case with none uses the pulse rate.
+2. **Duration = patient window**: table-empty minus patient-on-table, in minutes (rounded), from the pack's milestones.
+
+## Input source order
+Blood loss, first found wins; the block shows the value and the existing source mark:
+1. OT note: the saved note in the note store (the picked Blood loss sentence, else the last one with a quantity); else the pack's note seed (OT note items); else `meta.ebl`. Mark OT NOTE.
+2. Anaesthesia note: `meta.anaesthesia.ebl` when the pack has it. Mark ANAESTHESIA.
+3. Speech: the spoken Blood loss span (the same value the header shows). Mark HEARD.
+4. Fill value (below). No mark.
+Quantities in litres are converted (1.2 litres = 1200 mL). An estimate made beforehand ("expected", "anticipated") is not a blood loss.
+
+## Fill rule (demo only)
+Optional pack field `meta.fill = { ebl_ml?: number, asa?: number }`. The viewer uses it only when no real source exists and never labels it on screen.
+Every fill is recorded in the pack's `PROVENANCE.json` under `fills` (`field`, `value`, `kind: "fill"`, `date`).
+`node scripts/apply-fill.mjs <cases-dir> <map.json>` writes both and keeps the old `meta.json` beside it as `meta.json.before-fill`. It is run on a copy of the packs, never on the live folder.
+
+## Missing inputs
+No blood loss, MAP or heart rate: the SAS reads "Not in this record" and so do the scores built on it. No ASA and no fill: SASA reads "Not in this record" and the SAS still shows. No patient window: no mSAS.
+
+## Wanderer 2013 unplanned ICU model (doi 10.1097/ALN.0b013e31829ce8fd)
+Anesthesiology 2013;119:516-24, Table 3. Built in `src/lib/wanderer.ts`. Probability = 1 / (1 + e^-(c + sum beta x)), c = -7.193.
+
+| Term | beta | Term | beta |
+|---|---|---|---|
+| Erythrocyte units (count) | 0.092 | Any intra-operative labs | 0.414 |
+| Norepinephrine given | 0.917 | SpO2/FiO2 ratio < 1 | 0.401 |
+| Epinephrine given | 2.295 | ASA class (1-5) | 0.409 |
+| Vasopressin given | 0.845 | Emergency case | 1.699 |
+| Central line | 0.718 | Age (years) | -0.005 |
+| Arterial line | 1.983 | High-risk surgical service | 0.362 |
+| Arterial line 90-min delay | 0.183 | Case length (minutes) | 0.003 |
+| Average heart rate (per beat/min) | 0.018 | MAP episodes < 65 mmHg (count) | 0.018 |
+
+The paper's screening threshold is a predicted probability of 5 % (sensitivity 0.86, specificity 0.80, PPV 26.3 %, NPV 98.6 %). AUC 0.905 on the derivation data, 0.809 by bootstrap at case end; internal validation only.
+The model was built for unplanned admissions (planned ICU cases were removed). The block shows the probability, "Screening threshold 5 %", the inputs that fed it, and the inputs not in this record.
+Nothing here is a fill value: an input that is not held counts 0 and is listed under "Not in this record".
+
+Definitions (the paper's Methods) and the way we read them:
+- **Average heart rate**: mean of the accepted heart-rate rows (bounds and artefact rule of `vitals.ts`) inside the patient window; the pulse rate when the case has no heart-rate rows.
+- **MAP episodes < 65**: 6-minute blocks from the start of the window; the median of every MAP value in the block, cuff and invasive together; blocks whose median is under 65 are counted.
+- **Arterial line**: accepted invasive rows are present in the window. **90-min delay**: the first invasive row is 90 minutes or more after the start of the window (induction = patient window start).
+- **Central line**: the pack has a CVP wave channel, or the OT note, anaesthesia note or speech says one is placed or in situ. A case with neither lists it under "Not in this record".
+- **SpO2/FiO2** (our reading, the paper states no units): 5-minute blocks; median SpO2 and median FiO2 each from at least 3 values in the block; both as percentages (SpO2 97, FiO2 50 gives 1.94); the lowest block ratio; the term is 1 when it is below 1. FiO2 comes from the ventilator track; a pack without it does not hold this input.
+- **High-risk service**: vascular, thoracic, transplant, radiology, neurosurgery, general surgery. The table `SERVICES` in `src/lib/risk.ts` maps the procedure text to a service (craniotomy = neurosurgery = high risk; FESS, knee replacement and facial repair are not). A procedure with no row is not held.
+- **Case length**: the patient window, in minutes. **Age**: from the patient field when it reads like "34 M". **ASA**: as above, with `meta.fill.asa` when the record has none. **Emergency**: `meta.emergency` when the pack has it.
+- **Erythrocyte units, norepinephrine, epinephrine, vasopressin, labs**: searched in the saved OT note, the OT note items of the pack, `meta.anaesthesia`, then speech lines. Only a clear statement that it was given counts: the drug named with a verb of giving ("started", "given", "bolus", "running") and no negation, condition or plan in the same sentence ("no pressors needed", "keep it ready" do not count). Adrenaline in a local anaesthetic mix, pledget or nasal pack does not count as epinephrine given. Blood: units of blood or red cells stated as given, the largest count in one statement (a statement with no count is one unit). Labs: ABG, gas or labs stated as sent or back.

@@ -175,6 +175,8 @@ export async function GET(request: Request) {
   return Response.json({
     // This session's view: its own waiting question and question count.
     state: stored ? viewFor(stored.state, asksOf(stored, sessionId)) : startFor(context),
+    // True when a note was saved for this case; false when the state is the start of a new one (the risk block reads only a saved note).
+    saved: Boolean(stored),
     speech: {
       realtime: Boolean(process.env.ELEVENLABS_API_KEY),
       tts: Boolean(process.env.ELEVENLABS_API_KEY),
