@@ -19,6 +19,9 @@
     "../src/lib/speech-base.ts",
     "../src/lib/label.ts",
     "../src/lib/milestones.ts",
+    "../src/lib/watch.ts",
+    "../src/lib/risk.ts",
+    "../src/lib/wanderer.ts",
     "../src/lib/waves.ts",
     "../src/lib/wave-types.ts",
     "../src/lib/film-masks.ts"

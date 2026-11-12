@@ -392,7 +392,7 @@ await check("WU1 the unplanned ICU figure renders on PACU and Night for every pa
       assert.equal(w.threshold, "Screening threshold 5 %");
       assert.ok(/Unplanned ICU admission \(Wanderer 2013\):/.test(w.text), w.text);
       assert.ok(w.inputs.length >= 3, `${item.id}: inputs listed`);
-      assert.ok(w.missing && /^Not in this record: .*Norepinephrine given/.test(w.missing) && /Intra-operative labs/.test(w.missing), `${item.id}: ${w.missing}`);
+      assert.ok(w.missing && /^Not in this record: .*Emergency case/.test(w.missing), `${item.id}: ${w.missing}`); // pressors, blood and labs are listed only when no source states them (r17: the cranio and blend speech does)
       assert.ok(!/estimat|approx|demo|preliminary|fill/i.test(w.text), w.text);
       if (role === "PACU") figure = w.p; else assert.equal(w.p, figure, `${item.id}: same figure on both views`);
       if (role === "Night") table.push({ id: item.id, p: w.p, inputs: w.inputs, missing: w.missing });

@@ -44,6 +44,7 @@ const { resolveVideo } = require(join(build, "read-case.js"));
 const { readCase, listCases, parsePhysio, parseAlarms, parseInops, parseDeviceStates, alarmLabel, cellNumber, parseMilestones, parseNoteSeed } = require(join(build, "read-case.js"));
 const { lastValueWindow, roomClock: roomClockOf0 } = require(join(build, "milestones.js"));
 const roomClockOf = (pack, t) => roomClockOf0(pack, t, true);
+const { cleanRows: cleanRowsOf } = require(join(build, "vitals.js"));
 const { hasVentilator, modeRuns, modeAt, differingPulse, lastRecorded, ventAtEnd, clusterAlarms, alarmCounts, isAlarmEcho } = require(join(build, "vent.js"));
 const { extractiveAnswer, GENERIC_QUESTIONS } = require(join(build, "assistant.js"));
 const { latestVital, latestArterial, tracePath } = require(join(build, "physio.js"));
@@ -1941,7 +1942,8 @@ check("WM6 statements: 'noradrenaline started' sets norepinephrine; 'no pressors
   assert.equal(givenBlood(u("no blood transfusion needed")), null);
   assert.ok(labsSent(u("ABG sent")));
   assert.equal(labsSent(u("we may send an ABG")), null);
-  assert.equal(labsSent(u("Has my ABG report come?")), null, "a question is not a statement");
+  assert.ok(labsSent(u("Has my ABG report come?")), "asking for a lab result shows it was sent (r17)");
+  assert.equal(labsSent(u("Should we send an ABG?")), null, "a plan is not a statement");
   assert.equal(labsSent(u("gas flow is done")), null, "anaesthetic gas is not a blood gas");
   assert.ok(centralLineStated(u("central line already in situ")));
   assert.equal(centralLineStated(u("no central line")), null);
@@ -1954,6 +1956,7 @@ check("WM7 packs: the model runs on every pack with rows; the probability is bet
     seen += 1;
     if (pack.meta.record?.age_years < 16) { assert.equal(wandererFor(pack, {}), null); continue; } // the model is for adults
     const w = wandererFor(pack, {});
+    if (w.ageMissing) { assert.equal(w.percent, "Age not in this record"); continue; } // no age, no probability (r17)
     assert.ok(w.p > 0 && w.p < 1 && Number.isFinite(w.logit), pack.manifest.case_id);
     assert.ok(/^\d+\.\d %$/.test(w.percent), w.percent);
     for (const label of ["Norepinephrine given", "Epinephrine given", "Vasopressin given", "Red cell units", "Intra-operative labs"]) {
@@ -2144,6 +2147,93 @@ check("RR7 the drain question is answered from meta.record.drain with the OT not
 check("RR8 apply-record.mjs: writes meta.record and records, keeps the first meta.json.before-record, leaves meta.fill, deletes nothing", () => {
   const script = readFileSync(join(root, "scripts/apply-record.mjs"), "utf8");
   assert.ok(/before-record/.test(script) && /kind: "record"/.test(script) && !/unlink|rmSync|rm\(/.test(script) && !/\.fill\b/.test(script.replace(/meta\.fill is not touched/g, "")));
+});
+
+// ---- demo-scores: r17 (RT1..)
+const sentencesU = (text, source = "heard") => text.split(/(?<=[.!?;])\s+/).map((part, i) => ({ text: part, source, t: i }));
+check("RT1 the six transcript statements are counted (blood 2, noradrenaline, labs); local adrenaline and 12 negatives are not", () => {
+  const { givenBlood, givenDrug, labsSent } = wmNeed();
+  const blood = ["We are giving two, sir, one more is reserved, that is in the blood bank itself.", "Keep it, man. In the AC, bad pass has happened, two bags have gone on, 1.5. One more PRPC.", "Disconnect the blood pump, if it stops."];
+  for (const line of blood) assert.ok(givenBlood(sentencesU(line)), line);
+  assert.equal(givenBlood(sentencesU(blood.join(" "))).value, 2, "the largest count, not the sum of repeats");
+  assert.equal(givenBlood(sentencesU("Two bags have gone on. We are giving two. Three units given. Two units given.")).value, 3);
+  assert.ok(givenDrug(sentencesU("Blood also disconnected, see. Take all the items and let's connect, except norad and apply."), "norepinephrine"));
+  assert.ok(givenDrug(sentencesU("Noradrenaline is running at 5."), "norepinephrine"));
+  assert.ok(labsSent(sentencesU("Has my ABG report come?")));
+  assert.ok(labsSent(sentencesU("Thank you all. I got one APG. Got two. Okay.")));
+  assert.ok(labsSent(sentencesU("The Hb result is back.")));
+  assert.equal(givenDrug(sentencesU("Lignocaine with adrenaline was infiltrated and the pledget soaked."), "epinephrine"), null);
+  const negatives = ["No pressors needed.", "Noradrenaline if required.", "Keep blood ready.", "Keep two units of blood ready.", "We will give blood if needed.", "Bring two units of blood.", "Do not give blood.", "Not needed, noradrenaline running at 5 if required.", "ABG not sent.", "Blood pressure is low.", "Give 30 ml normal saline, two bags.", "Two units of heparin given."];
+  assert.equal(negatives.length, 12);
+  for (const line of negatives) {
+    const u = sentencesU(line);
+    assert.deepEqual([givenBlood(u)?.value ?? null, givenDrug(u, "norepinephrine"), givenDrug(u, "epinephrine"), givenDrug(u, "vasopressin"), labsSent(u)], [null, null, null, null, null], line);
+  }
+});
+check("RT1b the record's red cell units beat speech; a speech-derived input carries its source and line time", () => {
+  const { wandererFor } = wmNeed();
+  const speech = { transcript: [{ id: "l1", t_rel_ms: 5000, role: "x", text: "Two bags have gone on." }, { id: "l2", t_rel_ms: 9000, role: "x", text: "Noradrenaline running at 5." }] };
+  const rows = recordRows();
+  const base = synth({ physio: rows, milestones: WINDOW, meta: { procedure: "Craniotomy", record: { age_years: 50 } } });
+  const heard = wandererFor({ ...base, ...speech }, {});
+  assert.deepEqual([heard.terms.eryUnits, heard.terms.norepinephrine], [2, true]);
+  const inputOf = (w, key) => w.inputs.find((item) => item.key === key);
+  assert.deepEqual([inputOf(heard, "eryUnits").source, inputOf(heard, "eryUnits").t, inputOf(heard, "norepinephrine").source, inputOf(heard, "norepinephrine").t], ["heard", 5000, "heard", 9000]);
+  const recorded = wandererFor({ ...synth({ physio: rows, milestones: WINDOW, meta: { procedure: "Craniotomy", record: { age_years: 50, rbc_units: 1, rbc_source: "OT note" } } }), ...speech }, {});
+  assert.deepEqual([recorded.terms.eryUnits, inputOf(recorded, "eryUnits").source], [1, "ot_note"]);
+});
+check("RT2 blood loss parse table: 14 strings", () => {
+  const { parseEblMl } = need();
+  const table = [["Estimated blood loss 300 mL", 300], ["1,200 ml", 1200], ["1 200 ml", 1200], ["1.2 L", 1200], ["1.2 litres", 1200], ["approx 500", 500], ["EBL 1100 ml", 1100], ["Blood loss 300", 300], ["about 450 cc", 450], ["~600 ml", 600], ["250ml", 250], ["500", 500], ["expected 500 ml", null], ["Blood loss: approx. 800 mL.", 800]];
+  assert.equal(table.length, 14);
+  for (const [text, ml] of table) assert.equal(parseEblMl(text), ml, text);
+});
+check("RT3 a watch line that cites an SpO2 the probe-off rule removed is cut; a kept reading stays", () => {
+  const { scrubWatch } = require(join(build, "watch.js"));
+  const rows = [physioRow(1000, { hr: 70, spo2: 98, pulse: 70 }), physioRow(31000, { hr: 70, spo2: 93, pulse: 140 }), physioRow(61000, { hr: 70, spo2: 97, pulse: 71 })];
+  const pack = synth({ physio: rows });
+  const at = (t) => roomClockOf(pack, t);
+  const line = `Last recorded values: SpO2 93 at ${at(31000)}; pulse 140 at ${at(31000)}; heart rate 70 at ${at(61000)}.`;
+  assert.equal(scrubWatch(pack, line), `Last recorded values: pulse 140 at ${at(31000)}; heart rate 70 at ${at(61000)}.`);
+  const kept = `Last recorded values: SpO2 97 at ${at(61000)}; heart rate 70 at ${at(61000)}.`;
+  assert.equal(scrubWatch(pack, kept), kept);
+  for (const pk of Object.values(all)) for (const item of pk.role?.pacu_watch ?? []) {
+    for (const m of scrubWatch(pk, item).matchAll(/SpO2 (\d+) at (\d\d:\d\d:\d\d)/g)) {
+      const row = cleanRowsOf(pk.physio).find((r) => roomClockOf(pk, r.t) === m[2] && pk.physio.find((o) => o.t === r.t)?.spo2 === Number(m[1]));
+      assert.ok(!row || row.spo2 !== null, `${pk.manifest.case_id}: ${m[0]}`);
+    }
+  }
+});
+check("RT4 risky, HDU, high dependency, step-down and risk of surgery answer from the block; an unmatched Night question says Not in this record", () => {
+  let seen = 0;
+  for (const pk of Object.values(all)) {
+    if (!pk.physio.length || pk.manifest.flag !== "real" || !(need().riskFor(pk, {}).sas || need().riskFor(pk, {}).childAge !== null)) continue;
+    seen += 1;
+    for (const q of ["How risky was the surgery?", "Does she need an HDU bed?", "Does he need high dependency care?", "Will he go to step-down?", "What is the risk of surgery?"]) {
+      const a = extractiveAnswer(q, pk).answer;
+      assert.ok(/^(?:ICU admission was planned|Surgical Apgar Score|Patient aged)/.test(a), `${pk.manifest.case_id}: ${q}: ${a}`);
+    }
+    for (const q of ["Does she need a blanket?", "Does she need an extra pillow?"]) assert.equal(extractiveAnswer(q, pk).answer, "Not in this record.", `${pk.manifest.case_id}: ${q}`);
+  }
+  assert.ok(seen >= 1);
+});
+check("RT5 block medians are compared unrounded: a 54.5 MAP block scores 1, an 85.5 heart-rate block scores 0, the block shows 54.5", () => {
+  const { riskFor, medianWords } = need();
+  const half = (map, hr) => synth({ physio: Array.from({ length: 20 }, (_, i) => physioRow(i * 30000 + 1000, { hr: hr + (i % 2), sys: map + 20 + (i % 2), dia: map - 10, abp_map: map + (i % 2) })), milestones: [{ id: "a", kind: "patient_on_table", t_rel_ms: 0, label: "" }, { id: "b", kind: "table_empty", t_rel_ms: 10 * MINUTE, label: "" }], meta: { ebl: "50 mL" } });
+  const r = riskFor(half(54, 85), {});
+  assert.deepEqual([r.inputs.map.value, r.sas.map, r.inputs.hr.value, r.sas.hr], [54.5, 1, 85.5, 0]);
+  assert.equal(medianWords(54.5), "54.5");
+  assert.equal(medianWords(65), "65");
+});
+check("RT6 no age held: no probability; the line reads Age not in this record; the answers say the same", () => {
+  const { wandererFor } = wmNeed();
+  const pack = synth({ physio: recordRows(), milestones: WINDOW, meta: { procedure: "Craniotomy", asa: "ASA 3" } });
+  const w = wandererFor(pack, {});
+  assert.deepEqual([w.ageMissing, w.percent, Number.isNaN(w.p)], [true, "Age not in this record", true]);
+  const withAge = wandererFor(synth({ physio: recordRows(), milestones: WINDOW, meta: { procedure: "Craniotomy", patient: "50 M" } }), {});
+  assert.ok(!withAge.ageMissing && /^\d+\.\d %$/.test(withAge.percent));
+  const ui = readFileSync(join(root, "src/components/or-box.tsx"), "utf8");
+  assert.ok(/!icu\.ageMissing &&/.test(ui));
 });
 
 console.log(failures ? `\n${failures} check(s) FAILED` : "\nall checks passed");

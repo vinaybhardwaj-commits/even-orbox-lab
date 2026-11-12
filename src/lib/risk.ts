@@ -133,8 +133,10 @@ export function afterLine(pack: Pick<CasePack, "manifest" | "meta">): string | n
 
 const BLOCK_MS = 5 * 60000;
 /** An estimate made beforehand is not a blood loss (same words the header uses). */
-const EXPECTED = /\b(?:expected|anticipated|estimated|predicted|likely|planned|allowable)\b/i;
-const QUANTITY = /(\d+(?:\.\d+)?)\s*(ml|mls|cc|ccs|l|ltr|litre|litres|liter|liters)\b/gi;
+const EXPECTED = /\b(?:expected|anticipated|predicted|likely|planned|allowable)\b/i;
+// A number may carry a thousands separator ("1,200", "1 200") or a decimal comma ("1,2 L"); the unit follows.
+const QUANTITY = /(\d{1,3}(?:[ ,]\d{3})+|\d+,\d{1,2}(?!\d)|\d+(?:\.\d+)?)\s*(ml|mls|cc|ccs|l|ltr|litre|litres|liter|liters)\b/gi;
+const amountOf = (digits: string) => Number(/^\d{1,3}(?:[ ,]\d{3})+$/.test(digits) ? digits.replace(/[ ,]/g, "") : digits.replace(",", "."));
 
 /** Millilitres in a text such as "500 mL", "1.2 litres", "150cc"; the last quantity wins. A bare number is millilitres. Null when none. */
 export function parseEblMl(text: string | null | undefined): number | null {
@@ -142,11 +144,14 @@ export function parseEblMl(text: string | null | undefined): number | null {
   if (!value || EXPECTED.test(value)) return null;
   const found = [...value.matchAll(QUANTITY)].pop();
   if (found) {
-    const amount = Number(found[1]);
+    const amount = amountOf(found[1]);
     const litres = /^l/i.test(found[2]) && !/^ml/i.test(found[2]);
     return Math.round(litres ? amount * 1000 : amount);
   }
-  return /^\d+(?:\.\d+)?$/.test(value) ? Math.round(Number(value)) : null;
+  if (/^\d+(?:\.\d+)?$/.test(value)) return Math.round(Number(value));
+  // No unit: a number the words point at ("approx 500", "~500", "blood loss 300").
+  const bare = /(?:approx\w*\.?|about|around|~|\bebl\b|blood loss|loss)\s*:?\s*(\d+(?:\.\d+)?)\s*\.?\s*$/i.exec(value);
+  return bare ? Math.round(Number(bare[1])) : null;
 }
 
 /** ASA class 1-5 from "ASA 2", "ASA II", "II", "3E", 2. Null for anything else (ASA 6, text, nothing). */
@@ -247,7 +252,7 @@ const median = (values: number[]) => {
 
 /**
  * Lowest 5-minute block median. Blocks start at `from` (the start of the patient window) and run 5 minutes.
- * A block with fewer than `minReadings` readings is skipped. Medians are rounded to whole units, as the charted record is.
+ * A block with fewer than `minReadings` readings is skipped. The median is kept unrounded and compared with the cut-offs as it is (54.5 is under 55; 85.5 is over 85).
  */
 export function lowestBlock(readings: { t: number; v: number }[], from: number, minReadings: number): { value: number; t: number } | null {
   const blocks = new Map<number, number[]>();
@@ -258,7 +263,7 @@ export function lowestBlock(readings: { t: number; v: number }[], from: number, 
   let lowest: { value: number; t: number } | null = null;
   for (const [index, values] of blocks) {
     if (values.length < minReadings) continue;
-    const value = Math.round(median(values));
+    const value = median(values);
     if (!lowest || value < lowest.value || (value === lowest.value && from + index * BLOCK_MS < lowest.t)) lowest = { value, t: from + index * BLOCK_MS };
   }
   return lowest;
@@ -362,6 +367,8 @@ export function riskFor(pack: CasePack, context: RiskContext = {}): Risk {
 const SOURCE_NAME: Record<RiskSource, string> = { ot_note: "OT note", anaesthesia: "anaesthesia note", pac: "PAC", heard: "heard", fill: "" };
 
 export const eblWords = (ml: number) => `${ml} mL`;
+/** A block median in words: whole numbers as they are, 64.5 with its decimal. */
+export const medianWords = (value: number) => (Number.isInteger(value) ? String(value) : value.toFixed(1));
 const at = (pack: Pick<CasePack, "manifest">, t: number) => roomClock(pack, t, true) ?? `T+${Math.floor(t / 60000)} min`;
 
 /** The band line: the range and the published figures that belong to it. */
@@ -376,8 +383,8 @@ export function bandWords(value: Band): string {
 export function childWords(pack: Pick<CasePack, "manifest">, risk: Risk): string {
   const { inputs } = risk;
   const held: string[] = [];
-  if (inputs.map) held.push(`lowest mean pressure ${inputs.map.value} mmHg at ${at(pack, inputs.map.t)}`);
-  if (inputs.hr) held.push(`lowest heart rate ${inputs.hr.value} per minute at ${at(pack, inputs.hr.t)}`);
+  if (inputs.map) held.push(`lowest mean pressure ${medianWords(inputs.map.value)} mmHg at ${at(pack, inputs.map.t)}`);
+  if (inputs.hr) held.push(`lowest heart rate ${medianWords(inputs.hr.value)} per minute at ${at(pack, inputs.hr.t)}`);
   if (inputs.minutes !== null) held.push(`${inputs.minutes} minutes on the table`);
   if (inputs.ebl) held.push(`blood loss ${eblWords(inputs.ebl.ml)}${SOURCE_NAME[inputs.ebl.source] ? ` (${SOURCE_NAME[inputs.ebl.source]})` : ""}`);
   const line = `Patient aged ${risk.childAge}. Adult scores not applied.`;
@@ -391,7 +398,7 @@ export function riskAnswer(pack: CasePack, risk: Risk, kind: "all" | "reoperatio
   if (!risk.sas) return planned.length || between ? [...planned, between].filter(Boolean).join(" ") : null;
   const { inputs } = risk;
   const source = inputs.ebl && SOURCE_NAME[inputs.ebl.source] ? ` (${SOURCE_NAME[inputs.ebl.source]})` : "";
-  const sasText = `Surgical Apgar Score ${risk.sas.total} of 10: blood loss ${eblWords(inputs.ebl!.ml)}${source} ${risk.sas.ebl}, lowest mean pressure ${inputs.map!.value} mmHg at ${at(pack, inputs.map!.t)} ${risk.sas.map}, lowest heart rate ${inputs.hr!.value} per minute at ${at(pack, inputs.hr!.t)} ${risk.sas.hr}.`;
+  const sasText = `Surgical Apgar Score ${risk.sas.total} of 10: blood loss ${eblWords(inputs.ebl!.ml)}${source} ${risk.sas.ebl}, lowest mean pressure ${medianWords(inputs.map!.value)} mmHg at ${at(pack, inputs.map!.t)} ${risk.sas.map}, lowest heart rate ${medianWords(inputs.hr!.value)} per minute at ${at(pack, inputs.hr!.t)} ${risk.sas.hr}.`;
   const sasaText = risk.sasa !== null ? `SASA ${risk.sasa} of 20 (ASA ${inputs.asa!.value}).` : "SASA: Not in this record.";
   const timeText = risk.msas !== null ? `Time-adjusted score ${risk.msas} of 10 over ${inputs.minutes} minutes on the table.` : "Time-adjusted score: Not in this record.";
   if (kind === "reoperation") return `${timeText} Reoperation: AUC 0.68 for this score in one 308-patient study (Yakar 2023).`;

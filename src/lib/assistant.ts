@@ -4,7 +4,7 @@ import { sentenceLabel } from "./label";
 import type { AssistantAnswer, CasePack, Citation, PackAnswer } from "./case-types";
 import { cleanRows } from "./vitals";
 import { alarmCounts, hasVentilator, maxOf, minOf, modeRuns } from "./vent";
-import { afterLine, recordDrain, recordEbl, riskAnswer, riskFor, type RiskContext } from "./risk";
+import { afterLine, medianWords, recordDrain, recordEbl, riskAnswer, riskFor, type RiskContext } from "./risk";
 import { screeningWords, wandererFor } from "./wanderer";
 
 /** Shown in the Night chat when a pack carries no quick_questions of its own. */
@@ -592,7 +592,7 @@ let riskContext: RiskContext = {};
 
 /** How sick, risk, apgar, ICU: the post-operative risk block. A return to theatre is answered with the time-adjusted score and the published reoperation figure. */
 const REOPERATION_Q = /\b(?:return(?:ed|ing)?|go(?:ing)? back|come back|reoperat\w*|re-?operat\w*|re-?explor\w*|unplanned)\b.*\b(?:ot|theatre|theater|operating (?:room|theatre|theater)|surgery)\b|\bback to (?:ot|theatre|theater)\b|\bre-?operation\b/;
-const RISK_Q = /how sick|\brisk\b|apgar|\bsasa?\b|\bmsas\b|\bicu\b|intensive care|\bcomplication risk\b/;
+const RISK_Q = /how sick|\brisk(?:y|ier)?\b|apgar|\bsasa?\b|\bmsas\b|\bicu\b|intensive care|\bhdu\b|high dependency|step.?down|\bcomplication risk\b/;
 
 /** Where the patient went after surgery, from the record's bed transfer ("ICU, Bed 2 from 22:59"). */
 const WHERE_Q = /\bwhere\b.*\b(?:patient|he|she|they|go|gone|went|taken|shifted|transferred|sent|now|after|post)\b|\b(?:which|what) (?:ward|bed|unit)\b|\bbed (?:number|no)\b|\b(?:shifted|transferred|shifting|transfer) to\b|\bafter (?:the )?(?:surgery|operation)\b.*\b(?:go|where|ward|icu)\b/;
@@ -609,17 +609,18 @@ function riskBlockAnswer(pack: CasePack, q: string): Found | null {
   const risk = riskFor(pack, riskContext);
   const icuQuestion = !reoperation && /\bicu\b|intensive care/.test(q);
   const icu = icuQuestion ? wandererFor(pack, riskContext) : null;
-  const wanderer = icu ? `${icu.percent} predicted probability of unplanned ICU admission (Wanderer 2013); ${screeningWords}.${icu.notHeld.length ? ` Not in this record: ${icu.notHeld.join(", ")}.` : ""}` : "";
+  const figure = (w: NonNullable<typeof icu>) => (w.ageMissing ? `Unplanned ICU admission (Wanderer 2013): ${w.percent}.` : `${w.percent} predicted probability of unplanned ICU admission (Wanderer 2013); ${screeningWords}.`);
+  const wanderer = icu ? `${figure(icu)}${icu.notHeld.length ? ` Not in this record: ${icu.notHeld.join(", ")}.` : ""}` : "";
   let text: string | null;
   if (icu && risk.icuPlanned) text = riskAnswer(pack, risk, "icu", wanderer);
   else {
     text = riskAnswer(pack, risk, reoperation ? "reoperation" : "all");
-    if (icu) text = `${icu.percent} predicted probability of unplanned ICU admission (Wanderer 2013); ${screeningWords}.${text ? ` ${text}` : ""}${icu.notHeld.length ? ` Not in this record: ${icu.notHeld.join(", ")}.` : ""}`;
+    if (icu) text = `${figure(icu)}${text ? ` ${text}` : ""}${icu.notHeld.length ? ` Not in this record: ${icu.notHeld.join(", ")}.` : ""}`;
   }
   if (!text) return miss;
   const extra = reoperation ? [] : [
-    ...(risk.inputs.map ? [rowCite("risk-map", risk.inputs.map.t, `Lowest mean pressure ${risk.inputs.map.value}`, pack, 300000)] : []),
-    ...(risk.inputs.hr ? [rowCite("risk-hr", risk.inputs.hr.t, `Lowest heart rate ${risk.inputs.hr.value}`, pack, 300000)] : []),
+    ...(risk.inputs.map ? [rowCite("risk-map", risk.inputs.map.t, `Lowest mean pressure ${medianWords(risk.inputs.map.value)}`, pack, 300000)] : []),
+    ...(risk.inputs.hr ? [rowCite("risk-hr", risk.inputs.hr.t, `Lowest heart rate ${medianWords(risk.inputs.hr.value)}`, pack, 300000)] : []),
   ];
   return { answer: text, ids: [], extra };
 }
@@ -783,7 +784,8 @@ function answerFor(question: string, pack: CasePack): Found {
       ? { answer: item.note, ids: [item.id] }
       : miss;
   }
-  const stopwords = new Set(["about", "after", "before", "could", "does", "from", "have", "there", "these", "this", "what", "when", "where", "which", "with", "were", "was", "the", "and", "for", "are", "any", "did", "who", "how", "why", "time", "tell", "give", "happened", "said", "say", "patient", "case", "record"]);
+  // Words every question uses ("need", "bed", "patient") never pick a spoken line on their own.
+  const stopwords = new Set(["need", "needs", "needed", "bed", "beds", "patient", "she", "her", "his", "him", "about", "after", "before", "could", "does", "from", "have", "there", "these", "this", "what", "when", "where", "which", "with", "were", "was", "the", "and", "for", "are", "any", "did", "who", "how", "why", "time", "tell", "give", "happened", "said", "say", "patient", "case", "record"]);
   const terms = [...new Set(q.split(/\W+/).filter((term) => term.length > 2 && !stopwords.has(term)))];
   const quiet = new Set(["noise", "social", "teaching"]);
   const passages = [

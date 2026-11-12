@@ -80,7 +80,7 @@ export function lowestSpo2Fio2(spo2: { t: number; v: number }[], fio2: { t: numb
 // ---- Statements: given drugs, blood, labs, a central line ---------------------------------------------------------
 
 const NEGATION = /\b(?:no|not|nil|none|without|never|n't|didn't|dont|don't|wasn't|isn't|aren't|if|in case|incase|might|may|should|maybe|ready|prepare[d]?|stand ?by|plan(?:ned)?|will|shall|need(?:ed)?|want|ask(?:ed)? for|bring|get)\b/i;
-const GIVEN = /\b(?:start(?:ed|ing)?|begin|began|commenc\w*|giv(?:en|ing|e)|gave|run(?:ning)?|infus\w*|bolus\w*|push(?:ed)?|added|adding|increas\w*|hung|on)\b/i;
+const GIVEN = /\b(?:start(?:ed|ing)?|begin|began|commenc\w*|giv(?:en|ing|e)|gave|run(?:ning)?|infus\w*|bolus\w*|push(?:ed)?|added|adding|increas\w*|hung|on|going|goes|flowing|connect(?:ed|ing)?)\b/i;
 const DRUGS: { key: "norepinephrine" | "epinephrine" | "vasopressin"; name: RegExp }[] = [
   { key: "norepinephrine", name: /\b(?:nor-?adrenaline|norepinephrine|nor ?ad|noradr\w*)\b/i },
   { key: "epinephrine", name: /\b(?:adrenaline|epinephrine)\b/i },
@@ -89,10 +89,15 @@ const DRUGS: { key: "norepinephrine" | "epinephrine" | "vasopressin"; name: RegE
 /** Adrenaline in a local anaesthetic mix, a pledget or a nasal pack is not a vasopressor given. */
 const LOCAL_ADRENALINE = /\b(?:lignocaine|lidocaine|xylocaine|bupivacaine|pledget\w*|patt?ie?s?|topical|soaked|infiltrat\w*|local|cotton|nasal|packing|1\s*(?:in|:|\/)\s*\d{3,})\b/i;
 const NUMBER_WORDS: Record<string, number> = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, a: 1, single: 1 };
-const BLOOD = /\b(?:prbc|prc|rbc|packed (?:red )?cells?|red (?:blood )?cells?|blood)\b/i;
-const BLOOD_GIVEN = /\b(?:transfus\w*|giv(?:en|ing|e)|gave|started|running|hung|put|received|infus\w*|going in|went in|on the way in)\b/i;
-const LAB = /\b(?:abg|blood gas|labs?|hb check|haemoglobin|hemoglobin|lactate|sample sent)\b/i;
-const LAB_DONE = /\b(?:sent|done|came|back|result\w*|report\w*|checked|drawn|taken|send)\b/i;
+// Blood: the product words (PRBC, PRPC, packed cells, blood) and the container words (bag, unit, pint). A container word alone needs a count,
+// a giving word and no other product in the sentence (saline, fluid, heparin ...).
+const BLOOD_PRODUCT = /\b(?:prbc|prc|prpc|rbc|packed (?:red )?cells?|red (?:blood )?cells?|blood)\b/i;
+const BLOOD_CONTAINER = /\b(?:bags?|units?|pints?)\b/i;
+const NOT_BLOOD = /\b(?:saline|fluid|ringer|crystalloid|colloid|albumin|plasma|ffp|platelets?|cryo|heparin|insulin|oxytocin|mannitol|urine|drain|antibiotic|paracetamol|garbage|dustbin|specimen|oxygen|icu|burn)\b/i;
+const BLOOD_DEVICE = /\bblood (?:pump|warmer|set|line)\b/i;
+const BLOOD_GIVEN = /\b(?:transfus\w*|giv(?:en|ing|e)|gave|start(?:ed|ing)?|running|run|hung|put|received|infus\w*|going(?: in| on)?|gone (?:in|on)|went (?:in|on)|on flow|flowing|on the way in|connect(?:ed|ing)?)\b/i;
+const LAB = /\b(?:abg|apg|blood gas|labs?|hb check|hb|haemoglobin|hemoglobin|lactate|sugar report|electrolytes?|sample sent)\b/i; // "apg" is how the transcript renders ABG
+const LAB_DONE = /\b(?:sent|done|came|come|back|got|result\w*|report\w*|checked|drawn|taken|send|ready)\b/i;
 const CENTRAL = /\b(?:central line|central venous|cvc|cvp line|triple lumen|ij(?:v)? line|subclavian line|picc)\b/i;
 const CENTRAL_DONE = /\b(?:placed|inserted|in situ|secured|already|has|had|there is|present|put in|fixed|cvp)\b/i;
 
@@ -127,22 +132,38 @@ export function givenDrug(units: Unit[], key: (typeof DRUGS)[number]["key"]): Fo
   return null;
 }
 
-/** Units of red cells given: the largest count in a clear statement ("2 units of blood given"); a statement of blood given with no count is one unit. */
+/** Units of red cells given: the largest count stated in a clear statement ("2 bags have gone on", "we are giving two"), never the sum of repeats; a statement with no count is one unit. */
 export function givenBlood(units: Unit[]): Found<number> | null {
   let best: Found<number> | null = null;
+  const keep = (n: number, unit: Unit) => { if (!best || n > best.value) best = { value: n, source: unit.source, t: unit.t }; };
   for (const unit of units) {
-    if (!BLOOD.test(unit.text) || !positive(unit.text, BLOOD_GIVEN)) continue;
-    if (/\b(?:blood loss|blood pressure|bleed\w*|suction\w*|bloody)\b/i.test(unit.text) && !/\b(?:units?|bags?|prbc|prc|rbc|packed)\b/i.test(unit.text)) continue;
-    const count = /\b(\d+|one|two|three|four|five|six|seven|eight|nine|ten|a|single)\s+(?:units?|bags?|u\b|pints?)\b/i.exec(unit.text) ?? /\b(?:prbc|prc|rbc)\s*(?:x|×)?\s*(\d+)\b/i.exec(unit.text);
-    if (!count && !/\b(?:units?|bags?|prbc|prc|rbc|packed)\b/i.test(unit.text)) continue;
+    const text = unit.text;
+    if (/\?\s*$/.test(text)) continue;
+    // A blood pump or warmer being taken off is blood that was running; only a plain denial cancels it.
+    if (BLOOD_DEVICE.test(text) && !/\b(?:no|not|never|without|none)\b/i.test(text)) { keep(1, unit); continue; }
+    const product = BLOOD_PRODUCT.test(text);
+    const container = BLOOD_CONTAINER.test(text);
+    if ((!product && !container) || !positive(text, BLOOD_GIVEN)) continue;
+    if (/\b(?:blood loss|blood pressure|bleed\w*|suction\w*|bloody)\b/i.test(text) && !container && !/\b(?:prbc|prc|prpc|rbc|packed)\b/i.test(text)) continue;
+    const word = "(\\d+|one|two|three|four|five|six|seven|eight|nine|ten|a|single)";
+    const count = new RegExp(`\\b${word}\\s+(?:more\\s+)?(?:units?|bags?|u\\b|pints?)\\b`, "i").exec(text)
+      ?? /\b(?:prbc|prc|prpc|rbc)\s*(?:x|×)?\s*(\d+)\b/i.exec(text)
+      ?? new RegExp(`\\b(?:giv(?:en|ing|e)|gave|transfus\\w*|hung|put|received)\\s+(?:the\\s+)?${word}\\b`, "i").exec(text);
+    if (!product && (!count || NOT_BLOOD.test(text))) continue; // a bag or unit of something else
+    if (product && !count && !container && !/\b(?:prbc|prc|prpc|rbc|packed)\b/i.test(text)) continue; // "blood" alone is not a unit given
     const n = count ? (Number(count[1]) || NUMBER_WORDS[count[1].toLowerCase()] || 1) : 1;
-    if (!best || n > best.value) best = { value: n, source: unit.source, t: unit.t };
+    keep(n, unit);
   }
   return best;
 }
 
 export function labsSent(units: Unit[]): Found<true> | null {
-  for (const unit of units) if (LAB.test(unit.text) && positive(unit.text, LAB_DONE)) return { value: true, source: unit.source, t: unit.t };
+  for (const unit of units) {
+    if (!LAB.test(unit.text)) continue;
+    // Sent, back, or read; a request for the result ("Has my ABG report come?") shows the sample was taken.
+    const asked = /\?\s*$/.test(unit.text) && /\b(?:report|result\w*|come|came|back|ready|value)\b/i.test(unit.text) && !NEGATION.test(unit.text);
+    if (asked || positive(unit.text, LAB_DONE)) return { value: true, source: unit.source, t: unit.t };
+  }
   return null;
 }
 
@@ -156,8 +177,10 @@ export { ageOf };
 // ---- The result ------------------------------------------------------------------------------------------------
 
 export type WandererInput = { key: string; label: string; text: string; source?: RiskSource; t?: number; held: boolean };
-export type Wanderer = { logit: number; p: number; percent: string; terms: WandererTerms; inputs: WandererInput[]; notHeld: string[] };
+/** `ageMissing`: the pack holds no age, so there is no probability (p is NaN) and `percent` reads "Age not in this record". */
+export type Wanderer = { logit: number; p: number; percent: string; ageMissing: boolean; terms: WandererTerms; inputs: WandererInput[]; notHeld: string[] };
 
+export const AGE_MISSING = "Age not in this record";
 const pct = (p: number) => `${(p * 100).toFixed(1)} %`;
 
 /** The Wanderer 2013 unplanned-ICU probability of the pack. An input that is not held counts 0 and is listed in notHeld. */
@@ -229,15 +252,17 @@ export function wandererFor(pack: CasePack, context: RiskContext = {}): Wanderer
   add("length", "Case length", minutes !== null ? `${minutes} min` : null, minutes !== null);
   add("spo2Fio2", "Lowest SpO2/FiO2", ratio ? `${ratio.ratio.toFixed(2)}` : null, ratio !== null, ratio ? { t: ratio.t } : {});
   add("centralLine", "Central line", centralLine ? "Yes" : null, centralLine, context.cvp === true ? {} : stated ? { source: stated.source, ...(stated.t !== null ? { t: stated.t } : {}) } : {});
-  add("norepinephrine", "Norepinephrine given", drugs.norepinephrine ? "Yes" : null, drugs.norepinephrine !== null, drugs.norepinephrine ? { source: drugs.norepinephrine.source } : {});
-  add("epinephrine", "Epinephrine given", drugs.epinephrine ? "Yes" : null, drugs.epinephrine !== null, drugs.epinephrine ? { source: drugs.epinephrine.source } : {});
-  add("vasopressin", "Vasopressin given", drugs.vasopressin ? "Yes" : null, drugs.vasopressin !== null, drugs.vasopressin ? { source: drugs.vasopressin.source } : {});
-  add("eryUnits", "Red cell units", blood ? `${blood.value}` : null, blood !== null, blood ? { source: blood.source } : {});
-  add("labs", "Intra-operative labs", labs ? "Yes" : null, labs !== null, labs ? { source: labs.source } : {});
+  const found = <T>(item: Found<T> | null): Partial<WandererInput> => (item ? { source: item.source, ...(item.t !== null ? { t: item.t } : {}) } : {});
+  add("norepinephrine", "Norepinephrine given", drugs.norepinephrine ? "Yes" : null, drugs.norepinephrine !== null, found(drugs.norepinephrine));
+  add("epinephrine", "Epinephrine given", drugs.epinephrine ? "Yes" : null, drugs.epinephrine !== null, found(drugs.epinephrine));
+  add("vasopressin", "Vasopressin given", drugs.vasopressin ? "Yes" : null, drugs.vasopressin !== null, found(drugs.vasopressin));
+  add("eryUnits", "Red cell units", blood ? `${blood.value}` : null, blood !== null, found(blood));
+  add("labs", "Intra-operative labs", labs ? "Yes" : null, labs !== null, found(labs));
 
   const value = logit(terms);
   const p = probability(value);
-  return { logit: value, p, percent: pct(p), terms, inputs, notHeld: inputs.filter((item) => !item.held).map((item) => item.label) };
+  const ageMissing = age === null;
+  return { logit: value, p: ageMissing ? NaN : p, percent: ageMissing ? AGE_MISSING : pct(p), ageMissing, terms, inputs, notHeld: inputs.filter((item) => !item.held).map((item) => item.label) };
 }
 
 /** The screening line: the paper's threshold and whether the figure is above it. */

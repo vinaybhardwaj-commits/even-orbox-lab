@@ -35,7 +35,8 @@ import { extractiveAnswer, GENERIC_QUESTIONS } from "@/lib/assistant";
 import { loadCase } from "@/lib/load-case";
 import { recordFacts, saidBloodLoss } from "@/lib/note-agent/extras";
 import { SourceMark } from "@/components/note-source-mark";
-import { bandWords, eblWords, recordAsa, recordDrain, recordEbl, riskFor, type RiskContext, type SavedNote } from "@/lib/risk";
+import { scrubWatch } from "@/lib/watch";
+import { bandWords, medianWords, eblWords, recordAsa, recordDrain, recordEbl, riskFor, type RiskContext, type SavedNote } from "@/lib/risk";
 import { resolveNoteSheet } from "@/lib/note-agent";
 import { screeningWords, wandererFor } from "@/lib/wanderer";
 import type { NoteSeedSource, VideoSpec } from "@/lib/case-types";
@@ -1248,8 +1249,8 @@ function RiskBlock({ pack, compact = false }: { pack: CasePack; compact?: boolea
           </>
         )}
         {(risk.childAge === null || inputs.ebl) && cell("ebl", "Blood loss", inputs.ebl ? <>{eblWords(inputs.ebl.ml)}{inputs.ebl.source !== "fill" ? <SourceMark source={inputs.ebl.source} /> : null}</> : none, parts?.ebl)}
-        {cell("map", inputs.map?.kind === "cuff" ? "Lowest cuff mean pressure" : "Lowest mean pressure", inputs.map ? <>{inputs.map.value} mmHg <span className="font-mono text-[10px] font-normal text-zinc-500">at {time(inputs.map.t)}</span></> : none, parts?.map)}
-        {cell("hr", "Lowest heart rate", inputs.hr ? <>{inputs.hr.value} per minute <span className="font-mono text-[10px] font-normal text-zinc-500">at {time(inputs.hr.t)}</span></> : none, parts?.hr)}
+        {cell("map", inputs.map?.kind === "cuff" ? "Lowest cuff mean pressure" : "Lowest mean pressure", inputs.map ? <>{medianWords(inputs.map.value)} mmHg <span className="font-mono text-[10px] font-normal text-zinc-500">at {time(inputs.map.t)}</span></> : none, parts?.map)}
+        {cell("hr", "Lowest heart rate", inputs.hr ? <>{medianWords(inputs.hr.value)} per minute <span className="font-mono text-[10px] font-normal text-zinc-500">at {time(inputs.hr.t)}</span></> : none, parts?.hr)}
         {risk.childAge !== null && inputs.minutes !== null && cell("minutes", "Minutes on the table", <>{inputs.minutes} min</>)}
         {risk.childAge === null && (
           <>
@@ -1270,7 +1271,7 @@ function RiskBlock({ pack, compact = false }: { pack: CasePack; compact?: boolea
       {risk.after && <p data-risk="after" className={`border-t border-zinc-200 text-xs text-zinc-700 ${pad}`}>{risk.after}</p>}
       {icu && (
         <div data-wanderer className={`border-t border-zinc-200 ${pad}`}>
-          <p className="text-xs text-zinc-700"><span className="font-semibold text-zinc-900">Unplanned ICU admission (Wanderer 2013): <span data-wanderer-p>{icu.percent}</span></span>{" "}<span data-wanderer-threshold className="ml-3 font-mono text-[10px] text-zinc-500">{screeningWords}</span></p>
+          <p className="text-xs text-zinc-700"><span className="font-semibold text-zinc-900">Unplanned ICU admission (Wanderer 2013): <span data-wanderer-p>{icu.percent}</span></span>{" "}{!icu.ageMissing && <span data-wanderer-threshold className="ml-3 font-mono text-[10px] text-zinc-500">{screeningWords}</span>}</p>
           <ul data-wanderer-inputs className="mt-1 flex flex-wrap gap-x-4 gap-y-0.5 text-[11px] text-zinc-600">
             {icu.inputs.filter((item) => item.held).map((item) => <li key={item.key} data-wanderer-input={item.key}>{item.label} {item.text}{item.source ? <SourceMark source={item.source === "fill" ? "none" : item.source} /> : null}{item.t !== undefined ? <> <span className="ml-1 font-mono text-[10px] text-zinc-500">at {time(item.t)}</span></> : null}</li>)}
           </ul>
@@ -1526,7 +1527,7 @@ function WhatChanged({ pack, onOpen }: { pack: CasePack; onOpen: (clip: Clip) =>
 }
 
 function PacuWatch({ pack, onOpen }: { pack: CasePack; onOpen: (clip: Clip) => void }) {
-  const items = pack.role?.pacu_watch ?? pack.watchlist.map((item) => item.detail);
+  const items = (pack.role?.pacu_watch ?? pack.watchlist.map((item) => item.detail)).map((item) => scrubWatch(pack, item));
   // role.json may carry one event id per watch item; when it does, the item seeks to that event.
   const ids = pack.role?.pacu_watch_event_ids;
   const linked = Array.isArray(ids) && ids.length === items.length ? ids : [];
