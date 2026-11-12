@@ -2237,29 +2237,26 @@ check("RT6 no age held: no probability; the line reads Age not in this record; t
 });
 
 // ---- demo-scores: r22 (R22-.., R23-.., R24-..). Made-up sentences only; no transcript text from any pack.
-const NEG_DRUG = ["Let's connect, except norad.", "Connect everything except the noradrenaline.", "Norad syringe is on the trolley.", "Keep norad ready.", "Load adrenaline.", "Norad is there.", "Hold the norad.", "Stop norad now.", "Excluding noradrenaline, connect all.", "Everything other than vasopressin is connected.", "Apart from norad, start the rest.", "Without noradrenaline we managed.", "The vasopressin is on the shelf.", "Turn off the norad.", "Adrenaline vial is on the tray.", "Do not start vasopressin.", "Noradrenaline infusion is ready on the pump, not started.", "Syringe of norad is there on the table.", "Vasopressin if needed.", "Is the norad on?"];
-const POS_DRUG = ["Put the patient on norad.", "Norad is on at 5.", "On 6 ml per hour of norad.", "Start noradrenaline now.", "We are giving noradrenaline.", "Noradrenaline running at 4.", "Norepinephrine infusion started.", "Vasopressin given, one unit bolus.", "Vasopressin is running.", "Adrenaline bolus given.", "Epinephrine pushed.", "Increase the norad to 8.", "Norad going in at 3 ml.", "Connected the norad and started.", "We gave vasopressin.", "Noradrenaline infusion hung and running.", "Adrenaline infusion started at 2.", "Started the norad.", "Added vasopressin to the line.", "Norad is on at 10 now."];
-const NEG_BLOOD = ["Disconnect the blood pump.", "Disconnect the blood warmer.", "Two bags of blood going to the bank.", "Send the blood back.", "Return the two bags.", "Connect the blood set.", "Blood warmer is switched on.", "Keep blood ready.", "Do not give blood.", "Blood pressure is low.", "Give two units of heparin.", "Two units of blood returned to the bank.", "Excluding blood, connect everything.", "Without blood we continue.", "Is blood being given?", "Blood loss is about 300.", "Take the blood line out.", "Bring two units of blood.", "Two bags of saline running.", "Send two units back to the blood bank."];
-const POS_BLOOD = [["Two units of blood are running.", 2], ["We are giving two bags of blood.", 2], ["PRBC 3 units started.", 3], ["One unit of blood has gone in.", 1], ["Giving the blood, 2 units.", 2], ["Three bags of blood hung.", 3], ["Transfusing one unit of packed cells.", 1], ["PRBC x 2 running.", 2], ["Two units of PRBC given.", 2], ["Started the packed cells.", 1], ["Two bags have gone on, blood.", 2], ["Giving two units of red cells.", 2], ["One bag of PRBC infusing.", 1], ["Four units of blood transfused.", 4], ["The blood bank sent two units, giving now.", 2], ["Two units of blood were given.", 2], ["Blood is running, 2 units.", 2], ["PRBC is going in, one unit.", 1], ["Three units of red cells given.", 3], ["Two bags of blood have gone in.", 2]];
-const NEG_LAB = ["Sugar report came yesterday.", "The report from last week is old.", "Pre-op labs are in the file.", "Old report shows anaemia.", "Previous ABG was normal.", "ABG not sent.", "No labs sent.", "Send the lab sample if needed.", "Excluding labs, nothing else was sent.", "Without an ABG we continue.", "Pre-operative Hb was low.", "Is the ABG done?", "Hb from the ward was 9.", "Last time the lactate was high.", "Day before surgery the electrolytes were done.", "Labs are planned for later.", "We may send an ABG.", "Outside report shows a low Hb.", "Yesterday's ABG came back.", "Do not send labs."];
-const POS_LAB = ["ABG sent.", "Send an ABG now.", "The Hb result is back.", "Lactate came back high.", "Blood gas report came.", "Has my ABG report come?", "Electrolytes done.", "ABG done, result is in.", "Sample sent for Hb.", "Labs sent from the table.", "The sugar report came.", "I got one APG.", "ABG checked.", "Haemoglobin report came back.", "Lactate result got.", "Labs came back fine.", "ABG drawn and sent.", "Hb check done.", "Lactate sent.", "Blood gas taken and sent."];
-check("R22-1 drugs: 20 negatives count nothing, 20 positives count (made-up sentences)", () => {
+// The detector table (sentence, category, expected) is scripts/fixtures/given-statements.json, made-up sentences only; the sentence classifier bench reads the same file.
+const GIVEN_TABLE = JSON.parse(readFileSync(join(root, "scripts/fixtures/given-statements.json"), "utf8"));
+const rowsOf = (category, negative) => GIVEN_TABLE.filter((row) => row.category === category && (row.expected === null) === negative);
+check("R22-1 drugs: every negative of the table counts nothing, every positive counts (made-up sentences)", () => {
   const { givenDrug } = wmNeed();
-  for (const line of NEG_DRUG) for (const key of ["norepinephrine", "epinephrine", "vasopressin"]) assert.equal(givenDrug(sentencesU(line), key), null, `${key}: ${line}`);
-  for (const line of POS_DRUG) {
-    const key = /vasopressin/i.test(line) ? "vasopressin" : /\b(?:adrenaline|epinephrine)\b/i.test(line) && !/nor/i.test(line) ? "epinephrine" : "norepinephrine";
-    assert.ok(givenDrug(sentencesU(line), key), `${key}: ${line}`);
-  }
+  assert.ok(rowsOf("drug", true).length >= 36 && rowsOf("drug", false).length >= 30);
+  for (const { sentence } of rowsOf("drug", true)) for (const key of ["norepinephrine", "epinephrine", "vasopressin"]) assert.equal(givenDrug(sentencesU(sentence), key), null, `${key}: ${sentence}`);
+  for (const { sentence, expected } of rowsOf("drug", false)) assert.ok(givenDrug(sentencesU(sentence), expected), `${expected}: ${sentence}`);
 });
-check("R22-2 blood: 20 negatives count nothing, 20 positives give the stated count", () => {
+check("R22-2 blood: every negative of the table counts nothing, every positive gives the stated count", () => {
   const { givenBlood } = wmNeed();
-  for (const line of NEG_BLOOD) assert.equal(givenBlood(sentencesU(line)), null, line);
-  for (const [line, n] of POS_BLOOD) assert.equal(givenBlood(sentencesU(line))?.value, n, line);
+  assert.ok(rowsOf("blood", true).length >= 28 && rowsOf("blood", false).length >= 26);
+  for (const { sentence } of rowsOf("blood", true)) assert.equal(givenBlood(sentencesU(sentence)), null, sentence);
+  for (const { sentence, expected } of rowsOf("blood", false)) assert.equal(givenBlood(sentencesU(sentence))?.value, expected, sentence);
 });
-check("R22-3 labs: 20 negatives (another day, plan, denial) count nothing, 20 positives count", () => {
+check("R22-3 labs: every negative of the table (another day, plan, denial) counts nothing, every positive counts", () => {
   const { labsSent } = wmNeed();
-  for (const line of NEG_LAB) assert.equal(labsSent(sentencesU(line)), null, line);
-  for (const line of POS_LAB) assert.ok(labsSent(sentencesU(line)), line);
+  assert.ok(rowsOf("lab", true).length >= 27 && rowsOf("lab", false).length >= 25);
+  for (const { sentence } of rowsOf("lab", true)) assert.equal(labsSent(sentencesU(sentence)), null, sentence);
+  for (const { sentence } of rowsOf("lab", false)) assert.ok(labsSent(sentencesU(sentence)), sentence);
 });
 check("R22-4 the reviewer's probes: except norad, norad syringe on the trolley, blood warmer, bags to the bank, report from yesterday", () => {
   const { givenBlood, givenDrug, labsSent } = wmNeed();
@@ -2288,6 +2285,11 @@ const EBL_TABLE = [
   ["Expected blood loss 500 mL", null], ["Allowable 1200 mL", null], ["Expected blood loss, 500 mL", null], ["expected blood loss of 250 to 300 mL", null],
   ["Blood loss 250 mL. Drain 100 mL. Urine 400 mL", 250], ["Saline 500 mL, blood loss 150 mL", 150], ["Blood loss: approx. 800 mL.", 800], ["1,500 ml", 1500], ["1 200 ml", 1200], ["1,2 L", 1200], ["0.5 L", 500], ["EBL: 1100", 1100],
   ["Urine 200 mL", null], ["Drain 100 mL", null], ["Blood loss less than predicted, 350 mL", 350],
+  // r27 (R27): "(" ")" and "but" break clauses; a forecast or comparison word drops only the number it directly qualifies. The first 3 are the reviewer's.
+  ["Blood loss less than expected at 400 mL", 400], ["EBL 600 mL (expected 300 mL)", 600], ["Expected 300 mL but blood loss was 650 mL", 650],
+  ["Blood loss 700 mL (anticipated 500 mL)", 700], ["Blood loss was more than expected at 800 mL", 800], ["Blood loss 450 mL, as expected", 450], ["Blood loss 450 mL as expected", 450],
+  ["Planned 500 mL but lost 900 mL", 900], ["Expected 500 mL (blood loss 750 mL)", 750], ["Blood loss 300 mL (urine 600 mL)", 300], ["Allowable blood loss 900 mL", null],
+  ["Expected blood loss 500 mL (ebl 350 mL)", 350], ["Blood loss higher than predicted at 1.5 L", 1500], ["500 mL expected, blood loss 400 mL", 400], ["Likely blood loss 600 mL", null],
 ];
 check("R23-1 blood loss parse: the quantity attached to the blood-loss words; ranges give the upper bound; a forecast drops only its own clause", () => {
   const { parseEblMl } = need();
@@ -2345,9 +2347,9 @@ check("R24-4 the real packs: Night answers agree with the block (ASA, red cells,
     if (r.childAge !== null) { assert.ok(!/Surgical Apgar|%/.test(night("What score did the surgery get?", pk, {}))); assert.equal(night("How much blood was lost?", pk, {}), "Not in this record."); }
   }
 });
-check("R24-5 the header EBL tile reads the saved note first, only for a Blood loss line with a quantity that is not a repeat of a heard sentence", () => {
+check("R24-5 the header EBL tile reads the saved note first, only for a Blood loss line with a quantity (r27: heard or typed, one resolver with the block)", () => {
   const ui = readFileSync(join(root, "src/components/or-box.tsx"), "utf8");
-  assert.ok(/const savedLine = savedEbl\(saved\);/.test(ui) && /lineSource !== "heard"/.test(ui) && /headerAsa\(pack\)/.test(ui));
+  assert.ok(/noteEbl\(pack, saved\)/.test(ui) && /headerAsa\(pack\)/.test(ui));
   const { savedEbl, headerAsa } = need();
   assert.equal(savedEbl({ lines: [{ slot: "findings", text: "x 900 mL" }, { slot: "blood_loss", text: "Blood loss 900 mL.", source: "ot_note" }] }).ml, 900);
   assert.equal(savedEbl({ lines: [{ slot: "blood_loss", text: "Blood loss was minimal." }] }), null);
@@ -2355,6 +2357,23 @@ check("R24-5 the header EBL tile reads the saved note first, only for a Blood lo
   assert.equal(savedEbl(null), null);
   assert.deepEqual(headerAsa(withRecord(ICU_RECORD)), { text: "ASA 3", source: "pac" });
   assert.equal(headerAsa(synth({ meta: { asa: "Not in this pack" } })), null);
+});
+
+check("R28-1 one blood loss resolver for the tile and the block: a saved Blood loss line with a quantity is the note (typed or heard source) and outranks meta.record; a line with no quantity is no value", () => {
+  const { noteEbl, resolveInputs } = need();
+  const ui = readFileSync(join(root, "src/components/or-box.tsx"), "utf8");
+  assert.ok(/noteEbl\(pack, saved\)/.test(ui) && !/lineSource/.test(ui), "the tile reads noteEbl and does not exclude heard lines");
+  const pack = withRecord(ICU_RECORD);
+  for (const source of ["ot_note", "heard", undefined]) {
+    const saved = { lines: [{ slot: "blood_loss", text: "Blood loss 900 mL", source }] };
+    assert.deepEqual(noteEbl(pack, saved), { ml: 900, source: "ot_note" }, String(source));
+    const block = resolveInputs(pack, { saved }).ebl;
+    assert.equal(block.ml, 900); assert.equal(block.source, "ot_note");
+  }
+  const heardOnly = { lines: [{ slot: "blood_loss", text: "The bleeding was controlled", source: "heard" }] };
+  assert.deepEqual(noteEbl(pack, heardOnly), { ml: 1800, source: "ot_note" }, "a heard sentence with no quantity falls to the record");
+  assert.equal(noteEbl(pack, null).ml, 1800);
+  assert.equal(noteEbl({ meta: {} }, heardOnly), null);
 });
 
 console.log(failures ? `\n${failures} check(s) FAILED` : "\nall checks passed");

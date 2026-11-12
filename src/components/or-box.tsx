@@ -36,7 +36,7 @@ import { loadCase } from "@/lib/load-case";
 import { recordFacts, saidBloodLoss } from "@/lib/note-agent/extras";
 import { SourceMark } from "@/components/note-source-mark";
 import { scrubWatch } from "@/lib/watch";
-import { bandWords, medianWords, eblWords, headerAsa, recordDrain, recordEbl, riskFor, savedEbl, type RiskContext, type SavedNote } from "@/lib/risk";
+import { bandWords, medianWords, eblWords, headerAsa, recordDrain, noteEbl, riskFor, type RiskContext, type SavedNote } from "@/lib/risk";
 import { resolveNoteSheet } from "@/lib/note-agent";
 import { screeningWords, wandererFor } from "@/lib/wanderer";
 import type { NoteSeedSource, VideoSpec } from "@/lib/case-types";
@@ -1125,11 +1125,9 @@ function captureSummary(pack: CasePack) {
 function EncounterHeader({ pack, role }: { pack: CasePack; role: Role }) {
   // The EBL as the risk block reads it: a saved note line filed as the Blood loss element with a quantity; else the record; else the pack; else the one said in the room.
   const saved = useContext(SavedNoteContext);
-  // A saved line that only repeats a sentence heard in the room keeps the tile's said-in-the-room reading (N24).
-  const savedLine = savedEbl(saved);
-  const fromSaved = savedLine && savedLine.lineSource !== "heard" ? savedLine : null;
-  const fromRecord = recordEbl(pack);
-  const recordedEbl = fromSaved ? { value: eblWords(fromSaved.ml), source: "ot_note" as const } : fromRecord ? { value: `${fromRecord.ml} mL`, source: fromRecord.source } : held(pack.meta.ebl) ? { value: pack.meta.ebl, source: "none" as const } : null;
+  // One resolver with the block (noteEbl): a saved Blood loss line with a quantity is the note, whatever proposal it came from; a line with no quantity is no value (N24).
+  const first = noteEbl(pack, saved);
+  const recordedEbl = first ? { value: eblWords(first.ml), source: first.source } : held(pack.meta.ebl) ? { value: pack.meta.ebl, source: "none" as const } : null;
   const ebl = recordedEbl ?? saidBloodLoss(pack.manifest, pack.noteSeed, pack.transcript, pack.events, recordFacts(pack.manifest, pack.meta));
   const source = sourceFact(pack);
   const drainRecord = recordDrain(pack);
@@ -1308,7 +1306,7 @@ function LastRecorded({ pack }: { pack: CasePack }) {
 }
 
 function Metric({ label, value, mark }: { label: string; value: string; mark?: NoteSeedSource | "pac" }) {
-  return <div className="min-w-20 px-3 py-2"><p className="font-mono text-[9px] uppercase tracking-wider text-zinc-400">{label}</p><p className="mt-1 text-xs font-semibold text-zinc-800">{value}{mark ? <SourceMark source={mark} /> : null}</p></div>;
+  return <div className="min-w-20 px-3 py-2" data-metric={label}><p className="font-mono text-[9px] uppercase tracking-wider text-zinc-400">{label}</p><p className="mt-1 text-xs font-semibold text-zinc-800">{value}{mark ? <SourceMark source={mark} /> : null}</p></div>;
 }
 function Fact({ label, value, alert }: { label: string; value: string; alert?: boolean }) {
   return <div className="px-4 py-3 sm:px-5"><p className="font-mono text-[9px] uppercase tracking-wider text-zinc-400">{label}</p><p className={`mt-1 text-xs font-semibold ${alert ? "text-amber-700" : "text-zinc-800"}`}>{value}</p></div>;

@@ -155,17 +155,19 @@ const LOSS_WORDS = /\b(?:blood loss|ebl|bleeding|bled|loss|lost)\b/i;
 const OTHER_FLUID = /\b(?:urine|uop|drain\w*|saline|fluids?|ringer\w*|crystalloid|colloid|irrigation|intake|output|ascites|aspirate|pus)\b/i;
 /** "More than expected" states what happened; a bare forecast word does not. */
 const COMPARED = /\b(?:more|less|higher|lower|greater|worse|bigger|smaller|than|exceed\w*|beyond|over)\b/i;
-const CLAUSE_BREAK = /;|\n+|(?<!\b(?:approx|appx|est|ca|abt))\.(?=\s|$)|,\s+/i;
+const CLAUSE_BREAK = /;|\n+|[()]|\bbut\b|(?<!\b(?:approx|appx|est|ca|abt))\.(?=\s|$)|,\s+/i;
+/** A comparison right before the forecast word ("less than expected at 400 mL", "as expected"): the number after it is what happened. */
+const COMPARES_FORECAST = /\b(?:more|less|higher|lower|greater|worse|bigger|smaller|than|as|exceed\w*|beyond|over|under|below|above)\s+(?:the\s+|what\s+was\s+)?$/i;
 const isLitres = (unit: string | undefined) => (unit ? /^l/i.test(unit) && !/^ml/i.test(unit) : false);
 
 /** The quantities of a clause in mL, each with where it starts. */
-function amountsIn(clause: string): { ml: number; at: number }[] {
+function amountsIn(clause: string): { ml: number; at: number; end: number }[] {
   return [...clause.matchAll(AMOUNT)].map((m) => {
     if (m[3] !== undefined) {
       const ml = (digits: string, unit: string | undefined) => amountOf(digits) * (isLitres(unit) ? 1000 : 1);
-      return { ml: Math.max(ml(m[1], m[2] ?? m[4]), ml(m[3], m[4])), at: m.index ?? 0 };
+      return { ml: Math.max(ml(m[1], m[2] ?? m[4]), ml(m[3], m[4])), at: m.index ?? 0, end: (m.index ?? 0) + m[0].length };
     }
-    return { ml: amountOf(m[5]) * (isLitres(m[6]) ? 1000 : 1), at: m.index ?? 0 };
+    return { ml: amountOf(m[5]) * (isLitres(m[6]) ? 1000 : 1), at: m.index ?? 0, end: (m.index ?? 0) + m[0].length };
   });
 }
 
@@ -178,14 +180,19 @@ export function parseEblMl(text: string | null | undefined): number | null {
   let loose: number | null = null;
   let pending = false;
   for (const clause of value.split(CLAUSE_BREAK).map((part) => part.trim()).filter(Boolean)) {
-    const forecast = EXPECTED.test(clause);
-    const amounts = amountsIn(clause);
+    // A forecast word drops only the number it directly qualifies: the quantity after it, or one right before it ("500 mL expected").
+    // After a comparison ("less than expected at 400 mL") it is no forecast: the number is what happened.
+    const fm = EXPECTED.exec(clause);
+    const forecast = fm !== null && !COMPARES_FORECAST.test(clause.slice(0, fm.index));
+    const qualifies = (item: { at: number; end: number }) => forecast && fm !== null && (item.at >= fm.index || /^\s*(?:is\s+|was\s+)?$/.test(clause.slice(item.end, fm.index)));
+    const amounts = amountsIn(clause).filter((item) => !qualifies(item));
     // No unit: a number the words point at ("approx 500", "~500", "blood loss 300").
-    const bare = amounts.length ? null : /(?:approx\w*\.?|about|around|~|\bebl\b|blood loss|loss)\s*:?\s*(\d+(?:\.\d+)?)\s*\.?\s*$/i.exec(clause);
+    const bareHit = amountsIn(clause).length ? null : /(?:approx\w*\.?|about|around|~|\bebl\b|blood loss|loss)\s*:?\s*(\d+(?:\.\d+)?)\s*\.?\s*$/i.exec(clause);
+    const bare = bareHit && !(forecast && fm !== null && bareHit.index + bareHit[0].length > fm.index) ? bareHit : null;
     const loss = LOSS_WORDS.exec(clause);
     const wasPending = pending;
     pending = forecast && !COMPARED.test(clause) && !amounts.length && !bare;
-    if (forecast) continue; // a forecast drops only the number in its own clause
+    if (forecast && !amounts.length && !bare) continue; // nothing left in a forecast clause
     if (amounts.length) {
       if (loss) attached = (amounts.find((item) => item.at >= loss.index) ?? amounts[amounts.length - 1]).ml;
       else if (!OTHER_FLUID.test(clause) && !wasPending) loose = amounts[amounts.length - 1].ml;
@@ -339,6 +346,18 @@ export function savedEbl(saved: SavedNote | undefined): { ml: number; text: stri
 }
 
 /**
+ * The first two steps of the blood loss resolver, shared by the header tile and the risk block (one resolver, one value, one mark): a Blood loss
+ * line saved in the note with a parsed quantity counts as the note whatever proposal it came from (the surgeon saved it), then meta.record.
+ * A saved line with no parsed quantity never becomes a value.
+ */
+export function noteEbl(pack: Pick<CasePack, "meta">, saved: SavedNote | undefined): { ml: number; source: "ot_note" | "pac" } | null {
+  const fromSaved = savedEbl(saved);
+  if (fromSaved) return { ml: fromSaved.ml, source: "ot_note" };
+  const fromRecord = recordEbl(pack);
+  return fromRecord ? { ml: fromRecord.ml, source: fromRecord.source } : null;
+}
+
+/**
  * Every input of the score with its source. Blood loss: OT note (saved note, else the pack's note seed, else meta.ebl), then the
  * anaesthesia note (meta.anaesthesia.ebl), then speech, then the pack's fill value. Lowest MAP and lowest HR: the 5-minute block
  * medians of the rows inside the patient window after the bounds and the artefact rule.
@@ -350,10 +369,8 @@ export function resolveInputs(pack: CasePack, context: RiskContext = {}): RiskIn
     const ml = parseEblMl(text);
     if (ebl === null && ml !== null) ebl = { ml, text: text!.trim(), source };
   };
-  const fromSaved = savedEbl(saved);
-  if (fromSaved) ebl = { ml: fromSaved.ml, text: fromSaved.text, source: "ot_note" };
-  const fromRecord = recordEbl(pack);
-  if (ebl === null && fromRecord) ebl = { ml: fromRecord.ml, text: eblWords(fromRecord.ml), source: fromRecord.source };
+  const first = noteEbl(pack, saved);
+  if (first) ebl = { ml: first.ml, text: eblWords(first.ml), source: first.source };
   for (const item of pack.noteSeed?.items ?? []) if (item.slot === "blood_loss" && item.source === "ot_note") take(item.value ?? item.text, "ot_note");
   if (held(pack.meta.ebl)) take(pack.meta.ebl, "ot_note");
   const anaesthesia = pack.meta.anaesthesia?.ebl;

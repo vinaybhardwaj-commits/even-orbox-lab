@@ -2745,8 +2745,8 @@ await check("N24 a recorded case with no seed offers what was said in the room u
   assert.ok(!/\bEBL\b/.test(none), "nothing said, nothing shown for EBL");
   await surgeon("np-n24");
   const header = (await page.locator("main").first().innerText()).replace(/\s+/g, " ");
-  assert.match(header, /EBL 1\.2 litres/i, "the said value");
-  assert.equal(await page.locator("[data-source-mark=heard]").first().isVisible(), true);
+  assert.match(header, /EBL 1200 mL/i, "r27: a Blood loss line saved in the note (from a heard proposal, with a quantity) is the note's value");
+  assert.equal(await page.locator("[data-metric=EBL] [data-source-mark=ot_note]").first().isVisible(), true);
 });
 
 // ---- waves: contract 1.5 routes and the monitor strip (FIXTURE pack: synthetic, 3 minutes; ecg_v has no minute 1, co2 no minute 2, abp is missing 20-25 s)
@@ -3307,6 +3307,46 @@ await check("MK1 the film's burned-in date is covered: the pack's video.masks (o
     }
     assert.ok(sizes[0] / sizes[1] > 1.5, `${item.id}: the patch scales with the video box (${sizes})`);
   }
+});
+
+// ---- r27 R28: the header blood-loss tile and the risk block read one resolver (a saved Blood loss line with a quantity is the note, typed or heard)
+await check("R28-UI a saved Blood loss line shows the same value and mark on the tile (Surgeon, PACU) and in the block (PACU, Night): typed 900 mL on every real pack, a heard proposal with a quantity on the fixture", async () => {
+  const tileOf = async () => page.evaluate(() => {
+    const tile = document.querySelector("[data-metric=EBL]");
+    return tile ? { text: tile.querySelector("p:last-child").firstChild?.textContent?.trim() ?? "", mark: tile.querySelector("[data-source-mark]")?.getAttribute("data-source-mark") ?? null } : null;
+  });
+  const seen = async (id, want) => {
+    await page.goto(url, { waitUntil: "load" }); await page.waitForTimeout(800);
+    if (id !== (await page.locator("#case-select option").first().getAttribute("value"))) await page.selectOption("#case-select", id);
+    await page.waitForTimeout(600);
+    for (const role of ["Surgeon", "PACU", "Night"]) {
+      await page.getByRole("button", { name: role, exact: true }).click();
+      await page.waitForTimeout(900);
+      // the Night view has the block and no header tile
+      if (role !== "Night") { const tile = await tileOf(); assert.deepEqual(tile, { text: want, mark: "ot_note" }, `${id} ${role}: tile ${JSON.stringify(tile)}`); }
+      if (role !== "Surgeon") {
+        await page.waitForSelector("[data-risk-block]", { timeout: 8000 });
+        const block = await readRisk();
+        assert.ok(block.ebl && block.ebl.toLowerCase().startsWith(`blood loss ${want}`.toLowerCase()), `${id} ${role}: block ${block.ebl}`);
+        assert.equal(block.mark, "ot_note", `${id} ${role}: block mark`);
+      }
+    }
+  };
+  // heard source with a quantity (np-n24 holds the saved heard line from N24)
+  const heard = await noteGet("np-n24", "r28-heard");
+  assert.equal(lineIn(heard.state, "blood_loss")[0]?.source, "heard");
+  await seen("np-n24", "1200 mL");
+  let typedPacks = 0;
+  for (const item of riskPacks) {
+    const meta = JSON.parse(readFileSync(join(priv, item.id, "meta.json"), "utf8"));
+    if (meta.record?.age_years < 16) continue;
+    const put = await npPost(item.id, { text: "Blood loss 900 mL." }, `r28-${item.id}`);
+    assert.equal(put.status, 200, item.id);
+    assert.ok(lineIn(put.json.state, "blood_loss").some((line) => /900 mL/.test(line.text)), `${item.id}: filed under Blood loss`);
+    await seen(item.id, "900 mL");
+    typedPacks += 1;
+  }
+  assert.ok(typedPacks >= 1);
 });
 
 // (a refused stale request is an HTTP 409 the browser logs; the check that causes it expects it)

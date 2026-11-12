@@ -80,7 +80,7 @@ export function lowestSpo2Fio2(spo2: { t: number; v: number }[], fio2: { t: numb
 // ---- Statements: given drugs, blood, labs, a central line ---------------------------------------------------------
 
 const NEGATION = /\b(?:no|not|nil|none|without|never|n't|didn't|dont|don't|wasn't|isn't|aren't|if|in case|incase|might|may|should|maybe|ready|prepare[d]?|stand ?by|plan(?:ned)?|will|shall|need(?:ed)?|want|ask(?:ed)? for|bring|get)\b/i;
-const GIVEN = /\b(?:start(?:ed|ing)?|begin|began|commenc\w*|giv(?:en|ing|e)|gave|run(?:ning)?|infus\w*|bolus\w*|push(?:ed)?|added|adding|increas\w*|hung|going|goes|flowing|connect(?:ed|ing)?)\b/i;
+const GIVEN = /\b(?:start(?:ed|ing)?|begin|began|commenc\w*|giv(?:en|ing|e)|gave|run(?:ning)?|infus\w*|bolus\w*|push(?:ed)?|added|adding|increas\w*|hung|going|goes|flowing|connect(?:ed|ing)?|continu\w*|still (?:on|running|going))\b/i;
 const DRUGS: { key: "norepinephrine" | "epinephrine" | "vasopressin"; name: RegExp }[] = [
   { key: "norepinephrine", name: /\b(?:nor-?adrenaline|norepinephrine|nor ?ad|noradr\w*)\b/i },
   { key: "epinephrine", name: /\b(?:adrenaline|epinephrine)\b/i },
@@ -95,14 +95,19 @@ const BLOOD_PRODUCT = /\b(?:prbc|prc|prpc|rbc|packed (?:red )?cells?|red (?:bloo
 const BLOOD_CONTAINER = /\b(?:bags?|units?|pints?)\b/i;
 const NOT_BLOOD = /\b(?:saline|fluid|ringer|crystalloid|colloid|albumin|plasma|ffp|platelets?|cryo|heparin|insulin|oxytocin|mannitol|urine|drain|antibiotic|paracetamol|garbage|dustbin|specimen|oxygen|icu|burn)\b/i;
 const BLOOD_DEVICE = /\bblood (?:pump|warmer|set|line)\b/i;
-const BLOOD_GIVEN = /\b(?:transfus\w*|giv(?:en|ing|e)|gave|start(?:ed|ing)?|running|run|hung|put|received|infus\w*|going(?: in| on)?|gone (?:in|on)|went (?:in|on)|on flow|flowing|on the way in|connect(?:ed|ing)?)\b/i;
+const BLOOD_GIVEN = /\b(?:transfus\w*|giv(?:en|ing|e)|gave|start(?:ed|ing)?|running|run|hung|put|received|infus\w*|going(?: in| on)?|gone (?:in|on)|went (?:in|on)|on flow|flowing|on the way in|connect(?:ed|ing)?|continu\w*|still (?:on|running|going))\b/i;
 const LAB = /\b(?:abg|apg|blood gas|labs?|hb check|hb|haemoglobin|hemoglobin|lactate|sugar report|electrolytes?|sample sent)\b/i; // "apg" is how the transcript renders ABG
 /** Words that take the drug, blood or lab that follows them out of this patient's record: "except norad", "hold norad", "without blood". Read in the same clause, before the word. */
 const EXCLUDE = /\b(?:except|excluding|exclude|other than|apart from|without|not|no|hold|holding|stop|stopped|stopping|off)\b/i;
 /** Blood going away from the patient, or never used. */
 const BLOOD_AWAY = /\b(?:to the (?:blood )?bank|back to (?:the )?(?:blood )?(?:bank|lab|store|fridge)|(?:send|sending|sent|take|taking|taken)\b[^.;,]{0,20}\bback|return\w*|wasted?|discard\w*|unused)\b/i;
 /** A lab report from another day or another place is not an intra-operative lab. */
-const LAB_OTHER_DAY = /\b(?:yesterday|last (?:week|month|night|time)|day before|previous\w*|earlier (?:admission|report)|pre-?op\w*|pre-?operative|before surgery|old (?:report|result|abg|lab|labs|sample)s?|outside (?:report|lab)|from (?:the )?(?:ward|home))\b/i;
+const OTHER_DAY = /\b(?:yesterday|last (?:week|month|night|time)|day before|previous\w*|earlier (?:admission|report)|pre-?op\w*|pre-?operative|before surgery|old (?:report|result|abg|lab|labs|sample)s?|outside (?:report|lab)|(?:from|in|on|at) (?:the )?(?:ward|home))\b/i;
+/** A plan or a future form: not given yet. "going to start", "to be sent", "tomorrow", "in ICU" with a future form. */
+const FUTURE = /\b(?:going to (?:start|give|send|do|be|run|put|hang|hung|use|need|take|connect|begin|transfuse)|(?:is|are|am) to (?:start|give|send|do|be|run|put|hang|use|take|connect|begin)|to be (?:started|given|sent|done|run|put|hung|used|transfused|checked|taken|drawn|connected|begun|repeated)|tomorrow|tonight|later|soon|next (?:hour|day|time)|after (?:the )?(?:surgery|case|operation))\b/i;
+/** Equipment words: with only a weak giving word ("going", "connected", "hung") the line is about the kit, not the patient. */
+const EQUIPMENT = /\b(?:pumps?|syringes?|giving sets?|sets?|vials?|ampoules?|primed|priming|prime|trolley|tray|shelf|driver|cassette|drawn up|diluted|loaded|stand)\b/i;
+const WEAK_GIVEN = /^(?:going|goes|connect\w*|hung)$/i;
 const LAB_DONE = /\b(?:sent|done|came|come|back|got|result\w*|report\w*|checked|drawn|taken|send|ready)\b/i;
 const CENTRAL = /\b(?:central line|central venous|cvc|cvp line|triple lumen|ij(?:v)? line|subclavian line|picc)\b/i;
 const CENTRAL_DONE = /\b(?:placed|inserted|in situ|secured|already|has|had|there is|present|put in|fixed|cvp)\b/i;
@@ -124,14 +129,51 @@ export function statementUnits(pack: CasePack, context: RiskContext): Unit[] {
   return units;
 }
 
-/** A clear statement: the verb is there, no negation, condition or plan, and it is not a question. */
+/** A clear statement (central line): the verb is there, no negation, condition or plan, and it is not a question. */
 const positive = (text: string, verb: RegExp) => verb.test(text) && !NEGATION.test(text) && !/\?\s*$/.test(text);
 
-/** Whether a name is stated without a word of exclusion before it in its clause. */
+/** A negation word is read in its own clause: "No change, norad continues" is not a denial. Phrases that only look like denials are put in plain words first. */
+const normalize = (text: string) => text
+  .replace(/\b(?:nothing|none|nobody|no one|no other\w*)\s+(?:except|but|other than|apart from|besides)\b/gi, "only")
+  .replace(/(?:\b(?:not|never)|n't)\s+(?:been\s+)?(?:stopped|stopping|switched off|turned off|discontinued|weaned off|removed|disconnected|changed)\b/gi, "still")
+  .replace(/\bno\s+(?:change|changes|difference|new)\b/gi, "unchanged")
+  .replace(/\bgiving sets?\b/gi, "set");
+const CLAUSE = /[,;:]|\bbut\b|\bthen\b|\bhowever\b/i;
+const BLOCK = new RegExp(`${NEGATION.source}|${FUTURE.source}`, "i");
+
+/** Whether a name is stated without a word of exclusion before it in its clause, or an "off" after it ("norad stays off"). */
 function stated(text: string, name: RegExp): boolean {
   for (const match of text.matchAll(new RegExp(name.source, "gi"))) {
     const head = text.slice(0, match.index).split(/[,:]|\bbut\b|\bthen\b/i).pop() ?? "";
-    if (!EXCLUDE.test(head)) return true;
+    if (EXCLUDE.test(head)) continue;
+    const tail = text.slice((match.index ?? 0) + match[0].length).split(/[,;:]|\bbut\b|\bthen\b/i)[0] ?? "";
+    if (/^(?:\W*\w+){0,3}?\W+off\b/i.test(tail)) continue;
+    return true;
+  }
+  return false;
+}
+
+/**
+ * A clear statement: a giving verb in a clause with no negation, condition, plan or future form, that clause naming the thing (or following the clause
+ * that names it, with no other name of its own), and not a question. An equipment word allows only a strong verb. Other day or place: not given.
+ */
+function giving(raw: string, name: RegExp, verb: RegExp): boolean {
+  if (/\?\s*$/.test(raw)) return false;
+  const text = normalize(raw);
+  if (OTHER_DAY.test(text)) return false;
+  const clauses = text.split(CLAUSE).map((part) => part.trim()).filter(Boolean);
+  const strongOnly = EQUIPMENT.test(text);
+  const hit = (clause: string) => {
+    const found = new RegExp(verb.source, "gi");
+    for (const m of clause.matchAll(found)) if (!(strongOnly && WEAK_GIVEN.test(m[0]))) return true;
+    return false;
+  };
+  for (let i = 0; i < clauses.length; i += 1) {
+    const clause = clauses[i];
+    if (!hit(clause) || BLOCK.test(clause)) continue;
+    if (stated(clause, name)) return true;
+    // The name sits in another clause of the sentence ("We are giving two, sir, ... that is in the blood bank"): that clause must be free of negation too.
+    if (clauses.some((other, j) => j !== i && !BLOCK.test(other) && stated(other, name))) return true;
   }
   return false;
 }
@@ -142,7 +184,7 @@ const onDrug = (name: RegExp) => new RegExp(String.raw`\bon\s+(?:the\s+)?(?:${na
 export function givenDrug(units: Unit[], key: (typeof DRUGS)[number]["key"]): Found<true> | null {
   const drug = DRUGS.find((item) => item.key === key)!;
   for (const unit of units) {
-    if (!stated(unit.text, drug.name) || !positive(unit.text, new RegExp(`${GIVEN.source}|${onDrug(drug.name).source}`, "i"))) continue;
+    if (!giving(unit.text, drug.name, new RegExp(`${GIVEN.source}|${onDrug(drug.name).source}`, "i"))) continue;
     if (key === "epinephrine" && LOCAL_ADRENALINE.test(unit.text)) continue;
     return { value: true, source: unit.source, t: unit.t };
   }
@@ -159,10 +201,10 @@ export function givenBlood(units: Unit[]): Found<number> | null {
     if (BLOOD_AWAY.test(text)) continue; // blood going back to the bank is not blood given
     // A blood pump, warmer or set is equipment: it counts only through a count of units with a giving verb, never by itself.
     const bloodWords = new RegExp(`${BLOOD_PRODUCT.source}|${BLOOD_CONTAINER.source}`, "i");
-    if (!stated(text, bloodWords)) continue;
+    if (!stated(normalize(text), bloodWords)) continue;
     const product = BLOOD_PRODUCT.test(text);
     const container = BLOOD_CONTAINER.test(text);
-    if ((!product && !container) || !positive(text, BLOOD_GIVEN)) continue;
+    if ((!product && !container) || !giving(text, bloodWords, BLOOD_GIVEN)) continue;
     if (/\b(?:blood loss|blood pressure|bleed\w*|suction\w*|bloody)\b/i.test(text) && !container && !/\b(?:prbc|prc|prpc|rbc|packed)\b/i.test(text)) continue;
     const word = "(\\d+|one|two|three|four|five|six|seven|eight|nine|ten|a|single)";
     const count = new RegExp(`\\b${word}\\s+(?:more\\s+)?(?:units?|bags?|u\\b|pints?)\\b`, "i").exec(text)
@@ -179,10 +221,10 @@ export function givenBlood(units: Unit[]): Found<number> | null {
 
 export function labsSent(units: Unit[]): Found<true> | null {
   for (const unit of units) {
-    if (!LAB.test(unit.text) || LAB_OTHER_DAY.test(unit.text) || !stated(unit.text, LAB)) continue;
+    if (!LAB.test(unit.text) || OTHER_DAY.test(unit.text) || !stated(normalize(unit.text), LAB)) continue;
     // Sent, back, or read; a request for the result ("Has my ABG report come?") shows the sample was taken.
     const asked = /\?\s*$/.test(unit.text) && /\b(?:report|result\w*|come|came|back|ready|value)\b/i.test(unit.text) && !NEGATION.test(unit.text);
-    if (asked || positive(unit.text, LAB_DONE)) return { value: true, source: unit.source, t: unit.t };
+    if (asked || giving(unit.text, LAB, LAB_DONE)) return { value: true, source: unit.source, t: unit.t };
   }
   return null;
 }
