@@ -1,5 +1,5 @@
 import type { BeatSheet, NoteAgentState } from "@/lib/note-agent";
-import { isAnswer, isStall } from "@/lib/note-agent/answer";
+import { isAnswer, isRequest, isStall, termHits as elementHits } from "@/lib/note-agent/answer";
 import { isAcknowledgement, isFiller, matchSlot, termHits } from "@/lib/note-agent/extras";
 
 // Server only: the classifier may call a model (answer.ts), so this file is never imported by the viewer.
@@ -17,7 +17,13 @@ export async function classifyReply(sheet: BeatSheet, state: NoteAgentState, tex
   if (isFiller(text)) return "filler";
   const slot = sheet.slots.find((item) => item.id === state.pendingQuestionSlot);
   if (!slot) return "dictation";
-  if (isStall(text) && wordCount(text) <= 10) return "filler";
+  // "Ask Dr Rao.", "Ask the anaesthesia team.", "Yes please, suction.": a request names things but says nothing for the note.
+  if (isRequest(text) && wordCount(text) <= 10) return "filler";
+  if (isStall(text) && wordCount(text) <= 10) {
+    // A stall with the element's own words in it ("One drain on the left, I'll check the size later.") is kept as dictation: it is placed,
+    // or kept in Not placed. A bare stall, or a request to staff, is nothing for the note.
+    return !isRequest(text) && elementHits(slot, text) > 0 ? "dictation" : "filler";
+  }
   // Words that belong to another section and say nothing of this one are that section's dictation.
   const other = matchSlot(sheet, text);
   if (other && other !== slot.id && termHits(slot, text) === 0) return "dictation";

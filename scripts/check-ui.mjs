@@ -131,7 +131,7 @@ npFixture("np-held", { seed: npSeed(GENERIC, [
 // the knee sheet (long section names) with a clinical line that fits no section: the Not placed list at 390
 npFixture("np-knee", { sheet: "even-tkr-v0", seed: JSON.stringify({ sheet: "even-tkr-v0", items: [{ slot: "drain", text: "No drain.", source: "none", t_rel_ms: null }] }), procedure: "Total knee replacement" });
 // noteprop-3: one fixture per check (a recorded case has one note for everybody)
-for (const id of ["np-n20", "np-n20b", "np-n20c", "np-n20d", "np-n21", "np-n21b", "np-n25", "np-n11", "np-n12", "np-n13", "np-n15", "np-n17", "np-n17ui", "np-n14", "np-n14b", "np-alias-a", "np-alias-b"]) npFixture(id);
+for (const id of ["np-n20", "np-n20b", "np-n20c", "np-n20d", "np-n21", "np-n21b", "np-n25", "np-n11", "np-n32", "np-n12", "np-n13", "np-n15", "np-n17", "np-n17ui", "np-n14", "np-n14b", "np-alias-a", "np-alias-b"]) npFixture(id);
 // noteprop-4: the record holds the earlier questions' answers, so the drain question (then blood loss) is the first one asked
 const heldUntil = (slots) => npSeed(GENERIC, slots.map((slot) => ({ slot, text: `Held ${slot}.`, source: "none", t_rel_ms: null })));
 const BEFORE_DRAINS = ["surgeon_assistants", "anaesthesia", "pre_op_diagnosis", "procedure_performed", "findings", "implants", "specimens"];
@@ -206,6 +206,7 @@ let blockedSkips = 0;
 /** A check that did not run. It is a failure when the pack declares note_agent (the seeded checks must run there). */
 const skip = (name, reason, blocking = false) => { skips += 1; if (blocking) blockedSkips += 1; console.log(`SKIP ${name}: ${reason}`); };
 const check = async (name, fn) => {
+  if (process.env.UI_ONLY && !new RegExp(process.env.UI_ONLY).test(name)) return;
   try { await fn(); passes += 1; console.log(`PASS ${name}`); } catch (error) { failures += 1; console.log(`FAIL ${name}: ${error.message.split("\n")[0]}`); if (process.env.UI_DEBUG) console.log(error.message.split("\n").slice(1, 8).join("\n")); }
 };
 const finish = async (browser) => {
@@ -270,6 +271,7 @@ const player = () => page.locator("[data-player]").first();
 await check("F4 lap text of all three role views equals the role-reductions baseline", async () => {
   await mock("sim-lap-chole", noFilm);
   const got = await lapRoleText(page, url);
+  if (process.env.UPDATE_LAP_FIXTURE === "1") writeFileSync(join(root, "scripts/fixtures/lap-role-text.json"), `${JSON.stringify(got)}\n`);
   const base = JSON.parse(readFileSync(join(root, "scripts/fixtures/lap-role-text.json"), "utf8"));
   for (const role of Object.keys(base)) assert.deepEqual(got[role], base[role], `${role} view differs`);
   await unmock("sim-lap-chole");
@@ -1213,6 +1215,30 @@ if (haveTkr) await check("RR-UI6 TKR: no EtCO2 tile (pack has none), RR tile and
 });
 
 
+// ---- demo-noteprop addendum 5: no status phrase for a fact the pack does not hold; the clock total is the patient window
+await check("R5-UI1 N36 every recorded pack, every role: no 'Not in this pack' / 'None in pack' / 'NONE IN THIS PACK' / 'Nothing in the record' / 'No source spans' on screen, and the player's total is the patient window (on the table to table empty) when the pack has both marks", async () => {
+  for (const real of realPacks) {
+    const api = await (await fetch(`${url}/api/cases/${real.id}`)).json();
+    const on = api.milestones.find((item) => item.kind === "patient_on_table");
+    const off = [...api.milestones].reverse().find((item) => item.kind === "table_empty");
+    await load(real.id);
+    for (const roleName of ["Surgeon", "PACU", "Night"]) {
+      await page.getByRole("button", { name: roleName, exact: true }).click();
+      await page.waitForTimeout(400);
+      const text = (await page.locator("body").innerText()).replace(/\s+/g, " ");
+      for (const phrase of [/none in pack/i, /nothing in the record/i, /no source spans/i, /no clinical lines in this pack/i, /none in this pack/i]) assert.ok(!phrase.test(text), `${real.id}/${roleName}: ${phrase}`);
+      // A pack with monitor rows has no vitals overlay (the strip is another lane's), so the phrase appears nowhere.
+      if (api.physio.length) assert.ok(!/not in this pack/i.test(text), `${real.id}/${roleName}: Not in this pack`);
+    }
+    if (on && off && off.t_rel_ms > on.t_rel_ms) {
+      const total = Math.round((off.t_rel_ms - on.t_rel_ms) / 1000);
+      const clock = `${String(Math.floor(total / 3600)).padStart(2, "0")}:${String(Math.floor((total % 3600) / 60)).padStart(2, "0")}:${String(total % 60).padStart(2, "0")}`;
+      const shown = (await player().innerText()).replace(/\s+/g, " ");
+      assert.ok(shown.includes(`/ ${clock}`), `${real.id}: the total should read ${clock}: ${shown.slice(0, 200)}`);
+    }
+  }
+});
+
 // ---- demo-ui-fix4
 const askNight = async (q) => {
   await page.getByPlaceholder("Ask the case record…").fill(q);
@@ -1224,9 +1250,9 @@ if (haveTkr) await check("R4-UI2 F3/F4/F5/F9 TKR Night chat: pressure from what_
   await load(TKR);
   await page.getByRole("button", { name: "Night", exact: true }).click();
   let a = await askNight("What happened to the blood pressure after the spinal?");
-  assert.ok(/06:46/.test(a) && /06:54/.test(a) && /ephedrine/i.test(a) && !/next cycle/i.test(a), a.slice(0, 400));
+  assert.ok(/06:47/.test(a) && /06:55/.test(a) && /ephedrine/i.test(a) && !/next cycle/i.test(a), a.slice(0, 400));
   a = await askNight("When was the spinal given?");
-  assert.ok(/06:19/.test(a) && /06:34/.test(a) && !/07:10|proceeded/.test(a), a.slice(0, 400));
+  assert.ok(/06:19/.test(a) && /06:35/.test(a) && !/07:10|proceeded/.test(a), a.slice(0, 400));
   a = await askNight("What time did the operation start?");
   assert.ok(/06:08/.test(a) && /patient on the table/i.test(a) && !/Not in this record\./.test(a), a.slice(0, 400));
   a = await askNight("When did surgery end?");
@@ -1253,7 +1279,7 @@ if (haveTkr) await check("R4-UI3 F3 TKR: no checklist item code T1..T7 and no al
   }
   await page.setViewportSize({ width: 1440, height: 900 });
 });
-await check("R4-UI4 F8 lap film cards: absent film shows the card with no status word and no button; present film shows no 'film ready'; lap note has no 'Not yet stated', PAC reads Not in this pack", async () => {
+await check("R4-UI4 F8 lap film cards: absent film shows the card with no status word and no button; present film shows no 'film ready'; lap note has no 'Not yet stated', and a PAC the pack does not hold is not drawn", async () => {
   await mock("sim-lap-chole", noFilm);
   await load();
   await page.getByRole("button", { name: "Night", exact: true }).click();
@@ -1268,7 +1294,7 @@ await check("R4-UI4 F8 lap film cards: absent film shows the card with no status
     assert.ok(!/film not in drop|film ready|not yet stated|PAC · not in this pack/i.test(body), `${role}: ${body.match(/film not in drop|film ready|not yet stated|PAC · not in this pack/i)?.[0]}`);
   }
   await page.getByRole("button", { name: "PACU", exact: true }).click();
-  assert.ok(/Not in this pack/.test(await page.locator("body").innerText()));
+  assert.ok(!/Not in this pack/i.test(await page.locator("body").innerText()), "a PAC the pack does not hold is not drawn");
   await unmock("sim-lap-chole");
   await mock("sim-lap-chole", withFilm);
   await load();
@@ -1662,7 +1688,7 @@ await check("UA3 Surgeon view of a recorded case with no sheet opens a usable no
   const headings = ["Pre-operative diagnosis", "Procedure performed", "Surgeon and assistants", "Anaesthesia", "Findings", "Steps of the operation", "Implants", "Specimens", "Blood loss", "Complications", "Counts", "Post-operative plan"];
   const text = await agent().innerText();
   for (const h of headings) assert.ok(text.toLowerCase().includes(h.toLowerCase()), `heading ${h}`);
-  assert.equal(await agent().locator("[data-open-question]").count(), 14, "every section is an open question (12 headings plus post-operative diagnosis and drains)");
+  assert.equal(await agent().locator("[data-open-question]").count(), 16, "every section is an open question (12 headings plus post-operative diagnosis, drains, transfusion and antibiotic prophylaxis)");
   await page.locator("#note-pause").fill("Blood loss was 150 mL.");
   await page.getByRole("button", { name: "Commit pause" }).click();
   await page.waitForSelector("[data-note-slot=blood_loss]");
@@ -2168,6 +2194,23 @@ const spawnServer = (extraPort, env) => spawn("npx", ["next", "start", "-p", Str
 const waitUp = async (base) => { for (let i = 0; i < 80; i += 1) { try { if ((await fetch(base)).ok) return; } catch {} await new Promise((r) => setTimeout(r, 500)); } throw new Error(`${base} did not start`); };
 const stopServer = (child) => new Promise((resolve) => { try { process.kill(-child.pid); } catch {} setTimeout(resolve, 800); });
 const lineIn = (state, slot) => state.lines.filter((line) => line.slot === slot);
+
+await check("N32 a true answer with a stall phrase inside is never lost: it is kept (placed or in Not placed) and the question keeps waiting; a bare stall or a request to staff is still nothing", async () => {
+  const id = "np-n32";
+  await npPost(id, { action: "ask" }, "surgeon-1");
+  const kept = await npPost(id, { text: "Dr Rao assisted, I don't remember the scrub nurse." }, "surgeon-1");
+  assert.equal(kept.status, 200);
+  assert.equal(kept.json.state.pendingQuestionSlot, "surgeon_assistants", "the question keeps waiting");
+  const held = [...kept.json.state.lines.map((line) => line.text), ...(kept.json.state.unplaced ?? []).map((item) => item.text)].join(" | ");
+  assert.ok(/Rao/.test(held), `the words are kept: ${held}`);
+  const before = (kept.json.state.unplaced ?? []).length + kept.json.state.lines.length;
+  for (const text of ["Nahi pata.", "Ask Dr Rao.", "No, not yet.", "Yes please, suction."]) {
+    const got = await npPost(id, { text }, "surgeon-1");
+    assert.equal(got.status, 200, text);
+    assert.equal((got.json.state.unplaced ?? []).length + got.json.state.lines.length, before, `${text}: nothing kept, nothing filed`);
+    assert.equal(got.json.state.pendingQuestionSlot, "surgeon_assistants", text);
+  }
+});
 
 await check("N11 filler is not an answer: 'Okay, give me one second.' after a team question files nothing and the question keeps waiting; an answer with a name does fill the slot; words that fit no section wait in Not placed", async () => {
   const id = "np-n11";

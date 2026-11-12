@@ -56,15 +56,42 @@ const CLOSED_WORDS = "This note could not be opened because its saved copy is da
 
 const markerFor = (target: string) => `${target}.closed`;
 
-/** Missing = a new note. Any other failure to read or parse closes the note (see NoteFileError). */
+/** Read errors that pass: too many open files, a busy or briefly locked file. They are retried and never close a note or move its file. */
+const TRANSIENT_READ = new Set(["EMFILE", "ENFILE", "EBUSY", "EAGAIN", "EINTR", "ETIMEDOUT", "ENOMEM"]);
+const RETRY_WORDS = "This note could not be read just now. Nothing was changed. Try again in a moment.";
+
+/** The one read of a note file; a check swaps it to raise EMFILE and the like. */
+export const noteFileOps = { read: (target: string) => readFile(target, "utf8") };
+
+async function readWithRetry(target: string): Promise<string> {
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      return await noteFileOps.read(target);
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code ?? "";
+      if (!TRANSIENT_READ.has(code)) throw error;
+      if (attempt >= 5) {
+        console.error(`Note store: ${code} reading the note for ${target} after ${attempt + 1} tries; the file was not touched.`);
+        throw new NoteFileError(RETRY_WORDS);
+      }
+      await new Promise((resolve) => setTimeout(resolve, 25 * 2 ** attempt));
+    }
+  }
+}
+
+/**
+ * Missing = a new note. A file that cannot be parsed or has the wrong shape closes the note (see NoteFileError). A transient read error
+ * (EMFILE, EBUSY, EAGAIN) is retried and never moves the file; a file that stays unreadable for good (no permission) closes it as before.
+ */
 async function readFileNote(dir: string, key: string): Promise<StoredSession | null> {
   await prepareDir(dir);
   const target = fileFor(dir, key);
   const marker = markerFor(target);
   let text: string;
   try {
-    text = await readFile(target, "utf8");
+    text = await readWithRetry(target);
   } catch (error) {
+    if (error instanceof NoteFileError) throw error;
     if ((error as NodeJS.ErrnoException).code === "ENOENT") {
       // A closed note stays closed until an operator restores the file or removes the marker.
       if (await stat(marker).then(() => true, () => false)) {

@@ -79,7 +79,7 @@ export function NoteProposals({ pack, sheet, state, candidates, disabled, onInse
     <div data-proposals className="mt-5 border border-zinc-200 bg-zinc-50 p-4">
       <p className="text-sm font-semibold text-zinc-900">From the room record</p>
       <p data-proposal-summary className="mt-0.5 text-[11px] text-zinc-500">
-        {empty.length ? `${empty.length} of ${sheet.slots.length} sections have nothing in the record.` : "Every section has a sentence or one waiting."}
+        {empty.length ? `${empty.length} of ${sheet.slots.length} sections have no sentence yet.` : "Every section has a sentence or one waiting."}
       </p>
       <div className="mt-3 space-y-3">
         {sheet.slots.map((slot) => {
@@ -104,7 +104,7 @@ export function NoteProposals({ pack, sheet, state, candidates, disabled, onInse
               className={over === slot.id ? "outline outline-2 outline-emerald-400" : undefined}
             >
               <p className={`font-mono text-[9px] font-bold uppercase tracking-wider ${dropOnly ? "text-zinc-400" : "text-zinc-500"}`}>{slotLabel(slot)}</p>
-              {dropOnly ? null : nothing ? <p className="mt-0.5 text-[11px] text-zinc-400">Nothing in the record</p> : <ul className="mt-1 space-y-1">{waiting.map((candidate) => row(candidate, false))}</ul>}
+              {dropOnly || nothing ? null : <ul className="mt-1 space-y-1">{waiting.map((candidate) => row(candidate, false))}</ul>}
             </div>
           );
         })}

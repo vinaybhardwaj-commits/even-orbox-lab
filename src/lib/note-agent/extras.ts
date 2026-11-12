@@ -113,8 +113,10 @@ function escapeRegExp(value: string) {
 }
 
 /** How many of the slot's listen terms the text holds, as word starts ("intubat" matches "intubation"; "ml" needs a whole word). */
+/** A unit alone (mL, cc, mg) never places a sentence: a volume or a dose says nothing about which element it belongs to. */
+const UNIT_ONLY = /^(?:m?l|cc|ccs|mls?|mg|mcg|g|kg|mm|cm|units?)$/i;
 export function termHits(slot: BeatSlot, text: string) {
-  return slot.listen.filter((term) => {
+  return slot.listen.filter((term) => !UNIT_ONLY.test(term.trim())).filter((term) => {
     const word = escapeRegExp(term.toLowerCase());
     return new RegExp(`\\b${word}${term.length <= 3 ? "\\b" : ""}`, "i").test(text);
   }).length;
@@ -128,6 +130,19 @@ export function matchSlot(sheet: BeatSheet, text: string): string | null {
     if (hits > (best?.hits ?? 0)) best = { id: slot.id, hits };
   }
   return best?.id ?? null;
+}
+
+/**
+ * The element a spoken span belongs to: its listen terms, and Blood loss only when the span is a blood-loss or haemostasis event or says
+ * blood, bleeding, loss or EBL. A volume alone (a 30 mL IV order) is never blood loss. A transfusion is not blood loss either.
+ */
+export function spokenSlot(sheet: BeatSheet, kind: string | undefined, text: string): string | null {
+  const slot = matchSlot(sheet, text);
+  if (slot !== "blood_loss") return slot;
+  const bloodKind = /blood ?loss|haemostasis|hemostasis/i.test(kind ?? "");
+  const says = /\b(?:blood|bleed\w*|bled|loss|ebl)\b/i.test(text);
+  if (/transfus|\bprbc\b|\bprpc\b|units? of blood|bags? of blood/i.test(text) && sheet.slots.some((item) => item.id === "transfusion")) return "transfusion";
+  return bloodKind || says ? slot : null;
 }
 
 const MONITOR_EVENT_KINDS = new Set(["physio", "alarm"]);
@@ -181,11 +196,11 @@ export function buildCandidates(
     const spans = (events ?? []).filter((event) => event.lines?.length && !MONITOR_EVENT_KINDS.has(event.kind) && event.kind !== "process" && event.label?.trim());
     for (const event of spans) {
       const text = sentenceCase(event.label);
-      const slot = matchSlot(sheet, text);
+      const slot = spokenSlot(sheet, event.kind, text);
       const lines = event.lines as string[];
       // A slot the record's own facts already fill (the procedure, the team) is not offered a spoken sentence as well.
       if (!slot || text.split(/\s+/).length < 4 || out.some((item) => item.slot === slot && item.source === "ot_note")) continue;
-      const longer = spans.some((other) => other !== event && other.lines!.length > lines.length && lines.every((id) => other.lines!.includes(id)) && matchSlot(sheet, sentenceCase(other.label)) === slot);
+      const longer = spans.some((other) => other !== event && other.lines!.length > lines.length && lines.every((id) => other.lines!.includes(id)) && spokenSlot(sheet, other.kind, sentenceCase(other.label)) === slot);
       if (longer) continue;
       lines.forEach((id) => citedLines.add(id));
       out.push({ id: `v${event.id}`, slot, text, source: "heard", t_rel_ms: event.t_start, cite: lines[0], cites: [event.id, ...lines] });
@@ -403,6 +418,8 @@ export function markAsked(state: NoteAgentState, slot: BeatSlot): NoteAgentState
 
 // ---- The header's EBL ---------------------------------------------------------------------------------------------
 
+/** An estimate made beforehand is not a blood loss. */
+const EXPECTED = /\b(?:expected|anticipated|estimated|predicted|likely|planned|allowable)\b/i;
 const QUANTITY = /(\d+(?:\.\d+)?)\s*(ml|mls|cc|ccs|l|ltr|litre|litres|liter|liters)\b/gi;
 
 /**
@@ -418,7 +435,7 @@ export function saidBloodLoss(
 ): { value: string; source: NoteSeedSource } | null {
   const resolved = resolveSheet(manifest);
   if (!resolved || !bySlot(resolved.sheet) || !resolved.sheet.slots.some((slot) => slot.id === "blood_loss")) return null;
-  const said = buildCandidates(resolved.sheet, seed, transcript, events, record).filter((candidate) => candidate.slot === "blood_loss" && candidate.source !== "monitor");
+  const said = buildCandidates(resolved.sheet, seed, transcript, events, record).filter((candidate) => candidate.slot === "blood_loss" && candidate.source !== "monitor" && !EXPECTED.test(candidate.text));
   for (const candidate of [...said].sort((a, b) => (b.t_rel_ms ?? 0) - (a.t_rel_ms ?? 0))) {
     const found = [...candidate.text.matchAll(QUANTITY)].pop();
     if (!found) continue;

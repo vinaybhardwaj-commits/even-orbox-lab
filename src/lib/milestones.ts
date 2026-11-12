@@ -32,3 +32,10 @@ export function roomClock(pack: Pick<CasePack, "manifest">, ms: number, seconds 
   const pad = (value: number) => String(value).padStart(2, "0");
   return `${pad(at.getUTCHours())}:${pad(at.getUTCMinutes())}${seconds ? `:${pad(at.getUTCSeconds())}` : ""}`;
 }
+
+/** The patient window in ms: on the table to table empty. Null when the pack has not both marks (the clock total then falls back to the capture span). */
+export function patientWindowMs(pack: Pick<CasePack, "milestones">): number | null {
+  const on = pack.milestones.find((item) => item.kind === "patient_on_table");
+  const off = [...pack.milestones].reverse().find((item) => item.kind === "table_empty");
+  return on && off && off.t_rel_ms > on.t_rel_ms ? off.t_rel_ms - on.t_rel_ms : null;
+}

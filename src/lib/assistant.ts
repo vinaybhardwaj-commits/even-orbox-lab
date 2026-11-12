@@ -87,7 +87,8 @@ function packAnswer(pack: CasePack, key: string): Found | null {
 function questionAnswer(pack: CasePack, question: string): Found | null {
   const answers = pack.role?.answers;
   if (!answers) return null;
-  const key = Object.keys(answers).find((item) => normalise(item) === normalise(question));
+  const plain = (value: string) => normalise(value).replace(/[?!.\s]+$/, "");
+  const key = Object.keys(answers).find((item) => plain(item) === plain(question));
   return key ? fromEntry(pack, answers[key]) : null;
 }
 
@@ -347,18 +348,70 @@ const BP_BY_EVENT_Q = /spinal|epidural|block|\bcse\b|induction|clos(?:e|ure)|ala
 
 type PressureRow = { t: number; sys: number; dia: number; map: number | null };
 
-/** Arterial rows where the pack has them, else the cuff rows. */
+/**
+ * The pack builder's artefact rule for arterial pressure (contract 1.4): a row inside one of the monitor's IBP technical alarms, a mean >= 190 or < 30,
+ * a systolic > 250, a diastolic > 180 or < 25, or a systolic <= diastolic is a flush or a zeroing, not a pressure. A single row that jumps away from
+ * both neighbours in the same direction (one bucket) is a spike too.
+ */
+function arterialArtefact(row: PressureRow, ibp: { start: number; end: number }[]): boolean {
+  if (ibp.some((span) => row.t >= span.start && row.t <= span.end)) return true;
+  if (row.map !== null && (row.map >= 190 || row.map < 30)) return true;
+  return row.sys > 250 || row.dia > 180 || row.dia < 25 || row.sys <= row.dia;
+}
+
+function withoutSpikes(rows: PressureRow[]): PressureRow[] {
+  const JUMP = 40;
+  const WINDOW_MS = 30_000;
+  return rows.filter((row, at) => {
+    const before = rows[at - 1];
+    const after = rows[at + 1];
+    if (!before || !after || row.t - before.t > WINDOW_MS || after.t - row.t > WINDOW_MS) return true;
+    const spike = (key: "sys" | "dia") => (row[key] - before[key]) * (row[key] - after[key]) > 0 && Math.abs(row[key] - before[key]) > JUMP && Math.abs(row[key] - after[key]) > JUMP;
+    return !(spike("sys") || spike("dia"));
+  });
+}
+
+/** Arterial rows where the pack has them (artefacts and single-bucket spikes left out), else the cuff rows. */
 function pressureRows(pack: CasePack): { kind: "arterial" | "cuff"; rows: PressureRow[] } | null {
-  const arterial: PressureRow[] = pack.physio.flatMap((s) => (s.sys !== null && s.dia !== null ? [{ t: s.t, sys: s.sys, dia: s.dia, map: s.abp_map }] : []));
+  const ibp = (pack.inops ?? []).filter((span) => /ibp|arterial|\babp\b|invasive|transducer/i.test(span.label)).map((span) => ({ start: span.t_start, end: span.t_end }));
+  const raw: PressureRow[] = pack.physio.flatMap((s) => (s.sys !== null && s.dia !== null ? [{ t: s.t, sys: s.sys, dia: s.dia, map: s.abp_map }] : []));
+  const arterial = withoutSpikes(raw.filter((row) => !arterialArtefact(row, ibp)));
   if (arterial.length) return { kind: "arterial", rows: arterial };
-  const cuff: PressureRow[] = pack.physio.flatMap((s) => (s.nibp_sys !== null && s.nibp_dia !== null ? [{ t: s.t, sys: s.nibp_sys, dia: s.nibp_dia, map: s.nibp_map }] : []));
+  const cuff: PressureRow[] = pack.physio.flatMap((s) => (s.nibp_sys !== null && s.nibp_dia !== null && s.nibp_sys > s.nibp_dia ? [{ t: s.t, sys: s.nibp_sys, dia: s.nibp_dia, map: s.nibp_map }] : []));
   return cuff.length ? { kind: "cuff", rows: cuff } : null;
 }
 
 const pressureText = (row: PressureRow) => `${row.sys}/${row.dia}${row.map !== null ? ` (mean ${row.map})` : ""}`;
 
 /** Lowest, highest or overall arterial (else cuff) pressure, value and room-clock time, from the rows and never from an alarm. */
+/** The mean pressure: from the arterial mean (else the cuff mean), range and last value with room-clock times; never from an alarm. */
+const MAP_Q = /\bmap\b|mean (?:arterial )?(?:blood )?pressure/;
+function meanPressureAnswer(pack: CasePack, q: string): Found | null {
+  const found = pressureRows(pack);
+  const rows = (found?.rows ?? []).filter((row) => row.map !== null);
+  if (!found || !rows.length) return miss;
+  const name = found.kind === "arterial" ? "arterial" : "cuff";
+  let lowest = rows[0];
+  let highest = rows[0];
+  for (const row of rows) {
+    if ((row.map as number) < (lowest.map as number)) lowest = row;
+    if ((row.map as number) > (highest.map as number)) highest = row;
+  }
+  const last = rows[rows.length - 1];
+  const cite = (id: string, row: PressureRow, label: string) => rowCite(id, row.t, `${label} mean ${row.map}`, pack);
+  const low = BP_LOW_Q.test(q);
+  const high = BP_HIGH_Q.test(q);
+  if (low && !high) return { answer: `Lowest ${name} mean pressure was ${lowest.map} (${lowest.sys}/${lowest.dia}) at ${atSec(pack, lowest.t)}.`, ids: [], extra: [cite("physio-map-min", lowest, "Lowest")] };
+  if (high && !low) return { answer: `Highest ${name} mean pressure was ${highest.map} (${highest.sys}/${highest.dia}) at ${atSec(pack, highest.t)}.`, ids: [], extra: [cite("physio-map-max", highest, "Highest")] };
+  return {
+    answer: `${name[0].toUpperCase()}${name.slice(1)} mean pressure was recorded from ${atSec(pack, rows[0].t)} to ${atSec(pack, last.t)}. Lowest ${lowest.map} at ${atSec(pack, lowest.t)}, highest ${highest.map} at ${atSec(pack, highest.t)}, last ${last.map} at ${atSec(pack, last.t)}.`,
+    ids: [],
+    extra: [cite("physio-map-min", lowest, "Lowest"), cite("physio-map-max", highest, "Highest")],
+  };
+}
+
 function pressureRowsAnswer(pack: CasePack, q: string): Found | null {
+  if (MAP_Q.test(q) && !BP_BY_EVENT_Q.test(q)) return meanPressureAnswer(pack, q);
   const asksArterial = ARTERIAL_Q.test(q);
   const low = BP_LOW_Q.test(q);
   const high = BP_HIGH_Q.test(q);
@@ -399,6 +452,17 @@ function rowAnswer(pack: CasePack, q: string): Found | null {
   return null;
 }
 
+/** Blood given to the patient: asked about by product, bags or units, never answered with the blood loss. */
+const TRANSFUSION_Q = /transfus|\bprbc\b|\bprpc\b|\bprc\b|blood (?:bags?|units?|products?|component)|(?:bags?|units?) of blood|blood (?:was |were )?(?:given|given to|put|started)|any blood (?:given|given to)/;
+const TRANSFUSION_EVENT = /transfus|\bprbc\b|\bprpc\b|\bprc\b|blood bank|bags? (?:had gone|of blood|were being)|units? of blood/i;
+
+function transfusionAnswer(pack: CasePack): Found {
+  const authored = packAnswer(pack, "transfusion");
+  if (authored) return authored;
+  const events = pack.events.filter((item) => /drugs\/fluids|blood/i.test(item.kind) && TRANSFUSION_EVENT.test(`${item.label} ${item.note}`));
+  return events.length ? { answer: events.map((item) => (item.note || item.label).replace(/\s+$/, "")).join(" "), ids: events.map((item) => item.id) } : miss;
+}
+
 function answerFor(question: string, pack: CasePack): Found {
   const q = question.toLowerCase().trim();
   if (blame.test(q)) {
@@ -423,6 +487,11 @@ function answerFor(question: string, pack: CasePack): Found {
     if (NOT_HELD.test(q)) return miss;
     return afterOpAntibiotic(pack);
   }
+  // The pack's own answer to this very question (derived facts, role answers) comes first; rows answer only where the pack gives none.
+  // That holds for the pressure and the blood questions (the ones whose rows carry flushes and zeroings); the other row answers keep their order.
+  const own = /pressure|\bbp\b|\bmap\b|arterial|transfus|blood/.test(q) ? questionAnswer(pack, question) : null;
+  if (own) return own;
+  if (TRANSFUSION_Q.test(q)) return transfusionAnswer(pack);
   const fromRows = rowAnswer(pack, q) ?? bloodDrainAnswer(pack, q);
   if (fromRows) return fromRows;
   if (RESP_Q.test(q)) return respiratoryAnswer(pack);

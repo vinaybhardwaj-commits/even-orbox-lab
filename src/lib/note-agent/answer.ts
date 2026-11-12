@@ -6,7 +6,7 @@ import type { BeatSlot } from "@/lib/note-agent";
  * A reply is filed under the asked element only when this says yes. A wrong filing puts filler in a note a surgeon signs; a missed
  * answer only costs a repeat, so every doubt answers no.
  *
- * Implementations are chosen by the env NOTE_ANSWER_CLASSIFIER: "rules" (the default), "model", or the name of any classifier added
+ * Implementations are chosen by the env NOTE_ANSWER_CLASSIFIER: "jev" (the default when JEV_API_KEY is set), "rules" (the default otherwise), "model", or the name of any classifier added
  * with registerClassifier. "model" falls back to "rules" when the model route is absent, slow (2.5 s) or answers badly.
  */
 export type AnswerVerdict = { answer: boolean; p: number };
@@ -24,6 +24,13 @@ const STALL: RegExp[] = [
   /\b(?:i )?(?:don'?t|do not|dont) (?:know|remember|recall)\b/i,
   /\b(?:not sure|no idea|can'?t (?:say|recall|remember)|unsure|let me (?:check|think|see|ask|find)|i'?ll (?:check|find out|tell)|will check|check with|find out)\b/i,
   /\b(?:wait|hold on|hang on|one more thing|bear with|ruko|ruk(?:o|iye)|ek minute|abhi nahi|baad mein|thodi der)\b/i,
+  /\b(?:pata nahi|nahi pata|nahin pata|not yet|not done|still (?:counting|checking|working|going|on)|yet to|nobody told)\b/i,
+];
+/** A request or an instruction to someone else: it names the element but answers nothing ("Ask Dr Rao.", "Yes please, suction.", "Carry on."). */
+const REQUEST: RegExp[] = [
+  /\bask (?!me\b)(?:dr|doctor|the|sister|sr|nurse|anaesth|resident|someone|anyone|them|him|her|rao|\p{L}+)/iu,
+  /\b(?:please|plz|carry on|go ahead|go on|will tell you|can tell you|they measured|still counting)\b/i,
+  /\b(?:suction|cautery|diathermy|irrigation|swab|gauze)\s+(?:please|now|on)\b|\bsister\b[^.]*\bplease\b/i,
 ];
 /** Never an answer, whatever the question: the stalls, and any mention of later or of a moment. */
 const DEFERRAL: RegExp[] = [...STALL, /\b(?:later|skip (?:it|this)|pass|leave it|come back|in a (?:bit|while)|(?:sec|second|minute|moment))\b/i];
@@ -37,7 +44,12 @@ export function isStall(reply: string): boolean {
 }
 
 export function isDeferral(reply: string): boolean {
-  return DEFERRAL.some((pattern) => pattern.test(reply));
+  return DEFERRAL.some((pattern) => pattern.test(reply)) || isRequest(reply);
+}
+
+/** A request to staff or an instruction, not a statement about the case. */
+export function isRequest(reply: string): boolean {
+  return REQUEST.some((pattern) => pattern.test(reply));
 }
 
 /** Only digits and number words, with or without a dot: "Two.", "100", "about 3". */
@@ -79,7 +91,7 @@ const escapeRe = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
 const hasTerm = (text: string, term: string) => new RegExp(`\\b${escapeRe(term.toLowerCase())}${term.length <= 3 ? "\\b" : ""}`, "i").test(text);
 
 /** The element's own words in the reply: its sheet's listen terms and the extra words a question about it brings. */
-function termHits(element: AnswerElement, text: string): number {
+export function termHits(element: AnswerElement, text: string): number {
   const profile = profileOf(element.id);
   const lower = text.toLowerCase();
   return [...element.listen, ...(profile.vocab ?? [])].filter((term) => hasTerm(lower, term)).length;
@@ -116,14 +128,15 @@ export const rulesAnswer: AnswerJudge = (_question, element, reply) => {
   const plain = words(text);
   const bare = plain.join(" ");
   const hits = termHits(element, text);
-  if (hits > 0) return { answer: true, p: 0.9 };
-  if (profile.people && (TITLE_NAME.test(text) || onlyNames(text))) return { answer: true, p: 0.85 };
+  if (hits > 0 && !isRequest(text)) return { answer: true, p: 0.9 };
+  if (profile.people && !isRequest(text) && (TITLE_NAME.test(text) || onlyNames(text))) return { answer: true, p: 0.85 };
   if (profile.units && /\d|\b(?:one|two|three|four|five|six|seven|eight|nine|ten|twenty|fifty|hundred|half|quarter)\b/i.test(text) && profile.units.test(text)) return { answer: true, p: 0.9 };
   if ((profile.yesNo || profile.none) && plain.length <= 3 && plain.every((word) => BARE_YES_NO.test(word) || ["not", "any", "all"].includes(word)) && BARE_YES_NO.test(plain[0])) {
     if (profile.yesNo || NEGATIVE_START.test(bare)) return { answer: true, p: 0.8 };
   }
   // "Yes, <something>" / "No, <something>" to a yes/no question: the something is the detail, not a stall (stalls were taken out above).
-  if (profile.yesNo && (NEGATIVE_START.test(bare) || AFFIRM_START.test(bare))) return { answer: true, p: 0.7 };
+  // After a yes or no, only words about the element make it an answer ("Yes, one drain."); "Yes, go ahead." is not one.
+  if (profile.yesNo && (NEGATIVE_START.test(bare) || AFFIRM_START.test(bare)) && (hits > 0 || /\d|\b(?:one|two|three|four|five|six|single|both|sides?|left|right|correct|sahi|theek|complete|done)\b/i.test(text))) return { answer: true, p: 0.7 };
   return { answer: false, p: 0.1 };
 };
 
@@ -247,9 +260,64 @@ export const modelAnswer: AnswerJudge = async (question, element, reply) => {
   return (await modelVerdict(question, element, reply)) ?? rulesAnswer(question, element, reply);
 };
 
+
+// ---- Implementation: jev ------------------------------------------------------------------------------------------
+
+/** The TypeSafe Jev API (contract from the even-jev MCP source): POST {state, model, questions} with a Bearer key; answers[id].noul is P(yes). */
+const JEV_ENDPOINT = "https://api.typesafe.ai/v1/systemone";
+/** Wording w3 (jev-prompts-answer.json). */
+const JEV_W3 = {
+  type: "noul",
+  instructions: "Is the reply a direct answer to the question for the named element?",
+  criteria: {
+    true: "The reply states a value or choice that answers the question for the named element, including 'none', 'same as before', or a correction.",
+    false: "The reply is filler, a delay, a deferral, a time request, swearing, silence, a remark, or content that belongs to a different note element.",
+  },
+} as const;
+const JEV_THRESHOLD = 0.9;
+
+/** Spend counters for a bench run. */
+export const jevUse = { calls: 0, fallbacks: 0, inTokens: 0, outTokens: 0 };
+
+/** P(yes) from Jev, or null when the key is absent, the call is slow (2.5 s), refused or malformed. The key stays on the server. */
+export async function jevVerdict(question: string, element: AnswerElement, reply: string): Promise<AnswerVerdict | null> {
+  const key = process.env.JEV_API_KEY?.trim();
+  if (!key) return null;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), TIMEOUT_MS);
+  try {
+    const response = await fetch(JEV_ENDPOINT, {
+      method: "POST",
+      signal: controller.signal,
+      headers: { authorization: `Bearer ${key}`, "content-type": "application/json" },
+      body: JSON.stringify({ state: { question, element: element.id, reply }, model: "jev-latest", questions: { w3: JEV_W3 } }),
+    });
+    if (!response.ok) throw new Error(`jev ${response.status}`);
+    const data = (await response.json()) as { answers?: Record<string, { type?: string; noul?: number }>; usage?: { input_tokens?: number; output_tokens?: number } };
+    const answer = data.answers?.w3;
+    if (answer?.type !== "noul" || typeof answer.noul !== "number" || !Number.isFinite(answer.noul)) throw new Error("jev shape");
+    jevUse.calls += 1;
+    jevUse.inTokens += data.usage?.input_tokens ?? 0;
+    jevUse.outTokens += data.usage?.output_tokens ?? 0;
+    return { answer: answer.noul >= JEV_THRESHOLD, p: answer.noul };
+  } catch {
+    jevUse.fallbacks += 1;
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** Jev decides; no key, a timeout or an error falls back to the rules. */
+export const jevAnswer: AnswerJudge = async (question, element, reply) => {
+  const text = reply.trim();
+  if (!text || isDeferral(text) || isBareNumber(text)) return { answer: false, p: 0 };
+  return (await jevVerdict(question, element, reply)) ?? rulesAnswer(question, element, reply);
+};
+
 // ---- Choosing -----------------------------------------------------------------------------------------------------
 
-const registry = new Map<string, AnswerJudge>([["rules", rulesAnswer], ["model", modelAnswer]]);
+const registry = new Map<string, AnswerJudge>([["rules", rulesAnswer], ["model", modelAnswer], ["jev", jevAnswer]]);
 
 /** Add another classifier under a name; NOTE_ANSWER_CLASSIFIER=<name> then selects it. */
 export function registerClassifier(name: string, judge: AnswerJudge) {
@@ -257,7 +325,7 @@ export function registerClassifier(name: string, judge: AnswerJudge) {
 }
 
 export function classifierName(): string {
-  const name = process.env.NOTE_ANSWER_CLASSIFIER?.trim().toLowerCase() || "rules";
+  const name = process.env.NOTE_ANSWER_CLASSIFIER?.trim().toLowerCase() || (process.env.JEV_API_KEY?.trim() ? "jev" : "rules");
   return registry.has(name) ? name : "rules";
 }
 

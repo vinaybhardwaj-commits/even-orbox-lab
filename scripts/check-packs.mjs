@@ -494,8 +494,8 @@ check("F8 residue: no film status word anywhere in the viewer source; track-a ca
 check("N-G sheet by procedure label; the generic operative-note sheet with the NABH headings when none matches; recorded cases only", () => {
   const generic = JSON.parse(readFileSync(join(root, "lib/note-agent/generic-operative-note-sheet.json"), "utf8"));
   assert.equal(generic.id, "generic-operative-note-v0");
-  assert.deepEqual(generic.slots.map((slot) => slot.id), ["pre_op_diagnosis", "procedure_performed", "surgeon_assistants", "anaesthesia", "findings", "steps", "implants", "specimens", "blood_loss", "complications", "counts", "postop_plan", "postop_diagnosis", "drains"]);
-  assert.deepEqual(generic.slots.map((slot) => slot.label).slice(0, 12), ["Pre-operative diagnosis", "Procedure performed", "Surgeon and assistants", "Anaesthesia", "Findings", "Steps of the operation", "Implants", "Specimens", "Blood loss", "Complications", "Counts", "Post-operative plan"]);
+  assert.deepEqual(generic.slots.map((slot) => slot.id), ["pre_op_diagnosis", "procedure_performed", "surgeon_assistants", "anaesthesia", "findings", "steps", "implants", "specimens", "blood_loss", "transfusion", "antibiotic_prophylaxis", "complications", "counts", "postop_plan", "postop_diagnosis", "drains"]);
+  assert.deepEqual(generic.slots.map((slot) => slot.label).slice(0, 12), ["Pre-operative diagnosis", "Procedure performed", "Surgeon and assistants", "Anaesthesia", "Findings", "Steps of the operation", "Implants", "Specimens", "Blood loss", "Blood transfusion", "Antibiotic prophylaxis", "Complications"]);
   assert.equal(generic.layout, "by_slot");
   for (const slot of generic.slots) assert.ok(slot.open_q && slot.listen.length, slot.id);
   const src = readFileSync(join(root, "src/lib/note-agent.ts"), "utf8");
@@ -994,13 +994,13 @@ check("R4-2 F2/F7 seeded TKR on disk: blood-loss slot shows the recorded value, 
 });
 check("R4-3 F4 TKR: blood pressure after the spinal answers from what_changed (time, ephedrine), not 'next cycle'", () => {
   const a = extractiveAnswer("What happened to the blood pressure after the spinal?", packs.tkr);
-  assert.ok(/06:46/.test(a.answer) && /06:54/.test(a.answer) && /ephedrine/i.test(a.answer), a.answer);
+  assert.ok(/06:47/.test(a.answer) && /06:55/.test(a.answer) && /ephedrine/i.test(a.answer), a.answer);
   assert.ok(!/next cycle/i.test(a.answer), a.answer);
   assert.ok(a.citations.some((c) => c.artefact_id === "ev-nibp-low-1"));
 });
 check("R4-4 F5 TKR: 'When was the spinal given?' answers from the block event and its time span", () => {
   const a = extractiveAnswer("When was the spinal given?", packs.tkr);
-  assert.ok(/06:19/.test(a.answer) && /06:34/.test(a.answer), a.answer);
+  assert.ok(/06:19/.test(a.answer) && /06:35/.test(a.answer), a.answer);
   assert.ok(!/07:10|proceeded|CSE/.test(a.answer), a.answer);
   assert.deepEqual(a.citations.map((c) => c.artefact_id), ["ev-block-1"]);
 });
@@ -1365,8 +1365,12 @@ check("NP-8 N22 N23: abp_map is read from the rows and shown beside sys/dia; PAC
     assert.ok(shown, `${id}: last recorded has the arterial pressure`);
     assert.ok(shown.text.startsWith(`${last.sys}/${last.dia}`) && (last.abp_map === null || shown.text.includes(`(${last.abp_map})`)), `${id}: ${shown.text}`);
     assert.equal(shown.t, last.t);
-    const low = arterial.reduce((best, row) => (row.sys < best.sys ? row : best));
-    const high = arterial.reduce((best, row) => (row.sys > best.sys ? row : best));
+    // The artefact rule of contract 1.4 (a flush or a zeroing is not a pressure) and single-bucket spikes are left out, as the pack's own answers do.
+    const ibp = (pack.inops ?? []).filter((span) => /ibp|arterial|\babp\b|invasive|transducer/i.test(span.label));
+    const real = arterial.filter((row) => !ibp.some((span) => row.t >= span.t_start && row.t <= span.t_end) && !(row.abp_map !== null && (row.abp_map >= 190 || row.abp_map < 30)) && row.sys <= 250 && row.dia <= 180 && row.dia >= 25 && row.sys > row.dia)
+      .filter((row, at, list) => { const a = list[at - 1], b = list[at + 1]; if (!a || !b || row.t - a.t > 30000 || b.t - row.t > 30000) return true; const sp = (k) => (row[k] - a[k]) * (row[k] - b[k]) > 0 && Math.abs(row[k] - a[k]) > 40 && Math.abs(row[k] - b[k]) > 40; return !(sp("sys") || sp("dia")); });
+    const low = real.reduce((best, row) => (row.sys < best.sys ? row : best));
+    const high = real.reduce((best, row) => (row.sys > best.sys ? row : best));
     const ask = (q) => extractiveAnswer(q, pack).answer;
     assert.ok(ask("What was the arterial pressure?").includes(`${low.sys}/${low.dia}`) && ask("What was the arterial pressure?").includes(`${high.sys}/${high.dia}`), `${id}: arterial pressure answered from the rows`);
     assert.ok(ask("What was the lowest blood pressure?").includes(`${low.sys}/${low.dia}`) && !/alarm/i.test(ask("What was the lowest blood pressure?")), `${id}: ${ask("What was the lowest blood pressure?")}`);
@@ -1380,6 +1384,154 @@ check("NP-8 N22 N23: abp_map is read from the rows and shown beside sys/dia; PAC
     assert.equal(extractiveAnswer("What was the arterial pressure?", pack).answer, "Not in this record.", `${id}: no arterial line, no arterial pressure`);
   }
 });
+
+
+// ---- demo-noteprop addendum 5 (N27-N35, the reviewer's scenarios from r4)
+const { createJiti } = await import("jiti");
+const jiti = createJiti(import.meta.url, { alias: { "@": join(root, "src") } });
+const answerLib = await jiti.import(join(root, "src/lib/note-agent/answer.ts"));
+const replyLib = await jiti.import(join(root, "src/lib/note-agent/reply.ts"));
+const extrasLib = await jiti.import(join(root, "src/lib/note-agent/extras.ts"));
+const noteLib = await jiti.import(join(root, "src/lib/note-agent.ts"));
+const genericSheet = JSON.parse(readFileSync(join(root, "lib/note-agent/generic-operative-note-sheet.json"), "utf8"));
+const slotOf = (id) => genericSheet.slots.find((slot) => slot.id === id);
+const asked = (id) => extrasLib.markAsked(extrasLib.startState("r5", genericSheet, null, []), slotOf(id));
+
+for (const [id, text] of [["drains", "Yes please, suction."], ["drains", "Yeah yeah, carry on."], ["drains", "No, not yet."], ["drains", "Nahi pata."], ["drains", "Nobody told me."], ["counts", "Yes, go ahead."], ["counts", "No, not yet."], ["counts", "Nahi pata."], ["counts", "Sister is still counting."], ["counts", "Not done yet, wait."], ["surgeon_assistants", "Ask Dr Rao."], ["surgeon_assistants", "Sister, suction please."], ["surgeon_assistants", "Nahi pata."], ["anaesthesia", "Ask the anaesthesia team."], ["anaesthesia", "Nahi pata, baad mein."], ["blood_loss", "Ask anaesthesia, they measured."], ["blood_loss", "No, not yet."], ["drains", "No idea, ask the resident."]]) {
+  const verdict = answerLib.rulesAnswer("q", slotOf(id), text);
+  check(`R5-1 rules do not file "${text}" under ${id}`, () => assert.equal(verdict.answer, false));
+}
+for (const [id, text] of [["drains", "No drain was placed."], ["drains", "Yes, one drain."], ["drains", "Haan ji, ek drain."], ["counts", "Haan ji, sahi hai."], ["counts", "Counts correct, two times."], ["surgeon_assistants", "Dr Sharma aur Dr Nair."], ["anaesthesia", "Spinal tha."], ["blood_loss", "Half a litre."], ["blood_loss", "Not much, maybe 50 ml."]]) {
+  check(`R5-1 rules still file the answer "${text}" under ${id}`, () => assert.equal(answerLib.rulesAnswer("q", slotOf(id), text).answer, true));
+}
+await (async () => {
+  const savedKey = process.env.JEV_API_KEY, savedClass = process.env.NOTE_ANSWER_CLASSIFIER, savedFetch = globalThis.fetch;
+  const call = async (noul, text = "Dr Mehra assisted.", mode = "ok") => {
+    const seen = [];
+    globalThis.fetch = async (url, init) => { seen.push({ url: String(url), init }); if (mode === "throw") throw new Error("down"); if (mode === "slow") await new Promise((resolve, reject) => { const t = setTimeout(resolve, 3000); init.signal.addEventListener("abort", () => { clearTimeout(t); reject(Object.assign(new Error("aborted"), { name: "AbortError" })); }); }); return new Response(JSON.stringify({ model: "jev-latest", answers: { w3: { type: "noul", noul } }, usage: { input_tokens: 1, output_tokens: 1 } }), { status: 200 }); };
+    const verdict = await answerLib.jevAnswer("Who assisted?", slotOf("surgeon_assistants"), text);
+    return { verdict, seen };
+  };
+  try {
+    process.env.JEV_API_KEY = "test-key-not-real"; delete process.env.NOTE_ANSWER_CLASSIFIER;
+    check("R5-1 jev is the default classifier when JEV_API_KEY is set, rules when it is not", () => { assert.equal(answerLib.classifierName(), "jev"); delete process.env.JEV_API_KEY; assert.equal(answerLib.classifierName(), "rules"); process.env.JEV_API_KEY = "test-key-not-real"; });
+    const hit = await call(0.95);
+    check("R5-1 jev: one call with state {question, element, reply}, wording w3, Bearer key; P(yes) >= 0.9 files", () => {
+      assert.equal(hit.seen.length, 1); assert.equal(hit.seen[0].url, "https://api.typesafe.ai/v1/systemone");
+      const body = JSON.parse(hit.seen[0].init.body);
+      assert.deepEqual(Object.keys(body.state).sort(), ["element", "question", "reply"]); assert.equal(body.state.element, "surgeon_assistants");
+      assert.deepEqual(Object.keys(body.questions), ["w3"]); assert.equal(body.questions.w3.type, "noul"); assert.equal(body.model, "jev-latest");
+      assert.equal(hit.seen[0].init.headers.authorization, "Bearer test-key-not-real");
+      assert.equal(hit.verdict.answer, true);
+    });
+    const below = await call(0.89);
+    check("R5-1 jev: P(yes) 0.89 does not file", () => assert.equal(below.verdict.answer, false));
+    const down = await call(0.99, "Ask Dr Rao.", "throw");
+    check("R5-1 jev: an error falls back to the rules (a request is no answer)", () => assert.equal(down.verdict.answer, false));
+    const fallbackAnswer = await call(0.1, "Dr Mehra and Dr Kulkarni.", "throw");
+    check("R5-1 jev: an error falls back to the rules (a real answer is filed)", () => assert.equal(fallbackAnswer.verdict.answer, true));
+    const started = Date.now();
+    const slow = await call(0.99, "Dr Mehra assisted.", "slow");
+    check("R5-1 jev: a call slower than 2.5 s is dropped and the rules decide", () => { assert.ok(Date.now() - started < 2900, `${Date.now() - started} ms`); assert.equal(slow.verdict.answer, true); });
+    const pure = await call(0.99, "Okay, give me two minutes.");
+    check("R5-1 jev: a plain time request spends no call", () => { assert.equal(pure.seen.length, 0); assert.equal(pure.verdict.answer, false); });
+  } finally {
+    globalThis.fetch = savedFetch; if (savedKey === undefined) delete process.env.JEV_API_KEY; else process.env.JEV_API_KEY = savedKey;
+    if (savedClass === undefined) delete process.env.NOTE_ANSWER_CLASSIFIER; else process.env.NOTE_ANSWER_CLASSIFIER = savedClass;
+  }
+})();
+await (async () => {
+  const rules = answerLib.rulesAnswer;
+  for (const [id, text] of [["drains", "One drain on the left, I'll check the size later."], ["surgeon_assistants", "Dr Rao assisted, I don't remember the scrub nurse."], ["anaesthesia", "GA with ETT, not sure about the tube size."]]) {
+    const kind = await replyLib.classifyReply(genericSheet, asked(id), text, async (q, e, r) => rules(q, e, r));
+    check(`R5-2 N32 a true answer with a stall phrase inside is kept (dictation, not dropped): ${id}`, () => assert.equal(kind, "dictation"));
+  }
+  for (const [id, text] of [["drains", "Nahi pata."], ["counts", "No, not yet."], ["surgeon_assistants", "Ask Dr Rao."], ["anaesthesia", "Not sure, let me check with the team."]]) {
+    const kind = await replyLib.classifyReply(genericSheet, asked(id), text, async (q, e, r) => rules(q, e, r));
+    check(`R5-2 N32 a bare stall or a request is still nothing for the note: ${text}`, () => assert.equal(kind, "filler"));
+  }
+})();
+
+check("R5-3 N28 N33 spoken spans: a volume alone is never Blood loss; transfusion and the antibiotic have their own elements", () => {
+  const generic = Object.entries(all).filter(([, pack]) => pack.manifest.note_agent === undefined || true).filter(([, pack]) => extrasLib.resolveSheet(pack.manifest)?.sheet.id === "generic-operative-note-v0");
+  assert.ok(generic.length || !Object.keys(all).length, "a pack on the generic sheet");
+  assert.ok(slotOf("transfusion") && slotOf("antibiotic_prophylaxis"), "the generic sheet has a transfusion and an antibiotic element");
+  assert.ok(!slotOf("postop_plan").listen.includes("antibiotic"), "the antibiotic is not offered under Post-op plan");
+  assert.ok(!slotOf("blood_loss").listen.some((term) => /^m?l$/i.test(term)), "units alone do not place a span");
+  for (const [id, pack] of generic) {
+    const resolved = extrasLib.resolveSheet(pack.manifest);
+    const candidates = extrasLib.buildCandidates(resolved.sheet, pack.noteSeed, pack.transcript, pack.events, extrasLib.recordFacts(pack.manifest, pack.meta));
+    for (const candidate of candidates.filter((item) => item.slot === "blood_loss")) assert.ok(/blood|bleed|loss|\bebl\b/i.test(candidate.text) || /blood ?loss|haemostasis/i.test(pack.events.find((event) => `v${event.id}` === candidate.id)?.kind ?? ""), `${id}: ${candidate.text}`);
+    for (const candidate of candidates.filter((item) => /transfus|\bprbc\b|\bprpc\b|bags/i.test(item.text) && item.id.startsWith("v"))) assert.equal(candidate.slot, "transfusion", `${id}: ${candidate.text}`);
+    for (const candidate of candidates.filter((item) => /antibiotic/i.test(item.text))) assert.notEqual(candidate.slot, "postop_plan", `${id}: ${candidate.text}`);
+    const said = extrasLib.saidBloodLoss(pack.manifest, pack.noteSeed, pack.transcript, pack.events, extrasLib.recordFacts(pack.manifest, pack.meta));
+    const bloodLine = candidates.filter((item) => item.slot === "blood_loss" && item.source !== "monitor" && /\d\s*(?:ml|l|litres?|liters?|cc)\b/i.test(item.text));
+    assert.equal(Boolean(said), bloodLine.some((item) => !/expected|anticipated|estimated/i.test(item.text)), `${id}: the header EBL is only a said blood loss, never an IV order or an expected figure`);
+  }
+  for (const [id, pack] of Object.entries(all)) {
+    const said = extrasLib.saidBloodLoss(pack.manifest, pack.noteSeed, pack.transcript, pack.events, extrasLib.recordFacts(pack.manifest, pack.meta));
+    if (said) assert.ok(!pack.events.some((event) => event.lines?.length && /\b(?:expected|anticipated)\b/i.test(event.label) && said.value && event.label.includes(said.value.split(" ")[0]) && !/\b(blood|bleed)/i.test(event.label.replace(/expected|anticipated/gi, ""))), `${id}: an expected figure`);
+  }
+});
+
+check("R5-4 N29 N30 N31 chat: the pack's own answers first; artefact rule; MAP from the mean; transfusion from transfusion events, never the blood loss", () => {
+  for (const [id, pack] of Object.entries(all)) {
+    const answers = pack.role?.answers ?? {};
+    const ask = (q) => extractiveAnswer(q, pack).answer;
+    for (const key of Object.keys(answers).filter((k) => /\?$/.test(k) && /pressure/i.test(k))) assert.equal(ask(key), answers[key].text ?? answers[key].answer, `${id}: ${key} reads the pack`);
+    const hi = answers["Highest blood pressure?"]; const lo = answers["Lowest blood pressure?"];
+    if (hi) { const want = (hi.text ?? hi.answer).match(/\d+\/\d+ \(mean \d+\)/)[0]; for (const q of ["Highest arterial pressure?", "What was the highest BP?", "highest blood pressure"]) if (!/arterial/.test(q) || /arterial/.test(hi.text ?? hi.answer)) assert.ok(ask(q).includes(want), `${id}: ${q} -> ${ask(q)}`); }
+    if (lo) { const want = (lo.text ?? lo.answer).match(/\d+\/\d+ \(mean \d+\)/)[0]; assert.ok(ask("What was the lowest BP?").includes(want), id); }
+    if (pack.physio.some((row) => row.abp_map !== null || row.nibp_map !== null)) {
+      const map = ask("What was the MAP?");
+      assert.ok(/mean/i.test(map) && /\d\d:\d\d:\d\d/.test(map) && !/alarm|limit|priority|Respiration|diastolic high/i.test(map), `${id}: ${map}`);
+    }
+    const transfused = ask("How much blood was transfused?");
+    if (answers.transfusion) assert.equal(transfused, answers.transfusion.text ?? answers.transfusion.answer, `${id}: from the pack`);
+    else assert.ok(!/blood loss|\brecorded\b|\bEBL\b/i.test(transfused), `${id}: ${transfused}`);
+    assert.equal(ask("Was blood transfused?").includes("500 mL"), false, id);
+  }
+});
+
+check("R5-5 the clock total is the patient window (on the table to table empty), not the capture span", () => {
+  const { patientWindowMs } = require(join(build, "milestones.js"));
+  for (const [id, pack] of Object.entries(all)) {
+    const on = pack.milestones.find((item) => item.kind === "patient_on_table"); const off = [...pack.milestones].reverse().find((item) => item.kind === "table_empty");
+    if (on && off && off.t_rel_ms > on.t_rel_ms) assert.equal(patientWindowMs(pack), off.t_rel_ms - on.t_rel_ms, id); else assert.equal(patientWindowMs(pack), null, id);
+  }
+  const src = readFileSync(join(root, "src/components/or-box.tsx"), "utf8");
+  assert.ok(/timecode\(patientWindowMs\(pack\) \?\? duration\)/.test(src), "the player shows the patient window as its total");
+});
+
+check("R5-6 owner rule: no status phrase is drawn for a fact the pack does not hold (the views omit it)", () => {
+  // The waveform strip belongs to another lane; its one overlay line is left out of this check.
+  const text = readFileSync(join(root, "src/components/or-box.tsx"), "utf8").split("\n").filter((line) => !line.includes("bg-black/70 px-2 py-1")).join("\n");
+  for (const phrase of ["Not in this pack", "NONE IN THIS PACK", "none in this pack", "None in pack\"", "No source spans", "No clinical lines in this pack", "Closed captions not in this pack"]) assert.ok(!text.includes(phrase), `or-box.tsx: ${phrase}`);
+  assert.ok(!/Nothing in the record|nothing in the record/.test(readFileSync(join(root, "src/components/note-proposals.tsx"), "utf8")));
+});
+
+await (async () => {
+  const { mkdtempSync: mk, readdirSync: ls, rmSync: rm } = await import("node:fs");
+  const dir = mk(join(tmpdir(), "np5-store-"));
+  process.env.ORBOX_NOTE_STORE_DIR = dir; delete process.env.DATABASE_URL;
+  const store = await jiti.import(join(root, "src/lib/note-agent-store.ts"));
+  const real = store.noteFileOps.read; let failures2 = 0, code = "EMFILE";
+  try {
+    const state = noteLib.emptyState ? noteLib.emptyState("r5-store", genericSheet, null) : { caseId: "r5-store" };
+    await store.saveSession("r5-store", { state, committedText: "", commits: 0 }, null);
+    const before = ls(dir).sort().join();
+    store.noteFileOps.read = async (...args) => { if (failures2 > 0) { failures2 -= 1; const error = new Error(code); error.code = code; throw error; } return real(...args); };
+    failures2 = 2;
+    const loaded = await store.loadSession("r5-store");
+    check("R5-7 N35 a transient read error (EMFILE) is retried and the note opens", () => { assert.ok(loaded); assert.equal(ls(dir).sort().join(), before, "nothing moved, no marker"); });
+    failures2 = 99; code = "EBUSY";
+    let threw = null; try { await store.loadSession("r5-store"); } catch (error) { threw = error; }
+    check("R5-7 N35 a read error that does not pass fails the request in plain words, and never moves the file or leaves a marker", () => { assert.ok(threw && /try again/i.test(threw.message), String(threw)); assert.equal(ls(dir).sort().join(), before); });
+    failures2 = 0; store.noteFileOps.read = real;
+    const again = await store.loadSession("r5-store");
+    check("R5-7 N35 after the error the note opens again as it was", () => assert.ok(again));
+  } catch (error) { check("R5-7 N35 store", () => { throw error; }); } finally { store.noteFileOps.read = real; delete process.env.ORBOX_NOTE_STORE_DIR; rm(dir, { recursive: true, force: true }); }
+})();
 
 console.log(failures ? `\n${failures} check(s) FAILED` : "\nall checks passed");
 process.exit(failures ? 1 : 0);

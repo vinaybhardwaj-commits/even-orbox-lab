@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import {
   Activity,
   ArrowRight,
@@ -19,7 +19,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import NoteAgent from "@/components/note-agent";
-import { isMilestoneEcho, roomClock } from "@/lib/milestones";
+import { isMilestoneEcho, patientWindowMs, roomClock } from "@/lib/milestones";
 import type {
   AlarmSpan,
   AssistantAnswer,
@@ -751,7 +751,6 @@ function BlendedTimeline({ pack, playhead, onSeek, tall = false, speechView }: {
                   <button key={item.id} data-clinical={item.clinical === undefined ? undefined : String(item.clinical)} onClick={() => onSeek(item.t_start)} title={item.title ?? [timecode(item.t_start, true), item.label].filter(Boolean).join(" · ")} aria-label={["Seek to", timecode(item.t_start, true), ...(item.label ? ["·", item.label] : [])].join(" ")} className={`absolute top-1 h-6 min-w-px border border-black/40 sm:h-4 ${laneMarkColour(lane, item)} ${wide ? "rounded-sm opacity-75" : "w-px opacity-80 sm:w-px"}`} style={{ left: `${(item.t_start / duration) * 100}%`, width: wide ? `${Math.max(0.4, ((item.t_end - item.t_start) / duration) * 100)}%` : undefined }} />
                 );
               })}
-              {lane.items.length === 0 && <span className="absolute inset-y-0 left-2 flex items-center font-mono text-[8px] uppercase tracking-wider text-zinc-700">none in this pack</span>}
               <div className="pointer-events-none absolute inset-y-0 w-px bg-white/70" style={{ left: `${(playhead / duration) * 100}%` }} />
             </div>}
           </div>
@@ -801,7 +800,7 @@ function TranscriptPane({ pack, playhead, onSeek, view, onView }: { pack: CasePa
     }
   }, [activeId, view]);
   if (!all.length) {
-    return <div className="hatched-dark mx-3 my-2 py-3 text-center font-mono text-[10px] tracking-wider text-zinc-600">Not in this pack</div>;
+    return null;
   }
   return (
     <div className="border-t border-zinc-800 bg-[#0c0f10]">
@@ -821,7 +820,6 @@ function TranscriptPane({ pack, playhead, onSeek, view, onView }: { pack: CasePa
         </div>
       )}
       <div ref={containerRef} className="relative max-h-72 overflow-y-auto" data-transcript-pane>
-        {lines.length === 0 && <p className="px-3 py-3 text-[11px] text-zinc-600">No clinical lines in this pack.</p>}
         {lines.map((line, index) => {
           const topic = clinicalOnly ? topicLabel(line.clinical_topic) : "";
           const heading = clinicalOnly && topic && (index === 0 || topic !== topicLabel(lines[index - 1].clinical_topic)) ? topic : null;
@@ -955,7 +953,7 @@ function FilmPlayer({
         <div className="flex items-center gap-2 text-[10px] font-bold uppercase tracking-[0.18em] text-zinc-400">
           <span className="size-1.5 rounded-full bg-emerald-400" /> {timelineOnly ? "Case timeline" : "case film"}
         </div>
-        <div className="ml-auto font-mono text-xs font-semibold text-zinc-200">{timecode(playhead)} <span className="text-zinc-600">/ {timecode(duration)}</span></div>
+        <div className="ml-auto font-mono text-xs font-semibold text-zinc-200">{timecode(playhead)} <span className="text-zinc-600">/ {timecode(patientWindowMs(pack) ?? duration)}</span></div>
         {close && <button onClick={close} className="-mr-2 ml-1 grid size-11 shrink-0 place-items-center rounded text-zinc-400 hover:bg-zinc-800 hover:text-white sm:-mr-1 sm:ml-3 sm:size-8" aria-label="Close player"><X className="size-5 sm:size-4" /></button>}
       </div>
       {!timelineOnly && (
@@ -988,9 +986,9 @@ function FilmPlayer({
               size="sm"
               variant="ghost"
               disabled={!captionsAvailable}
-              aria-label={captionsAvailable ? `${captionsOn ? "Turn off" : "Turn on"} closed captions` : "Closed captions not in this pack"}
+              aria-label={captionsAvailable ? `${captionsOn ? "Turn off" : "Turn on"} closed captions` : "Closed captions"}
               aria-pressed={captionsOn}
-              title={captionsAvailable ? "Closed captions" : "Captions not in this pack"}
+              title="Closed captions"
               className={`min-h-11 min-w-11 rounded-sm px-3 font-mono text-xs font-bold tracking-wider hover:bg-zinc-800 hover:text-white sm:h-7 sm:min-h-0 sm:min-w-0 sm:px-2 sm:text-[10px] ${captionsOn ? "bg-zinc-100 text-zinc-950 hover:bg-white hover:text-zinc-950" : "text-zinc-400"}`}
               onClick={() => setCaptionsOn((current) => !current)}
             >
@@ -1009,7 +1007,8 @@ function FilmPlayer({
   );
 }
 
-const NOT_IN_PACK = "Not in this pack";
+/** A fact the pack holds. What it does not hold is not drawn: no tile, no row, no phrase. */
+const held = (value: string | null | undefined): value is string => Boolean(value?.trim()) && !/^(?:not in this (?:pack|record)|none in pack)\.?$/i.test(value!.trim());
 
 function procedureTime(pack: CasePack) {
   const on = pack.milestones.find((item) => item.kind === "patient_on_table");
@@ -1019,14 +1018,14 @@ function procedureTime(pack: CasePack) {
     const to = roomClock(pack, off.t_rel_ms);
     if (from && to) return `${from}–${to}`;
   }
-  return pack.meta.start === NOT_IN_PACK || pack.meta.end === NOT_IN_PACK ? NOT_IN_PACK : `${pack.meta.start}–${pack.meta.end}`;
+  return held(pack.meta.start) && held(pack.meta.end) ? `${pack.meta.start}–${pack.meta.end}` : "";
 }
 
 function sourceFact(pack: CasePack) {
   if (pack.role?.safety_record) return { label: "Safety record", value: pack.role.safety_record };
   if (pack.video.camera) return { label: "Source", value: pack.video.camera };
   if (pack.manifest.flag === "pseudonymized") return { label: "Source", value: "Mindray export" };
-  return { label: "Safety record", value: "Not in this pack" };
+  return null;
 }
 
 function captureSummary(pack: CasePack) {
@@ -1035,14 +1034,27 @@ function captureSummary(pack: CasePack) {
     pack.physio.length ? "Vitals" : "",
     pack.video.kind !== "none" ? "Film" : "",
   ].filter(Boolean);
-  if (!parts.length) return "Not in this pack";
+  if (!parts.length) return "";
   return parts.length > 1 ? "Multi-source" : `${parts[0]} only`;
 }
 
 function EncounterHeader({ pack, role }: { pack: CasePack; role: Role }) {
   // The EBL the record gives; else the one said in the room (with its source mark); else nothing.
-  const recordedEbl = pack.meta.ebl && pack.meta.ebl !== NOT_IN_PACK ? { value: pack.meta.ebl, source: "none" as const } : null;
+  const recordedEbl = held(pack.meta.ebl) ? { value: pack.meta.ebl, source: "none" as const } : null;
   const ebl = recordedEbl ?? saidBloodLoss(pack.manifest, pack.noteSeed, pack.transcript, pack.events, recordFacts(pack.manifest, pack.meta));
+  const source = sourceFact(pack);
+  const metrics: { label: string; value: string; mark?: NoteSeedSource }[] = [
+    ...(ebl ? [{ label: "EBL", value: ebl.value, mark: ebl.source }] : []),
+    ...(held(pack.meta.drain) ? [{ label: "Drain", value: pack.meta.drain }] : []),
+    ...(held(pack.meta.asa) ? [{ label: "ASA", value: pack.meta.asa }] : []),
+  ];
+  const medication = pack.meta.medications.filter(held).join(", ");
+  const facts = [
+    ...(source ? [source] : []),
+    ...(held(procedureTime(pack)) ? [{ label: "Procedure time", value: procedureTime(pack) }] : []),
+    ...(medication ? [{ label: "Medication", value: medication }] : []),
+    ...(captureSummary(pack) ? [{ label: "Capture", value: captureSummary(pack) }] : []),
+  ];
   const roleLabel = role === "Surgeon" ? "Surgeon · room close" : role === "PACU" ? "PACU · T+20 receive" : "Night · 02:00";
   return (
     <section className="border border-zinc-300 bg-white">
@@ -1050,20 +1062,19 @@ function EncounterHeader({ pack, role }: { pack: CasePack; role: Role }) {
         <div>
           <div className="mb-1 flex items-center gap-2 text-[10px] font-bold uppercase tracking-[0.18em] text-zinc-500"><span className="size-1.5 rounded-full bg-emerald-600" /> {roleLabel}</div>
           <h1 className="text-base font-semibold tracking-tight text-zinc-950 sm:text-lg">{pack.meta.procedure}</h1>
-          <p className="mt-1 font-mono text-[11px] text-zinc-500 sm:text-xs">{[pack.meta.patient, pack.meta.date, procedureTime(pack)].filter((part) => part !== NOT_IN_PACK).join(" · ") || NOT_IN_PACK}</p>
+          {[pack.meta.patient, pack.meta.date, procedureTime(pack)].some(held) && <p className="mt-1 font-mono text-[11px] text-zinc-500 sm:text-xs">{[pack.meta.patient, pack.meta.date, procedureTime(pack)].filter(held).join(" · ")}</p>}
         </div>
-        <div className={`grid w-full ${ebl ? "grid-cols-3" : "grid-cols-2"} divide-x divide-zinc-200 border border-zinc-200 text-center sm:w-auto`}>
-          {ebl && <Metric label="EBL" value={ebl.value} mark={ebl.source} />}
-          <Metric label="Drain" value={pack.meta.drain} />
-          <Metric label="ASA" value={pack.meta.asa} />
+        {metrics.length > 0 && (
+          <div className="grid w-full divide-x divide-zinc-200 border border-zinc-200 text-center sm:w-auto" style={{ gridTemplateColumns: `repeat(${metrics.length}, minmax(0, 1fr))` }}>
+            {metrics.map((metric) => <Metric key={metric.label} {...metric} />)}
+          </div>
+        )}
+      </div>
+      {facts.length > 0 && (
+        <div className="grid grid-cols-2 divide-x divide-y divide-zinc-200 sm:divide-y-0 md:[grid-template-columns:repeat(var(--facts),minmax(0,1fr))]" style={{ "--facts": facts.length } as CSSProperties}>
+          {facts.map((fact) => <Fact key={fact.label} {...fact} />)}
         </div>
-      </div>
-      <div className="grid grid-cols-2 divide-x divide-y divide-zinc-200 sm:divide-y-0 md:grid-cols-4">
-        <Fact {...sourceFact(pack)} />
-        <Fact label="Procedure time" value={procedureTime(pack)} />
-        <Fact label="Medication" value={pack.meta.medications.join(", ") || "None in pack"} />
-        <Fact label="Capture" value={captureSummary(pack)} />
-      </div>
+      )}
       {role === "PACU" && pack.manifest.flag === "real" && <LastRecorded pack={pack} />}
     </section>
   );
@@ -1110,10 +1121,10 @@ function Clips({
   onPin: (id: string) => void;
   onOpen: (clip: Clip) => void;
 }) {
+  if (!pack.clips.length) return null;
   return (
     <section className="@container border border-zinc-300 bg-white">
       <div className="border-b border-zinc-200 px-4 py-3"><p className="text-sm font-semibold text-zinc-900">{pack.video.kind === "none" ? "Spoken spans" : pack.video.kind === "open" ? "Open-field film" : "Field film"}</p>{pack.video.kind === "none" && <p className="mt-0.5 text-[11px] text-zinc-500">Open a span on the case timeline</p>}</div>
-      {pack.clips.length === 0 && <p className="p-4 text-xs text-zinc-500">Not in this pack</p>}
       <div className="grid gap-2 p-3 @xl:grid-cols-2">
         {pack.clips.map((clip) => {
           const localMedia = pack.media.fieldClips.find((item) => item.filename === clip.media_filename);
@@ -1216,7 +1227,7 @@ function eventRow(pack: CasePack, id: string, text: string, alert = false): Redu
 }
 
 function SeekRows({ rows, onOpen }: { rows: ReductionRow[]; onOpen: (clip: Clip) => void }) {
-  if (!rows.length) return <p className="p-4 text-xs text-zinc-500">No source spans in this pack.</p>;
+  if (!rows.length) return null;
   return (
     <div className="divide-y divide-zinc-200">
       {rows.map((row) => (
@@ -1234,9 +1245,6 @@ function SeekRows({ rows, onOpen }: { rows: ReductionRow[]; onOpen: (clip: Clip)
   );
 }
 
-function NotInPack() {
-  return <p className="p-4 text-xs text-zinc-500">Not in this pack</p>;
-}
 
 function RoomRecord({ pack, onOpen }: { pack: CasePack; onOpen: (clip: Clip) => void }) {
   const rows = pack.role?.room_record
@@ -1254,35 +1262,40 @@ function RoomRecord({ pack, onOpen }: { pack: CasePack; onOpen: (clip: Clip) => 
         <h2 className="mt-1 text-sm font-semibold text-zinc-900">What was said and recorded</h2>
         <p className="mt-0.5 text-[11px] text-zinc-500">Select a sentence to seek.</p>
       </div>
-      {rows.length ? <SeekRows rows={rows} onOpen={onOpen} /> : <NotInPack />}
+      <SeekRows rows={rows} onOpen={onOpen} />
     </section>
   );
 }
 
 function OrdersCard({ pack, receive = false }: { pack: CasePack; receive?: boolean }) {
   const fromRole = receive ? pack.role?.orders_now : pack.role?.orders_placed;
-  const orders = fromRole ?? [
-    ...(pack.meta.drain !== "Not in this pack" ? [pack.meta.drain] : []),
-    ...pack.meta.medications.filter((medication) => medication !== "Not in this pack").map((medication) => `${medication} was given.`),
-  ];
+  const orders = (fromRole ?? [
+    ...(held(pack.meta.drain) ? [pack.meta.drain] : []),
+    ...pack.meta.medications.filter(held).map((medication) => `${medication} was given.`),
+  ]).filter(held);
+  if (!orders.length) return null;
   return (
     <section className="border border-zinc-300 bg-white">
       <div className="border-b border-zinc-200 px-4 py-3">
         <p className="text-sm font-semibold text-zinc-900">{receive ? "Orders now" : "Orders I placed"}</p>
         <p className="mt-0.5 text-[11px] text-zinc-500">{receive ? "Receive and continue from this pack" : "Recorded for handover"}</p>
       </div>
-      {orders.length ? (
-        <ul className="space-y-2 p-4">
-          {orders.map((order) => <li key={order} className="flex gap-2 text-xs leading-5 text-zinc-700"><Check className="mt-1 size-3 shrink-0 text-emerald-700" />{order}</li>)}
-        </ul>
-      ) : <NotInPack />}
+      <ul className="space-y-2 p-4">
+        {orders.map((order) => <li key={order} className="flex gap-2 text-xs leading-5 text-zinc-700"><Check className="mt-1 size-3 shrink-0 text-emerald-700" />{order}</li>)}
+      </ul>
     </section>
   );
 }
 
 function PacCard({ pack, compact = false }: { pack: CasePack; compact?: boolean }) {
-  const none = "Not in this pack";
   const pac = pack.role?.pac;
+  const facts = [
+    { label: "ASA", value: pac?.asa ?? pack.meta.asa },
+    { label: "Airway", value: pac?.airway },
+    { label: "Allergies", value: pac?.allergies },
+    { label: "Comorbidities", value: pac?.comorbidities },
+  ].filter((fact): fact is { label: string; value: string } => held(fact.value));
+  if (!facts.length) return null;
   return (
     <section className="border border-zinc-300 bg-white">
       <div className="border-b border-zinc-200 px-4 py-3">
@@ -1290,10 +1303,7 @@ function PacCard({ pack, compact = false }: { pack: CasePack; compact?: boolean 
         <p className="mt-0.5 text-[11px] text-zinc-500">Pre-anaesthesia slot</p>
       </div>
       <div className={`grid ${compact ? "grid-cols-2" : "sm:grid-cols-2"}`}>
-        <Fact label="ASA" value={pac?.asa ?? pack.meta.asa ?? none} />
-        <Fact label="Airway" value={pac?.airway ?? none} />
-        <Fact label="Allergies" value={pac?.allergies ?? none} />
-        <Fact label="Comorbidities" value={pac?.comorbidities ?? none} />
+        {facts.map((fact) => <Fact key={fact.label} {...fact} />)}
       </div>
     </section>
   );
@@ -1301,10 +1311,11 @@ function PacCard({ pack, compact = false }: { pack: CasePack; compact?: boolean 
 
 function WhatChanged({ pack, onOpen }: { pack: CasePack; onOpen: (clip: Clip) => void }) {
   const rows = (pack.role?.what_changed ?? []).map((row) => eventRow(pack, row.event_id, row.text)).filter((row): row is ReductionRow => Boolean(row));
+  if (!rows.length) return null;
   return (
     <section className="border border-zinc-300 bg-white">
       <div className="border-b border-zinc-200 px-4 py-3"><p className="text-sm font-semibold text-zinc-900">What changed in the room</p><p className="mt-0.5 text-[11px] text-zinc-500">{pack.role?.what_changed_subtitle ?? "Source-linked changes for receive"}</p></div>
-      {rows.length ? <SeekRows rows={rows} onOpen={onOpen} /> : <NotInPack />}
+      <SeekRows rows={rows} onOpen={onOpen} />
     </section>
   );
 }
@@ -1314,10 +1325,11 @@ function PacuWatch({ pack, onOpen }: { pack: CasePack; onOpen: (clip: Clip) => v
   // role.json may carry one event id per watch item; when it does, the item seeks to that event.
   const ids = pack.role?.pacu_watch_event_ids;
   const linked = Array.isArray(ids) && ids.length === items.length ? ids : [];
+  if (!items.length) return null;
   return (
     <section className="border border-zinc-300 bg-white">
       <div className="border-b border-zinc-200 px-4 py-3"><p className="text-sm font-semibold text-zinc-900">Watch</p></div>
-      {items.length ? (
+      {items.length > 0 && (
         <ul className="space-y-2 p-4">
           {items.map((item, index) => {
             const event = linked[index] ? pack.events.find((entry) => entry.id === linked[index]) : undefined;
@@ -1329,20 +1341,23 @@ function PacuWatch({ pack, onOpen }: { pack: CasePack; onOpen: (clip: Clip) => v
             </li>;
           })}
         </ul>
-      ) : <NotInPack />}
+      )}
     </section>
   );
 }
 
 function NightRail({ pack }: { pack: CasePack }) {
-  const none = "Not in this pack";
   const pac = pack.role?.pac;
-  const pacLine = pack.role?.night_rail?.pac ?? (pac ? `${pac.asa} · airway ${pac.airway}, allergies ${pac.allergies}, comorbidities ${pac.comorbidities}` : none);
+  const pacLine = pack.role?.night_rail?.pac ?? (pac && [pac.asa, pac.airway, pac.allergies, pac.comorbidities].every(held) ? `${pac.asa} · airway ${pac.airway}, allergies ${pac.allergies}, comorbidities ${pac.comorbidities}` : null);
+  const cells = [
+    { label: "Active orders", text: pack.role?.night_rail?.orders },
+    { label: "PAC", text: pacLine },
+    { label: "Intraoperative story", text: pack.role?.night_rail?.story },
+  ].filter((cell): cell is { label: string; text: string } => held(cell.text));
+  if (!cells.length) return null;
   return (
-    <section className="mb-3 grid border border-zinc-700 bg-[#111416] text-zinc-200 md:grid-cols-3 md:divide-x md:divide-zinc-700">
-      <div className="px-4 py-3"><p className="font-mono text-[9px] uppercase tracking-widest text-zinc-500">Active orders</p><p className="mt-1 text-xs leading-5">{pack.role?.night_rail?.orders ?? none}</p></div>
-      <div className="border-t border-zinc-700 px-4 py-3 md:border-t-0"><p className="font-mono text-[9px] uppercase tracking-widest text-zinc-500">PAC</p><p className="mt-1 text-xs leading-5">{pacLine}</p></div>
-      <div className="border-t border-zinc-700 px-4 py-3 md:border-t-0"><p className="font-mono text-[9px] uppercase tracking-widest text-zinc-500">Intraoperative story</p><p className="mt-1 text-xs leading-5">{pack.role?.night_rail?.story ?? none}</p></div>
+    <section className="mb-3 grid border border-zinc-700 bg-[#111416] text-zinc-200 md:divide-x md:divide-zinc-700" style={{ gridTemplateColumns: `repeat(${cells.length}, minmax(0, 1fr))` }}>
+      {cells.map((cell) => <div key={cell.label} className="px-4 py-3"><p className="font-mono text-[9px] uppercase tracking-widest text-zinc-500">{cell.label}</p><p className="mt-1 text-xs leading-5">{cell.text}</p></div>)}
     </section>
   );
 }

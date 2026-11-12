@@ -187,14 +187,52 @@
       "listen": [
         "blood loss",
         "ebl",
-        "bleeding",
-        "mL",
-        "ml"
+        "bleeding"
       ],
       "vlp": false,
       "mouth": {
         "allowed_if": "record and proposals hold nothing for this required element",
         "say": "What was the blood loss?"
+      }
+    },
+    {
+      "id": "transfusion",
+      "label": "Blood transfusion",
+      "open_q": "Blood transfusion?",
+      "listen": [
+        "transfus",
+        "prbc",
+        "prpc",
+        "packed cell",
+        "blood bag",
+        "blood bank",
+        "bags of blood",
+        "units of blood",
+        "blood product"
+      ],
+      "vlp": false,
+      "mouth": {
+        "allowed_if": "never",
+        "say": null
+      }
+    },
+    {
+      "id": "antibiotic_prophylaxis",
+      "label": "Antibiotic prophylaxis",
+      "open_q": "Antibiotic prophylaxis?",
+      "listen": [
+        "antibiotic",
+        "prophylaxis",
+        "cefuroxime",
+        "ceftriaxone",
+        "cefazolin",
+        "cefoperazone",
+        "amoxicillin"
+      ],
+      "vlp": false,
+      "mouth": {
+        "allowed_if": "never",
+        "say": null
       }
     },
     {
@@ -241,7 +279,6 @@
         "postop",
         "plan",
         "analgesia",
-        "antibiotic",
         "review",
         "ward",
         "icu"
