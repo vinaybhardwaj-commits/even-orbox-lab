@@ -10,6 +10,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlink
 import { createRequire } from "node:module";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
+import { makeWavePack } from "./fixtures/make-wave-pack.mjs";
 
 const require = createRequire(import.meta.url);
 const root = process.cwd();
@@ -36,6 +37,7 @@ for (const dir of packDirs) {
 }
 if (existsSync(MONITOR_SRC)) symlinkSync(MONITOR_SRC, join(linked, "test-monitor-20261110"));
 symlinkSync(join(process.cwd(), "scripts/fixtures/role-pack"), join(linked, "role-fixture"));
+makeWavePack(join(linked, "wave-fixture")); // FIXTURE: synthetic contract-1.5 waves, only in this temporary folder
 process.env.ORBOX_PRIVATE_CASES_DIR = linked;
 
 const { readCase, listCases, parsePhysio, parseAlarms, parseInops, parseDeviceStates, alarmLabel, cellNumber, parseMilestones, parseNoteSeed } = require(join(build, "read-case.js"));
@@ -45,6 +47,8 @@ const { latestVital, latestArterial, tracePath } = require(join(build, "physio.j
 const { captionModelLine } = require(join(build, "captions.js"));
 const { speechBase } = require(join(build, "speech-base.js"));
 const { alarmProse, alarmProseDeep } = require(join(build, "label.js"));
+const { readWaveIndex, readWaveChunk } = require(join(build, "waves.js"));
+const { orderChannels, defaultChannels } = require(join(build, "wave-types.js"));
 const { hasKinds, isClinical, kindWord, topicLabel, speakerLabel, speakerPrefix, nowLine } = require(join(build, "transcript.js"));
 
 let failures = 0;
@@ -1379,6 +1383,64 @@ check("NP-8 N22 N23: abp_map is read from the rows and shown beside sys/dia; PAC
     assert.ok(extractiveAnswer("What was the lowest blood pressure?", pack).answer.includes(`${low.nibp_sys}/${low.nibp_dia}`), `${id}: the cuff rows answer when there is no arterial line`);
     assert.equal(extractiveAnswer("What was the arterial pressure?", pack).answer, "Not in this record.", `${id}: no arterial line, no arterial pressure`);
   }
+});
+
+
+// ---- contract 1.5 waveform track: every pack that holds tracks/waves is checked by what it holds (the synthetic fixture always)
+const waveIds = Object.keys(all).filter((id) => existsSync(join(folderOf(id), "tracks/waves/index.json")));
+check("W1 a wave pack follows contract 1.5: index fields, chunk names, sizes of rate*60 int16 samples, minutes inside the channel's span, nothing else in the folder", () => {
+  assert.ok(waveIds.includes("wave-fixture"), "the fixture is found");
+  for (const id of waveIds) {
+    const dir = join(folderOf(id), "tracks/waves");
+    const index = JSON.parse(readFileSync(join(dir, "index.json"), "utf8"));
+    assert.equal(index.contract, "1.5"); assert.equal(index.chunk_s, 60); assert.equal(index.missing, -32768); assert.equal(index.dtype, "int16le");
+    assert.ok(index.channels.length > 0, id);
+    const seen = new Set();
+    for (const c of index.channels) {
+      assert.match(c.id, /^[a-z][a-z0-9_]{0,23}$/, `${id} ${c.id}`);
+      assert.ok(!seen.has(c.id), `${id}: duplicate ${c.id}`); seen.add(c.id);
+      assert.ok(["ecg", "pleth", "abp", "co2", "resp", "other"].includes(c.group), `${id} ${c.id} group`);
+      assert.ok(c.label && c.rate_hz > 0 && Number.isFinite(c.scale) && c.scale !== 0 && Number.isFinite(c.offset), `${id} ${c.id}`);
+      assert.ok(c.t1_rel_ms > c.t0_rel_ms, `${id} ${c.id} span`);
+      assert.ok(c.display_min === null || Number.isFinite(c.display_min)); assert.ok(c.display_max === null || Number.isFinite(c.display_max));
+      assert.ok(Number.isInteger(c.rate_hz * 60), `${id} ${c.id}: rate*60 must be whole`);
+      const files = existsSync(join(dir, c.id)) ? readdirSync(join(dir, c.id)) : [];
+      assert.ok(files.length > 0, `${id} ${c.id}: no chunks`);
+      for (const f of files) {
+        assert.match(f, /^\d{5}\.bin$/, `${id} ${c.id}/${f}`);
+        const minute = Number(f.slice(0, 5));
+        assert.ok(minute >= Math.floor(c.t0_rel_ms / 60000) && minute <= Math.floor((c.t1_rel_ms - 1) / 60000), `${id} ${c.id}/${f} outside the span`);
+        assert.equal(readFileSync(join(dir, c.id, f)).length, c.rate_hz * 60 * 2, `${id} ${c.id}/${f} size`);
+      }
+    }
+    for (const entry of readdirSync(dir)) assert.ok(entry === "index.json" || seen.has(entry), `${id}: stray ${entry}`);
+  }
+});
+check("W2 rows are ordered ECG leads (II, I, III, aVR, aVL, aVF, V), pleth, arterial, CO2, respiration, others; the default rows are II, V, pleth, arterial, CO2, respiration", () => {
+  const ids = (list) => list.map((c) => c.id);
+  const fixture = JSON.parse(readFileSync(join(folderOf("wave-fixture"), "tracks/waves/index.json"), "utf8")).channels;
+  const shuffled = [...fixture].reverse();
+  assert.deepEqual(ids(orderChannels(shuffled)), ["ecg_ii", "ecg_i", "ecg_iii", "ecg_avr", "ecg_avl", "ecg_avf", "ecg_v", "pleth", "abp", "co2", "resp"]);
+  assert.deepEqual(ids(defaultChannels(shuffled)), ["ecg_ii", "ecg_v", "pleth", "abp", "co2", "resp"]);
+  const noAbp = shuffled.filter((c) => c.id !== "abp" && c.id !== "resp");
+  assert.deepEqual(ids(defaultChannels(noAbp)), ["ecg_ii", "ecg_v", "pleth", "co2"], "absent channels are simply not rows");
+  const withCvp = [...shuffled, { ...fixture[0], id: "cvp", label: "CVP", group: "other" }];
+  assert.deepEqual(ids(orderChannels(withCvp)).slice(7), ["pleth", "abp", "cvp", "co2", "resp"], "CVP follows the arterial row");
+  assert.ok(ids(defaultChannels(withCvp)).includes("cvp"));
+  const other = [...shuffled, { ...fixture[0], id: "temp_w", group: "other" }];
+  assert.equal(ids(orderChannels(other)).at(-1), "temp_w");
+  assert.ok(!ids(defaultChannels(other)).includes("temp_w"), "others are not default rows");
+});
+const checkAsync = async (name, fn) => { try { await fn(); console.log(`PASS ${name}`); } catch (error) { failures += 1; console.log(`FAIL ${name}: ${error.message}`); } };
+await checkAsync("W3 the server readers return the file bytes and refuse odd names and links out of the pack", async () => {
+  const id = "wave-fixture";
+  const index = await readWaveIndex(id);
+  assert.equal(index.channels.length, 11);
+  const bytes = await readWaveChunk(id, "ecg_ii", "00001");
+  assert.ok(bytes.equals(readFileSync(join(folderOf(id), "tracks/waves/ecg_ii/00001.bin"))));
+  for (const [c, k] of [["ecg_ii", "00000.bin"], ["ecg_ii", "../index"], ["..", "00000"], ["ecg_v", "00001"], ["ecg_ii", "1"], ["ECG_II", "00000"], ["manifest", "00000"]]) assert.equal(await readWaveChunk(id, c, k), null, `${c}/${k}`);
+  assert.equal(await readWaveIndex("role-fixture"), null);
+  assert.equal(await readWaveIndex("../wave-fixture"), null);
 });
 
 console.log(failures ? `\n${failures} check(s) FAILED` : "\nall checks passed");

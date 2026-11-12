@@ -18,6 +18,8 @@
     "../src/lib/captions.ts",
     "../src/lib/speech-base.ts",
     "../src/lib/label.ts",
-    "../src/lib/milestones.ts"
+    "../src/lib/milestones.ts",
+    "../src/lib/waves.ts",
+    "../src/lib/wave-types.ts"
   ]
 }

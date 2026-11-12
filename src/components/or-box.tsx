@@ -37,6 +37,7 @@ import { recordFacts, saidBloodLoss } from "@/lib/note-agent/extras";
 import { SourceMark } from "@/components/note-source-mark";
 import type { NoteSeedSource } from "@/lib/case-types";
 import { englishText, hasEnglish, hasKinds, isClinical, kindWord, nowLine, speakerLabel, topicLabel } from "@/lib/transcript";
+import { WaveStrip } from "@/components/wave-strip";
 import { latestArterial, latestVital, tracePath, VENT_KEYS } from "@/lib/physio";
 import { clusterAlarms, differingPulse, hasVentilator, isAlarmEcho, lastRecorded, modeAt, modeRuns, topPriority, ventAtEnd, type AlarmCluster } from "@/lib/vent";
 
@@ -865,8 +866,10 @@ function FilmPlayer({
   close,
   speechChoice,
   onSpeechChoice,
+  caseId,
 }: {
   pack: CasePack;
+  caseId: string;
   playhead: number;
   setPlayhead: (ms: number) => void;
   onSeek: (ms: number) => void;
@@ -977,6 +980,7 @@ function FilmPlayer({
           <div key={label} data-tile={label} className="min-w-0 flex-1 basis-[30%] border-r border-b border-zinc-800 sm:basis-[16%] sm:border-b-0 px-2 py-2 sm:px-3"><p className="font-mono text-[9px] text-zinc-600">{label}{label === "NIBP" && cuff ? ` · ${Math.max(1, Math.round(cuff.ageMs / 60000))}m ago` : ""}</p><p className={`font-mono text-sm font-semibold ${color}`}>{value}{label === "ABP" && abp?.map != null ? <span data-abp-mean className="ml-1 text-xs font-normal opacity-80">({abp.map})</span> : null}</p></div>
         ))}
       </div>
+      <WaveStrip caseId={caseId} playhead={playhead} playing={playing} />
       <BlendedTimeline pack={pack} playhead={playhead} onSeek={onSeek} tall={timelineOnly} speechView={speechView} />
       <div className="flex flex-col gap-1 border-b border-zinc-800 px-3 py-2 sm:flex-row sm:items-center sm:gap-2">
         <div className="flex items-center gap-2">
@@ -1517,7 +1521,7 @@ export default function OrBox({ initialPack, cases }: { initialPack: CasePack; c
               <NightRail pack={pack} />
               <div className="grid gap-3 lg:grid-cols-[minmax(0,1.5fr)_minmax(340px,0.75fr)]">
                 <div ref={filmRef} className="min-w-0 scroll-mt-24">
-                  <FilmPlayer pack={pack} playhead={playhead} setPlayhead={setPlayhead} onSeek={seek} seekToken={seekToken} playing={playing} setPlaying={setPlaying} spanEnd={spanEnd} onSpanComplete={clearSpan} speechChoice={speechChoice} onSpeechChoice={setSpeechChoice} />
+                  <FilmPlayer pack={pack} caseId={caseId} playhead={playhead} setPlayhead={setPlayhead} onSeek={seek} seekToken={seekToken} playing={playing} setPlaying={setPlaying} spanEnd={spanEnd} onSpanComplete={clearSpan} speechChoice={speechChoice} onSpeechChoice={setSpeechChoice} />
                 </div>
                 <Assistant pack={pack} attested={status !== "draft"} onSeek={cite} />
               </div>
@@ -1537,7 +1541,7 @@ export default function OrBox({ initialPack, cases }: { initialPack: CasePack; c
                 <Reduction pack={pack} role={role} pins={pins} onPin={pin} onOpen={open} onSeek={seek} setStatus={setStatus} />
               </div>
               {openFilm !== false && <div ref={filmRef} className={`${openFilm === null ? "hidden lg:block " : ""}order-1 min-w-0 scroll-mt-24 lg:sticky lg:top-[88px] xl:order-2`}>
-                <FilmPlayer pack={pack} playhead={playhead} setPlayhead={setPlayhead} onSeek={seek} seekToken={seekToken} playing={playing} setPlaying={setPlaying} spanEnd={spanEnd} onSpanComplete={clearSpan} speechChoice={speechChoice} onSpeechChoice={setSpeechChoice} close={() => { setOpenFilm(false); setPlaying(false); }} />
+                <FilmPlayer pack={pack} caseId={caseId} playhead={playhead} setPlayhead={setPlayhead} onSeek={seek} seekToken={seekToken} playing={playing} setPlaying={setPlaying} spanEnd={spanEnd} onSpanComplete={clearSpan} speechChoice={speechChoice} onSpeechChoice={setSpeechChoice} close={() => { setOpenFilm(false); setPlaying(false); }} />
                 {role === "Surgeon" && pins.length > 0 && (
                   <div className="border-x border-b border-zinc-700 bg-[#111416] p-3 text-xs text-zinc-400">
                     <div className="flex flex-wrap items-center gap-2">
