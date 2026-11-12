@@ -1,8 +1,8 @@
 import "server-only";
-import { readFile, realpath, stat } from "node:fs/promises";
+import { readdir, readFile, realpath, stat } from "node:fs/promises";
 import { join, sep } from "node:path";
 import { privateCaseBase } from "./read-case";
-import { validIndex, WAVE_CHUNK, WAVE_ID, type WaveIndex } from "./wave-types";
+import { validIndex, WAVE_CHUNK, WAVE_ID, type WaveChannel, type WaveIndex } from "./wave-types";
 
 const SAFE_ID = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 
@@ -31,6 +31,26 @@ async function wavesRoot(caseId: string): Promise<string | null> {
   }
 }
 
+/**
+ * A channel's real data span: from the start of its first minute file to the end of the data in its last minute file (the index carries the whole
+ * case for every channel, also one recorded for two minutes). Never wider than the index's own span. A channel with no files keeps the index span.
+ */
+async function realSpan(root: string, channel: WaveChannel, chunkS: number): Promise<WaveChannel> {
+  try {
+    const dir = await realpath(join(root, channel.id));
+    if (!dir.startsWith(root + sep)) return channel;
+    const minutes = (await readdir(dir)).flatMap((name) => (/^\d{5}\.bin$/.test(name) ? [Number(name.slice(0, 5))] : [])).sort((a, b) => a - b);
+    if (!minutes.length) return channel;
+    const last = minutes[minutes.length - 1];
+    const size = (await stat(join(dir, `${String(last).padStart(5, "0")}.bin`))).size;
+    const t0 = Math.max(channel.t0_rel_ms, minutes[0] * chunkS * 1000);
+    const t1 = Math.min(channel.t1_rel_ms, last * chunkS * 1000 + Math.floor(size / 2) * (1000 / channel.rate_hz));
+    return t1 > t0 ? { ...channel, t0_rel_ms: t0, t1_rel_ms: Math.ceil(t1) } : channel;
+  } catch {
+    return channel;
+  }
+}
+
 export async function readWaveIndex(caseId: string): Promise<WaveIndex | null> {
   const root = await wavesRoot(caseId);
   if (!root) return null;
@@ -38,7 +58,8 @@ export async function readWaveIndex(caseId: string): Promise<WaveIndex | null> {
     const file = await realpath(join(root, "index.json"));
     if (!file.startsWith(root + sep)) return null;
     const value: unknown = JSON.parse(await readFile(file, "utf8"));
-    return validIndex(value) ? value : null;
+    if (!validIndex(value)) return null;
+    return { ...value, channels: await Promise.all(value.channels.map((channel) => realSpan(root, channel, value.chunk_s))) };
   } catch {
     return null;
   }

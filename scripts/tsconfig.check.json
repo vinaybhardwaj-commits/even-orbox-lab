@@ -20,6 +20,7 @@
     "../src/lib/label.ts",
     "../src/lib/milestones.ts",
     "../src/lib/waves.ts",
-    "../src/lib/wave-types.ts"
+    "../src/lib/wave-types.ts",
+    "../src/lib/film-masks.ts"
   ]
 }

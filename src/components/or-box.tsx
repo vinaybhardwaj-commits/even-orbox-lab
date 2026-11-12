@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from "react";
 import {
   Activity,
   ArrowRight,
@@ -19,7 +19,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import NoteAgent from "@/components/note-agent";
-import { isMilestoneEcho, patientWindowMs, roomClock } from "@/lib/milestones";
+import { isMilestoneEcho, lastValueWindow, patientWindowMs, roomClock } from "@/lib/milestones";
 import type {
   AlarmSpan,
   AssistantAnswer,
@@ -35,7 +35,7 @@ import { extractiveAnswer, GENERIC_QUESTIONS } from "@/lib/assistant";
 import { loadCase } from "@/lib/load-case";
 import { recordFacts, saidBloodLoss } from "@/lib/note-agent/extras";
 import { SourceMark } from "@/components/note-source-mark";
-import type { NoteSeedSource } from "@/lib/case-types";
+import type { NoteSeedSource, VideoSpec } from "@/lib/case-types";
 import { englishText, hasEnglish, hasKinds, isClinical, kindWord, nowLine, speakerLabel, topicLabel } from "@/lib/transcript";
 import { WaveStrip } from "@/components/wave-strip";
 import { latestArterial, latestVital, tracePath, VENT_KEYS } from "@/lib/physio";
@@ -52,6 +52,18 @@ function timecode(ms: number, compact = false) {
   return compact
     ? `T+${h ? `${h}:` : ""}${String(m).padStart(h ? 2 : 1, "0")}:${String(s).padStart(2, "0")}`
     : `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
+}
+
+/** The clock of the case (manifest t0): every time on screen is read on the room clock, the elapsed time only beside it. */
+const ClockContext = createContext<string | null>(null);
+
+/** Room-clock time with seconds (HH:MM:SS); the elapsed time when the pack has no readable clock. */
+function stampAt(t0: string | null | undefined, ms: number) {
+  return (t0 ? roomClock({ manifest: { clock: { t0 } } } as Pick<CasePack, "manifest">, ms, true) : null) ?? timecode(ms, true);
+}
+function useStamp() {
+  const t0 = useContext(ClockContext);
+  return useCallback((ms: number) => stampAt(t0, ms), [t0]);
 }
 
 function TopBar({
@@ -170,6 +182,7 @@ function Trace({
   onSeek: (ms: number) => void;
   tall?: boolean;
 }) {
+  const stamp = useStamp();
   const width = 900;
   const height = 132;
   const { from, to } = traceWindow(pack, playhead);
@@ -250,9 +263,9 @@ function Trace({
         <span key={label} className={`pointer-events-none absolute left-2 font-mono text-[9px] font-bold tracking-wider ${colour}`} style={{ top: `${(band(row).y / height) * 100}%` }}>{label}</span>
       ))}
       <div className="pointer-events-none absolute inset-x-0 bottom-1 flex justify-between px-2 font-mono text-[8px] tracking-wider text-zinc-600">
-        <span>{timecode(from, true)}</span>
+        <span>{stamp(from)}</span>
         <span>{Math.round(span / 1000)}s window</span>
-        <span>{timecode(to, true)}</span>
+        <span>{stamp(to)}</span>
       </div>
     </div>
   );
@@ -402,6 +415,7 @@ function FilmPane({
   failedUrl: string;
   markFailed: (url: string) => void;
 }) {
+  const stamp = useStamp();
   const snapshotRef = useRef<HTMLCanvasElement>(null);
   const { videoRef, activeMedia } = useFilmVideo({ pack, playhead, playing, seekToken, onClock, onDriving, onHold, snapshotRef, failedUrl });
   const open = pack.video.kind === "open";
@@ -429,6 +443,7 @@ function FilmPane({
       ) : (
         <div className="hatched-dark absolute inset-0" aria-hidden="true" data-film-empty />
       )}
+      {activeMedia && pack.video.masks?.length ? <FilmMasks masks={pack.video.masks} videoRef={videoRef} /> : null}
       {showCvs && (
         <div className="absolute right-2 top-10 min-w-28 border border-zinc-500/60 bg-black/72 px-2 py-1.5 text-zinc-300 shadow-lg backdrop-blur-[1px] sm:right-3 sm:top-12 sm:min-w-36 sm:px-3 sm:py-2">
           <p className="mb-1 text-right text-xs font-black tracking-[0.16em] sm:mb-1.5 sm:text-sm">CVS</p>
@@ -450,7 +465,64 @@ function FilmPane({
           {caption}
         </div>
       )}
-      <div className="absolute bottom-2 left-2 bg-black/80 px-2 py-1 font-mono text-[11px] font-bold text-white sm:bottom-3 sm:left-3 sm:text-xs">{timecode(playhead)}</div>
+      <div className="absolute bottom-2 left-2 bg-black/80 px-2 py-1 font-mono text-[11px] font-bold text-white sm:bottom-3 sm:left-3 sm:text-xs">{stamp(playhead)}</div>
+    </div>
+  );
+}
+
+/**
+ * Opaque patches over regions of the film frame (a burned-in camera date), from video.masks (fractions of the frame). The patch sits in a box
+ * with the frame's own proportions, centred in the pane, so it scales with the picture. Its colour is the mean of the picture just outside
+ * the region, sampled once a second and after a seek; a dark patch until the first sample.
+ */
+function FilmMasks({ masks, videoRef }: { masks: NonNullable<VideoSpec["masks"]>; videoRef: RefObject<HTMLVideoElement | null> }) {
+  const [aspect, setAspect] = useState(1.25);
+  const [colours, setColours] = useState<string[]>([]);
+  const key = JSON.stringify(masks);
+  useEffect(() => {
+    const list = JSON.parse(key) as NonNullable<VideoSpec["masks"]>;
+    const canvas = document.createElement("canvas");
+    const sample = () => {
+      const video = videoRef.current;
+      if (!video || video.readyState < 2 || !video.videoWidth) return;
+      setAspect(video.videoWidth / video.videoHeight);
+      const W = 180;
+      const H = Math.max(8, Math.round(W / (video.videoWidth / video.videoHeight)));
+      canvas.width = W; canvas.height = H;
+      const ctx = canvas.getContext("2d", { willReadFrequently: true });
+      if (!ctx) return;
+      try {
+        ctx.drawImage(video, 0, 0, W, H);
+        const next = list.map((m) => {
+          // The ring: a band 3 px wide on every side of the rect, clipped to the frame.
+          const x0 = Math.max(0, Math.floor(m.x * W) - 4), x1 = Math.min(W, Math.ceil((m.x + m.w) * W) + 4);
+          const y0 = Math.max(0, Math.floor(m.y * H) - 4), y1 = Math.min(H, Math.ceil((m.y + m.h) * H) + 4);
+          const data = ctx.getImageData(x0, y0, x1 - x0, y1 - y0).data;
+          let r = 0, g = 0, b = 0, n = 0;
+          for (let y = y0; y < y1; y += 1) for (let x = x0; x < x1; x += 1) {
+            const inside = x >= Math.floor(m.x * W) - 1 && x < Math.ceil((m.x + m.w) * W) + 1 && y >= Math.floor(m.y * H) - 1 && y < Math.ceil((m.y + m.h) * H) + 1;
+            if (inside) continue;
+            const i = ((y - y0) * (x1 - x0) + (x - x0)) * 4;
+            r += data[i]; g += data[i + 1]; b += data[i + 2]; n += 1;
+          }
+          return n ? `rgb(${Math.round(r / n)},${Math.round(g / n)},${Math.round(b / n)})` : "rgb(8,12,16)";
+        });
+        setColours(next);
+      } catch { /* a frame that cannot be read keeps the dark patch */ }
+    };
+    const timer = window.setInterval(sample, 1000);
+    const video = videoRef.current;
+    for (const name of ["seeked", "loadeddata"]) video?.addEventListener(name, sample);
+    sample();
+    return () => { window.clearInterval(timer); for (const name of ["seeked", "loadeddata"]) video?.removeEventListener(name, sample); };
+  }, [key, videoRef]);
+  return (
+    <div className="pointer-events-none absolute inset-0 grid place-items-center [container-type:size]" aria-hidden="true" data-film-masks>
+      <div className="relative" style={{ width: `min(100cqw, ${aspect} * 100cqh)`, height: `min(100cqh, 100cqw / ${aspect})` }}>
+        {masks.map((m, i) => (
+          <div key={i} data-film-mask className="absolute" style={{ left: `${m.x * 100}%`, top: `${m.y * 100}%`, width: `${m.w * 100}%`, height: `${m.h * 100}%`, background: colours[i] ?? "rgb(8,12,16)" }} />
+        ))}
+      </div>
     </div>
   );
 }
@@ -515,7 +587,7 @@ function buildLanes(pack: CasePack): Lane[] {
 /** Technical notices (lead off, sensor off) and device state changes on one dim DEVICE lane. */
 function addDeviceLane(pack: CasePack, lanes: Lane[]) {
   const items = [
-    ...(pack.inops ?? []).map((item) => ({ id: item.id, t_start: item.t_start, t_end: item.t_end, label: item.label, title: [timecode(item.t_start, true), item.label, item.code ? `code ${item.code}` : ""].filter(Boolean).join(" · ") })),
+    ...(pack.inops ?? []).map((item) => ({ id: item.id, t_start: item.t_start, t_end: item.t_end, label: item.label, title: [stampAt(pack.manifest.clock.t0, item.t_start), item.label, item.code ? `code ${item.code}` : ""].filter(Boolean).join(" · ") })),
     ...(pack.deviceStates ?? []).map((item) => ({ id: item.id, t_start: item.t, t_end: item.t, label: item.label })),
   ].sort((a, b) => a.t_start - b.t_start);
   if (!items.length) return;
@@ -575,7 +647,7 @@ function spanText(ms: number) {
   return seconds < 60 ? `${seconds} s` : `${Math.floor(seconds / 60)} min ${String(seconds % 60).padStart(2, "0")} s`;
 }
 
-const alarmTitle = (item: AlarmSpan) => [timecode(item.t_start, true), item.label, item.priority ? PRIORITY_WORD[item.priority] : "", item.code ? `code ${item.code}` : ""].filter(Boolean).join(" · ");
+const alarmTitle = (item: AlarmSpan, stamp: (ms: number) => string) => [stamp(item.t_start), item.label, item.priority ? PRIORITY_WORD[item.priority] : "", item.code ? `code ${item.code}` : ""].filter(Boolean).join(" · ");
 
 /** Marks closer than this many pixels merge into one count chip. */
 const CHIP_PX = 26;
@@ -585,6 +657,7 @@ const CHIP_PX = 26;
  * a count chip that opens a list (time, label, duration, priority); each row seeks.
  */
 function AlarmLane({ lane, duration, playhead, onSeek }: { lane: Lane; duration: number; playhead: number; onSeek: (ms: number) => void }) {
+  const stamp = useStamp();
   const ref = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(600);
   const [openId, setOpenId] = useState<string | null>(null);
@@ -607,7 +680,7 @@ function AlarmLane({ lane, duration, playhead, onSeek }: { lane: Lane; duration:
           if (cluster.items.length === 1) {
             const item = cluster.items[0];
             const wide = item.t_end - item.t_start > 5000;
-            return <button key={cluster.id} data-alarm-mark onClick={() => onSeek(item.t_start)} title={alarmTitle(item)} aria-label={`Seek to ${timecode(item.t_start, true)} · ${item.label}`} className={`absolute top-1 h-6 min-w-[3px] border border-black/40 sm:h-4 ${priorityBg(item.priority)} ${wide ? "rounded-sm opacity-80" : "opacity-90"}`} style={{ left: pct(item.t_start), width: wide ? `${Math.max(0.4, ((item.t_end - item.t_start) / duration) * 100)}%` : undefined }} />;
+            return <button key={cluster.id} data-alarm-mark onClick={() => onSeek(item.t_start)} title={alarmTitle(item, stamp)} aria-label={`Seek to ${stamp(item.t_start)} · ${item.label}`} className={`absolute top-1 h-6 min-w-[3px] border border-black/40 sm:h-4 ${priorityBg(item.priority)} ${wide ? "rounded-sm opacity-80" : "opacity-90"}`} style={{ left: pct(item.t_start), width: wide ? `${Math.max(0.4, ((item.t_end - item.t_start) / duration) * 100)}%` : undefined }} />;
           }
           const word = topPriority(cluster.items);
           return (
@@ -615,8 +688,8 @@ function AlarmLane({ lane, duration, playhead, onSeek }: { lane: Lane; duration:
               key={cluster.id}
               data-alarm-cluster={cluster.items.length}
               aria-expanded={open?.id === cluster.id}
-              aria-label={`${cluster.items.length} alarms from ${timecode(cluster.t_start, true)}, open the list`}
-              title={`${cluster.items.length} alarms from ${timecode(cluster.t_start, true)}${word ? ` · highest: ${PRIORITY_WORD[word].toLowerCase()}` : ""}`}
+              aria-label={`${cluster.items.length} alarms from ${stamp(cluster.t_start)}, open the list`}
+              title={`${cluster.items.length} alarms from ${stamp(cluster.t_start)}${word ? ` · highest: ${PRIORITY_WORD[word].toLowerCase()}` : ""}`}
               onClick={() => setOpenId(open?.id === cluster.id ? null : cluster.id)}
               className={`absolute top-1 grid h-6 min-w-5 place-items-center rounded-sm border border-black/50 px-1 text-zinc-950 sm:h-4 ${priorityBg(word)} ${open?.id === cluster.id ? "ring-1 ring-white" : ""}`}
               style={{ left: `clamp(0px, calc(${pct(cluster.t_start)} - 2px), calc(100% - 22px))` }}
@@ -630,14 +703,14 @@ function AlarmLane({ lane, duration, playhead, onSeek }: { lane: Lane; duration:
       {open && (
         <div className="col-span-2 border-t border-zinc-800 bg-[#0c0f10]" data-alarm-list>
           <div className="flex items-center justify-between px-3 py-1.5 font-mono text-[9px] uppercase tracking-wider text-zinc-500">
-            <span>{open.items.length} alarms · {timecode(open.t_start, true)} to {timecode(open.t_end, true)}</span>
+            <span>{open.items.length} alarms · {stamp(open.t_start)} to {stamp(open.t_end)}</span>
             <button onClick={() => setOpenId(null)} className="min-h-7 px-2 text-zinc-400 hover:text-white" aria-label="Close alarm list">Close</button>
           </div>
           <ul className="max-h-48 overflow-y-auto">
             {open.items.map((item) => (
               <li key={item.id}>
-                <button onClick={() => onSeek(item.t_start)} title={alarmTitle(item)} data-alarm-row className="grid min-h-9 w-full grid-cols-[52px_minmax(0,1fr)_auto] items-center gap-x-2 gap-y-0 px-3 py-1 text-left text-[11px] text-zinc-300 hover:bg-zinc-800/70 sm:grid-cols-[52px_minmax(0,1fr)_64px_84px]">
-                  <span className="font-mono text-[9px] font-bold text-sky-300">{timecode(item.t_start, true)}</span>
+                <button onClick={() => onSeek(item.t_start)} title={alarmTitle(item, stamp)} data-alarm-row className="grid min-h-9 w-full grid-cols-[52px_minmax(0,1fr)_auto] items-center gap-x-2 gap-y-0 px-3 py-1 text-left text-[11px] text-zinc-300 hover:bg-zinc-800/70 sm:grid-cols-[52px_minmax(0,1fr)_64px_84px]">
+                  <span className="font-mono text-[9px] font-bold text-sky-300">{stamp(item.t_start)}</span>
                   <span className="min-w-0 truncate">{item.label}</span>
                   <span className="text-right font-mono text-[10px] text-zinc-500">{item.still_active ? "to the end" : spanText(item.t_end - item.t_start)}</span>
                   <span className="hidden items-center justify-end gap-1.5 font-mono text-[9px] uppercase text-zinc-400 sm:flex"><span className={`size-2 rounded-full ${priorityBg(item.priority)}`} />{item.priority ?? ""}</span>
@@ -670,6 +743,7 @@ const VENT_TILES: { label: string; key: NumericPhysioKey; unit: string }[] = [
  * as the vitals trace, and a mode band over the whole case. Same scaling and null rules as the vitals.
  */
 function VentPanel({ pack, playhead, onSeek }: { pack: CasePack; playhead: number; onSeek: (ms: number) => void }) {
+  const stamp = useStamp();
   const duration = pack.manifest.clock.duration_ms;
   const width = 900;
   const height = 84;
@@ -716,7 +790,7 @@ function VentPanel({ pack, playhead, onSeek }: { pack: CasePack; playhead: numbe
         <div className="px-2 py-2 font-mono text-[8px] font-bold tracking-wider text-zinc-600 sm:px-3 sm:py-1.5">VENT MODE</div>
         <div className="relative h-9 sm:h-7">
           {runs.map((run) => (
-            <button key={`${run.mode}-${run.t_start}`} data-mode-segment={run.mode} onClick={() => onSeek(run.t_start)} title={`${run.mode} from ${timecode(run.t_start, true)}`} aria-label={`Seek to ${timecode(run.t_start, true)} · ${run.mode}`} className={`absolute top-1 h-7 overflow-hidden whitespace-nowrap border border-black/40 px-1 text-left text-zinc-100 sm:h-5 ${modeBg(run.mode)}`} style={{ left: pct(run.t_start), width: `${Math.max(0.3, ((Math.min(run.t_end, duration) - run.t_start) / duration) * 100)}%` }}><span className="font-mono text-[9px] font-bold leading-[26px] sm:leading-[18px]">{run.mode}</span></button>
+            <button key={`${run.mode}-${run.t_start}`} data-mode-segment={run.mode} onClick={() => onSeek(run.t_start)} title={`${run.mode} from ${stamp(run.t_start)}`} aria-label={`Seek to ${stamp(run.t_start)} · ${run.mode}`} className={`absolute top-1 h-7 overflow-hidden whitespace-nowrap border border-black/40 px-1 text-left text-zinc-100 sm:h-5 ${modeBg(run.mode)}`} style={{ left: pct(run.t_start), width: `${Math.max(0.3, ((Math.min(run.t_end, duration) - run.t_start) / duration) * 100)}%` }}><span className="font-mono text-[9px] font-bold leading-[26px] sm:leading-[18px]">{run.mode}</span></button>
           ))}
           <div className="pointer-events-none absolute inset-y-0 w-px bg-white/70" style={{ left: pct(playhead) }} />
         </div>
@@ -726,6 +800,7 @@ function VentPanel({ pack, playhead, onSeek }: { pack: CasePack; playhead: numbe
 }
 
 function BlendedTimeline({ pack, playhead, onSeek, tall = false, speechView }: { pack: CasePack; playhead: number; onSeek: (ms: number) => void; tall?: boolean; speechView: SpeechView }) {
+  const stamp = useStamp();
   const duration = pack.manifest.clock.duration_ms;
   const lines = pack.transcript ?? [];
   const clinicalOnly = hasKinds(lines) && speechView === "clinical";
@@ -743,7 +818,7 @@ function BlendedTimeline({ pack, playhead, onSeek, tall = false, speechView }: {
               {lane.items.map((item) => {
                 const wide = item.t_end - item.t_start > 5000;
                 return (
-                  <button key={item.id} data-clinical={item.clinical === undefined ? undefined : String(item.clinical)} onClick={() => onSeek(item.t_start)} title={item.title ?? [timecode(item.t_start, true), item.label].filter(Boolean).join(" · ")} aria-label={["Seek to", timecode(item.t_start, true), ...(item.label ? ["·", item.label] : [])].join(" ")} className={`absolute top-1 h-6 min-w-px border border-black/40 sm:h-4 ${laneMarkColour(lane, item)} ${wide ? "rounded-sm opacity-75" : "w-px opacity-80 sm:w-px"}`} style={{ left: `${(item.t_start / duration) * 100}%`, width: wide ? `${Math.max(0.4, ((item.t_end - item.t_start) / duration) * 100)}%` : undefined }} />
+                  <button key={item.id} data-clinical={item.clinical === undefined ? undefined : String(item.clinical)} onClick={() => onSeek(item.t_start)} title={item.title ?? [stamp(item.t_start), item.label].filter(Boolean).join(" · ")} aria-label={["Seek to", stamp(item.t_start), ...(item.label ? ["·", item.label] : [])].join(" ")} className={`absolute top-1 h-6 min-w-px border border-black/40 sm:h-4 ${laneMarkColour(lane, item)} ${wide ? "rounded-sm opacity-75" : "w-px opacity-80 sm:w-px"}`} style={{ left: `${(item.t_start / duration) * 100}%`, width: wide ? `${Math.max(0.4, ((item.t_end - item.t_start) / duration) * 100)}%` : undefined }} />
                 );
               })}
               <div className="pointer-events-none absolute inset-y-0 w-px bg-white/70" style={{ left: `${(playhead / duration) * 100}%` }} />
@@ -776,6 +851,7 @@ function defaultSpeechView(pack: CasePack): SpeechView {
 
 /** Scrolling transcript synced to the playhead. Clicking a line seeks. Tagged packs open on clinical lines. */
 function TranscriptPane({ pack, playhead, onSeek, view, onView }: { pack: CasePack; playhead: number; onSeek: (ms: number) => void; view: SpeechView; onView: (view: SpeechView) => void }) {
+  const stamp = useStamp();
   const all = pack.transcript ?? [];
   const tagged = hasKinds(all);
   const clinicalCount = tagged ? all.filter(isClinical).length : 0;
@@ -828,7 +904,7 @@ function TranscriptPane({ pack, playhead, onSeek, view, onView }: { pack: CasePa
                 onClick={() => onSeek(line.t_rel_ms)}
                 className={`grid min-h-9 w-full ${labelled ? "grid-cols-[56px_76px_minmax(0,1fr)]" : "grid-cols-[56px_minmax(0,1fr)]"} items-start gap-2 px-3 py-1.5 text-left text-[11px] leading-4 hover:bg-zinc-800/70 ${line.id === activeId ? "bg-zinc-800 text-white" : tagged && !isClinical(line) ? "text-zinc-500" : "text-zinc-400"}`}
               >
-                <span className="pt-px font-mono text-[9px] font-bold text-sky-300">{timecode(line.t_rel_ms, true)}</span>
+                <span className="pt-px font-mono text-[9px] font-bold text-sky-300">{stamp(line.t_rel_ms)}</span>
                 {labelled && <span className="pt-px font-mono text-[9px] font-bold uppercase tracking-wide text-emerald-300">{speakerLabel(line.role)}</span>}
                 <span>
                   {englishText(line)}
@@ -874,6 +950,7 @@ function FilmPlayer({
   speechChoice: SpeechView | null;
   onSpeechChoice: (view: SpeechView) => void;
 }) {
+  const stamp = useStamp();
   const duration = pack.manifest.clock.duration_ms;
   const timelineOnly = pack.video.kind === "none";
   const playheadRef = useRef(playhead);
@@ -944,13 +1021,39 @@ function FilmPlayer({
   const pressure = arterial
     ? abp ? `${abp.sys}/${abp.dia}` : "—"
     : cuff ? `${cuff.sample.nibp_sys}/${cuff.sample.nibp_dia}` : "—";
+  // The play control and the scrub bar sit directly under the film (under the tiles when there is no film), above the strip.
+  const transport = (
+    <div data-transport className="flex flex-col gap-1 border-b border-zinc-800 px-3 py-2 sm:flex-row sm:items-center sm:gap-2">
+      <div className="flex items-center gap-2">
+        <Button size="icon" variant="ghost" className="size-11 rounded-sm text-zinc-200 hover:bg-zinc-800 hover:text-white sm:size-8" onClick={() => setPlaying(!playing)} aria-label={playing ? "Pause" : "Play"}>
+          {playing ? <Pause className="size-5 sm:size-4" /> : <Play className="size-5 sm:size-4" />}
+        </Button>
+        {!timelineOnly && (
+          <Button
+            size="sm"
+            variant="ghost"
+            disabled={!captionsAvailable}
+            aria-label={captionsAvailable ? `${captionsOn ? "Turn off" : "Turn on"} closed captions` : "Closed captions"}
+            aria-pressed={captionsOn}
+            title="Closed captions"
+            className={`min-h-11 min-w-11 rounded-sm px-3 font-mono text-xs font-bold tracking-wider hover:bg-zinc-800 hover:text-white sm:h-7 sm:min-h-0 sm:min-w-0 sm:px-2 sm:text-[10px] ${captionsOn ? "bg-zinc-100 text-zinc-950 hover:bg-white hover:text-zinc-950" : "text-zinc-400"}`}
+            onClick={() => setCaptionsOn((current) => !current)}
+          >
+            CC
+          </Button>
+        )}
+        <span className="ml-auto font-mono text-[11px] font-semibold text-zinc-500 sm:hidden">{stamp(playhead)}</span>
+      </div>
+      <input aria-label="Case time" type="range" min="0" max={duration} step="1000" value={Math.round(playhead)} onChange={(event) => onSeek(Number(event.target.value))} className="timeline-range w-full sm:flex-1" />
+    </div>
+  );
   return (
     <section className="overflow-hidden bg-[#0c0f10] text-zinc-100 shadow-2xl" data-player={timelineOnly ? "timeline" : pack.video.kind}>
       <div className="flex h-12 items-center border-b border-zinc-800 px-3 sm:h-11">
         <div className="flex items-center gap-2 text-[10px] font-bold uppercase tracking-[0.18em] text-zinc-400">
           <span className="size-1.5 rounded-full bg-emerald-400" /> {timelineOnly ? "Case timeline" : "case film"}
         </div>
-        <div className="ml-auto font-mono text-xs font-semibold text-zinc-200">{timecode(playhead)} <span className="text-zinc-600">/ {timecode(patientWindowMs(pack) ?? duration)}</span></div>
+        <div className="ml-auto font-mono text-xs font-semibold text-zinc-200" data-player-clock>{stamp(playhead)} <span className="text-zinc-500" data-player-elapsed>{timecode(playhead)} / {timecode(patientWindowMs(pack) ?? duration)}</span></div>
         {close && <button onClick={close} className="-mr-2 ml-1 grid size-11 shrink-0 place-items-center rounded text-zinc-400 hover:bg-zinc-800 hover:text-white sm:-mr-1 sm:ml-3 sm:size-8" aria-label="Close player"><X className="size-5 sm:size-4" /></button>}
       </div>
       {!timelineOnly && (
@@ -958,6 +1061,7 @@ function FilmPlayer({
           <FilmPane pack={pack} playhead={playhead} playing={playing} seekToken={seekToken} caption={currentCaption} onClock={setPlayhead} onDriving={onDriving} onHold={onHold} failedUrl={failedUrl} markFailed={setFailedUrl} />
         </div>
       )}
+      {!timelineOnly && transport}
       {pack.physio.length > 0 && <div data-vitals-tiles className="flex flex-wrap border-y border-zinc-800 bg-[#111416]">
         {[
           ["HR", show(latestVital(pack.physio, playhead, "hr")), "text-emerald-300"],
@@ -972,31 +1076,9 @@ function FilmPlayer({
           <div key={label} data-tile={label} className="min-w-0 flex-1 basis-[30%] border-r border-b border-zinc-800 sm:basis-[16%] sm:border-b-0 px-2 py-2 sm:px-3"><p className="font-mono text-[9px] text-zinc-600">{label}{label === "NIBP" && cuff ? ` · ${Math.max(1, Math.round(cuff.ageMs / 60000))}m ago` : ""}</p><p className={`font-mono text-sm font-semibold ${color}`}>{value}{label === "ABP" && abp?.map != null ? <span data-abp-mean className="ml-1 text-xs font-normal opacity-80">({abp.map})</span> : null}</p></div>
         ))}
       </div>}
+      {timelineOnly && transport}
       <WaveStrip caseId={caseId} playhead={playhead} playing={playing} />
       <BlendedTimeline pack={pack} playhead={playhead} onSeek={onSeek} tall={timelineOnly} speechView={speechView} />
-      <div className="flex flex-col gap-1 border-b border-zinc-800 px-3 py-2 sm:flex-row sm:items-center sm:gap-2">
-        <div className="flex items-center gap-2">
-          <Button size="icon" variant="ghost" className="size-11 rounded-sm text-zinc-200 hover:bg-zinc-800 hover:text-white sm:size-8" onClick={() => setPlaying(!playing)} aria-label={playing ? "Pause" : "Play"}>
-            {playing ? <Pause className="size-5 sm:size-4" /> : <Play className="size-5 sm:size-4" />}
-          </Button>
-          {!timelineOnly && (
-            <Button
-              size="sm"
-              variant="ghost"
-              disabled={!captionsAvailable}
-              aria-label={captionsAvailable ? `${captionsOn ? "Turn off" : "Turn on"} closed captions` : "Closed captions"}
-              aria-pressed={captionsOn}
-              title="Closed captions"
-              className={`min-h-11 min-w-11 rounded-sm px-3 font-mono text-xs font-bold tracking-wider hover:bg-zinc-800 hover:text-white sm:h-7 sm:min-h-0 sm:min-w-0 sm:px-2 sm:text-[10px] ${captionsOn ? "bg-zinc-100 text-zinc-950 hover:bg-white hover:text-zinc-950" : "text-zinc-400"}`}
-              onClick={() => setCaptionsOn((current) => !current)}
-            >
-              CC
-            </Button>
-          )}
-          <span className="ml-auto font-mono text-[11px] font-semibold text-zinc-500 sm:hidden">{timecode(playhead)}</span>
-        </div>
-        <input aria-label="Case time" type="range" min="0" max={duration} step="1000" value={Math.round(playhead)} onChange={(event) => onSeek(Number(event.target.value))} className="timeline-range w-full sm:flex-1" />
-      </div>
       {timelineOnly || pack.transcript?.length ? <TranscriptPane pack={pack} playhead={playhead} onSeek={onSeek} view={speechView} onView={setSpeechView} /> : null}
       <div className="hidden items-center gap-3 border-t border-zinc-800 px-4 py-2 font-mono text-[9px] uppercase tracking-widest text-zinc-600 sm:flex">
         <Keyboard className="size-3" /> Space play/pause <span>J/L ±10s</span> <span>←/→ ±5s</span>
@@ -1080,7 +1162,7 @@ function EncounterHeader({ pack, role }: { pack: CasePack; role: Role }) {
 
 /** PACU strip: the last recorded value of each monitor number with its time, and the ventilator at the end. */
 function LastRecorded({ pack }: { pack: CasePack }) {
-  const values = lastRecorded(pack.physio);
+  const values = lastRecorded(pack.physio, lastValueWindow(pack));
   const vent = hasVentilator(pack.physio) ? ventAtEnd(pack.physio) : null;
   if (!values.length && !vent) return null;
   const time = (t: number) => roomClock(pack, t, true) ?? timecode(t, true);
@@ -1119,6 +1201,7 @@ function Clips({
   onPin: (id: string) => void;
   onOpen: (clip: Clip) => void;
 }) {
+  const stamp = useStamp();
   if (!pack.clips.length) return null;
   return (
     <section className="@container border border-zinc-300 bg-white">
@@ -1132,7 +1215,7 @@ function Clips({
           const head = <div className="mb-2 flex items-center justify-between font-mono text-[9px] uppercase tracking-wider text-zinc-400">
             <span />
             <span>{!clip.media_filename && pack.video.kind === "none" ? "speech" : ""}</span>
-            <span>{timecode(clip.t_start, true)}</span>
+            <span>{stamp(clip.t_start)}</span>
           </div>;
           const body = <><p className="text-xs font-semibold text-zinc-900">{clip.title}</p><p className="mt-1 line-clamp-2 text-[11px] leading-4 text-zinc-500">{clip.note}</p></>;
           return <div key={clip.id} className={`border border-zinc-200 p-3 ${absent ? "" : "hover:border-zinc-400"}`} data-film-card={absent ? "absent" : "playable"}>
@@ -1156,6 +1239,7 @@ function Assistant({
   attested: boolean;
   onSeek: (citation: Citation) => void;
 }) {
+  const stamp = useStamp();
   const [question, setQuestion] = useState("");
   const [answer, setAnswer] = useState<AssistantAnswer | null>(null);
 
@@ -1197,7 +1281,7 @@ function Assistant({
                 <p className="font-mono text-[9px] uppercase tracking-widest text-zinc-600">Source spans</p>
                 {answer.citations.map((citation, index) => (
                   <button key={`${citation.artefact_id}-${index}`} onClick={() => onSeek(citation)} className="flex min-h-11 w-full items-start gap-3 border border-zinc-700 bg-zinc-900 px-3 py-2.5 text-left hover:border-sky-600 active:border-sky-500">
-                    <span className="font-mono text-[10px] font-bold text-sky-300">{timecode(citation.t_start, true)}</span>
+                    <span className="font-mono text-[10px] font-bold text-sky-300">{stamp(citation.t_start)}</span>
                     <span className="line-clamp-2 text-[11px] leading-4 text-zinc-400">{citation.label ?? citation.artefact_id}</span>
                     <Play className="ml-auto mt-0.5 size-3 text-zinc-500" />
                   </button>
@@ -1225,6 +1309,7 @@ function eventRow(pack: CasePack, id: string, text: string, alert = false): Redu
 }
 
 function SeekRows({ rows, onOpen }: { rows: ReductionRow[]; onOpen: (clip: Clip) => void }) {
+  const stamp = useStamp();
   if (!rows.length) return null;
   return (
     <div className="divide-y divide-zinc-200">
@@ -1234,7 +1319,7 @@ function SeekRows({ rows, onOpen }: { rows: ReductionRow[]; onOpen: (clip: Clip)
           onClick={() => onOpen({ id: row.id, title: row.text, t_start: row.t_start, t_end: row.t_end, source: "reduction", note: row.text })}
           className="group grid min-h-12 w-full grid-cols-[64px_1fr_auto] items-start gap-3 px-4 py-3 text-left hover:bg-zinc-50 active:bg-zinc-100 sm:grid-cols-[72px_1fr_auto]"
         >
-          <span className="pt-0.5 font-mono text-[10px] font-bold text-sky-700">{timecode(row.t_start, true)}</span>
+          <span className="pt-0.5 font-mono text-[10px] font-bold text-sky-700">{stamp(row.t_start)}</span>
           <span className={`text-xs leading-5 ${row.alert ? "font-semibold text-amber-800" : "text-zinc-700"}`}>{row.text}</span>
           <Play className="mt-1 size-3 text-zinc-400 group-hover:text-sky-700" />
         </button>
@@ -1518,6 +1603,7 @@ export default function OrBox({ initialPack, cases }: { initialPack: CasePack; c
   };
 
   return (
+    <ClockContext.Provider value={pack?.manifest.clock.t0 ?? null}>
     <main className="min-h-screen bg-[#e8e9e7] text-zinc-900">
       <TopBar cases={cases} caseId={caseId} role={role} onCase={changeCase} onRole={changeRole} />
       {!pack && !loadError && <LoadingSurface />}
@@ -1570,5 +1656,6 @@ export default function OrBox({ initialPack, cases }: { initialPack: CasePack; c
         </div>
       )}
     </main>
+    </ClockContext.Provider>
   );
 }

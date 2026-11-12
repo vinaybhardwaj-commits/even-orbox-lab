@@ -2,6 +2,7 @@ import { englishText, hasEnglish, speakerPrefix } from "./transcript";
 import { processKind, MILESTONE_WINDOW_MS, roomClock } from "./milestones";
 import { sentenceLabel } from "./label";
 import type { AssistantAnswer, CasePack, Citation, PackAnswer } from "./case-types";
+import { cleanRow } from "./vitals";
 import { alarmCounts, hasVentilator, maxOf, minOf, modeRuns } from "./vent";
 
 /** Shown in the Night chat when a pack carries no quick_questions of its own. */
@@ -164,7 +165,8 @@ const RR_MAX_LISTED = 5;
  * Flips between adjacent values are not changes. Times are on the room clock.
  */
 function respiratoryAnswer(pack: CasePack): Found {
-  const rows = pack.physio.filter((sample) => sample.rr != null) as (typeof pack.physio[number] & { rr: number })[];
+  // Rows inside the plausibility bounds only (4 to 60 per minute).
+  const rows = pack.physio.map(cleanRow).filter((sample) => sample.rr != null) as { t: number; rr: number }[];
   if (!rows.length) return miss;
   const values = rows.map((row) => row.rr);
   const lo = Math.min(...values);
@@ -183,7 +185,10 @@ function respiratoryAnswer(pack: CasePack): Found {
   const range = lo === hi ? `Respiratory rate ${lo} per minute throughout.` : `Respiratory rate ranged ${lo} to ${hi} per minute.`;
   const shown = changes.slice(0, RR_MAX_LISTED);
   const more = changes.length > shown.length ? ` and ${changes.length - shown.length} more` : "";
-  return { answer: shown.length ? `${range} Changed by more than 2 and held for 3 minutes or more: ${shown.join("; ")}${more}.` : `${range} No change of more than 2 that held for 3 minutes.`, ids: [] };
+  const lowest = rows.reduce((best, row) => (row.rr < best.rr ? row : best));
+  const highest = rows.reduce((best, row) => (row.rr > best.rr ? row : best));
+  const ends = ` Lowest ${lowest.rr} at ${atSec(pack, lowest.t)}, highest ${highest.rr} at ${atSec(pack, highest.t)}, last ${rows[rows.length - 1].rr} at ${atSec(pack, rows[rows.length - 1].t)}.`;
+  return { answer: `${shown.length ? `${range} Changed by more than 2 and held for 3 minutes or more: ${shown.join("; ")}${more}.` : `${range} No change of more than 2 that held for 3 minutes.`}${ends}`, ids: [] };
 }
 
 /** Blood loss (and the drain, when asked): the recorded value first, then what was said beforehand. */
@@ -372,13 +377,15 @@ function withoutSpikes(rows: PressureRow[]): PressureRow[] {
   });
 }
 
-/** Arterial rows where the pack has them (artefacts and single-bucket spikes left out), else the cuff rows. */
+/** Arterial rows where the pack has them (artefacts, rows outside the plausibility bounds and single-bucket spikes left out), else the cuff rows. */
 function pressureRows(pack: CasePack): { kind: "arterial" | "cuff"; rows: PressureRow[] } | null {
-  const ibp = (pack.inops ?? []).filter((span) => /ibp|arterial|\babp\b|invasive|transducer/i.test(span.label)).map((span) => ({ start: span.t_start, end: span.t_end }));
-  const raw: PressureRow[] = pack.physio.flatMap((s) => (s.sys !== null && s.dia !== null ? [{ t: s.t, sys: s.sys, dia: s.dia, map: s.abp_map }] : []));
+  // A monitor "lead off" span is not a flush or a zeroing: the numbers inside it are the pack's accepted readings (the pack range starts with them).
+  const ibp = (pack.inops ?? []).filter((span) => /ibp|arterial|\babp\b|invasive|transducer/i.test(span.label) && !/lead.?off/i.test(span.label)).map((span) => ({ start: span.t_start, end: span.t_end }));
+  const clean = pack.physio.map(cleanRow);
+  const raw: PressureRow[] = clean.flatMap((c) => (c.art ? [{ t: c.t, sys: c.art.sys, dia: c.art.dia, map: c.art.map }] : []));
   const arterial = withoutSpikes(raw.filter((row) => !arterialArtefact(row, ibp)));
   if (arterial.length) return { kind: "arterial", rows: arterial };
-  const cuff: PressureRow[] = pack.physio.flatMap((s) => (s.nibp_sys !== null && s.nibp_dia !== null && s.nibp_sys > s.nibp_dia ? [{ t: s.t, sys: s.nibp_sys, dia: s.nibp_dia, map: s.nibp_map }] : []));
+  const cuff: PressureRow[] = clean.flatMap((c) => (c.cuff ? [{ t: c.t, sys: c.cuff.sys, dia: c.cuff.dia, map: c.cuff.map }] : []));
   return cuff.length ? { kind: "cuff", rows: cuff } : null;
 }
 
@@ -405,18 +412,81 @@ function meanPressureAnswer(pack: CasePack, q: string): Found | null {
   if (low && !high) return { answer: `Lowest ${name} mean pressure was ${lowest.map} (${lowest.sys}/${lowest.dia}) at ${atSec(pack, lowest.t)}.`, ids: [], extra: [cite("physio-map-min", lowest, "Lowest")] };
   if (high && !low) return { answer: `Highest ${name} mean pressure was ${highest.map} (${highest.sys}/${highest.dia}) at ${atSec(pack, highest.t)}.`, ids: [], extra: [cite("physio-map-max", highest, "Highest")] };
   return {
-    answer: `${name[0].toUpperCase()}${name.slice(1)} mean pressure was recorded from ${atSec(pack, rows[0].t)} to ${atSec(pack, last.t)}. Lowest ${lowest.map} at ${atSec(pack, lowest.t)}, highest ${highest.map} at ${atSec(pack, highest.t)}, last ${last.map} at ${atSec(pack, last.t)}.`,
+    answer: `${name[0].toUpperCase()}${name.slice(1)} mean pressure was recorded from ${atSec(pack, found.rows[0].t)} to ${atSec(pack, last.t)}. Lowest ${lowest.map} at ${atSec(pack, lowest.t)}, highest ${highest.map} at ${atSec(pack, highest.t)}, last ${last.map} at ${atSec(pack, last.t)}.`,
     ids: [],
     extra: [cite("physio-map-min", lowest, "Lowest"), cite("physio-map-max", highest, "Highest")],
   };
 }
 
-function pressureRowsAnswer(pack: CasePack, q: string): Found | null {
+/**
+ * Plain vital-sign questions ("BP", "heart rate", "SpO2", "EtCO2", "respiratory rate", "temperature") are answered from the rows: lowest, highest
+ * and last value with room-clock times, the plausibility bounds and the artefact rule applied; never from an alarm or a spoken line.
+ * A question about an event, a time, an alarm or what was said keeps its own answer.
+ */
+type VitalKind = "bp" | "hr" | "spo2" | "etco2" | "rr" | "temp";
+const VITAL_Q: [VitalKind, RegExp][] = [
+  ["bp", /blood pressure|\bbp\b|\bnibp\b|\babp\b|\bcuff\b|arterial (?:blood )?pressure|\ba-?line\b|systolic|diastolic/],
+  ["hr", /heart rate|\bhr\b|\bpulse\b|pulse rate/],
+  ["spo2", /\bspo2\b|\bsp02\b|saturation|\bsats?\b|oxygen level/],
+  ["etco2", /\betco2\b|end[- ]?tidal|\bco2\b/],
+  ["rr", /respiratory rate|resp(?:iration)? rate|breathing rate|\brr\b/],
+  ["temp", /\btemp(?:erature)?\b/],
+];
+const VITAL_NOT_PLAIN = /\b(when|after|before|during|while|since|why|who|said|say|told|mention\w*|spoke|spoken|discuss\w*|change[sd]?|trend\w*|held|varied|drop(?:ped)?|rose|fell|started|first|time)\b/;
+const VITAL_NAME: Record<Exclude<VitalKind, "bp">, { name: string; unit: string }> = {
+  hr: { name: "Heart rate", unit: " per minute" },
+  spo2: { name: "SpO2", unit: "%" },
+  etco2: { name: "EtCO2", unit: " mmHg" },
+  rr: { name: "Respiratory rate", unit: " per minute" },
+  temp: { name: "Temperature", unit: " °C" },
+};
+
+function singleVitalAnswer(pack: CasePack, kind: Exclude<VitalKind, "bp">, low: boolean, high: boolean): Found {
+  const clean = pack.physio.map(cleanRow);
+  let rows: { t: number; v: number }[] = clean.flatMap((c) => (c[kind] != null ? [{ t: c.t, v: c[kind] as number }] : []));
+  const { unit } = VITAL_NAME[kind];
+  let name = VITAL_NAME[kind].name;
+  if (kind === "hr" && !rows.length) {
+    rows = clean.flatMap((c) => (c.pulse != null ? [{ t: c.t, v: c.pulse }] : []));
+    if (rows.length) name = "Pulse rate";
+  }
+  if (!rows.length) return miss;
+  let lowest = rows[0];
+  let highest = rows[0];
+  for (const row of rows) {
+    if (row.v < lowest.v) lowest = row;
+    if (row.v > highest.v) highest = row;
+  }
+  const last = rows[rows.length - 1];
+  const cite = (id: string, row: { t: number; v: number }, label: string) => rowCite(id, row.t, `${label} ${name} ${row.v}`, pack);
+  const x = (row: { v: number }) => `${row.v}${unit}`;
+  if (low && !high) return { answer: `Lowest ${name} was ${x(lowest)} at ${atSec(pack, lowest.t)}.`, ids: [], extra: [cite(`physio-${kind}-min`, lowest, "Lowest")] };
+  if (high && !low) return { answer: `Highest ${name} was ${x(highest)} at ${atSec(pack, highest.t)}.`, ids: [], extra: [cite(`physio-${kind}-max`, highest, "Highest")] };
+  return {
+    answer: `${name} was recorded from ${atSec(pack, rows[0].t)} to ${atSec(pack, last.t)}. Lowest ${x(lowest)} at ${atSec(pack, lowest.t)}, highest ${x(highest)} at ${atSec(pack, highest.t)}, last ${x(last)} at ${atSec(pack, last.t)}.`,
+    ids: [],
+    extra: [cite(`physio-${kind}-min`, lowest, "Lowest"), cite(`physio-${kind}-max`, highest, "Highest")],
+  };
+}
+
+function vitalRowsAnswer(pack: CasePack, q: string): Found | null {
+  if (BP_BY_EVENT_Q.test(q) || VITAL_NOT_PLAIN.test(q) || MAP_Q.test(q)) return null;
+  const kinds = VITAL_Q.filter(([, pattern]) => pattern.test(q)).map(([kind]) => kind);
+  if (!kinds.length) return null;
+  const low = BP_LOW_Q.test(q);
+  const high = BP_HIGH_Q.test(q);
+  const parts = kinds.map((kind) => (kind === "bp" ? pressureRowsAnswer(pack, q, true) ?? miss : kind === "rr" && !low && !high ? respiratoryAnswer(pack) : singleVitalAnswer(pack, kind, low, high)));
+  const held = parts.filter((part) => part.answer !== miss.answer);
+  if (!held.length) return miss;
+  return { answer: held.map((part) => part.answer).join(" "), ids: [], extra: held.flatMap((part) => part.extra ?? []) };
+}
+
+function pressureRowsAnswer(pack: CasePack, q: string, plain = false): Found | null {
   if (MAP_Q.test(q) && !BP_BY_EVENT_Q.test(q)) return meanPressureAnswer(pack, q);
   const asksArterial = ARTERIAL_Q.test(q);
   const low = BP_LOW_Q.test(q);
   const high = BP_HIGH_Q.test(q);
-  if (BP_BY_EVENT_Q.test(q) || !(asksArterial || (BP_VALUE_Q.test(q) && (low || high)))) return null;
+  if (BP_BY_EVENT_Q.test(q) || !(plain || asksArterial || (BP_VALUE_Q.test(q) && (low || high)))) return null;
   const found = pressureRows(pack);
   if (!found) return asksArterial ? miss : null;
   if (asksArterial && found.kind !== "arterial") return miss;
@@ -490,6 +560,8 @@ function answerFor(question: string, pack: CasePack): Found {
   }
   // The pack's own answer to this very question (derived facts, role answers) comes first; rows answer only where the pack gives none.
   // That holds for the pressure and the blood questions (the ones whose rows carry flushes and zeroings); the other row answers keep their order.
+  const plainVital = vitalRowsAnswer(pack, q);
+  if (plainVital) return plainVital;
   const own = /pressure|\bbp\b|\bmap\b|arterial|transfus|blood/.test(q) ? questionAnswer(pack, question) : null;
   if (own) return own;
   if (TRANSFUSION_Q.test(q)) return transfusionAnswer(pack);
@@ -536,7 +608,9 @@ function answerFor(question: string, pack: CasePack): Found {
   }
   if (/\bdrain\b|leave in|left in|what did they leave|retained device/.test(q)) {
     const drain = drainEvent(pack);
-    return drain ? { answer: `${drain.label}.`, ids: [drain.id] } : findRecord(pack, /\bdrain/i, null) ?? miss;
+    if (drain) return { answer: `${drain.label}.`, ids: [drain.id] };
+    // A question about the drain is answered from facts. What was said about it is given only when the question asks for that.
+    return SAID_Q.test(q) ? findRecord(pack, /\bdrain/i, null) ?? miss : miss;
   }
   if (/antibiotic|antimicrobial|cefazolin|\bcef\w*/.test(q)) {
     // Only medications that are antibiotics, or spoken lines that name one; always say which.

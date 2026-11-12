@@ -142,7 +142,7 @@ npFixture("np-held", { seed: npSeed(GENERIC, [
 // the knee sheet (long section names) with a clinical line that fits no section: the Not placed list at 390
 npFixture("np-knee", { sheet: "even-tkr-v0", seed: JSON.stringify({ sheet: "even-tkr-v0", items: [{ slot: "drain", text: "No drain.", source: "none", t_rel_ms: null }] }), procedure: "Total knee replacement" });
 // noteprop-3: one fixture per check (a recorded case has one note for everybody)
-for (const id of ["np-n20", "np-n20b", "np-n20c", "np-n20d", "np-n21", "np-n21b", "np-n25", "np-n11", "np-n32", "np-n12", "np-n13", "np-n15", "np-n17", "np-n17ui", "np-n14", "np-n14b", "np-alias-a", "np-alias-b"]) npFixture(id);
+for (const id of ["np-n20", "np-n20b", "np-n20c", "np-n20d", "np-n21", "np-n21b", "np-n25", "np-n11", "np-r9", "np-n32", "np-n12", "np-n13", "np-n15", "np-n17", "np-n17ui", "np-n14", "np-n14b", "np-alias-a", "np-alias-b"]) npFixture(id);
 // noteprop-4: the record holds the earlier questions' answers, so the drain question (then blood loss) is the first one asked
 const heldUntil = (slots) => npSeed(GENERIC, slots.map((slot) => ({ slot, text: `Held ${slot}.`, source: "none", t_rel_ms: null })));
 const BEFORE_DRAINS = ["surgeon_assistants", "anaesthesia", "pre_op_diagnosis", "procedure_performed", "findings", "implants", "specimens"];
@@ -392,7 +392,7 @@ await check("F10 + text_en: flags only as a dot; English main line with original
   assert.equal(await pane.locator('[data-flag="hidden"]').count(), 2, "one dot per flagged line");
   assert.equal(await pane.locator('[data-flag="hidden"]').first().getAttribute("title"), "Capture note");
   const first = pane.locator("[data-line=a1]");
-  assert.ok((await first.innerText()).startsWith("T+0:00") && (await first.innerText()).includes("hello wound"));
+  assert.ok(/^(\d\d:\d\d:\d\d|T\+0:00)/.test(await first.innerText()) && (await first.innerText()).includes("hello wound"));
   assert.equal(await first.locator("[data-original]").innerText(), "नमस्ते घाव");
   assert.equal(await pane.locator("[data-line=a2] [data-original]").count(), 0, "no text_en: original only");
   assert.ok((await pane.locator("[data-line=a2]").innerText()).includes("plain english line"));
@@ -1457,7 +1457,7 @@ await check("VU5 alarms: one ALARMS lane; marks coloured by priority; overlappin
       const rows = p.locator("[data-alarm-list] [data-alarm-row]");
       assert.equal(await rows.count(), count, `${id}: list rows = chip count`);
       const text = (await rows.first().innerText()).replace(/\s+/g, " ");
-      assert.ok(/^T\+\S+ .+ (\d+ s|\d+ min \d+ s|to the end)/.test(text), `${id}: row text "${text}"`);
+      assert.ok(/^\d\d:\d\d:\d\d .+ (\d+ s|\d+ min \d+ s|to the end)/.test(text), `${id}: row text "${text}"`);
       if (size.width >= 640) assert.ok(/(high|medium|low|none)$/i.test(text), `${id}: priority in the row "${text}"`);
       const labelsInList = await rows.evaluateAll((els) => els.map((el) => el.innerText));
       assert.ok(labelsInList.every((t) => !/\(\d{3,}\)|\b\d{5,}\b/.test(t)), `${id}: no bare code in the list`);
@@ -1468,8 +1468,9 @@ await check("VU5 alarms: one ALARMS lane; marks coloured by priority; overlappin
       await second.click();
       await p.waitForTimeout(250);
       const at = Number(await p.locator('input[aria-label="Case time"]').first().inputValue());
-      const t = wanted.match(/^T\+(?:(\d+):)?(\d+):(\d\d)/);
-      const secs = (Number(t[1] ?? 0) * 3600 + Number(t[2]) * 60 + Number(t[3])) * 1000;
+      const t = wanted.match(/^(\d\d):(\d\d):(\d\d)/);
+      const t0 = api.manifest.clock.t0.match(/T(\d\d):(\d\d):(\d\d)/);
+      const secs = ((((Number(t[1]) - Number(t0[1])) * 3600 + (Number(t[2]) - Number(t0[2])) * 60 + Number(t[3]) - Number(t0[3])) + 86400) % 86400) * 1000;
       assert.ok(Math.abs(at - secs) <= 1000, `${id}: row seeks (${at} vs ${secs})`);
       await p.locator("[data-alarm-list] button[aria-label='Close alarm list']").click();
       assert.equal(await p.locator("[data-alarm-list]").count(), 0);
@@ -1524,10 +1525,16 @@ await check("VU8 PACU strip: last recorded HR, SpO2, NIBP, EtCO2, RR with their 
     await page.waitForTimeout(250);
     const strip = page.locator("[data-last-recorded]");
     assert.equal(await strip.count(), 1);
-    const last = (pred) => [...api.physio].reverse().find(pred);
+    const inb = (v, lo, hi) => v !== null && v !== undefined && v >= lo && v <= hi;
+    const on = (api.milestones ?? []).find((m) => m.kind === "patient_on_table"), off = [...(api.milestones ?? [])].reverse().find((m) => m.kind === "table_empty");
+    const wEnd = off ? off.t_rel_ms : api.physio[api.physio.length - 1].t;
+    const wStart = Math.max(wEnd - 300000, on && on.t_rel_ms < wEnd ? on.t_rel_ms : -Infinity);
+    // The pack rule: the last 5 minutes inside the patient window, inside the plausibility bounds, an SpO2 from a bucket with a bad pulse dropped.
+    const last = (pred) => [...api.physio].reverse().find((r) => r.t >= wStart && r.t <= wEnd && pred(r));
     const clockOf = (t) => { const d = new Date(Date.parse(api.manifest.clock.t0) + t); const z = (n) => String(n).padStart(2, "0"); const off = 330 * 60000; const l = new Date(d.getTime() + off); return `${z(l.getUTCHours())}:${z(l.getUTCMinutes())}:${z(l.getUTCSeconds())}`; };
-    for (const [label, pred, text] of [["HR", (r) => r.hr !== null, (r) => String(r.hr)], ["SpO₂", (r) => r.spo2 !== null, (r) => `${r.spo2}%`], ["NIBP", (r) => r.nibp_sys !== null && r.nibp_dia !== null, (r) => `${r.nibp_sys}/${r.nibp_dia}`], ["EtCO₂", (r) => r.etco2 !== null, (r) => String(r.etco2)], ["RR", (r) => r.rr !== null, (r) => String(r.rr)]]) {
+    for (const [label, pred, text] of [["HR", (r) => inb(r.hr, 30, 250), (r) => String(r.hr)], ["SpO₂", (r) => inb(r.spo2, 50, 100) && !(r.pulse !== null && !inb(r.pulse, 30, 250)), (r) => `${r.spo2}%`], ["NIBP", (r) => inb(r.nibp_sys, 50, 260) && inb(r.nibp_dia, 20, 160) && r.nibp_dia < r.nibp_sys, (r) => `${r.nibp_sys}/${r.nibp_dia}`], ["EtCO₂", (r) => inb(r.etco2, 10, 100), (r) => String(r.etco2)], ["RR", (r) => inb(r.rr, 4, 60), (r) => String(r.rr)]]) {
       const r = last(pred);
+      if (!r) { assert.equal(await strip.locator(`[data-last="${label}"]`).count(), 0, `${id}: ${label} is not shown (nothing valid in the last 5 minutes)`); continue; }
       const got = (await strip.locator(`[data-last="${label}"]`).innerText()).replace(/\s+/g, " ");
       assert.ok(got.includes(text(r)) && got.includes(`at ${clockOf(r.t)}`), `${id}: ${label} "${got}" vs ${text(r)} at ${clockOf(r.t)}`);
     }
@@ -2675,7 +2682,8 @@ await check("WV5 the strip follows the cursor: a seek, a transcript or event or 
     for (let y = 0; y < 64 * dpr; y += 1) { if (col[y * 4] > 80 && col[y * 4 + 1] > 80 && col[y * 4 + 2] > 80) { if (top < 0) top = y; bottom = y; } }
     return (bottom - top) / dpr;
   });
-  assert.ok(Math.abs(rise - 30) <= 2, `1 mV mark is ${rise} px, want 30 (10 mm at 3 px/mm)`);
+  const gain = (await rowsOf())[0].gain;
+  assert.ok(Math.abs(rise - gain * 3) <= 2, `1 mV mark is ${rise} px, want ${gain * 3} (${gain} mm/mV at 3 px/mm; lead II of the fixture goes to 5 mm/mV for its 1.2 mV R wave)`);
 });
 await check("WV6 a missing sample breaks the line (no interpolation, no zero line); a missing minute is an empty row; present rows are drawn", async () => {
   await wavePage();
@@ -2876,7 +2884,7 @@ await check("WV11 render cost: seven ECG leads plus the other rows draw in well 
 
 await check("WV12 a venous pressure row stands after the arterial row in the opened view, only while the window touches its span (packs that have it); the default rows never hold it", async () => {
   for (const item of realPacks.filter((i) => existsSync(join(priv, i.id, "tracks/waves/index.json")))) {
-    const cvp = JSON.parse(readFileSync(join(priv, item.id, "tracks/waves/index.json"), "utf8")).channels.find((c) => c.id === "cvp");
+    const cvp = (await (await fetch(`${url}/api/cases/${item.id}/waves/index`)).json()).channels.find((c) => c.id === "cvp");
     if (!cvp) continue;
     await page.goto(url, { waitUntil: "load" }); await page.waitForTimeout(900);
     await page.selectOption("#case-select", item.id);
@@ -2889,6 +2897,205 @@ await check("WV12 a venous pressure row stands after the arterial row in the ope
     assert.equal(inside[inside.indexOf("abp") + 1], "cvp", `${item.id}: ${inside}`);
     const duration = await page.locator('input[aria-label="Case time"]').first().evaluate((el) => Number(el.max));
     if (cvp.t1_rel_ms + 60000 <= duration) { await caseSeek(Math.round((cvp.t1_rel_ms + 60000) / 1000) * 1000); await settled(); assert.ok(!(await rowsOf()).some((r) => r.id === "cvp"), "no cvp row outside its data"); }
+  }
+});
+
+// ---- viewer-rc-2
+const waveTargets = () => [{ id: WF }, ...realPacks.filter((item) => existsSync(join(priv, item.id, "tracks/waves/index.json"))).map((item) => ({ id: item.id }))];
+const openWaves = async (id, role = "Surgeon", leads = true) => {
+  await page.goto(url, { waitUntil: "load" }); await page.waitForTimeout(900);
+  await page.selectOption("#case-select", id);
+  await page.getByRole("button", { name: role, exact: true }).click();
+  await page.waitForSelector("[data-wave-box]", { timeout: 10000 });
+  if (leads) { await page.locator("[data-wave-leads]").click(); await page.waitForTimeout(300); }
+};
+/** For each ECG row: does the drawn trace touch the first or last pixel line of its row (a clipped wave), and how many trace pixels does the row have. */
+const ecgEdges = (p = page) => p.evaluate(() => {
+  const box = document.querySelector("[data-wave-box]");
+  const canvas = box.querySelector("canvas");
+  const rows = JSON.parse(box.dataset.waveRows);
+  const k = canvas.width / canvas.getBoundingClientRect().width;
+  const ctx = canvas.getContext("2d");
+  const HEIGHT = { ecg: 64, pleth: 36, abp: 52, co2: 40, resp: 32, other: 36 };
+  let top = 0;
+  const out = [];
+  for (const row of rows) {
+    const rh = row.id.startsWith("ecg") ? HEIGHT.ecg : row.id === "pleth" ? HEIGHT.pleth : row.id === "abp" ? HEIGHT.abp : row.id === "co2" ? HEIGHT.co2 : HEIGHT.other;
+    if (row.id.startsWith("ecg")) {
+      const x0 = Math.round((52 + 4) * k), w = Math.round((canvas.getBoundingClientRect().width - 52 - 36 - 8) * k);
+      const data = ctx.getImageData(x0, Math.round(top * k), w, Math.round(rh * k)).data;
+      const H = Math.round(rh * k);
+      const green = (x, y) => { const i = (y * w + x) * 4; return data[i + 1] > 150 && data[i] < 160 && data[i + 2] < 200; };
+      let touchTop = 0, touchBottom = 0, any = 0;
+      for (let x = 0; x < w; x += 1) { for (let y = 0; y < H; y += 1) if (green(x, y)) { any += 1; if (y <= Math.floor(1.5 * k)) touchTop += 1; if (y >= H - Math.ceil(2 * k)) touchBottom += 1; } }
+      out.push({ id: row.id, gain: row.gain, any, edge: touchTop + touchBottom });
+    }
+    top += rh;
+  }
+  return out;
+});
+await check("EG1 R3 ECG rows do not clip: each row scales to its data (10, then 5, then 2.5 mm/mV), the gain is shown with the lead and the 1 mV mark follows it; checked on every wave pack at five times, all leads", async () => {
+  let scaled = 0;
+  for (const target of waveTargets()) {
+    await openWaves(target.id);
+    const index = await page.evaluate((id) => fetch(`/api/cases/${id}/waves/index`).then((r) => r.json()), target.id);
+    const lead = index.channels.find((c) => c.id === "ecg_ii") ?? index.channels[0];
+    const span = lead.t1_rel_ms - lead.t0_rel_ms;
+    for (const f of [0.1, 0.3, 0.5, 0.7, 0.9]) {
+      await caseSeek(Math.round((lead.t0_rel_ms + span * f) / 1000) * 1000); await settled();
+      for (const r of await ecgEdges()) {
+        assert.ok([10, 5, 2.5, 1.25].includes(r.gain), `${target.id} ${r.id}: gain ${r.gain}`);
+        if (r.gain < 10) scaled += 1;
+        assert.ok(r.any === 0 || r.edge === 0, `${target.id} ${r.id} at ${f}: ${r.edge} trace pixels on the row edge at ${r.gain} mm/mV`);
+      }
+    }
+  }
+  assert.ok(scaled > 0, "some row needed a smaller gain (the fixture lead II has a 1.2 mV R wave)");
+});
+await check("EG2 R3 the gain is drawn beside the lead label and the 1 mV calibration mark has the height of the gain (30, 15, 7.5 px)", async () => {
+  await openWaves(WF);
+  await caseSeek(30000); await settled();
+  const rows = await rowsOf();
+  const ii = rows.find((r) => r.id === "ecg_ii"), iii = rows.find((r) => r.id === "ecg_iii");
+  assert.ok(ii.gain < 10, `lead II gain ${ii.gain}`);
+  // the mark: white pixels in the first 24 px right of the label column; its height in px is 3 * gain
+  const marks = await page.evaluate(() => {
+    const box = document.querySelector("[data-wave-box]"); const canvas = box.querySelector("canvas");
+    const k = canvas.width / canvas.getBoundingClientRect().width; const ctx = canvas.getContext("2d");
+    const rows = JSON.parse(box.dataset.waveRows); const out = {}; let top = 0;
+    const HEIGHT = { ecg: 64, pleth: 36, abp: 52, co2: 40 };
+    for (const row of rows) {
+      const rh = row.id.startsWith("ecg") ? 64 : HEIGHT[row.id] ?? 36;
+      if (row.id.startsWith("ecg")) {
+        const x = Math.round((52 + 5.5) * k); const data = ctx.getImageData(x, Math.round(top * k), 1, Math.round(rh * k)).data;
+        let lo = Infinity, hi = -Infinity; for (let y = 0; y < Math.round(rh * k); y += 1) if (data[y * 4] > 120 && data[y * 4 + 1] > 120 && data[y * 4 + 2] > 120) { lo = Math.min(lo, y); hi = Math.max(hi, y); }
+        out[row.id] = hi >= lo ? (hi - lo + 1) / k : 0;
+      }
+      top += rh;
+    }
+    return out;
+  });
+  assert.ok(Math.abs(marks.ecg_ii - ii.gain * 3) <= 2, `lead II mark ${marks.ecg_ii} px for ${ii.gain} mm/mV`);
+  assert.ok(Math.abs(marks.ecg_iii - iii.gain * 3) <= 2, `lead III mark ${marks.ecg_iii} px for ${iii.gain} mm/mV`);
+  assert.ok(marks.ecg_ii < 30 || ii.gain === 10);
+});
+await check("EG3 R3 a lead-off rail (32767) is a gap, not a flat line on the row edge", async () => {
+  // a copy of the fixture whose lead II holds rails for seconds 20-30 of the first minute
+  const dir = join(priv, "wave-rails");
+  cpSync(join(priv, WF), dir, { recursive: true });
+  const manifest = JSON.parse(readFileSync(join(dir, "manifest.json"), "utf8")); manifest.case_id = "wave-rails"; writeFileSync(join(dir, "manifest.json"), JSON.stringify(manifest));
+  const file = join(dir, "tracks/waves/ecg_ii/00000.bin");
+  const buf = readFileSync(file); const view = new Int16Array(buf.buffer, buf.byteOffset, buf.length / 2);
+  for (let i = 20 * 250; i < 30 * 250; i += 1) view[i] = 32767;
+  writeFileSync(file, Buffer.from(view.buffer, view.byteOffset, view.byteLength));
+  await openWaves("wave-rails", "Surgeon", false);
+  await caseSeek(28000); await settled();
+  const during = (await ecgEdges()).find((r) => r.id === "ecg_ii");
+  assert.equal(during.edge, 0, `rails drew ${during.edge} pixels on the edge`);
+  await caseSeek(25000); await settled(); // 20-25 s of the 5 s window is all rail
+  await page.locator('[data-wave-window-option="5"]').click(); await settled();
+  const all = (await ecgEdges()).find((r) => r.id === "ecg_ii");
+  assert.equal(all.any, 0, "a window of rails draws no trace at all");
+  await page.locator('[data-wave-window-option="10"]').click();
+});
+await check("R7-1 the play control and the scrub bar are reachable without scrolling at 1440x900 in Surgeon and PACU when the strip is shown: directly under the film (under the tiles with no film), above the strip", async () => {
+  const targets = [WF, ...realPacks.filter((item) => existsSync(join(priv, item.id, "tracks/waves/index.json"))).map((item) => item.id)];
+  await page.setViewportSize({ width: 1440, height: 900 });
+  for (const id of targets) {
+    for (const role of ["Surgeon", "PACU"]) {
+      await openWaves(id, role, false);
+      const film = await page.locator("[data-player] [data-film-pane]").count();
+      const order = await page.evaluate(() => {
+        const player = document.querySelector("[data-player]");
+        const at = (sel) => player.querySelector(sel);
+        const before = (a, b) => Boolean(a && b && (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING));
+        const t = at("[data-transport]"), tiles = at("[data-vitals-tiles]"), strip = at("[data-wave-strip]"), tl = at("[data-lane]");
+        const filmEl = player.querySelector("[data-film-pane]");
+        return { transportBeforeStrip: before(t, strip), tilesBeforeStrip: before(tiles, strip), transportBeforeTimeline: !tl || before(t, tl), filmBeforeTransport: !filmEl || before(filmEl, t), tilesBeforeTransport: before(tiles, t), tilesAfterTransport: before(t, tiles) };
+      });
+      assert.ok(order.transportBeforeStrip && order.transportBeforeTimeline, `${id}/${role}: transport above strip and timeline ${JSON.stringify(order)}`);
+      assert.ok(order.filmBeforeTransport, `${id}/${role}: film above the transport`);
+      if (!film) assert.ok(order.tilesBeforeTransport || !order.tilesAfterTransport, `${id}/${role}: no film: transport under the tiles ${JSON.stringify(order)}`);
+      const slider = await page.locator('input[aria-label="Case time"]').first().boundingBox();
+      const play = await page.getByRole("button", { name: /^(Play|Pause)$/ }).first().boundingBox();
+      for (const [name, box] of [["scrub bar", slider], ["play", play]]) assert.ok(box && box.y >= 0 && box.y + box.height <= 900, `${id}/${role}: ${name} at ${box?.y}+${box?.height} is below the fold`);
+    }
+  }
+});
+await check("R5-T the player timecode is the room clock with the elapsed time beside it; timeline rows and alarm titles read the room clock, no T+ offsets", async () => {
+  const targets = [WF, ...realPacks.map((item) => item.id)];
+  for (const id of targets) {
+    const api = await (await fetch(`${url}/api/cases/${id}`)).json();
+    const t0 = api.manifest?.clock?.t0; if (!t0 || !Number.isFinite(Date.parse(t0))) continue;
+    for (const role of ["Surgeon", "Night"]) {
+      await page.goto(url, { waitUntil: "load" }); await page.waitForTimeout(700);
+      await page.selectOption("#case-select", id);
+      await page.getByRole("button", { name: role, exact: true }).click();
+      await page.waitForSelector("[data-player-clock]", { timeout: 8000 });
+      const ms = 125000;
+      await page.locator('input[aria-label="Case time"]').first().evaluate((el, v) => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value").set.call(el, String(v)); el.dispatchEvent(new Event("input", { bubbles: true })); }, ms);
+      await page.waitForTimeout(400);
+      const zone = /([+-])(\d\d):?(\d\d)$/.exec(t0); const off = zone ? (zone[1] === "-" ? -1 : 1) * (Number(zone[2]) * 60 + Number(zone[3])) * 60000 : 0;
+      const want = new Date(Date.parse(t0) + ms + off).toISOString().slice(11, 19);
+      const text = (await page.locator("[data-player-clock]").first().innerText()).replace(/\s+/g, " ");
+      assert.ok(text.startsWith(want), `${id}/${role}: ${text} should start with ${want}`);
+      assert.match(text, /^\d\d:\d\d:\d\d 00:02:05 \/ \d\d:\d\d:\d\d$/, `${id}/${role}: elapsed beside the clock: ${text}`);
+      const titles = await page.locator("[data-player] [title], [data-player] [aria-label]").evaluateAll((nodes) => nodes.flatMap((n) => [n.getAttribute("title"), n.getAttribute("aria-label")]).filter(Boolean));
+      assert.ok(!titles.some((t) => /\bT\+\d/.test(t)), `${id}/${role}: T+ in ${titles.find((t) => /\bT\+\d/.test(t))}`);
+      const visible = await page.locator("[data-player]").innerText();
+      assert.ok(!/\bT\+\d/.test(visible), `${id}/${role}: T+ offset in the player text`);
+    }
+  }
+});
+await check("R9 swearing is never listed in Not placed: dropped on its own, stripped from a sentence that has content; an old entry is not shown", async () => {
+  const id = "np-r9";
+  const asked = await npPost(id, { action: "ask" }, "surgeon-1");
+  assert.equal(asked.status, 200);
+  const swear = await npPost(id, { text: "Oh fuck this shit." }, "surgeon-1");
+  assert.equal(swear.status, 200);
+  assert.ok(!(swear.json.state.unplaced ?? []).some((u) => /fuck|shit/i.test(u.text)), "swearing alone is dropped");
+  assert.equal((swear.json.state.unplaced ?? []).length, 0);
+  const mixed = await npPost(id, { text: "The damn weather outside is lovely today." }, "surgeon-1");
+  const list = mixed.json.state.unplaced ?? [];
+  assert.equal(list.length, 1);
+  assert.ok(!/damn/i.test(list[0].text) && /weather/.test(list[0].text), list[0].text);
+});
+await check("MK1 the film's burned-in date is covered: the pack's video.masks (or the viewer table for this case) draw an opaque patch over x 708-876, y 48-63 of the 900x720 frame, scaling with the video box and clear of the lane label, at 1440 and 390; a manifest list wins", async () => {
+  const withMasks = realPacks.filter((item) => item.kind === "open" && (apis[item.id].video.masks ?? []).length);
+  assert.ok(withMasks.length > 0 || !realPacks.some((item) => item.kind === "open"), "an open film pack carries a mask");
+  const region = { x0: 708 / 900, x1: 876 / 900, y0: 48 / 720, y1: 63 / 720 };
+  for (const item of withMasks) {
+    const sizes = [];
+    for (const size of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) {
+      const ctx = await browser.newContext({ viewport: size });
+      const p = await ctx.newPage();
+      await p.goto(url, { waitUntil: "load" }); await p.waitForTimeout(700);
+      await p.selectOption("#case-select", item.id);
+      await p.getByRole("button", { name: "Surgeon", exact: true }).click();
+      await p.waitForSelector("[data-film-pane]", { timeout: 8000 });
+      await p.locator("[data-film-pane] video").first().waitFor({ timeout: 8000 });
+      await p.waitForTimeout(600);
+      const geo = await p.evaluate(() => {
+        const pane = document.querySelector("[data-film-pane]").getBoundingClientRect();
+        const masks = [...document.querySelectorAll("[data-film-mask]")].map((m) => { const r = m.getBoundingClientRect(); return { l: r.left, t: r.top, r: r.right, b: r.bottom, bg: getComputedStyle(m).backgroundColor }; });
+        const label = [...document.querySelectorAll("[data-film-pane] .absolute")].find((n) => /uppercase/.test(n.className) && n.querySelector("svg"))?.getBoundingClientRect();
+        return { pane: { l: pane.left, t: pane.top, w: pane.width, h: pane.height }, masks, label: label ? { l: label.left, t: label.top, r: label.right, b: label.bottom } : null };
+      });
+      // the frame (900x720) inside the pane, object-contain
+      const k = Math.min(geo.pane.w / 900, geo.pane.h / 720); const fw = 900 * k, fh = 720 * k;
+      const fl = geo.pane.l + (geo.pane.w - fw) / 2, ft = geo.pane.t + (geo.pane.h - fh) / 2;
+      const want = { l: fl + region.x0 * fw, r: fl + region.x1 * fw, t: ft + region.y0 * fh, b: ft + region.y1 * fh };
+      const covered = geo.masks.some((m) => m.l <= want.l + 0.5 && m.r >= want.r - 0.5 && m.t <= want.t + 0.5 && m.b >= want.b - 0.5);
+      assert.ok(covered, `${item.id}@${size.width}: the patch covers the date region ${JSON.stringify(want)} vs ${JSON.stringify(geo.masks)}`);
+      for (const m of geo.masks) {
+        assert.ok(!/rgba\(.*, 0\)|transparent/.test(m.bg) && !/rgba\(.*0\.\d+\)/.test(m.bg), `opaque: ${m.bg}`);
+        assert.ok(m.l >= fl && m.r <= fl + fw + 1 && m.t >= ft && m.b <= ft + fh + 1, "inside the frame");
+        if (geo.label) assert.ok(m.l >= geo.label.r || m.t >= geo.label.b || m.r <= geo.label.l || m.b <= geo.label.t, `${item.id}@${size.width}: the patch stays off the lane label`);
+      }
+      sizes.push(geo.masks[0].r - geo.masks[0].l);
+      await ctx.close();
+    }
+    assert.ok(sizes[0] / sizes[1] > 1.5, `${item.id}: the patch scales with the video box (${sizes})`);
   }
 });
 // (a refused stale request is an HTTP 409 the browser logs; the check that causes it expects it)

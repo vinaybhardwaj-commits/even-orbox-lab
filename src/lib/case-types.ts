@@ -42,6 +42,8 @@ export type VideoSpec = {
   kind: VideoKind;
   label: string;
   camera: string;
+  /** Rectangles of the film frame (fractions) the player covers: a burned-in date. Optional in the manifest. */
+  masks?: { x: number; y: number; w: number; h: number }[];
 };
 
 export type CaseMeta = {

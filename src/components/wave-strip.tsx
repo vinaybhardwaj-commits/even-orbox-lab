@@ -28,7 +28,14 @@ function loadIndex(caseId: string): Promise<WaveIndex | null> {
 }
 
 type Chunk = Int16Array | null;
-type RowInfo = { id: string; n: number; present: boolean; first: number | null; last: number | null };
+type RowInfo = { id: string; n: number; present: boolean; first: number | null; last: number | null; gain?: number };
+
+/** ECG paper speeds the monitor steps through: 10 mm/mV, then 5, 2.5 and 1.25 when a lead's R or S wave would leave the row. */
+const ECG_GAINS = [10, 5, 2.5, 1.25];
+/** A rail value (lead off, 32767) or the missing value is a gap, not a sample. */
+const isRail = (raw: number, missing: number) => raw === missing || raw >= 32767 || raw <= -32767;
+/** Gain label beside the lead name, as a monitor shows it: 10 mm/mV is x1. */
+const gainLabel = (gain: number) => `x${gain / 10}`;
 
 function niceStep(span: number, parts: number) {
   const raw = span / parts;
@@ -144,19 +151,20 @@ export function WaveStrip({ caseId, playhead, playing }: { caseId: string; playh
         if (first === null) first = raw;
         last = raw;
         const tk = (k * 1000) / rate;
-        if (raw === idx.missing || tk < channel.t0_rel_ms || tk >= channel.t1_rel_ms) { values.push(Number.NaN); continue; }
+        if (isRail(raw, idx.missing) || tk < channel.t0_rel_ms || tk >= channel.t1_rel_ms) { values.push(Number.NaN); continue; }
         const v = raw * channel.scale + channel.offset;
         values.push(v);
         if (v < lo) lo = v;
         if (v > hi) hi = v;
       }
-      info.push({ id: channel.id, n: count, present, first, last });
+      
 
       // Vertical mapping.
       const isMv = channel.group === "ecg" && /mv/i.test(channel.unit);
       let toY: (v: number) => number;
       let ticks: number[] = [];
       let valued = false;
+      let gain = ECG_GAINS[0];
       if (isMv) {
         const mid = top + rh / 2;
         const mKey = `${channel.id}/${Math.floor(Math.max(0, kEnd) / per)}`;
@@ -165,14 +173,17 @@ export function WaveStrip({ caseId, playhead, playing }: { caseId: string; playh
           const chunk = cache.current.get(mKey);
           if (chunk) {
             const picked: number[] = [];
-            for (let i = 0; i < chunk.length; i += 8) if (chunk[i] !== idx.missing) picked.push(chunk[i]);
+            for (let i = 0; i < chunk.length; i += 8) if (!isRail(chunk[i], idx.missing)) picked.push(chunk[i]);
             picked.sort((p, q) => p - q);
             centre = picked.length ? picked[picked.length >> 1] * channel.scale + channel.offset : 0;
             medians.current.set(mKey, centre);
           }
         }
         const base = centre ?? 0;
-        toY = (v) => mid - (v - base) * 10 * MM;
+        // The row scales to its data in the window: the first gain at which the R wave and the S wave both stay inside the row.
+        const reach = Math.max(Number.isFinite(hi) ? hi - base : 0, Number.isFinite(lo) ? base - lo : 0, 0);
+        gain = ECG_GAINS.find((g) => reach * g * MM <= rh / 2 - 3) ?? ECG_GAINS[ECG_GAINS.length - 1];
+        toY = (v) => mid - (v - base) * gain * MM;
       } else {
         let vmin = channel.display_min;
         let vmax = channel.display_max;
@@ -187,7 +198,7 @@ export function WaveStrip({ caseId, playhead, playing }: { caseId: string; playh
             let r = range.current.get(key);
             if (r === undefined) {
               let mn = Infinity; let mx = -Infinity;
-              for (let i = 0; i < chunk.length; i += 1) { const raw = chunk[i]; if (raw === idx.missing) continue; if (raw < mn) mn = raw; if (raw > mx) mx = raw; }
+              for (let i = 0; i < chunk.length; i += 1) { const raw = chunk[i]; if (isRail(raw, idx.missing)) continue; if (raw < mn) mn = raw; if (raw > mx) mx = raw; }
               r = mx >= mn ? [mn * channel.scale + channel.offset, mx * channel.scale + channel.offset] : null;
               if (channel.scale < 0) r = r ? [r[1], r[0]] : null;
               range.current.set(key, r);
@@ -232,8 +243,8 @@ export function WaveStrip({ caseId, playhead, playing }: { caseId: string; playh
         const my = Math.round(mid) + 0.5;
         ctx.moveTo(x0 + 2, my);
         ctx.lineTo(x0 + 5.5, my);
-        ctx.lineTo(x0 + 5.5, my - 10 * MM);
-        ctx.lineTo(x0 + 5.5 + 5 * MM, my - 10 * MM);
+        ctx.lineTo(x0 + 5.5, my - gain * MM);
+        ctx.lineTo(x0 + 5.5 + 5 * MM, my - gain * MM);
         ctx.lineTo(x0 + 5.5 + 5 * MM, my);
         ctx.lineTo(x0 + 8 + 5 * MM, my);
         ctx.stroke();
@@ -299,6 +310,15 @@ export function WaveStrip({ caseId, playhead, playing }: { caseId: string; playh
       ctx.fillStyle = colour;
       ctx.font = "600 11px ui-monospace, SFMono-Regular, Menlo, monospace";
       ctx.fillText(channel.label, 6, top + 16);
+      if (isMv) {
+        const labelW = ctx.measureText(channel.label).width;
+        ctx.fillStyle = "rgba(161,161,170,0.9)";
+        ctx.font = "9px ui-monospace, SFMono-Regular, Menlo, monospace";
+        ctx.fillText(gainLabel(gain), 6 + Math.ceil(labelW) + 4, top + 16);
+        ctx.fillStyle = colour;
+        ctx.font = "600 11px ui-monospace, SFMono-Regular, Menlo, monospace";
+      }
+      info.push({ id: channel.id, n: count, present, first, last, ...(isMv ? { gain } : {}) });
       if (channel.unit) {
         ctx.fillStyle = "rgba(161,161,170,0.8)";
         ctx.font = "9px ui-monospace, SFMono-Regular, Menlo, monospace";

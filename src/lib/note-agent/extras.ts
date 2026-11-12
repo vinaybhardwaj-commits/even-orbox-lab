@@ -210,8 +210,8 @@ export function buildCandidates(
     if (!isClinical(line) || citedLines.has(line.id)) continue;
     // Only a line with an English rendering (or one spoken in English) can be a sentence of the note.
     if (!hasEnglish(line) && line.lang !== "en") continue;
-    const text = sentenceCase(englishText(line));
-    if (text.split(/\s+/).length < 4 || !/[a-z]/i.test(text)) continue;
+    const text = sentenceCase(withoutProfanity(englishText(line)));
+    if (text.split(/\s+/).length < 4 || !/[a-z]/i.test(text) || isFiller(text)) continue;
     out.push({ id: `l${line.id}`, slot: matchSlot(sheet, text), text, source: "heard", t_rel_ms: line.t_rel_ms, cite: line.id, cites: [line.id], role: line.role });
   }
   for (const event of events ?? []) {
@@ -340,9 +340,20 @@ function withoutFillerPhrases(text: string) {
   return FILLER_PHRASES.reduce((value, pattern) => value.replace(pattern, " "), text);
 }
 
-/** True when the words carry nothing for a note: "okay", "one second", "hmm". */
+/** Swearing: never part of a note and never listed. Matched as whole words, also with stretched letters ("fuuck"). */
+const PROFANITY = /\b(?:f+u+c+k\w*|s+h+i+t+\w*|b+u+l+l+s+h+i+t+|d+a+m+n+\w*|a+s+s+h+o+l+e+s?|b+a+s+t+a+r+d+s?|b+i+t+c+h+\w*|c+r+a+p+|p+i+s+s+\w*|d+i+c+k+h+e+a+d+|m+a+d+a+r+c+h+o+d+|b+e+h+e+n+c+h+o+d+|c+h+u+t+i+y+a+\w*|g+a+a?n+d+u+|b+h+e+n+c+h+o+d+|r+a+n+d+i+|h+a+r+a+m+i+\w*|k+a+m+i+n+\w*)\b/gi;
+
+/** The words with swearing taken out. */
+export function withoutProfanity(text: string): string {
+  return text.replace(PROFANITY, " ").replace(/\s+([,.;!?])/g, "$1").replace(/\s{2,}/g, " ").replace(/^[\s,.;!?-]+/, "").trim();
+}
+
+/** True when the words carry nothing for a note: "okay", "one second", "hmm", swearing on its own. */
 export function isFiller(text: string): boolean {
-  const words = withoutFillerPhrases(text).toLowerCase().replace(/[^\p{L}\p{N}'\s]/gu, " ").split(/\s+/).filter(Boolean);
+  const clean = withoutProfanity(text);
+  const words = withoutFillerPhrases(clean).toLowerCase().replace(/[^\p{L}\p{N}'\s]/gu, " ").split(/\s+/).filter(Boolean);
+  // Swearing with at most two words left over ("Oh fuck this.") says nothing for a note.
+  if (clean !== text.trim() && clean.split(/\s+/).filter(Boolean).length <= 2) return true;
   return words.every((word) => FILLER_WORDS.has(word));
 }
 
@@ -356,7 +367,8 @@ export function isAcknowledgement(text: string): boolean {
 
 /** Dictated words that fit no section, kept in Not placed with an id of their own (the same counter as the sentences). */
 export function keepUnplaced(state: NoteAgentState, text: string): NoteAgentState {
-  const clean = sentenceCase(text).slice(0, MAX_LINE);
+  if (isFiller(text)) return state;
+  const clean = sentenceCase(withoutProfanity(text)).slice(0, MAX_LINE);
   const list = state.unplaced ?? [];
   if (!clean || list.length >= 40 || list.some((item) => item.text === clean)) return state;
   const number = state.nextLineId ?? 1;
@@ -365,7 +377,8 @@ export function keepUnplaced(state: NoteAgentState, text: string): NoteAgentStat
 
 /** The pack's proposals plus the words kept apart, as one list of candidates. */
 export function withUnplaced(candidates: Candidate[], state: NoteAgentState): Candidate[] {
-  return [...candidates, ...(state.unplaced ?? []).map((item): Candidate => ({ id: item.id, slot: null, text: item.text, source: "none", t_rel_ms: null, cites: [] }))];
+  // An entry that is only filler or swearing (kept by an earlier version) is not listed.
+  return [...candidates, ...(state.unplaced ?? []).filter((item) => !isFiller(item.text)).map((item): Candidate => ({ id: item.id, slot: null, text: withoutProfanity(item.text), source: "none", t_rel_ms: null, cites: [] }))];
 }
 
 /** The surgeon's answer to the question that was asked: it goes in the slot it asked about. */

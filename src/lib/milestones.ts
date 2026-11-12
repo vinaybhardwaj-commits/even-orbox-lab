@@ -39,3 +39,16 @@ export function patientWindowMs(pack: Pick<CasePack, "milestones">): number | nu
   const off = [...pack.milestones].reverse().find((item) => item.kind === "table_empty");
   return on && off && off.t_rel_ms > on.t_rel_ms ? off.t_rel_ms - on.t_rel_ms : null;
 }
+
+/**
+ * The window "last recorded" values come from: the last 5 minutes inside the patient window (on the table to table empty), cut at the
+ * start of the window. With no table-empty mark the window ends at the last row.
+ */
+export function lastValueWindow(pack: Pick<CasePack, "milestones" | "physio">): { start: number; end: number } | null {
+  const rows = pack.physio;
+  if (!rows.length) return null;
+  const on = pack.milestones.find((item) => item.kind === "patient_on_table");
+  const off = [...pack.milestones].reverse().find((item) => item.kind === "table_empty");
+  const end = off ? off.t_rel_ms : rows[rows.length - 1].t;
+  return { start: Math.max(end - 5 * 60000, on && on.t_rel_ms < end ? on.t_rel_ms : -Infinity), end };
+}

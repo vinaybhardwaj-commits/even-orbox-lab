@@ -1,5 +1,6 @@
 import type { AlarmSpan, PhysioSample } from "./case-types";
 import { MAX_VITAL_AGE_MS, VENT_KEYS } from "./physio";
+import { cleanRow, MAX_LAST_WINDOW_MS, type CleanRow, type Pressure } from "./vitals";
 
 /** A ventilator mode run shorter than this does not count as a change (the contract's rule for phases). */
 export const MIN_MODE_RUN_MS = 60000;
@@ -92,25 +93,33 @@ export function differingPulse(physio: PhysioSample[], t: number): { hr: number;
 
 export type LastValue = { label: string; text: string; t: number };
 
-/** The last recorded value of each monitor number, with its time (case clock). Only values the rows hold. */
-export function lastRecorded(physio: PhysioSample[]): LastValue[] {
+/**
+ * The last recorded value of each monitor number, with its time (case clock). The pack rule: only rows from the last 5 minutes
+ * inside the patient window (`window`; default the last 5 minutes of the rows), values inside the plausibility bounds, an SpO2 from a bucket
+ * whose pulse is out of bounds dropped, arterial pressure first. A value older than the window is not shown.
+ */
+export function lastRecorded(physio: PhysioSample[], window?: { start: number; end: number } | null): LastValue[] {
+  const endT = window?.end ?? (physio.length ? physio[physio.length - 1].t : 0);
+  const startT = window?.start ?? endT - MAX_LAST_WINDOW_MS;
+  const rows = physio.filter((sample) => sample.t >= startT && sample.t <= endT).map(cleanRow);
   const out: LastValue[] = [];
-  const last = (pick: (sample: PhysioSample) => string | null) => {
-    for (let i = physio.length - 1; i >= 0; i -= 1) {
-      const text = pick(physio[i]);
-      if (text !== null) return { text, t: physio[i].t };
+  const last = (pick: (row: CleanRow) => string | null) => {
+    for (let i = rows.length - 1; i >= 0; i -= 1) {
+      const text = pick(rows[i]);
+      if (text !== null) return { text, t: rows[i].t };
     }
     return null;
   };
-  const rows: [string, (sample: PhysioSample) => string | null][] = [
-    ["HR", (s) => (s.hr != null ? String(s.hr) : null)],
-    ["SpO₂", (s) => (s.spo2 != null ? `${s.spo2}%` : null)],
-    ["ABP", (s) => (s.sys != null && s.dia != null ? `${s.sys}/${s.dia}${s.abp_map != null ? ` (${s.abp_map})` : ""}` : null)],
-    ["NIBP", (s) => (s.nibp_sys != null && s.nibp_dia != null ? `${s.nibp_sys}/${s.nibp_dia}` : null)],
-    ["EtCO₂", (s) => (s.etco2 != null ? String(s.etco2) : null)],
-    ["RR", (s) => (s.rr != null ? String(s.rr) : null)],
+  const pressure = (p: Pressure | null) => (p ? `${p.sys}/${p.dia}${p.map != null ? ` (${p.map})` : ""}` : null);
+  const picks: [string, (row: CleanRow) => string | null][] = [
+    ["ABP", (r) => pressure(r.art)],
+    ["HR", (r) => (r.hr != null ? String(r.hr) : null)],
+    ["SpO₂", (r) => (r.spo2 != null ? `${r.spo2}%` : null)],
+    ["NIBP", (r) => (r.cuff ? `${r.cuff.sys}/${r.cuff.dia}` : null)],
+    ["EtCO₂", (r) => (r.etco2 != null ? String(r.etco2) : null)],
+    ["RR", (r) => (r.rr != null ? String(r.rr) : null)],
   ];
-  for (const [label, pick] of rows) {
+  for (const [label, pick] of picks) {
     const found = last(pick);
     if (found) out.push({ label, ...found });
   }

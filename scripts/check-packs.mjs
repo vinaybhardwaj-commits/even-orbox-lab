@@ -40,7 +40,9 @@ symlinkSync(join(process.cwd(), "scripts/fixtures/role-pack"), join(linked, "rol
 makeWavePack(join(linked, "wave-fixture")); // FIXTURE: synthetic contract-1.5 waves, only in this temporary folder
 process.env.ORBOX_PRIVATE_CASES_DIR = linked;
 
+const { resolveVideo } = require(join(build, "read-case.js"));
 const { readCase, listCases, parsePhysio, parseAlarms, parseInops, parseDeviceStates, alarmLabel, cellNumber, parseMilestones, parseNoteSeed } = require(join(build, "read-case.js"));
+const { lastValueWindow } = require(join(build, "milestones.js"));
 const { hasVentilator, modeRuns, modeAt, differingPulse, lastRecorded, ventAtEnd, clusterAlarms, alarmCounts, isAlarmEcho } = require(join(build, "vent.js"));
 const { extractiveAnswer, GENERIC_QUESTIONS } = require(join(build, "assistant.js"));
 const { latestVital, latestArterial, tracePath } = require(join(build, "physio.js"));
@@ -1611,6 +1613,111 @@ check("NL1 null meta and null role lists: the assistant answers every topic with
   }
   const absent = { ...base, meta: { case_label: base.meta.case_label, banner: base.meta.banner, procedure: base.meta.procedure, date: base.meta.date }, role: {} };
   for (const q of ["What was the ASA?", "What antibiotics were given?", "What are the orders now?"]) extractiveAnswer(q, absent);
+});
+
+// ---- viewer-rc-2: last recorded and plain vital questions follow the pack rule (bounds, 5 in-window minutes, artefact rule), room-clock times
+const BOUND = { spo2: [50, 100], hr: [30, 250], pulse: [30, 250], etco2: [10, 100], rr: [4, 60], nsys: [50, 260], ndia: [20, 160], sys: [40, 260], dia: [15, 140], map: [25, 170] };
+const inb = (v, [lo, hi]) => v !== null && v !== undefined && v >= lo && v <= hi;
+const clock = (pack, ms) => { const d = new Date(Date.parse(pack.manifest.clock.t0) + ms + 330 * 60000); return d.toISOString().slice(11, 19); };
+const t0Offset = (pack) => /\+05:30$/.test(pack.manifest.clock.t0);
+const recordedPacks = Object.entries(all).filter(([, pack]) => pack.physio.length > 20 && t0Offset(pack) && pack.manifest.flag === "real");
+check("LR1 R1 'Last recorded' takes only the last 5 minutes inside the patient window, inside the plausibility bounds; no EtCO2 2, no SpO2 from a probe-off bucket; a value older than the window is not shown", () => {
+  assert.ok(recordedPacks.length > 0, "no recorded pack");
+  for (const [id, pack] of recordedPacks) {
+    const off = [...pack.milestones].reverse().find((m) => m.kind === "table_empty");
+    const on = pack.milestones.find((m) => m.kind === "patient_on_table");
+    const end = off ? off.t_rel_ms : pack.physio.at(-1).t;
+    const start = Math.max(end - 300000, on ? on.t_rel_ms : -Infinity);
+    const inWin = pack.physio.filter((r) => r.t >= start && r.t <= end);
+    const shown = Object.fromEntries(lastRecorded(pack.physio, lastValueWindow(pack)).map((item) => [item.label, item]));
+    const expect = (label, pick) => { const row = [...inWin].reverse().find(pick); if (!row) assert.equal(shown[label], undefined, `${id}: ${label} must not be shown (nothing valid in the window)`); else { assert.ok(shown[label], `${id}: ${label} missing`); assert.equal(shown[label].t, row.t, `${id}: ${label} time`); } };
+    expect("HR", (r) => inb(r.hr, BOUND.hr));
+    expect("SpO₂", (r) => inb(r.spo2, BOUND.spo2) && !(r.pulse !== null && !inb(r.pulse, BOUND.pulse)));
+    expect("EtCO₂", (r) => inb(r.etco2, BOUND.etco2));
+    expect("RR", (r) => inb(r.rr, BOUND.rr));
+    expect("NIBP", (r) => inb(r.nibp_sys, BOUND.nsys) && inb(r.nibp_dia, BOUND.ndia) && r.nibp_dia < r.nibp_sys);
+    expect("ABP", (r) => inb(r.sys, BOUND.sys) && inb(r.dia, BOUND.dia) && r.dia < r.sys && (r.abp_map === null || inb(r.abp_map, BOUND.map)));
+    for (const item of Object.values(shown)) assert.ok(item.t >= start && item.t <= end, `${id}: ${item.label} outside the window`);
+    const labels = Object.keys(shown);
+    if (labels.includes("ABP")) assert.equal(labels[0], "ABP", `${id}: arterial first`);
+    const et = shown["EtCO₂"]; if (et) assert.ok(Number(et.text) >= 10, `${id}: EtCO2 ${et.text}`);
+  }
+});
+check("LR2 R1 the pack's value is gone: a probe-off SpO2, an EtCO2 below 10 and a value older than 5 minutes are not 'last recorded' (synthetic rows)", () => {
+  const rows = parsePhysio("t_rel_ms,hr,spo2,pulse,etco2,rr\n0,70,97,70,35,14\n60000,72,96,72,34,14\n400000,,99,24,2,\n420000,,,,2,\n");
+  const shown = lastRecorded(rows, { start: 120000, end: 420000 });
+  assert.deepEqual(shown, [], "nothing valid in the last 5 minutes: nothing is shown");
+  const some = lastRecorded(rows, { start: 0, end: 420000 }).map((item) => [item.label, item.t]);
+  assert.deepEqual(some, [["HR", 60000], ["SpO₂", 60000], ["EtCO₂", 60000], ["RR", 60000]]);
+});
+const VQ = [["BP", "bp"], ["What was the BP?", "bp"], ["BP range?", "bp"], ["blood pressure", "bp"], ["What was the blood pressure?", "bp"], ["What was the heart rate?", "hr"], ["Heart rate?", "hr"], ["HR range?", "hr"], ["SpO2", "spo2"], ["What was the saturation?", "spo2"], ["What was the EtCO2?", "etco2"], ["What was the respiratory rate?", "rr"], ["Temperature?", "temp"]];
+check("VQ1 R2 plain vital-sign questions are answered from the rows: lowest, highest and last with room-clock times, bounds applied; never an alarm or a spoken line", () => {
+  assert.ok(recordedPacks.length > 0);
+  for (const [id, pack] of recordedPacks) {
+    const clean = pack.physio.map((r) => ({ ...r, spo2: inb(r.spo2, BOUND.spo2) && !(r.pulse !== null && !inb(r.pulse, BOUND.pulse)) ? r.spo2 : null, hr: inb(r.hr, BOUND.hr) ? r.hr : null, etco2: inb(r.etco2, BOUND.etco2) ? r.etco2 : null, rr: inb(r.rr, BOUND.rr) ? r.rr : null }));
+    const art = pack.physio.filter((r) => inb(r.sys, BOUND.sys) && inb(r.dia, BOUND.dia) && r.dia < r.sys);
+    for (const [q, kind] of VQ) {
+      const a = extractiveAnswer(q, pack).answer;
+      assert.ok(!/alarm/i.test(a) && !/^(Anaesthetist|Surgeon|Circulating nurse|Scrub nurse|Assistant):/.test(a), `${id} ${q}: ${a}`);
+      if (kind === "bp") {
+        if (!art.length && !pack.physio.some((r) => r.nibp_sys !== null)) { assert.equal(a, "Not in this record."); continue; }
+        assert.ok(/Lowest \d+\/\d+/.test(a) && /highest \d+\/\d+/.test(a) && /last \d+\/\d+/.test(a), `${id} ${q}: ${a}`);
+        assert.equal((a.match(/\d\d:\d\d:\d\d/g) ?? []).length, 5, `${id} ${q}: room-clock times: ${a}`);
+        assert.ok(art.length ? /^Arterial pressure/.test(a) : /^Cuff pressure/.test(a), `${id} ${q}: which pressure: ${a}`);
+        continue;
+      }
+      const key = kind === "temp" ? "temp" : kind;
+      const values = clean.filter((r) => r[key] !== null && r[key] !== undefined).map((r) => r[key]);
+      if (!values.length) { assert.equal(a, "Not in this record.", `${id} ${q}`); continue; }
+      const last = values.at(-1);
+      assert.ok(a.includes(`${Math.min(...values)}`) && a.includes(`${Math.max(...values)}`), `${id} ${q}: ${a}`);
+      assert.ok(new RegExp(`last ${String(last).replace(".", "\\.")}\\b`).test(a), `${id} ${q}: last ${last}: ${a}`);
+      assert.ok((a.match(/\d\d:\d\d:\d\d/g) ?? []).length >= 3, `${id} ${q}: times: ${a}`);
+    }
+  }
+});
+check("VQ2 R4 one arterial start time in every answer: the first accepted arterial reading", () => {
+  const withArt = recordedPacks.filter(([, pack]) => pack.physio.some((r) => r.sys !== null));
+  assert.ok(withArt.length > 0);
+  for (const [id, pack] of withArt) {
+    const first = pack.physio.find((r) => inb(r.sys, BOUND.sys) && inb(r.dia, BOUND.dia) && r.dia < r.sys && (r.abp_map === null || inb(r.abp_map, BOUND.map)));
+    const want = clock(pack, first.t);
+    for (const q of ["What was the arterial pressure?", "Blood pressure range?", "What was the BP?", "MAP?", "What was the mean arterial pressure?", "Arterial pressure?"]) {
+      const a = extractiveAnswer(q, pack).answer;
+      assert.ok(a.includes(`recorded from ${want} to`), `${id} ${q}: wanted ${want}: ${a}`);
+    }
+  }
+});
+check("DR1 R10 'Any drain?' is answered from facts or says the record does not hold it; never a spoken question with a speaker prefix", () => {
+  for (const [id, pack] of Object.entries(all)) {
+    if (pack.video?.kind === "none" && !pack.transcript?.length) continue;
+    for (const q of ["Any drain?", "Was a drain placed?", "Is there a drain?"]) {
+      const a = extractiveAnswer(q, pack).answer;
+      assert.ok(!/^(Anaesthetist|Surgeon|Circulating nurse|Scrub nurse|Assistant|Technician):/.test(a) && !/\?\s*$/.test(a), `${id} ${q}: ${a}`);
+    }
+  }
+});
+await checkAsync("WS1 R12 a channel's span is its real data: first and last minute files present, not the index's whole case", async () => {
+  for (const id of waveIds) {
+    const dir = join(folderOf(id), "tracks/waves");
+    const raw = JSON.parse(readFileSync(join(dir, "index.json"), "utf8"));
+    const served = await readWaveIndex(id);
+    for (const c of served.channels) {
+      const minutes = readdirSync(join(dir, c.id)).map((f) => Number(f.slice(0, 5))).sort((a, b) => a - b);
+      assert.ok(c.t0_rel_ms >= minutes[0] * 60000 && c.t0_rel_ms < (minutes[0] + 1) * 60000, `${id} ${c.id} t0 ${c.t0_rel_ms}`);
+      assert.ok(c.t1_rel_ms > minutes.at(-1) * 60000 && c.t1_rel_ms <= (minutes.at(-1) + 1) * 60000, `${id} ${c.id} t1 ${c.t1_rel_ms}`);
+      const r = raw.channels.find((x) => x.id === c.id);
+      assert.ok(c.t0_rel_ms >= r.t0_rel_ms && c.t1_rel_ms <= r.t1_rel_ms, `${id} ${c.id}: never wider than the index`);
+    }
+  }
+});
+check("MK0 video.masks: a manifest list is used, a bad rect is dropped, the viewer table serves the open facial repair film, other cases have none", () => {
+  const m = (extra, id = "x") => ({ case_id: id, video: { kind: "open", label: "", camera: "", ...extra } });
+  assert.deepEqual(resolveVideo(m({ masks: [{ x: 0.1, y: 0.2, w: 0.3, h: 0.1 }, { x: 0.9, y: 0.2, w: 0.3, h: 0.1 }, { x: "a" }] }), []).masks, [{ x: 0.1, y: 0.2, w: 0.3, h: 0.1 }]);
+  assert.deepEqual(resolveVideo(m({ masks: [{ x: 0.1, y: 0.2, w: 0.3, h: 0.1 }] }, "open-maxfac-hyled"), []).masks, [{ x: 0.1, y: 0.2, w: 0.3, h: 0.1 }], "a manifest list wins over the table");
+  const table = resolveVideo(m({}, "open-maxfac-hyled"), []).masks;
+  assert.ok(table && table[0].x < 708 / 900 && table[0].x + table[0].w > 876 / 900 && table[0].y < 48 / 720 && table[0].y + table[0].h > 63 / 720, "the table rect covers x 708-876, y 48-63 of 900x720");
+  assert.equal(resolveVideo(m({}, "other-case"), []).masks, undefined);
 });
 
 console.log(failures ? `\n${failures} check(s) FAILED` : "\nall checks passed");

@@ -1,3 +1,4 @@
+import { filmMasks } from "./film-masks";
 import "server-only";
 import { alarmLabel, alarmProse, alarmProseDeep, sentenceLabel } from "./label";
 
@@ -80,7 +81,8 @@ export async function privateCaseBase(caseId: string): Promise<string | null> {
 export function resolveVideo(manifest: CaseManifest, clips: Clip[]): VideoSpec {
   const declared = manifest.video;
   if (declared && (declared.kind === "none" || declared.kind === "lap" || declared.kind === "open")) {
-    return { kind: declared.kind, label: declared.label ?? "", camera: declared.camera ?? "" };
+    const masks = filmMasks((declared as { masks?: unknown }).masks, manifest.case_id);
+    return { kind: declared.kind, label: declared.label ?? "", camera: declared.camera ?? "", ...(masks.length ? { masks } : {}) };
   }
   return clips.some((clip) => clip.media_filename)
     ? { kind: "lap", label: "Laparoscope", camera: "" }
