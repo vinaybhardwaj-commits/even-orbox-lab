@@ -16,7 +16,7 @@ import { HandoverSurface } from "@/components/handover/handover-surface";
 import { CaseHistorySurface } from "@/components/case-history/case-history-surface";
 import { momentOf } from "@/lib/handover/asof";
 import { firedTriggers } from "@/lib/handover/triggers";
-import { afterTheatreMs } from "@/lib/record-v2";
+import { afterTheatreMs, caseStartMs } from "@/lib/record-v2";
 import { patientWindowMs, roomClock, isMilestoneEcho } from "@/lib/milestones";
 import type {
   AlarmSpan,
@@ -536,14 +536,14 @@ type Lane = {
 
 const LANE_BY_KIND: Record<string, { label: string; color: string; hatched?: boolean }> = {
   field: { label: "FIELD", color: "bg-cyan-300" },
-  documentation: { label: "OT NOTE", color: "bg-sky-300" },
+  documentation: { label: "DOCUMENTATION", color: "bg-sky-300" },
   device: { label: "DEVICE", color: "bg-rose-300" },
   physio: { label: "VITALS EVENT", color: "bg-red-300" },
   process: { label: "PROCESS", color: "bg-emerald-300" },
   phase: { label: "PHASE", color: "bg-zinc-300" },
   obstructed: { label: "FIELD VIEW", color: "bg-amber-300", hatched: true },
-  gap: { label: "CAPTURE GAPS", color: "bg-zinc-500", hatched: true },
-  capture_gap: { label: "CAPTURE GAPS", color: "bg-zinc-500", hatched: true },
+  gap: { label: "NOT RECORDED", color: "bg-zinc-500", hatched: true },
+  capture_gap: { label: "NOT RECORDED", color: "bg-zinc-500", hatched: true },
 };
 // Roof-camera signals are not shown in clinical views.
 const HIDDEN_KINDS = new Set(["door", "swap"]);
@@ -1153,7 +1153,14 @@ function HandoverStops({ pack, stop, onStop, playhead, onSeek }: { pack: CasePac
   );
 }
 
-export default function OrBox({ initialPack, cases }: { initialPack: CasePack; cases: CaseListItem[] }) {
+/** The page address ?film=open keeps the film panel open on the Case history (the film checks use it). Otherwise it opens when a row or a citation is opened. */
+const filmByDefault = () => typeof window !== "undefined" && /[?&]film=open\b/.test(window.location.search);
+
+/** Words of the capture process are not shown on any surface: a phase or an event about the capture itself is left out. */
+const forScreen = (pack: CasePack): CasePack => ({ ...pack, phases: pack.phases.filter((phase) => !/capture/i.test(phase.label)), events: pack.events.filter((event) => event.kind !== "capture_gap" && !/capture/i.test(event.label)) });
+
+export default function OrBox({ initialPack: held, cases }: { initialPack: CasePack; cases: CaseListItem[] }) {
+  const initialPack = useMemo(() => forScreen(held), [held]);
   const [caseId, setCaseId] = useState(initialPack.manifest.case_id);
   const [role, setRole] = useState<Role>("Handover");
   const [stop, setStop] = useState<Stop>("end");
@@ -1196,7 +1203,7 @@ export default function OrBox({ initialPack, cases }: { initialPack: CasePack; c
     const isInitial = held !== null && held === caseId;
     loadCase(caseId).then((next) => {
       if (!active) return;
-      setPack(next);
+      setPack(forScreen(next));
       setLoadError("");
       if (!isInitial) seek(next.clips[0]?.t_start ?? 0);
     }).catch((error: unknown) => {
@@ -1220,20 +1227,22 @@ export default function OrBox({ initialPack, cases }: { initialPack: CasePack; c
     setLoadError("");
     setCaseId(id);
     setSpeechChoice(null);
-    setOpenFilm(role === "Handover" ? null : true);
+    setOpenFilm(role === "Handover" ? null : role === "Case history" ? filmByDefault() : true);
     setPlaying(false);
     setSpanEnd(null);
   };
   const changeRole = (nextRole: Role) => {
     setRole(nextRole);
-    if (nextRole !== "Handover") setOpenFilm(true);
+    // The film opens with the Surgeon note. On the Case history it opens only when a row or a citation is opened.
+    if (nextRole === "Surgeon note") setOpenFilm(true);
+    if (nextRole === "Case history") { setOpenFilm(filmByDefault()); setPlaying(false); }
   };
 
   // What the Case history and the Handover share: the saved note, the blood loss said in the room, the central line.
   const riskContext = useMemo<RiskContext>(() => ({ saved: savedNote, spoken: pack ? spokenBloodLoss(pack) : null, cvp }), [savedNote, pack, cvp]);
   // Case history reads the case after theatre. Only ratified triggers give recommendation lines.
   const recommendations = useMemo(
-    () => (pack && role === "Case history" ? firedTriggers(pack, afterTheatreMs(pack), riskContext).map((item) => `${item.line} ${item.basis}.`) : []),
+    () => (pack && role === "Case history" ? firedTriggers(pack, afterTheatreMs(pack), riskContext).map((item) => item.line) : []),
     [pack, role, riskContext],
   );
 
@@ -1248,7 +1257,19 @@ export default function OrBox({ initialPack, cases }: { initialPack: CasePack; c
           <HandoverSurface pack={pack} now={nowAt(pack, stop, playhead)} onSeek={seek} controls={<HandoverStops pack={pack} stop={stop} onStop={setStop} playhead={playhead} onSeek={seek} />} />
         </div>
       )}
-      {pack && role !== "Handover" && (
+      {pack && role === "Case history" && (
+        <div className="mx-auto max-w-[1600px] p-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] md:p-5 md:pb-[calc(1.25rem+env(safe-area-inset-bottom))]">
+          <div className="@container min-w-0">
+            <CaseHistorySurface pack={pack} now={caseStartMs(pack) + afterTheatreMs(pack)} onOpenClip={cite} recommendations={recommendations} riskContext={riskContext} />
+          </div>
+          {openFilm === true && (
+            <aside ref={filmRef} data-film-panel className="fixed bottom-0 right-0 top-[57px] z-30 w-[min(660px,100vw)] overflow-y-auto border-l border-zinc-700 bg-[#0e1012] shadow-2xl">
+              <FilmPlayer pack={pack} caseId={caseId} playhead={playhead} setPlayhead={setPlayhead} onSeek={seek} seekToken={seekToken} playing={playing} setPlaying={setPlaying} spanEnd={spanEnd} onSpanComplete={clearSpan} speechChoice={speechChoice} onSpeechChoice={setSpeechChoice} close={() => { setOpenFilm(false); setPlaying(false); }} />
+            </aside>
+          )}
+        </div>
+      )}
+      {pack && role === "Surgeon note" && (
         <div className="mx-auto max-w-[1600px] p-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] md:p-5 md:pb-[calc(1.25rem+env(safe-area-inset-bottom))]">
           <div className={`grid items-start gap-3 ${openFilm !== false ? "lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] xl:grid-cols-[minmax(520px,0.9fr)_minmax(620px,1.1fr)]" : ""}`}>
             {openFilm !== true && (
@@ -1260,9 +1281,7 @@ export default function OrBox({ initialPack, cases }: { initialPack: CasePack; c
               </button>
             )}
             <div className="@container order-2 min-w-0 lg:order-1">
-              {role === "Surgeon note"
-                ? <SurgeonNote pack={pack} onSeek={seek} />
-                : <CaseHistorySurface pack={pack} now={afterTheatreMs(pack)} onOpenClip={cite} recommendations={recommendations} riskContext={riskContext} />}
+              <SurgeonNote pack={pack} onSeek={seek} />
             </div>
             {openFilm !== false && <div ref={filmRef} className={`${openFilm === null ? "hidden lg:block " : ""}order-1 min-w-0 scroll-mt-24 lg:sticky lg:top-[88px] lg:order-2`}>
               <FilmPlayer pack={pack} caseId={caseId} playhead={playhead} setPlayhead={setPlayhead} onSeek={seek} seekToken={seekToken} playing={playing} setPlaying={setPlaying} spanEnd={spanEnd} onSpanComplete={clearSpan} speechChoice={speechChoice} onSpeechChoice={setSpeechChoice} close={() => { setOpenFilm(false); setPlaying(false); }} />

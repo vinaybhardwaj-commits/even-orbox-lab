@@ -82,8 +82,13 @@ const latest = (rows) => rows.map((r) => ({ f: fieldsOf(r), at: "" })).map((x) =
 const GENERIC = ["_id", "_path", "_doc_id", "_create_time", "_update_time", "_collection_name", "_parent_path", "_parent_id", "_parent_doc_id", "_backfill_version", "x_trace_id", "x_trace_metadata", "uid", "hospital_uid", "facility_id", "fetched_at", "raw_record", "template_json", "template_id", "template_type", "template_version", "g_creation_time", "g_modify_time", "title", "patient_name", "patient_mobile", "patient_age", "patient_gender", "patient_type", "admitting_doctor", "admitting_doctor_id", "current_treating_doctor", "current_treating_doctor_id", "ordering_doctor_name", "ordering_doctor_id", "finalized_by_username", "ward", "bed_no", "modified_at", "role", "module", "specialisation", "specialisation_code", "speciality", "speciality_code", "template_name", "uhid", "encounter_id", "visit_id", "patient_id", "id", "created_at", "updated_at", "modified_at", "created_on", "created_by", "form", "template", "template_name", "date", "status", "version"];
 /** Section titles (TF-, TMP- codes) and "false" values are not facts: never stored. */
 const notFact = (k, v) => /^(TF|TMP)-/i.test(k) || String(text(v) ?? "").toLowerCase() === "false";
+// A form with many rows (progress, transfers, labs) keeps every row: raw.<form> is the list of the rows' unmapped fields. A single-row form (pac, ot_note) is one object.
+const MANY = new Set(["progress", "transfers", "labs"]);
 const setRaw = (raw, form, f, used) => {
-  for (const [k, v] of Object.entries(f)) if (!used.has(k) && !GENERIC.includes(k.toLowerCase()) && present(v) && !notFact(k, v)) { raw[form] ??= {}; raw[form][k] = v; }
+  const row = {};
+  for (const [k, v] of Object.entries(f)) if (!used.has(k) && !GENERIC.includes(k.toLowerCase()) && present(v) && !notFact(k, v)) row[k] = v;
+  if (!Object.keys(row).length) return;
+  if (MANY.has(form)) { raw[form] ??= []; raw[form].push(row); } else { raw[form] ??= {}; Object.assign(raw[form], row); }
 };
 const compact = (o) => { for (const k of Object.keys(o)) { const v = o[k]; if (v && typeof v === "object" && !Array.isArray(v)) { compact(v); if (!Object.keys(v).length) delete o[k]; } else if (!present(v)) delete o[k]; } return o; };
 
@@ -218,7 +223,7 @@ export function pullCase(folder) {
   const gone = course.filter((c) => c.kind === "discharge").map((c) => c.at).at(-1);
   if (gone) rec.discharged_at = gone;
   if (Object.keys(raw).length) rec.raw = raw;
-  const unmapped = Object.entries(raw).flatMap(([form, o]) => Object.keys(o).map((k) => `${form}.${k}`)).sort();
+  const unmapped = [...new Set(Object.entries(raw).flatMap(([form, o]) => (Array.isArray(o) ? o.flatMap((row) => Object.keys(row)) : Object.keys(o)).map((k) => `${form}.${k}`)))].sort();
   return { record: compact(rec), unmapped, dropped: parts.reduce((n, p) => n + p.dropped, 0), rowCounts: Object.fromEntries(FORMS.map((n) => [n, rows[n]?.length ?? null])) };
 }
 

@@ -4,10 +4,13 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { ArrowRight, MessageSquareText, Play, Search } from "lucide-react";
 import type { CasePack, Citation } from "@/lib/case-types";
 import type { RiskContext } from "@/lib/risk";
-import { GENERIC_QUESTIONS } from "@/lib/assistant";
 import { buildHistory, defaultRiskContext, stampOf, TIMELINE_GROUPS, type Entry, type NowValue, type Recommendation } from "@/lib/case-history/facts";
 import { askHistory, type HistoryReply, type Post } from "@/lib/case-history/chat";
-import { numbered, validateSummary } from "@/lib/case-history/grounding";
+import { PART_LABELS, validateParts, type Numbered, type SummaryParts } from "@/lib/case-history/grounding";
+import { factText, ruleParts, summaryFacts } from "@/lib/case-history/summary";
+
+/** What a covering doctor asks first. */
+export const QUESTIONS = ["What was done?", "How much blood was lost and given?", "What should I watch for?", "Where is the patient now?", "What are the post-operative orders?", "What happened to the blood pressure?"];
 
 export type CaseHistorySurfaceProps = {
   pack: CasePack;
@@ -47,39 +50,35 @@ function useCvp(pack: CasePack, skip: boolean): boolean {
 }
 
 /** Summaries already written, by the facts they were written from. */
-const written = new Map<string, string | null>();
+const written = new Map<string, SummaryParts | null>();
 
 export function CaseHistorySurface({ pack, now, onOpenClip, recommendations, riskContext }: CaseHistorySurfaceProps) {
   const cvp = useCvp(pack, Boolean(riskContext));
   const context = useMemo(() => riskContext ?? { ...defaultRiskContext(pack), cvp }, [pack, riskContext, cvp]);
   const nowMs = typeof now === "number" ? now : now instanceof Date ? now.getTime() : Date.parse(now);
   const history = useMemo(() => buildHistory(pack, nowMs, context, recommendations), [pack, nowMs, context, recommendations]);
-  const when = (entry: Entry) => (entry.at !== null ? stampOf(pack, entry.at) : "");
-  const clock = (ms: number) => stampOf(pack, Date.parse(pack.manifest.clock.t0) + ms, true);
+  const when = (entry: Entry) => (entry.at !== null ? stampOf(pack, entry.at, false, history.multiDay) : "");
+  const clock = (ms: number) => stampOf(pack, Date.parse(pack.manifest.clock.t0) + ms, true, history.multiDay);
 
-  // ---- Summary: the model writes it from the facts; with no model text the facts show ---------------------------------
-  const facts = useMemo(() => history.entries.filter((entry) => entry.group !== "speech").sort((a, b) => ({ before: 0, theatre: 1, after: 2, risk: 3, now: 4, speech: 5 })[a.group] - ({ before: 0, theatre: 1, after: 2, risk: 3, now: 4, speech: 5 })[b.group] || a.sort - b.sort), [history]);
-  const factList = useMemo(() => numbered(facts), [facts]);
+  // ---- Summary: the model writes three parts from the facts; with no model text the same three parts are built by rule -------------
+  const factList = useMemo<Numbered[]>(() => summaryFacts(history.entries).map((entry, index) => ({ n: index + 1, text: factText(entry) })), [history]);
   const factKey = `${pack.manifest.case_id}|${nowMs}|${factList.map((item) => item.text).join("|")}`;
-  const [done, setDone] = useState<{ key: string; text: string | null } | null>(null);
-  const summary = written.has(factKey) ? (written.get(factKey) ?? null) : done?.key === factKey ? done.text : null;
+  const [done, setDone] = useState<{ key: string; parts: SummaryParts | null } | null>(null);
+  const modelParts = written.has(factKey) ? (written.get(factKey) ?? null) : done?.key === factKey ? done.parts : null;
   useEffect(() => {
     if (written.has(factKey)) return;
     let live = true;
     void (async () => {
-      const reply = (await defaultPost({ kind: "history_summary", facts: factList })) as { summary?: string | null } | null;
-      const checked = reply?.summary ? validateSummary(reply.summary, factList) : null;
-      const text = checked?.ok ? checked.text : null;
-      if (text) written.set(factKey, text);
-      if (live) setDone({ key: factKey, text });
+      const reply = (await defaultPost({ kind: "history_summary", facts: factList })) as { parts?: SummaryParts | null } | null;
+      const checked = reply?.parts ? validateParts(reply.parts, factList) : null;
+      const parts = checked?.ok ? checked.parts : null;
+      if (parts) written.set(factKey, parts);
+      if (live) setDone({ key: factKey, parts });
     })();
     return () => { live = false; };
   }, [factKey, factList]);
-  const fallback = useMemo(() => {
-    const ids = ["pac-asa", "ot-note", "ebl", "rbc", "risk-sas", "risk-icu", "risk-icu-planned", "risk-child", "now-place", "now-discharged", "now-left"];
-    const key = facts.filter((entry) => ids.includes(entry.id) || entry.label === "PAC");
-    return key.slice(0, 6);
-  }, [facts]);
+  const byRule = useMemo(() => ruleParts(history.entries), [history]);
+  const parts = modelParts ?? byRule;
 
   // ---- Timeline ---------------------------------------------------------------------------------------------------
   const [open, setOpen] = useState<string | null>(null);
@@ -107,7 +106,6 @@ export function CaseHistorySurface({ pack, now, onOpenClip, recommendations, ris
     setReply(result);
     setBusy(false);
   };
-  const quick = pack.role?.quick_questions?.length ? pack.role.quick_questions : GENERIC_QUESTIONS;
 
   const marks = (text: string) => text.split(/(\[\d+(?:\s*,\s*\d+)*\])/g).map((part, index) => {
     const found = /^\[(\d+(?:\s*,\s*\d+)*)\]$/.exec(part);
@@ -115,36 +113,43 @@ export function CaseHistorySurface({ pack, now, onOpenClip, recommendations, ris
   });
 
   return (
-    <div className="grid gap-4 bg-zinc-50 p-4 text-zinc-900 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]" data-case-history>
-      <div className="min-w-0 space-y-4">
-        <section className="border border-zinc-300 bg-white px-5 py-4" data-history-summary>
-          <h1 className="font-mono text-[10px] font-bold uppercase tracking-[0.2em] text-zinc-500">Case history</h1>
-          {summary ? <p className="mt-2 text-sm leading-6 text-zinc-900" data-summary-model>{summary}</p> : (
-            <ul className="mt-2 space-y-1 text-sm leading-6 text-zinc-900" data-summary-facts>{fallback.map((entry) => <li key={entry.id}>{entry.text}</li>)}</ul>
-          )}
-          {history.todo.length > 0 && (
-            <div className="mt-4 border-t border-zinc-200 pt-3" data-history-todo>
-              <h2 className="font-mono text-[10px] font-bold uppercase tracking-[0.16em] text-zinc-500">Do at this check-in</h2>
-              <ul className="mt-1.5 list-disc space-y-1 pl-5 text-sm leading-6">{history.todo.map((item, index) => <li key={`${index}-${item.text}`}>{item.text}</li>)}</ul>
-            </div>
-          )}
-        </section>
+    <div className="space-y-3 bg-zinc-50 p-4 text-zinc-900" data-case-history>
+      <section className="border border-zinc-300 bg-white px-5 py-4" data-history-summary>
+        <h1 className="font-mono text-[10px] font-bold uppercase tracking-[0.2em] text-zinc-500">Case history</h1>
+        <div className="mt-2 space-y-1.5 text-sm leading-6 text-zinc-900" {...(modelParts ? { "data-summary-model": "" } : { "data-summary-facts": "" })}>
+          {PART_LABELS.map(({ key, label }) => parts[key] ? <p key={key} data-summary-part={key}><span className="font-semibold">{label}</span> <span data-part-text>{parts[key]}</span></p> : null)}
+        </div>
+        {(history.orders || history.todo.length > 0) && (
+          <div className="mt-3 border-t border-zinc-200 pt-3" data-history-todo>
+            <h2 className="font-mono text-[10px] font-bold uppercase tracking-[0.16em] text-zinc-500">Do at this check-in</h2>
+            {history.orders && (
+              <div className="mt-1.5" data-history-orders>
+                <p className="text-sm font-semibold leading-6">{history.orders.written ? `Orders written ${history.orders.written}` : "Orders"} <span className="font-normal text-zinc-500">({history.orders.source})</span></p>
+                <ul className="list-disc space-y-0.5 pl-5 text-sm leading-6" data-orders-block>{history.orders.lines.map((line, index) => <li key={`${index}-${line}`} className="break-words">{line}</li>)}</ul>
+              </div>
+            )}
+            {history.todo.length > 0 && <ul className="mt-1.5 list-disc space-y-1 pl-5 text-sm leading-6">{history.todo.map((item, index) => <li key={`${index}-${item.text}`}>{item.text}</li>)}</ul>}
+          </div>
+        )}
+      </section>
 
+      <div className="grid items-start gap-3 lg:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)]">
+      <div className="min-w-0 space-y-3" data-history-timeline>
         {TIMELINE_GROUPS.map(({ group, title }) => {
           const rows = history.timeline.filter((entry) => entry.group === group);
           if (!rows.length) return null;
           return (
             <section key={group} className="border border-zinc-300 bg-white" data-history-group={group}>
-              <h2 className="border-b border-zinc-200 px-5 py-2 font-mono text-[10px] font-bold uppercase tracking-[0.16em] text-zinc-500">{title}</h2>
+              <h2 className="border-b border-zinc-200 px-4 py-2 font-mono text-[10px] font-bold uppercase tracking-[0.16em] text-zinc-500">{title}</h2>
               <ol>
                 {rows.map((entry) => (
                   <li key={entry.id} className="border-b border-zinc-100 last:border-b-0" data-history-row={entry.id} data-at={entry.at ?? ""}>
-                    <button onClick={() => pick(entry)} className="grid w-full grid-cols-[4.5rem_minmax(0,1fr)_1rem] items-start gap-3 px-5 py-2 text-left hover:bg-zinc-50">
-                      <span className="font-mono text-[11px] text-zinc-500">{when(entry)}</span>
-                      <span className="text-xs leading-5">{entry.label && <span className="font-semibold">{entry.label} </span>}{entry.text}</span>
+                    <button onClick={() => pick(entry)} className="grid w-full grid-cols-[6.5rem_minmax(0,1fr)_1rem] items-start gap-3 px-4 py-2 text-left hover:bg-zinc-50">
+                      <span className="font-mono text-[11px] leading-5 text-zinc-500">{when(entry)}</span>
+                      <span className="break-words text-xs leading-5">{entry.label && <span className="font-semibold">{entry.label}{entry.verbatim ? ": " : " "}</span>}<span data-row-text={entry.verbatim ? "written" : "own"} className="whitespace-pre-line">{entry.text}</span></span>
                       {entry.cite ? <Play className="mt-1 size-3 text-zinc-400" /> : <span />}
                     </button>
-                    {open === entry.id && !entry.cite && <p className="border-t border-zinc-100 bg-zinc-50 px-5 py-2 pl-[6.5rem] text-xs leading-5 text-zinc-700" data-history-detail>{entry.detail ?? entry.text}</p>}
+                    {open === entry.id && !entry.cite && <p className="border-t border-zinc-100 bg-zinc-50 px-4 py-2 pl-[8.5rem] text-xs leading-5 text-zinc-700 whitespace-pre-line" data-history-detail>{entry.detail ?? entry.text}</p>}
                   </li>
                 ))}
               </ol>
@@ -153,7 +158,7 @@ export function CaseHistorySurface({ pack, now, onOpenClip, recommendations, ris
         })}
       </div>
 
-      <section className="flex min-h-[420px] min-w-0 flex-col self-start border border-zinc-700 bg-[#111416] text-zinc-100 lg:sticky lg:top-4" data-history-chat>
+      <section className="flex min-h-[420px] min-w-0 flex-col self-start border border-zinc-700 bg-[#111416] text-zinc-100 lg:sticky lg:top-3" data-history-chat>
         <div className="flex items-center gap-2 border-b border-zinc-700 px-4 py-3"><MessageSquareText className="size-4 text-emerald-300" /><p className="text-sm font-semibold">Ask the case record</p></div>
         <form onSubmit={(event) => { event.preventDefault(); void ask(question); }} className="flex gap-2 border-b border-zinc-700 p-3">
           <input value={question} onChange={(event) => setQuestion(event.target.value)} placeholder="Ask the case record…" aria-label="Question" className="h-9 min-w-0 flex-1 rounded-sm border border-zinc-700 bg-zinc-900 px-3 text-xs text-white placeholder:text-zinc-600" />
@@ -161,20 +166,20 @@ export function CaseHistorySurface({ pack, now, onOpenClip, recommendations, ris
         </form>
         <div className="flex-1 p-4">
           <div className="space-y-1.5">
-            {quick.map((item) => <button key={item} onClick={() => void ask(item)} className="flex w-full items-center justify-between gap-3 border border-zinc-800 px-3 py-2 text-left text-[11px] text-zinc-400 hover:border-zinc-600 hover:text-white"><span>{item}</span><ArrowRight className="size-3 shrink-0" /></button>)}
+            {QUESTIONS.map((item) => <button key={item} onClick={() => void ask(item)} className="flex w-full items-center justify-between gap-3 border border-zinc-800 px-3 py-2 text-left text-[11px] text-zinc-400 hover:border-zinc-600 hover:text-white"><span>{item}</span><ArrowRight className="size-3 shrink-0" /></button>)}
           </div>
           {asked && (
             <div className="mt-5 border-t border-zinc-800 pt-4" data-history-answer data-answer-mode={reply?.mode} data-asked={asked} data-busy={busy ? "true" : "false"}>
               <p className="mb-3 text-xs text-zinc-500">{asked}</p>
               {busy ? <p className="text-sm text-zinc-500">Reading the record…</p> : reply && (
                 <>
-                  <p className="text-sm leading-6 text-zinc-200" data-answer-raw={reply.text}>{reply.mode === "model" ? marks(reply.text) : reply.text}</p>
+                  <p className="text-sm leading-6 text-zinc-200" data-answer-raw={reply.text}>{reply.mode === "model" || reply.mode === "record" ? marks(reply.text) : reply.text}</p>
                   {reply.citations.length > 0 && (
                     <div className="mt-4 space-y-2">
                       {reply.citations.map((citation, index) => (
                         <button key={`${citation.artefact_id}-${index}`} onClick={() => onOpenClip(citation)} className="flex w-full items-start gap-3 border border-zinc-700 bg-zinc-900 px-3 py-2 text-left hover:border-sky-600">
                           <span className="font-mono text-[10px] font-bold text-sky-300">{clock(citation.t_start)}</span>
-                          <span className="line-clamp-2 text-[11px] leading-4 text-zinc-400">{citation.label ?? citation.artefact_id}</span>
+                          <span className="text-[11px] leading-4 text-zinc-400">{citation.label ?? citation.artefact_id}</span>
                           <Play className="ml-auto mt-0.5 size-3 text-zinc-500" />
                         </button>
                       ))}
@@ -183,10 +188,10 @@ export function CaseHistorySurface({ pack, now, onOpenClip, recommendations, ris
                   {reply.sources.length > 0 && (
                     <div className="mt-4 space-y-2" data-history-sources>
                       {reply.sources.map(({ n, entry }) => (
-                        <div key={n} data-source-n={n} data-source-text={`${entry.text} ${entry.detail ?? ""}`}>
+                        <div key={n} data-source-n={n} data-source-text={`${entry.label} ${entry.text} ${entry.detail ?? ""}`}>
                           <button onClick={() => (entry.cite ? onOpenClip(entry.cite) : setOpenSource(openSource === n ? null : n))} className="flex w-full items-start gap-3 border border-zinc-700 bg-zinc-900 px-3 py-2 text-left hover:border-sky-600">
                             <span className="font-mono text-[10px] font-bold text-sky-300">{n}</span>
-                            <span className="line-clamp-2 text-[11px] leading-4 text-zinc-400">{entry.label ? `${entry.label}: ` : ""}{entry.text}</span>
+                            <span className="text-[11px] leading-4 text-zinc-400">{entry.label ? `${entry.label}: ` : ""}{entry.text}</span>
                             {entry.cite ? <Play className="ml-auto mt-0.5 size-3 text-zinc-500" /> : <span />}
                           </button>
                           {openSource === n && !entry.cite && <p className="border border-t-0 border-zinc-700 px-3 py-2 text-[11px] leading-4 text-zinc-300">{entry.detail ?? entry.text}</p>}
@@ -200,6 +205,7 @@ export function CaseHistorySurface({ pack, now, onOpenClip, recommendations, ris
           )}
         </div>
       </section>
+      </div>
     </div>
   );
 }

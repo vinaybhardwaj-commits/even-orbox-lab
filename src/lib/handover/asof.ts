@@ -1,6 +1,6 @@
 import type { CasePack, PhysioSample } from "@/lib/case-types";
 import { cleanRows } from "@/lib/vitals";
-import { recordMark, resolveInputs, type RiskContext } from "@/lib/risk";
+import { lowestBlock, recordMark, resolveInputs, type Reading, type RiskContext } from "@/lib/risk";
 import { recordFacts, saidBloodLoss } from "@/lib/note-agent/extras";
 
 // "As of now": every zone reads the pack through these helpers, so nothing later than `now` can reach the screen.
@@ -40,6 +40,12 @@ export function packAsOf(pack: CasePack, now: number): CasePack {
     delete record.drain;
     delete record.drain_source;
     delete record.after;
+    // Everything the hospital wrote after surgery: the OT note, the course after now, the discharge. The PAC is kept.
+    delete record.ot_note;
+    delete record.procedure_from_note;
+    delete record.raw;
+    record.course = (record.course ?? []).filter((entry) => Date.parse(entry.at) - Date.parse(pack.manifest.clock.t0) <= now);
+    record.discharged_at = null;
     if (record.asa != null && recordMark(record.asa_source) !== "pac") { delete record.asa; delete record.asa_source; }
   }
   const fill = pack.meta.fill ? { ...pack.meta.fill } : null;
@@ -49,7 +55,8 @@ export function packAsOf(pack: CasePack, now: number): CasePack {
     meta: { ...pack.meta, ebl: null, drain: null, anaesthesia: null, fill, record },
     physio: pack.physio.filter((row) => row.t <= now),
     transcript: pack.transcript ? pack.transcript.filter((line) => line.t_rel_ms <= now) : pack.transcript,
-    noteSeed: pack.noteSeed ? { ...pack.noteSeed, items: pack.noteSeed.items.filter((item) => item.t_rel_ms !== null && item.t_rel_ms <= now) } : null,
+    // A seed line from the OT note is written after surgery: it never reaches a view before the case ends.
+    noteSeed: pack.noteSeed ? { ...pack.noteSeed, items: pack.noteSeed.items.filter((item) => item.source !== "ot_note" && item.t_rel_ms !== null && item.t_rel_ms <= now) } : null,
     events: pack.events.filter((event) => event.t_start <= now),
     alarms: pack.alarms.filter((alarm) => alarm.t_start <= now),
     inops: pack.inops.filter((alarm) => alarm.t_start <= now),
@@ -69,12 +76,10 @@ export function riskContextAt(pack: CasePack, extra: Pick<RiskContext, "saved" |
 
 export const MAP_LIMIT = 65;
 const BLOCK_MS = 5 * 60000;
-
-const median = (values: number[]) => {
-  const sorted = [...values].sort((a, b) => a - b);
-  const mid = sorted.length >> 1;
-  return sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
-};
+/** A cuff reading counts until the next reading, at most this long. */
+const CUFF_COUNT_MS = 5 * 60000;
+/** A gap between two arterial readings counts at most this long (a dropout is not measured time). */
+const ARTERIAL_GAP_MS = 5 * 60000;
 
 /** One mean pressure per monitor row: arterial rows when the pack has any, else cuff. */
 export function mapSeries(physio: PhysioSample[]): { t: number; v: number; kind: "arterial" | "cuff" }[] {
@@ -85,31 +90,74 @@ export function mapSeries(physio: PhysioSample[]): { t: number; v: number; kind:
 }
 
 /**
- * Minutes with the mean pressure under 65 up to `moment.until`: the 5-minute blocks (from the table-on time, as risk.ts cuts them) whose median is under 65
- * (arterial blocks need 2 readings, cuff blocks 1), each counted for the time it covers inside the patient window. Null when no block has a median.
+ * Minutes of measured time with the mean pressure under 65, up to `moment.until`, from the table-on time. It never falls: a later reading only adds.
+ * Arterial readings: the sum of the gaps between readings while the first of the two is under 65. Cuff readings: each reading under 65 counts until the next
+ * reading, at most 5 minutes. Cuff readings before the first arterial reading count as cuff; from the first arterial reading on, the arterial line is the source.
+ * Null when no pressure was read.
  */
 export function minutesUnder65(pack: CasePack, moment: Moment): number | null {
   const from = moment.on ?? pack.physio[0]?.t ?? 0;
-  const series = mapSeries(pack.physio).filter((row) => row.t >= from && row.t <= moment.until);
-  if (!series.length) return null;
-  const need = series[0].kind === "arterial" ? 2 : 1;
-  const blocks = new Map<number, number[]>();
-  for (const row of series) {
-    const index = Math.floor((row.t - from) / BLOCK_MS);
-    blocks.set(index, [...(blocks.get(index) ?? []), row.v]);
-  }
-  let counted = false;
+  const rows = cleanRows(pack.physio.filter((row) => row.t >= from && row.t <= moment.until));
+  const mapOf = (value: { map?: number | null; sys: number; dia: number }) => value.map ?? Math.round((value.sys + 2 * value.dia) / 3);
+  const firstArterial = rows.find((row) => row.art)?.t ?? Infinity;
+  const cuff = rows.flatMap((row) => (row.cuff && row.t < firstArterial ? [{ t: row.t, v: mapOf(row.cuff) }] : []));
+  const arterial = rows.flatMap((row) => (row.art ? [{ t: row.t, v: mapOf(row.art) }] : []));
+  if (!cuff.length && !arterial.length) return null;
   let ms = 0;
-  for (const [index, values] of blocks) {
-    if (values.length < need) continue;
-    counted = true;
-    if (median(values) < MAP_LIMIT) ms += Math.min(from + (index + 1) * BLOCK_MS, moment.until) - (from + index * BLOCK_MS);
-  }
-  return counted ? Math.round(ms / 60000) : null;
+  cuff.forEach((reading, i) => {
+    if (reading.v >= MAP_LIMIT) return;
+    const next = cuff[i + 1]?.t ?? Math.min(firstArterial, moment.until);
+    ms += Math.min(CUFF_COUNT_MS, Math.max(0, next - reading.t));
+  });
+  arterial.forEach((reading, i) => {
+    const next = arterial[i + 1];
+    if (reading.v < MAP_LIMIT && next) ms += Math.min(ARTERIAL_GAP_MS, next.t - reading.t);
+  });
+  return Math.round(ms / 60000);
 }
 
-/** Inputs of the scores as of now (blood loss, lowest block medians), read by risk.ts from the as-of pack. */
+/**
+ * The lowest 5-minute median of the mean pressure and of the heart rate as of now, over closed blocks only (cut from the table-on time).
+ * It is the lowest of what risk.ts reads at each block boundary up to now, so it never rises when a source changes (cuff to arterial line, pulse to ECG rate).
+ * At the end of the case risk.ts reads the whole case and this function is not used.
+ */
+function lowestRunning(view: CasePack, on: number, closedEnd: number): { map: Reading | null; hr: Reading | null } {
+  const rows = cleanRows(view.physio.filter((row) => row.t >= on && row.t < closedEnd));
+  const mapOf = (value: { map?: number | null; sys: number; dia: number }) => value.map ?? Math.round((value.sys + 2 * value.dia) / 3);
+  const arterial = rows.flatMap((row) => (row.art ? [{ t: row.t, v: mapOf(row.art) }] : []));
+  const cuff = rows.flatMap((row) => (row.cuff ? [{ t: row.t, v: mapOf(row.cuff) }] : []));
+  const heart = rows.flatMap((row) => (row.hr != null ? [{ t: row.t, v: row.hr }] : []));
+  const pulse = rows.flatMap((row) => (row.pulse != null ? [{ t: row.t, v: row.pulse }] : []));
+  let map: Reading | null = null;
+  let hr: Reading | null = null;
+  const lower = (held: Reading | null, next: Reading | null) => (next && (!held || next.value < held.value || (next.value === held.value && next.t < held.t)) ? next : held);
+  for (let end = on + BLOCK_MS; end <= closedEnd; end += BLOCK_MS) {
+    const upTo = <T extends { t: number }>(list: T[]) => list.filter((item) => item.t < end);
+    const art = upTo(arterial);
+    const artLow = lowestBlock(art, on, 2);
+    const cuffLow = art.length ? null : lowestBlock(upTo(cuff), on, 1);
+    map = lower(map, artLow ? { ...artLow, kind: "arterial" } : cuffLow ? { ...cuffLow, kind: "cuff" } : null);
+    const beats = upTo(heart);
+    const rate = lowestBlock(beats.length ? beats : upTo(pulse), on, 2);
+    hr = lower(hr, rate ? { ...rate } : null);
+  }
+  return { map, hr };
+}
+
+/**
+ * The inputs of the scores as of now (blood loss, lowest 5-minute block medians), read by risk.ts from the as-of pack.
+ * During the case only closed 5-minute blocks give the lowest pressure and rate, so a lowest value never rises.
+ */
 export function inputsAt(pack: CasePack, now: number, extra: Pick<RiskContext, "saved" | "cvp"> = {}) {
   const view = packAsOf(pack, now);
-  return { view, inputs: resolveInputs(view, riskContextAt(view, extra)) };
+  const moment = momentOf(pack, now);
+  // The saved note is written after surgery: before the case ends it is not a source.
+  const known = moment.ended ? extra : { ...extra, saved: null };
+  const inputs = resolveInputs(view, riskContextAt(view, known));
+  if (moment.ended) return { view, inputs };
+  if (moment.on === null) return { view, inputs: { ...inputs, map: null, hr: null } };
+  const closedEnd = moment.on + Math.floor(Math.max(0, moment.until - moment.on) / BLOCK_MS) * BLOCK_MS;
+  if (closedEnd <= moment.on) return { view, inputs: { ...inputs, map: null, hr: null } };
+  const lowest = lowestRunning(view, moment.on, closedEnd);
+  return { view, inputs: { ...inputs, map: lowest.map, hr: lowest.hr } };
 }

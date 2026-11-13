@@ -4,8 +4,8 @@ import { cleanRows } from "./vitals";
 
 // Post-operative risk from the pack. Every number is computed here by rule; no model is called. Formulas and citations: docs/RISK-SCORES.md.
 
-/** Where an input came from. "fill" carries no mark on screen. */
-export type RiskSource = Extract<NoteSeedSource, "ot_note" | "heard"> | "anaesthesia" | "pac" | "fill";
+/** Where an input came from. "ot_note" is the note of the hospital record; "surgeon_note" is the note saved in this viewer. "fill" carries no mark on screen. */
+export type RiskSource = Extract<NoteSeedSource, "ot_note" | "heard"> | "surgeon_note" | "anaesthesia" | "pac" | "fill";
 
 /** One saved note sentence of the Blood loss slot, as the note store holds it. */
 export type SavedNote = { lines: { slot: string; text: string; value?: string; source?: string }[]; picks?: Record<string, number> } | null;
@@ -350,9 +350,9 @@ export function savedEbl(saved: SavedNote | undefined): { ml: number; text: stri
  * line saved in the note with a parsed quantity counts as the note whatever proposal it came from (the surgeon saved it), then meta.record.
  * A saved line with no parsed quantity never becomes a value.
  */
-export function noteEbl(pack: Pick<CasePack, "meta">, saved: SavedNote | undefined): { ml: number; source: "ot_note" | "pac" } | null {
+export function noteEbl(pack: Pick<CasePack, "meta">, saved: SavedNote | undefined): { ml: number; source: "surgeon_note" | "ot_note" | "pac" } | null {
   const fromSaved = savedEbl(saved);
-  if (fromSaved) return { ml: fromSaved.ml, source: "ot_note" };
+  if (fromSaved) return { ml: fromSaved.ml, source: "surgeon_note" };
   const fromRecord = recordEbl(pack);
   return fromRecord ? { ml: fromRecord.ml, source: fromRecord.source } : null;
 }
@@ -425,27 +425,24 @@ export function riskFor(pack: CasePack, context: RiskContext = {}): Risk {
 
 // ---- Words -------------------------------------------------------------------------------------------------------
 
-export const SOURCE_NAME: Record<RiskSource, string> = { ot_note: "OT note", anaesthesia: "anaesthesia note", pac: "PAC", heard: "heard", fill: "" };
+export const SOURCE_NAME: Record<RiskSource, string> = { ot_note: "Hospital OT note", surgeon_note: "Surgeon note", anaesthesia: "Anaesthesia note", pac: "PAC", heard: "Heard in the room", fill: "" };
 
 export const eblWords = (ml: number) => `${ml} mL`;
 /** A block median in words: whole numbers as they are, 64.5 with its decimal. */
 export const medianWords = (value: number) => (Number.isInteger(value) ? String(value) : value.toFixed(1));
 const at = (pack: Pick<CasePack, "manifest">, t: number) => roomClock(pack, t, true) ?? `T+${Math.floor(t / 60000)} min`;
 
-/** The band line: the range and the published figures that belong to it. */
+/** The band line: the range and the published complication figure. Empty when the band holds no figure. */
 export function bandWords(value: Band): string {
-  const figures: string[] = [];
-  if (value.complication) figures.push(`major complication or death within 30 days ${value.complication.percent} % (${value.complication.cite})`);
-  if (value.icu) figures.push(`ICU admission odds ${value.icu.odds} against SAS 7-8 (${value.icu.cite})`);
-  return figures.length ? `SAS ${value.range}: ${figures.join("; ")}` : `SAS ${value.range}`;
+  return value.complication ? `Surgical Apgar Score ${value.range}: major complication or death within 30 days ${value.complication.percent} %` : "";
 }
 
 /** Under 16: the inputs the pack holds, in words, and the line that says no adult score is applied. */
 export function childWords(pack: Pick<CasePack, "manifest">, risk: Risk): string {
   const { inputs } = risk;
   const held: string[] = [];
-  if (inputs.map) held.push(`lowest mean pressure ${medianWords(inputs.map.value)} mmHg at ${at(pack, inputs.map.t)}`);
-  if (inputs.hr) held.push(`lowest heart rate ${medianWords(inputs.hr.value)} per minute at ${at(pack, inputs.hr.t)}`);
+  if (inputs.map) held.push(`lowest MAP (5-minute median) ${medianWords(inputs.map.value)} mmHg at ${at(pack, inputs.map.t)}`);
+  if (inputs.hr) held.push(`lowest heart rate (5-minute median) ${medianWords(inputs.hr.value)} per minute at ${at(pack, inputs.hr.t)}`);
   if (inputs.minutes !== null) held.push(`${inputs.minutes} minutes on the table`);
   if (inputs.ebl) held.push(`blood loss ${eblWords(inputs.ebl.ml)}${SOURCE_NAME[inputs.ebl.source] ? ` (${SOURCE_NAME[inputs.ebl.source]})` : ""}`);
   const line = `Patient aged ${risk.childAge}. Adult scores not applied.`;
@@ -459,10 +456,10 @@ export function riskAnswer(pack: CasePack, risk: Risk, kind: "all" | "reoperatio
   if (!risk.sas) return planned.length || between ? [...planned, between].filter(Boolean).join(" ") : null;
   const { inputs } = risk;
   const source = inputs.ebl && SOURCE_NAME[inputs.ebl.source] ? ` (${SOURCE_NAME[inputs.ebl.source]})` : "";
-  const sasText = `Surgical Apgar Score ${risk.sas.total} of 10: blood loss ${eblWords(inputs.ebl!.ml)}${source} ${risk.sas.ebl}, lowest mean pressure ${medianWords(inputs.map!.value)} mmHg at ${at(pack, inputs.map!.t)} ${risk.sas.map}, lowest heart rate ${medianWords(inputs.hr!.value)} per minute at ${at(pack, inputs.hr!.t)} ${risk.sas.hr}.`;
-  const sasaText = risk.sasa !== null ? `SASA ${risk.sasa} of 20 (ASA ${inputs.asa!.value}).` : "SASA: Not in this record.";
-  const timeText = risk.msas !== null ? `Time-adjusted score ${risk.msas} of 10 over ${inputs.minutes} minutes on the table.` : "Time-adjusted score: Not in this record.";
+  const sasText = `Surgical Apgar Score ${risk.sas.total} of 10: blood loss ${eblWords(inputs.ebl!.ml)}${source} ${risk.sas.ebl}, lowest MAP (5-minute median) ${medianWords(inputs.map!.value)} mmHg at ${at(pack, inputs.map!.t)} ${risk.sas.map}, lowest heart rate (5-minute median) ${medianWords(inputs.hr!.value)} per minute at ${at(pack, inputs.hr!.t)} ${risk.sas.hr}.`;
+  const sasaText = risk.sasa !== null ? `Surgical Apgar Score with ASA ${risk.sasa} of 20 (ASA ${inputs.asa!.value}).` : "Surgical Apgar Score with ASA: not in the record.";
+  const timeText = risk.msas !== null ? `Surgical Apgar Score, time-adjusted, ${risk.msas} of 10 over ${inputs.minutes} minutes on the table.` : "Surgical Apgar Score, time-adjusted: not in the record.";
   if (kind === "reoperation") return `${timeText} Reoperation: AUC 0.68 for this score in one 308-patient study (Yakar 2023).`;
   if (kind === "icu" && planned.length) return [...planned, between, sasText, sasaText].filter(Boolean).join(" ");
-  return [...planned, between, sasText, sasaText, timeText, `${bandWords(risk.band!)}.`].filter(Boolean).join(" ");
+  return [...planned, between, sasText, sasaText, timeText, bandWords(risk.band!) ? `${bandWords(risk.band!)}.` : ""].filter(Boolean).join(" ");
 }

@@ -1,4 +1,5 @@
 import type { Entry } from "./facts";
+import { hasShouting } from "./calm";
 
 // Pure rules for model text: what a source holds, what counts as a figure, what is shown. Used by the route and by the check script.
 
@@ -57,33 +58,68 @@ export function validateAnswer(parsed: { answer: unknown; sources: unknown } | n
   return { ok: true, answer: marked, cited };
 }
 
-/** The summary: at most six sentences, no banned word, every figure one of the facts. */
-export function validateSummary(raw: string, facts: Numbered[]): { ok: true; text: string } | { ok: false; reason: string } {
+/** The three parts of the summary, each plain text; a part the facts do not support is left out. */
+export type SummaryParts = { done?: string; mattered?: string; now?: string };
+export const PART_LABELS: { key: keyof SummaryParts; label: string }[] = [
+  { key: "done", label: "What was done." },
+  { key: "mattered", label: "What mattered." },
+  { key: "now", label: "Now." },
+];
+
+/** The model writes three lines: "Done: ...", "Mattered: ...", "Now: ...". */
+export function parseParts(raw: string): SummaryParts {
+  const parts: SummaryParts = {};
   const text = raw.trim().replace(/^```\w*\s*|```$/g, "").trim();
+  for (const line of text.split(/\n+/)) {
+    const found = /^\s*(?:\*\*)?(what was done|done|what mattered|mattered|now)(?:\*\*)?\s*[:.\-–]\s*(.+)$/i.exec(line);
+    if (!found) continue;
+    const key = /done/i.test(found[1]) ? "done" : /matter/i.test(found[1]) ? "mattered" : "now";
+    const body = found[2].replace(/\*\*/g, "").trim();
+    if (body && !parts[key]) parts[key] = body;
+  }
+  return parts;
+}
+
+export const partsText = (parts: SummaryParts) => PART_LABELS.flatMap(({ key }) => (parts[key] ? [parts[key] as string] : [])).join(" ");
+
+/** The summary: at most six sentences in all, no banned word, no word in capitals, every figure one of the facts. */
+export function validateParts(parts: SummaryParts, facts: Numbered[]): { ok: true; parts: SummaryParts; text: string } | { ok: false; reason: string } {
+  const text = partsText(parts);
   if (!text) return { ok: false, reason: "empty" };
   if (sentenceCount(text) > 6) return { ok: false, reason: "more than six sentences" };
   if (bannedWords(text).length) return { ok: false, reason: "banned word" };
+  if (hasShouting(text)) return { ok: false, reason: "capitals" };
   const all = facts.map((fact) => fact.text).join(" ");
   const loose = figures(text).filter((token) => !holds(all, token));
   if (loose.length) return { ok: false, reason: `figure not in the facts: ${loose[0]}` };
-  return { ok: true, text };
+  return { ok: true, parts, text };
+}
+
+/** Raw model text to a checked summary. */
+export function validateSummary(raw: string, facts: Numbered[]): { ok: true; parts: SummaryParts; text: string } | { ok: false; reason: string } {
+  const parts = parseParts(raw);
+  if (!Object.keys(parts).length) return { ok: false, reason: "no parts" };
+  return validateParts(parts, facts);
 }
 
 export const ANSWER_SYSTEM = [
   "You answer one question from a doctor who was not in theatre, using only the numbered sources given.",
   "Write at most three short sentences. Short common words. Active voice. State the fact with its number, unit and time.",
   "Never use: may, might, possibly, consider, appears, suggests. No labels, no advice that is not in a source.",
-  "Every figure you write must be written exactly as in a source you cite. Put the source number in square brackets after the statement, like [2].",
+  "Every figure you write must be written exactly as in a source you cite. Write names of medicines, people, wards and tests exactly as the source spells them. Write in sentence case.",
+  "Put the source number in square brackets after the statement, like [2].",
   'Reply with strict JSON only: {"answer": "text with [n] marks", "sources": [n, ...]}.',
   'If no source supports an answer, reply {"answer": null, "sources": []}.',
 ].join("\n");
 
 export const SUMMARY_SYSTEM = [
   "You write the summary at the top of a surgical case history for a doctor who was not in theatre.",
-  "Write at most six sentences in three parts, in this order: what was done, what happened that matters, the state now.",
-  "Use only the numbered facts. Every figure must be one of the facts, written as it is there. Short common words. Active voice. One fact per sentence, at most 20 words.",
-  "Never use: may, might, possibly, consider, appears, suggests. No headings, no lists, no labels. Plain text only.",
-  "Leave a part out when the facts hold nothing for it.",
+  "Write three lines, in this order, each starting with its label and a colon:",
+  "Done: what was done (the operation as named in the facts, the anaesthesia, how long it took). Mattered: what happened that matters (blood lost and given, pressure, complications, the risk figures). Now: where the patient is now (always say it when a fact gives the place) and the last results.",
+  "Use only the numbered facts. At most six sentences in all, at most two per line. Every figure must be one of the facts, written as it is there.",
+  "Write in sentence case, never in capitals. Short common words. Active voice. One fact per sentence, at most 20 words.",
+  "Never use: may, might, possibly, consider, appears, suggests. No headings, no lists, no other labels. Plain text only.",
+  "Leave a line out when the facts hold nothing for it.",
 ].join("\n");
 
 export const numbered = (entries: Pick<Entry, "text">[]): Numbered[] => entries.map((entry, index) => ({ n: index + 1, text: entry.text }));

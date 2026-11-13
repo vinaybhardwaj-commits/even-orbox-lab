@@ -1,5 +1,5 @@
 import type { CasePack } from "@/lib/case-types";
-import { icuPlanned, riskFor, type RiskContext } from "@/lib/risk";
+import { childAge, icuPlanned, riskFor, type RiskContext } from "@/lib/risk";
 import { THRESHOLD, wandererFor } from "@/lib/wanderer";
 import { inputsAt, minutesUnder65, momentOf, packAsOf, riskContextAt } from "./asof";
 
@@ -49,7 +49,7 @@ export const TRIGGERS: Trigger[] = [
       return { p: (icu.p * 100).toFixed(1) };
     },
     line: (data) => `Calculated chance of unplanned ICU admission is ${data.p} %. Tell the ICU team before the patient leaves theatre.`,
-    basis: (data) => `Wanderer model ${data.p} %, screening threshold ${THRESHOLD * 100} %`,
+    basis: (data) => `Calculated chance ${data.p} %`,
   }),
   entry<{ min: number }>({
     id: "T3",
@@ -62,7 +62,7 @@ export const TRIGGERS: Trigger[] = [
       return min !== null && min >= MAP_UNDER_65_MINUTES ? { min } : null;
     },
     line: (data) => `MAP was under 65 for ${data.min} minutes. Check urine output and creatinine.`,
-    basis: (data) => `${data.min} minutes with 5-minute median MAP under 65 mmHg`,
+    basis: (data) => `${data.min} minutes of measured MAP under 65 mmHg`,
   }),
   entry<{ ebl: number }>({
     id: "T4",
@@ -80,6 +80,8 @@ export const TRIGGERS: Trigger[] = [
 
 /** The lines that fire at `now`. Unratified entries are returned only when `draft` is true. */
 export function firedTriggers(pack: CasePack, now: number, context: RiskContext = {}, draft = false): { id: string; line: string; basis: string }[] {
+  // T1 to T4 apply to patients aged 16 or more, the rule of the scores: under 16 no warning line.
+  if (childAge(pack) !== null) return [];
   return TRIGGERS.filter((item) => item.ratified || draft).flatMap((item) => {
     const data = item.when(pack, now, context);
     return data === null ? [] : [{ id: item.id, line: item.line(data), basis: item.basis(data) }];

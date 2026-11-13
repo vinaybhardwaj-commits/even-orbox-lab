@@ -121,7 +121,7 @@ const sentencesOf = (text: string) => text.split(/(?<=[.!?;])\s+|\n+/).map((part
 /** Every sentence the pack holds, by source in the order they are read: saved OT note, note seed, anaesthesia note, then speech. */
 export function statementUnits(pack: CasePack, context: RiskContext): Unit[] {
   const units: Unit[] = [];
-  for (const line of context.saved?.lines ?? []) for (const text of sentencesOf(line.text)) units.push({ text, source: "ot_note", t: null });
+  for (const line of context.saved?.lines ?? []) for (const text of sentencesOf(line.text)) units.push({ text, source: "surgeon_note", t: null });
   for (const item of pack.noteSeed?.items ?? []) if (item.source === "ot_note") for (const text of sentencesOf(item.text)) units.push({ text, source: "ot_note", t: item.t_rel_ms });
   const anaesthesia = pack.meta.anaesthesia;
   if (anaesthesia && typeof anaesthesia === "object") for (const value of Object.values(anaesthesia)) for (const text of Array.isArray(value) ? value.map(String) : typeof value === "string" ? sentencesOf(value) : []) units.push({ text, source: "anaesthesia", t: null });
@@ -327,5 +327,3 @@ export function wandererFor(pack: CasePack, context: RiskContext = {}): Wanderer
   return { logit: value, p: ageMissing ? NaN : p, percent: ageMissing ? AGE_MISSING : pct(p), ageMissing, terms, inputs, notHeld: inputs.filter((item) => !item.held).map((item) => item.label) };
 }
 
-/** The screening line: the paper's threshold and whether the figure is above it. */
-export const screeningWords = `Screening threshold ${THRESHOLD * 100} %`;

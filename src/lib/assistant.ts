@@ -6,7 +6,7 @@ import { recordOfMeta } from "./record-v2";
 import { cleanRows } from "./vitals";
 import { alarmCounts, hasVentilator, maxOf, minOf, modeRuns } from "./vent";
 import { afterLine, eblWords, headerAsa, medianWords, recordDrain, recordEbl, riskAnswer, riskFor, SOURCE_NAME, type RiskContext } from "./risk";
-import { screeningWords, wandererFor } from "./wanderer";
+import { wandererFor } from "./wanderer";
 
 /** Shown in the Case history chat when a pack carries no quick_questions of its own. */
 export const GENERIC_QUESTIONS = [
@@ -15,7 +15,6 @@ export const GENERIC_QUESTIONS = [
   "What was said about blood loss?",
   "What was said about the drain?",
   "What antibiotics were mentioned?",
-  "Any capture gaps?",
 ];
 
 /** Topics this record never holds. */
@@ -24,7 +23,7 @@ const NOT_HELD = /after (the )?handover|post[- ]?discharge|pathology|histology/i
 const AFTER_OP = /post[- ]?op(erative)?\b|still on|\bward\b|after (the )?(operation|surgery|handover)|\btonight\b|overnight|continue[sd]?\b/i;
 const ANTIBIOTIC_Q = /antibiotic|antimicrobial|\bcef\w*/i;
 const blame = /\bblame|who (screwed|messed) up|malpractice|negligen|\bfault\b|responsible for|rate (the )?(surgeon|team|anaesthetist|nurse)|score (the )?(surgeon|team)/i;
-const miss: Found = { answer: "Not in this record.", ids: [] };
+const miss: Found = { answer: "Not in the record.", ids: [] };
 
 const TIME_OUT = /\btime[- ]?out\b/i;
 const ALARM = /\balarms?\b/i;
@@ -654,18 +653,18 @@ function riskBlockAnswer(pack: CasePack, q: string): Found | null {
   const risk = riskFor(pack, riskContext);
   const icuQuestion = !reoperation && /\bicu\b|intensive care/.test(q);
   const icu = icuQuestion ? wandererFor(pack, riskContext) : null;
-  const figure = (w: NonNullable<typeof icu>) => (w.ageMissing ? `Unplanned ICU admission (Wanderer 2013): ${w.percent}.` : `${w.percent} predicted probability of unplanned ICU admission (Wanderer 2013); ${screeningWords}.`);
-  const wanderer = icu ? `${figure(icu)}${icu.notHeld.length ? ` Not in this record: ${icu.notHeld.join(", ")}.` : ""}` : "";
+  const figure = (w: NonNullable<typeof icu>) => (w.ageMissing ? "Calculated chance of unplanned ICU admission: age not in the record." : `Calculated chance of unplanned ICU admission ${w.percent}.`);
+  const wanderer = icu ? `${figure(icu)}${icu.notHeld.length ? ` Not in the record: ${icu.notHeld.join(", ")}.` : ""}` : "";
   let text: string | null;
   if (icu && risk.icuPlanned) text = riskAnswer(pack, risk, "icu", wanderer);
   else {
     text = riskAnswer(pack, risk, reoperation ? "reoperation" : "all");
-    if (icu) text = `${figure(icu)}${text ? ` ${text}` : ""}${icu.notHeld.length ? ` Not in this record: ${icu.notHeld.join(", ")}.` : ""}`;
+    if (icu) text = `${figure(icu)}${text ? ` ${text}` : ""}${icu.notHeld.length ? ` Not in the record: ${icu.notHeld.join(", ")}.` : ""}`;
   }
   if (!text) return miss;
   const extra = reoperation ? [] : [
-    ...(risk.inputs.map ? [rowCite("risk-map", risk.inputs.map.t, `Lowest mean pressure ${medianWords(risk.inputs.map.value)}`, pack, 300000)] : []),
-    ...(risk.inputs.hr ? [rowCite("risk-hr", risk.inputs.hr.t, `Lowest heart rate ${medianWords(risk.inputs.hr.value)}`, pack, 300000)] : []),
+    ...(risk.inputs.map ? [rowCite("risk-map", risk.inputs.map.t, `Lowest MAP (5-minute median) ${medianWords(risk.inputs.map.value)}`, pack, 300000)] : []),
+    ...(risk.inputs.hr ? [rowCite("risk-hr", risk.inputs.hr.t, `Lowest heart rate (5-minute median) ${medianWords(risk.inputs.hr.value)}`, pack, 300000)] : []),
   ];
   return { answer: text, ids: [], extra };
 }
@@ -749,7 +748,7 @@ function answerFor(question: string, pack: CasePack): Found {
     const asa = pack.meta.asa?.trim();
     return !asa || /^not in this (pack|record)/i.test(asa)
       ? miss
-      : { answer: `${asa} is recorded. Airway, allergies and comorbidities are not in this record.`, ids: [] };
+      : { answer: `${asa} is recorded. Airway, allergies and comorbidities are not in the record.`, ids: [] };
   }
   if (/active orders?|orders? now|what.*orders?|post.?op.*(orders?|plan)|postoperative.*(orders?|plan)/.test(q)) {
     const orders = pack.role?.orders_now?.length ? pack.role.orders_now : recordOfMeta(pack.meta).otNote?.post_op_orders ?? [];
@@ -850,7 +849,7 @@ function answerFor(question: string, pack: CasePack): Found {
   ];
   const candidates = passages
     .map((passage) => ({ passage, score: terms.filter((term) => new RegExp(`\\b${term}`).test(passage.text.toLowerCase())).length }))
-    // Floor: two content words, or one long one when that is all the question has. Weak overlap is "Not in this record."
+    // Floor: two content words, or one long one when that is all the question has. Weak overlap is "Not in the record."
     .filter(({ score }) => score >= Math.min(2, terms.length) && (terms.length > 1 || terms[0].length >= 6))
     .sort((a, b) => b.score - a.score)
     .slice(0, 2);

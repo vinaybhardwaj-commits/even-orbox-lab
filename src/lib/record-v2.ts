@@ -13,7 +13,8 @@ export type PacFacts = Omit<RecordPac, "comorbidities" | "medications" | "allerg
 /** The OT note as read: the orders are always an array. */
 export type OtNoteFacts = Omit<RecordOtNote, "post_op_orders"> & { post_op_orders: string[] };
 /** One course entry as read: `ms` is its time in epoch ms, `text` is never empty. */
-export type CourseRow = Omit<RecordCourseEntry, "text"> & { ms: number; text: string };
+/** `text` is never empty: the text as written, else the name, the value or the place. `body` is the text as written, when the record has any. */
+export type CourseRow = Omit<RecordCourseEntry, "text"> & { ms: number; text: string; body?: string };
 
 export type RecordFacts = {
   pac: PacFacts | null;
@@ -67,20 +68,31 @@ function readCourse(value: unknown): CourseRow[] {
     const at = text(raw?.at);
     const ms = at ? Date.parse(at) : NaN;
     const kind = KINDS.find((candidate) => candidate === raw?.kind);
-    const body = text(raw?.text);
-    if (!raw || !at || !Number.isFinite(ms) || !kind || (!body && !text(raw.name))) continue;
+    if (!raw || !at || !Number.isFinite(ms) || !kind) continue;
+    const body = text(raw.text);
+    const ward = text(raw.ward);
+    const bed = text(raw.bed);
+    const name = text(raw.name);
+    const given = typeof raw.value === "number" || (typeof raw.value === "string" && raw.value.trim() !== "");
+    const unit = text(raw.unit);
+    const shown = given ? `${raw.value}${unit ? ` ${unit}` : ""}` : "";
+    // A row that holds text, a ward, a bed or a value is kept: the place or the value is its text when it has none.
+    const place = [ward, bed].filter(Boolean).join(", ");
+    const fallback = place || [name, shown].filter(Boolean).join(": ") || (kind === "discharge" ? "Discharged" : "");
+    if (!body && !fallback) continue;
     rows.push({
       at,
       ms,
       kind,
       author: text(raw.author),
       role: text(raw.role),
-      text: body ?? (text(raw.name) as string),
-      ward: text(raw.ward),
-      bed: text(raw.bed),
-      name: text(raw.name),
-      value: typeof raw.value === "number" || typeof raw.value === "string" ? raw.value : null,
-      unit: text(raw.unit),
+      text: body ?? fallback,
+      ...(body ? { body } : {}),
+      ward,
+      bed,
+      name,
+      value: given ? (raw.value as number | string) : null,
+      unit,
       flag: raw.flag === "high" || raw.flag === "low" ? raw.flag : null,
     });
   }

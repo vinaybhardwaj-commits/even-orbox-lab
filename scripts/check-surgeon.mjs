@@ -114,6 +114,11 @@ for (const id of IDS) {
     if (record.rbc_units != null) assert.ok(!asked.some((s) => s === "blood_given" || s === "transfusion"), "red cells are in the record");
     if (record.drain) assert.ok(!asked.some((s) => ["drains", "drain", "packing_drain"].includes(s)), "the drain is in the record");
     if (meta.team?.some((m) => /^surgeon$/i.test(m.role) && m.name)) assert.ok(!asked.includes("surgeon"), "the surgeon is named in the record");
+    // R52: the assistant, the pre-operative diagnosis, and "no blood given" are answers the record holds.
+    if (record.ot_note?.assistants) assert.ok(!asked.includes("assistant"), "the assistant is in the OT note");
+    if (record.ot_note?.anaesthetist) assert.ok(!asked.includes("anaesthetist"), "the anaesthetist is in the OT note");
+    if (record.pac?.diagnosis) assert.ok(!asked.some((s) => ["pre_op_diagnosis", "indication_side", "indication_wound", "diagnosis"].includes(s)), "the pre-operative diagnosis is in the PAC");
+    if (record.ot_note?.blood_given === false) assert.ok(!asked.some((s) => s === "blood_given" || s === "transfusion"), "the OT note says no blood was given: false is an answer");
     if (record.ebl_ml == null && meta.ebl == null) assert.ok(asked.includes("blood_loss"), "blood loss is asked when nothing holds it");
     assert.ok(has("procedure_performed"), "the operation is in the note from the start");
     // finish: every field has a value

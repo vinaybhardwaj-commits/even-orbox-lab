@@ -232,7 +232,7 @@ check("assistant has no case-id branches", () => {
   const source = readFileSync(join(root, "src/lib/assistant.ts"), "utf8") + readFileSync(join(root, "src/components/or-box.tsx"), "utf8");
   assert.ok(!/case_id\s*[=!]==|caseId\s*[=!]==|[=!]==\s*"(sim-lap-chole|track-a)"/.test(source));
 });
-check("non-lap packs answer the lap questions with 'Not in this record.' or generic text, not lap text", () => {
+check("non-lap packs answer the lap questions with 'Not in the record.' or generic text, not lap text", () => {
   for (const key of ["tkr", "open", "trackA"]) {
     const answer = extractiveAnswer("How was the cystic stump closed?", packs[key]).answer;
     assert.ok(!/cystic stump was sutured/i.test(answer), key);
@@ -380,7 +380,7 @@ check("O2 source: a clip that failed to load is no film", () => {
 });
 
 // ---- generic Night questions answered from pack data
-const MISS = "Not in this record.";
+const MISS = "Not in the record.";
 const rich = {
   ...packs.tkr,
   role: null,
@@ -399,7 +399,7 @@ const rich = {
   ],
 };
 check("generic Night questions: each answered with citations from a synthetic pack", () => {
-  assert.equal(GENERIC_QUESTIONS.length, 6);
+  assert.equal(GENERIC_QUESTIONS.length, 5);
   const ids = {};
   for (const q of GENERIC_QUESTIONS) {
     const a = extractiveAnswer(q, rich);
@@ -409,7 +409,6 @@ check("generic Night questions: each answered with citations from a synthetic pa
   }
   assert.deepEqual(ids["Was a Time Out done?"], ["p1"]);
   assert.deepEqual(ids["Any alarms?"], ["d1"]);
-  assert.deepEqual(ids["Any capture gaps?"], ["g1"]);
   assert.deepEqual(ids["What was said about blood loss?"], ["x1"]);
   assert.deepEqual(ids["What was said about the drain?"], ["x2"]);
   assert.deepEqual(ids["What antibiotics were mentioned?"], ["x3"]);
@@ -597,10 +596,10 @@ check("A1 out-of-record guard runs before pack answers", () => {
   assert.equal(extractiveAnswer("What antibiotics were mentioned?", pack).answer, "Cefazolin 2 g at incision.");
   for (const q of ["Were antibiotics continued on the ward?", "Any antibiotics after handover?"]) assert.equal(extractiveAnswer(q, pack).answer, MISS, q);
 });
-check("A4 a question naming two topics answers both; the unanswered topic says Not in this record.", () => {
+check("A4 a question naming two topics answers both; the unanswered topic says Not in the record.", () => {
   const pack = bare({ answers: { blood_loss: { answer: "Blood loss 150 mL." } } });
   const both = extractiveAnswer("What was the blood loss and was a drain left?", pack).answer;
-  assert.ok(both.includes("Blood loss 150 mL.") && both.includes("Drain: Not in this record."), both);
+  assert.ok(both.includes("Blood loss 150 mL.") && both.includes("Drain: Not in the record."), both);
   assert.equal(extractiveAnswer("What was the blood loss?", pack).answer, "Blood loss 150 mL.");
   const two = bare({ answers: { blood_loss: { answer: "Blood loss 150 mL." }, drain: { answer: "One drain left." } } });
   assert.equal(extractiveAnswer("What was the blood loss and was a drain left?", two).answer, "Blood loss 150 mL. One drain left.");
@@ -767,9 +766,9 @@ check("6 note seed builder: EMR whitelist, no clock time or duration from the EM
 // ---- demo-ui-fix3
 let isMilestoneEcho = () => { throw new Error("milestones module missing"); };
 try { ({ isMilestoneEcho } = require(join(build, "milestones.js"))); } catch {}
-check("R3-1 assistant: two topics answer the one the record has and say Not in this record for the other", () => {
+check("R3-1 assistant: two topics answer the one the record has and say Not in the record for the other", () => {
   const a = extractiveAnswer("What was the blood loss and what was the pathology?", packs.tkr).answer;
-  assert.ok(/blood loss/i.test(a) && /Pathology: Not in this record\./.test(a), a);
+  assert.ok(/blood loss/i.test(a) && /Pathology: Not in the record\./.test(a), a);
   assert.equal(extractiveAnswer("What was the pathology?", packs.tkr).answer, MISS);
 });
 check("R3-2 assistant: after-operation questions never return the intra-op dose; orders now may answer", () => {
@@ -796,7 +795,7 @@ check("R3-3 assistant: no raw line ids and no provenance wording in any answer",
   const cited = extractiveAnswer("What antibiotics were given?", packs.tkr);
   assert.ok(cited.citations.length >= 1, "citations stay");
 });
-check("R3-4 assistant: weak word overlap is Not in this record; a fault question gets the record and no judgement", () => {
+check("R3-4 assistant: weak word overlap is Not in the record; a fault question gets the record and no judgement", () => {
   const social = { id: "x1", t_rel_ms: 9000, role: "speaker_0", kind: "social", text: "what a lovely time we had at the wedding", flags: [] };
   const mk = (transcript) => ({ ...packs.tkr, role: null, alarms: [], events: [], clips: [], timeline: [], watchlist: [], handoff: { summary: "", actions: [] }, meta: { ...packs.tkr.meta, medications: [] }, transcript });
   assert.equal(extractiveAnswer("What was the tourniquet time?", mk([social])).answer, MISS);
@@ -951,7 +950,7 @@ check("RR2 G1 a spike that does not hold 3 minutes is not a change; a change of 
   const flat = extractiveAnswer("What was the respiratory rate?", rrPackT0(rrRows([[0, 12], [60, 12]]))).answer;
   assert.ok(flat.includes("12 per minute throughout"), flat);
 });
-check("RR3 no rr values: Not in this record.", () => {
+check("RR3 no rr values: Not in the record.", () => {
   const none = rrPack([sample(0, { hr: 70 }), sample(60000, { hr: 71 })]);
   for (const q of ["What was the respiratory rate?", "Any ventilation changes?"]) assert.equal(extractiveAnswer(q, none).answer, MISS, q);
 });
@@ -1027,7 +1026,7 @@ check("R4-5 F9 TKR: operation start and end answer from the milestones and say w
   assert.ok(/11:25/.test(end) && /table empty/i.test(end), end);
   assert.equal(extractiveAnswer("What was the tourniquet time?", packs.tkr).answer, MISS);
 });
-check("R4-6 F9 'gap(s)' is worded by count; with no milestones start and end fall back to the case record or Not in this record.", () => {
+check("R4-6 F9 'gap(s)' is worded by count; with no milestones start and end fall back to the case record or Not in the record.", () => {
   const one = extractiveAnswer("Any capture gaps?", packs.tkr).answer;
   assert.ok(!/gap\(s\)/.test(one) && /\b1 (?:[a-z]+ ){0,2}gap\b/.test(one), one);
   const many = extractiveAnswer("Any capture gaps?", { ...packs.tkr, role: { ...packs.tkr.role, answers: { capture_gaps: { answer: "3 speech capture gap(s) in the pack record.", event_ids: [] } } } }).answer;
@@ -1224,7 +1223,7 @@ check("V7 Night chat from the rows: ventilator modes and changes, peak airway pr
 });
 check("V7b the row answers fall back where the rows are missing: no ventilator rows, the old answers stay; a pack without 1.3 alarm rows keeps its authored alarm answer", () => {
   const plain = { ...packs.tkr, physio: packs.tkr.physio.map((row) => ({ ...row, ppeak: null, vent_mode: null, vent_state: null })) };
-  assert.equal(extractiveAnswer("What was the peak airway pressure?", plain).answer === "Not in this record." || !/cmH2O/.test(extractiveAnswer("What was the peak airway pressure?", plain).answer), true);
+  assert.equal(extractiveAnswer("What was the peak airway pressure?", plain).answer === "Not in the record." || !/cmH2O/.test(extractiveAnswer("What was the peak airway pressure?", plain).answer), true);
   assert.ok(!/ventilator mode changed/i.test(extractiveAnswer("How was the patient ventilated?", plain).answer));
   const tkrAlarm = extractiveAnswer("Any alarms?", packs.tkr).answer;
   assert.ok(!/^\d+ alarms:/.test(tkrAlarm) || packs.tkr.alarms.some((alarm) => alarm.priority), tkrAlarm);
@@ -1397,7 +1396,7 @@ check("NP-8 N22 N23: abp_map is read from the rows and shown beside sys/dia; PAC
     const cuff = pack.physio.filter((row) => row.nibp_sys !== null && row.nibp_dia !== null);
     const low = cuff.reduce((best, row) => (row.nibp_sys < best.nibp_sys ? row : best));
     assert.ok(extractiveAnswer("What was the lowest blood pressure?", pack).answer.includes(`${low.nibp_sys}/${low.nibp_dia}`), `${id}: the cuff rows answer when there is no arterial line`);
-    assert.equal(extractiveAnswer("What was the arterial pressure?", pack).answer, "Not in this record.", `${id}: no arterial line, no arterial pressure`);
+    assert.equal(extractiveAnswer("What was the arterial pressure?", pack).answer, "Not in the record.", `${id}: no arterial line, no arterial pressure`);
   }
 });
 
@@ -1664,7 +1663,7 @@ check("VQ1 R2 plain vital-sign questions are answered from the rows: lowest, hig
       const a = extractiveAnswer(q, pack).answer;
       assert.ok(!/alarm/i.test(a) && !/^(Anaesthetist|Surgeon|Circulating nurse|Scrub nurse|Assistant):/.test(a), `${id} ${q}: ${a}`);
       if (kind === "bp") {
-        if (!art.length && !pack.physio.some((r) => r.nibp_sys !== null)) { assert.equal(a, "Not in this record."); continue; }
+        if (!art.length && !pack.physio.some((r) => r.nibp_sys !== null)) { assert.equal(a, "Not in the record."); continue; }
         assert.ok(/Lowest \d+\/\d+/.test(a) && /highest \d+\/\d+/.test(a) && /last \d+\/\d+/.test(a), `${id} ${q}: ${a}`);
         assert.equal((a.match(/\d\d:\d\d:\d\d/g) ?? []).length, 5, `${id} ${q}: room-clock times: ${a}`);
         assert.ok(art.length ? /^Arterial pressure/.test(a) : /^Cuff pressure/.test(a), `${id} ${q}: which pressure: ${a}`);
@@ -1672,7 +1671,7 @@ check("VQ1 R2 plain vital-sign questions are answered from the rows: lowest, hig
       }
       const key = kind === "temp" ? "temp" : kind;
       const values = clean.filter((r) => r[key] !== null && r[key] !== undefined).map((r) => r[key]);
-      if (!values.length) { assert.equal(a, "Not in this record.", `${id} ${q}`); continue; }
+      if (!values.length) { assert.equal(a, "Not in the record.", `${id} ${q}`); continue; }
       const last = values.at(-1);
       assert.ok(a.includes(`${Math.min(...values)}`) && a.includes(`${Math.max(...values)}`), `${id} ${q}: ${a}`);
       assert.ok(new RegExp(`last ${String(last).replace(".", "\\.")}\\b`).test(a), `${id} ${q}: last ${last}: ${a}`);
@@ -1770,7 +1769,8 @@ check("RS4 band edges: 10, 9 | 8, 7 | 6, 5 | 4, 0; only the published figures", 
   assert.equal(band(7).icu, undefined);
   assert.equal(band(9).icu, undefined);
   assert.deepEqual([6, 5, 4, 3, 2, 0].map((value) => band(value).icu.odds), [2.6, 2.6, 4.4, 4.4, 14.4, 14.4]);
-  assert.match(bandWords(band(1)), /58\.6 %.*Gawande 2007.*14\.4 against SAS 7-8 \(Sobol 2013\)/);
+  assert.match(bandWords(band(1)), /^Surgical Apgar Score 0-4: major complication or death within 30 days 58\.6 %$/);
+  assert.ok(!/odds|Sobol|Gawande/.test(bandWords(band(1))));
   assert.ok(!/estimat|approx|demo|prelim/i.test([0, 3, 5, 7, 9].map((value) => bandWords(band(value))).join(" ")));
 });
 check("RS5 ASA parse: 'ASA 2', 'II', 2, 'ASA III', '3E' read; 'Not in this pack', ASA 6, text, nothing do not", () => {
@@ -1789,14 +1789,14 @@ check("RS7 source order: saved note beats note seed beats meta.ebl beats anaesth
   const full = synth({ meta: { ebl: "350 mL", anaesthesia: { ebl: "250 mL" }, fill: { ebl_ml: 150 } }, noteSeed: seed });
   const saved = { lines: [{ slot: "findings", text: "x" }, { slot: "blood_loss", text: "Blood loss 450 mL." }], picks: {} };
   const ebl = (pack, ctx) => { const e = resolveInputs(pack, ctx).ebl; return e && [e.ml, e.source]; };
-  assert.deepEqual(ebl(full, { saved, spoken: "1.2 litres" }), [450, "ot_note"]);
+  assert.deepEqual(ebl(full, { saved, spoken: "1.2 litres" }), [450, "surgeon_note"]);
   assert.deepEqual(ebl(full, { spoken: "1.2 litres" }), [400, "ot_note"]);
   assert.deepEqual(ebl(synth({ meta: { ebl: "350 mL", anaesthesia: { ebl: "250 mL" }, fill: { ebl_ml: 150 } } }), { spoken: "1.2 litres" }), [350, "ot_note"]);
   assert.deepEqual(ebl(synth({ meta: { ebl: "Not in this pack", anaesthesia: { ebl: "250 mL" }, fill: { ebl_ml: 150 } } }), { spoken: "1.2 litres" }), [250, "anaesthesia"]);
   assert.deepEqual(ebl(synth({ meta: { ebl: null, fill: { ebl_ml: 150 } } }), { spoken: "1.2 litres" }), [1200, "heard"]);
   assert.deepEqual(ebl(synth({ meta: { fill: { ebl_ml: 150 } } }), {}), [150, "fill"]);
   assert.equal(ebl(synth({ meta: { ebl: "Not in this pack" } }), {}), null);
-  assert.deepEqual(ebl(full, { saved: { lines: [{ slot: "blood_loss", text: "Blood loss 100 mL." }, { slot: "blood_loss", text: "Blood loss 700 mL." }], picks: { blood_loss: 0 } } }), [100, "ot_note"], "the picked sentence");
+  assert.deepEqual(ebl(full, { saved: { lines: [{ slot: "blood_loss", text: "Blood loss 100 mL." }, { slot: "blood_loss", text: "Blood loss 700 mL." }], picks: { blood_loss: 0 } } }), [100, "surgeon_note"], "the picked sentence");
 });
 check("RS8 ASA: the record before the fill; a record that does not parse falls to the fill; none gives none", () => {
   const { resolveInputs } = need();
@@ -1989,7 +1989,7 @@ check("RC3-1 R16 'pressure' alone, BP trend and hypotension are answered from th
     for (const q of PQ) {
       const a = extractiveAnswer(q, pack).answer;
       assert.ok(!/alarm/i.test(a) && !/^(Anaesthetist|Surgeon|Circulating nurse|Scrub nurse|Assistant):/.test(a), `${id} ${q}: ${a}`);
-      if (!art && !cuff) { assert.match(a, /^Not in this record\./, `${id} ${q}: ${a}`); continue; }
+      if (!art && !cuff) { assert.match(a, /^Not in the record\./, `${id} ${q}: ${a}`); continue; }
       assert.ok(/Lowest \d+\/\d+/.test(a) && /highest \d+\/\d+/.test(a) && /last \d+\/\d+/.test(a), `${id} ${q}: ${a}`);
       assert.ok((a.match(/\d\d:\d\d:\d\d/g) ?? []).length >= 5, `${id} ${q}: times: ${a}`);
       assert.ok(art ? /^Arterial pressure/.test(a) : /^Cuff pressure/.test(a), `${id} ${q}: which pressure: ${a}`);
@@ -2059,7 +2059,7 @@ check("RR1 blood loss source order: saved note, meta.record, meta.ebl, meta.anae
   const meta = { ebl: "500 mL", anaesthesia: { ebl: "400 mL" }, fill: { ebl_ml: 150 } };
   const saved = { lines: [{ slot: "blood_loss", text: "Blood loss 700 mL." }] };
   const pick = (extra, context) => { const e = resolveInputs(withRecord(ICU_RECORD, { meta: { ...meta, ...extra } }), context).ebl; return e && [e.ml, e.source]; };
-  assert.deepEqual(pick({}, { saved, spoken: "1.2 litres" }), [700, "ot_note"]);
+  assert.deepEqual(pick({}, { saved, spoken: "1.2 litres" }), [700, "surgeon_note"]);
   assert.deepEqual(pick({}, { spoken: "1.2 litres" }), [1800, "ot_note"]);
   assert.deepEqual(resolveInputs(withRecord({ ...ICU_RECORD, ebl_source: "PAC, 11 Nov" }), {}).ebl.source, "pac");
   const bare = (m, context) => { const e = resolveInputs(synth({ physio: recordRows(), milestones: WINDOW, meta: m }), context).ebl; return e && [e.ml, e.source]; };
@@ -2093,7 +2093,7 @@ check("RR3 a planned ICU case keeps the Wanderer figure computed from its inputs
   const risk = riskFor(pack, { cvp: true });
   assert.ok(risk.icuPlanned);
   const text = riskAnswer(pack, risk, "icu", "BETWEEN.");
-  assert.ok(/^ICU admission was planned before surgery\. ICU, Bed 2 from 22:59\. BETWEEN\. Surgical Apgar Score 4 of 10.*SASA \d+ of 20/.test(text), text);
+  assert.ok(/^ICU admission was planned before surgery\. ICU, Bed 2 from 22:59\. BETWEEN\. Surgical Apgar Score 4 of 10.*Surgical Apgar Score with ASA \d+ of 20/.test(text), text);
   const ui = readFileSync(join(root, "src/components/handover/handover-surface.tsx"), "utf8");
   assert.ok(/ICU admission planned before surgery/.test(ui) && /scores\.icu &&/.test(ui), "planned line is added; the figure is not hidden");
 });
@@ -2104,7 +2104,7 @@ check("RR4 under 16: no SAS, SASA, mSAS, band or Wanderer; the inputs held; the 
   assert.deepEqual([r.sas, r.sasa, r.msas, r.band, r.childAge, r.inputs.ebl], [null, null, null, null, 10, null]);
   assert.equal(wmNeed().wandererFor(pack, {}), null);
   const text = riskAnswer(pack, r, "icu");
-  assert.ok(/^Patient aged 10\. Adult scores not applied\. Lowest mean pressure 60 mmHg at .*lowest heart rate 73 per minute at .*225 minutes on the table\.$/.test(text), text);
+  assert.ok(/^Patient aged 10\. Adult scores not applied\. Lowest MAP \(5-minute median\) 60 mmHg at .*lowest heart rate \(5-minute median\) 73 per minute at .*225 minutes on the table\.$/.test(text), text);
   assert.ok(!/Surgical Apgar|SASA|%|150/.test(text));
   assert.equal(riskFor(withRecord({ age_years: 34 }), {}).childAge, null);
   assert.equal(riskFor(withRecord({ age_years: 99 }, { meta: { patient: "12 M" } }), {}).childAge, 12, "the pack's own age comes first");
@@ -2199,7 +2199,7 @@ check("RT3 a watch line that cites an SpO2 the probe-off rule removed is cut; a 
     }
   }
 });
-check("RT4 risky, HDU, high dependency, step-down and risk of surgery answer from the block; an unmatched Night question says Not in this record", () => {
+check("RT4 risky, HDU, high dependency, step-down and risk of surgery answer from the block; an unmatched Night question says Not in the record", () => {
   let seen = 0;
   for (const pk of Object.values(all)) {
     if (!pk.physio.length || pk.manifest.flag !== "real" || !(need().riskFor(pk, {}).sas || need().riskFor(pk, {}).childAge !== null)) continue;
@@ -2208,7 +2208,7 @@ check("RT4 risky, HDU, high dependency, step-down and risk of surgery answer fro
       const a = extractiveAnswer(q, pk).answer;
       assert.ok(/^(?:ICU admission was planned|Surgical Apgar Score|Patient aged)/.test(a), `${pk.manifest.case_id}: ${q}: ${a}`);
     }
-    for (const q of ["Does she need a blanket?", "Does she need an extra pillow?"]) assert.equal(extractiveAnswer(q, pk).answer, "Not in this record.", `${pk.manifest.case_id}: ${q}`);
+    for (const q of ["Does she need a blanket?", "Does she need an extra pillow?"]) assert.equal(extractiveAnswer(q, pk).answer, "Not in the record.", `${pk.manifest.case_id}: ${q}`);
   }
   assert.ok(seen >= 1);
 });
@@ -2296,22 +2296,22 @@ check("R23-2 the choice on ranges is recorded in docs/RISK-SCORES.md", () => {
 });
 const night = (q, pack, context = { cvp: true }) => extractiveAnswer(q, pack, context).answer;
 const speechPack = (lines, meta = {}) => ({ ...withRecord(ICU_RECORD, { meta }), transcript: lines.map((text, i) => ({ id: `l${i}`, t_rel_ms: 5000 + i * 4000, role: "x", text })) });
-check("R24-1 Night: ASA from the header resolver, pressors/blood/labs from the Wanderer resolver with mark and time, else Not in this record", () => {
+check("R24-1 Night: ASA from the header resolver, pressors/blood/labs from the Wanderer resolver with mark and time, else Not in the record", () => {
   const heard = speechPack(["Noradrenaline is running at 5.", "Two bags have gone on.", "I got one ABG."]);
   const bare = withRecord(ICU_RECORD);
   assert.equal(night("What was the ASA?", heard), "ASA 3 (PAC).");
   assert.equal(night("ASA grade?", heard), "ASA 3 (PAC).");
-  assert.ok(/^Norepinephrine given: Yes \(heard \d\d:\d\d:\d\d\)\.$/.test(night("Was noradrenaline used?", heard)), night("Was noradrenaline used?", heard));
+  assert.ok(/^Norepinephrine given: Yes \(Heard in the room \d\d:\d\d:\d\d\)\.$/.test(night("Was noradrenaline used?", heard)), night("Was noradrenaline used?", heard));
   assert.ok(/Norepinephrine given: Yes/.test(night("Any pressors?", heard)));
-  assert.equal(night("Was adrenaline used?", heard), "Not in this record.");
-  assert.equal(night("Was vasopressin used?", heard), "Not in this record.");
-  assert.equal(night("Any pressors?", bare), "Not in this record.");
-  assert.equal(night("Was blood given?", bare), "Red cell units: 2 (OT note).", "the record's units beat speech");
-  assert.equal(night("How many units?", bare), "Red cell units: 2 (OT note).");
-  assert.ok(/^Intra-operative labs: Yes \(heard \d\d:\d\d:\d\d\)\.$/.test(night("Were any labs sent?", heard)));
+  assert.equal(night("Was adrenaline used?", heard), "Not in the record.");
+  assert.equal(night("Was vasopressin used?", heard), "Not in the record.");
+  assert.equal(night("Any pressors?", bare), "Not in the record.");
+  assert.equal(night("Was blood given?", bare), "Red cell units: 2 (Hospital OT note).", "the record's units beat speech");
+  assert.equal(night("How many units?", bare), "Red cell units: 2 (Hospital OT note).");
+  assert.ok(/^Intra-operative labs: Yes \(Heard in the room \d\d:\d\d:\d\d\)\.$/.test(night("Were any labs sent?", heard)));
   assert.ok(/^Intra-operative labs: Yes/.test(night("ABG?", heard)));
-  assert.equal(night("Were any labs sent?", bare), "Not in this record.");
-  assert.equal(night("ABG?", bare), "Not in this record.");
+  assert.equal(night("Were any labs sent?", bare), "Not in the record.");
+  assert.equal(night("ABG?", bare), "Not in the record.");
   const noRecord = withRecord(undefined, {});
   assert.equal(night("Was blood given?", speechPack(["Two bags of blood going to the bank."], {})).replace(/\(.*\)/, "()"), "Red cell units: 2 ().", "record units");
   assert.ok(noRecord);
@@ -2322,13 +2322,13 @@ check("R24-2 Night: odds, score, deterioration and watch-closely questions go to
   const child = withRecord({ age_years: 10, sex: "M" }, { meta: { procedure: "FESS" } });
   for (const q of ["What are the odds of complications?", "Is she likely to deteriorate?"]) assert.ok(/^Patient aged 10\. Adult scores not applied\./.test(night(q, child)), q);
 });
-check("R24-3 Night: no unrelated line is appended or returned; a child's blood loss, a missing transfer and a missing ASA say Not in this record", () => {
+check("R24-3 Night: no unrelated line is appended or returned; a child's blood loss, a missing transfer and a missing ASA say Not in the record", () => {
   const child = speechPack(["Suction is ready and the bleeding is controlled."], { procedure: "FESS" });
   child.meta = { ...child.meta, record: { age_years: 10, sex: "M" } };
-  assert.equal(night("How much blood was lost?", child), "Not in this record.");
+  assert.equal(night("How much blood was lost?", child), "Not in the record.");
   const noTransfer = { ...withRecord({ age_years: 50 }), transcript: [{ id: "l0", t_rel_ms: 5000, role: "x", text: "Enoxaparin will be started after surgery." }] };
-  assert.equal(night("Where did the patient go after surgery?", noTransfer), "Not in this record.");
-  assert.equal(night("What was the ASA?", noTransfer), "Not in this record.");
+  assert.equal(night("Where did the patient go after surgery?", noTransfer), "Not in the record.");
+  assert.equal(night("What was the ASA?", noTransfer), "Not in the record.");
   assert.equal(night("How much blood was lost?", withRecord(ICU_RECORD)), "1800 mL recorded.");
 });
 check("R24-4 the real packs: Night answers agree with the block (ASA, red cells, labs), the child gets no score", () => {
@@ -2337,14 +2337,14 @@ check("R24-4 the real packs: Night answers agree with the block (ASA, red cells,
     const { riskFor, headerAsa } = need();
     const asa = headerAsa(pk);
     const a = night("What was the ASA?", pk, {});
-    assert.equal(a === "Not in this record.", asa === null, `${idOf(pk)} ASA: ${a}`);
+    assert.equal(a === "Not in the record.", asa === null, `${idOf(pk)} ASA: ${a}`);
     const r = riskFor(pk, {});
-    if (r.childAge !== null) { assert.ok(!/Surgical Apgar|%/.test(night("What score did the surgery get?", pk, {}))); assert.equal(night("How much blood was lost?", pk, {}), "Not in this record."); }
+    if (r.childAge !== null) { assert.ok(!/Surgical Apgar|%/.test(night("What score did the surgery get?", pk, {}))); assert.equal(night("How much blood was lost?", pk, {}), "Not in the record."); }
   }
 });
 check("R24-5 the header EBL tile reads the saved note first, only for a Blood loss line with a quantity (r27: heard or typed, one resolver with the block)", () => {
   const ui = readFileSync(join(root, "src/lib/handover/facts.ts"), "utf8");
-  assert.ok(/inputsAt\(pack, now/.test(ui) && /headerAsa\(pack\)/.test(ui));
+  assert.ok(/inputsAt\(pack, now/.test(ui) && /headerAsa\(/.test(ui));
   const { savedEbl, headerAsa } = need();
   assert.equal(savedEbl({ lines: [{ slot: "findings", text: "x 900 mL" }, { slot: "blood_loss", text: "Blood loss 900 mL.", source: "ot_note" }] }).ml, 900);
   assert.equal(savedEbl({ lines: [{ slot: "blood_loss", text: "Blood loss was minimal." }] }), null);
@@ -2361,9 +2361,9 @@ check("R28-1 one blood loss resolver for the tile and the block: a saved Blood l
   const pack = withRecord(ICU_RECORD);
   for (const source of ["ot_note", "heard", undefined]) {
     const saved = { lines: [{ slot: "blood_loss", text: "Blood loss 900 mL", source }] };
-    assert.deepEqual(noteEbl(pack, saved), { ml: 900, source: "ot_note" }, String(source));
+    assert.deepEqual(noteEbl(pack, saved), { ml: 900, source: "surgeon_note" }, String(source));
     const block = resolveInputs(pack, { saved }).ebl;
-    assert.equal(block.ml, 900); assert.equal(block.source, "ot_note");
+    assert.equal(block.ml, 900); assert.equal(block.source, "surgeon_note");
   }
   const heardOnly = { lines: [{ slot: "blood_loss", text: "The bleeding was controlled", source: "heard" }] };
   assert.deepEqual(noteEbl(pack, heardOnly), { ml: 1800, source: "ot_note" }, "a heard sentence with no quantity falls to the record");

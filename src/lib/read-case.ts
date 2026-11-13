@@ -554,9 +554,12 @@ export async function readCase(caseId: string): Promise<CasePack> {
   const proxyFilename = "field-proxy-720p.mp4";
   const proxyAvailable = await exists(join(base, "media", proxyFilename));
   const mediaField = proxyAvailable || fieldClips.some((clip) => clip.available);
+  // The raw export of the hospital record (identifiers, phone and birth-date fields) never goes to the browser.
+  const { raw: _raw, ...recordWithoutRaw } = meta.record ?? {};
+  void _raw;
   return {
     manifest,
-    meta,
+    meta: meta.record ? { ...meta, record: recordWithoutRaw } : meta,
     events: events.map((event) => ({ ...event, label: alarmProse(sentenceLabel(event.label)), note: alarmProse(event.note) })),
     clips: clips.map((clip) => ({ ...clip, title: alarmProse(clip.title), note: alarmProse(clip.note) })),
     timeline,

@@ -96,10 +96,10 @@ const has = (value: unknown) => value !== undefined && value !== null && value !
 
 export const FIELDS: Field[] = [
   { id: "surgeon", label: "Surgeon", ask: ["surgeon"], cover: [{ slot: "surgeon" }, { slot: "surgeon_assistants", match: /(?:^|;\s*)surgeon\s*:/i }] },
-  { id: "assistant", label: "Assistant", ask: ["assistant"], cover: [{ slot: "assistant" }, { slot: "surgeon_assistants", match: /assistant[^:;]*:/i }] },
-  { id: "anaesthetist", label: "Anaesthetist", ask: ["anaesthetist"], cover: [{ slot: "anaesthetist" }, { slot: "surgeon_assistants", match: /anaesthetist\s*:/i }, { slot: "anaesthesia", match: /anaesthetist|anesthetist/i }] },
+  { id: "assistant", label: "Assistant", ask: ["assistant"], cover: [{ slot: "assistant" }, { slot: "surgeon_assistants", match: /assistant[^:;]*:/i }], record: (facts) => has(facts.ot.assistants) },
+  { id: "anaesthetist", label: "Anaesthetist", ask: ["anaesthetist"], cover: [{ slot: "anaesthetist" }, { slot: "surgeon_assistants", match: /anaesthetist\s*:/i }, { slot: "anaesthesia", match: /anaesthetist|anesthetist/i }], record: (facts) => has(facts.ot.anaesthetist) },
   { id: "anaesthesia", label: "Type of anaesthesia", ask: ["anaesthesia", "anaesthesia_airway"], cover: [{ slot: "anaesthesia" }, { slot: "anaesthesia_airway" }] },
-  { id: "preop", label: "Pre-operative diagnosis", ask: ["pre_op_diagnosis", "indication_side", "indication_wound", "diagnosis"], cover: [{ slot: "pre_op_diagnosis" }, { slot: "indication_side" }, { slot: "indication_wound" }] },
+  { id: "preop", label: "Pre-operative diagnosis", ask: ["pre_op_diagnosis", "indication_side", "indication_wound", "diagnosis"], cover: [{ slot: "pre_op_diagnosis" }, { slot: "indication_side" }, { slot: "indication_wound" }], record: (facts) => has(facts.pac.diagnosis) },
   { id: "operation", label: "Operation", ask: ["procedure_performed"], cover: [{ slot: "procedure_performed" }] },
   { id: "findings", label: "Findings", ask: ["findings", "exploration"], cover: [{ slot: "findings" }, { slot: "exploration" }] },
   { id: "steps", label: "Steps", ask: ["steps"], cover: [{ slot: "steps" }, { slot: "approach" }, { slot: "bone_cuts" }, { slot: "extra_procedures" }, { slot: "debridement_irrigation" }, { slot: "bone_dental" }, { slot: "mucosal_repair" }, { slot: "deep_repair" }, { slot: "skin_closure" }] },
@@ -107,7 +107,8 @@ export const FIELDS: Field[] = [
   { id: "specimens", label: "Specimens", ask: ["specimens"], cover: [{ slot: "specimens" }] },
   { id: "drains", label: "Drains", ask: ["drains", "drain", "packing_drain"], cover: [{ slot: "drains" }, { slot: "drain" }, { slot: "packing_drain", match: /drain/i }], record: (facts) => has(facts.drain) },
   { id: "blood_loss", label: "Blood loss", ask: ["blood_loss"], cover: [{ slot: "blood_loss" }] },
-  { id: "blood_given", label: "Blood given", ask: ["blood_given", "transfusion"], cover: [{ slot: "blood_given" }, { slot: "transfusion" }] },
+  // "No blood given" is an answer: false in the record closes the field, as true does.
+  { id: "blood_given", label: "Blood given", ask: ["blood_given", "transfusion"], cover: [{ slot: "blood_given" }, { slot: "transfusion" }], record: (facts) => facts.ot.blood_given === true || facts.ot.blood_given === false || facts.rbcUnits != null },
   { id: "counts", label: "Counts correct", ask: ["counts"], cover: [{ slot: "counts" }] },
   { id: "complications", label: "Complications", ask: ["complications"], cover: [{ slot: "complications" }] },
   { id: "postop_dx", label: "Post-operative diagnosis", ask: ["postop_diagnosis"], cover: [{ slot: "postop_diagnosis" }] },
@@ -144,7 +145,7 @@ const sentence = (value: string) => `${value.trim().replace(/[.!?]+$/, "")}.`;
 const upper = (value: string) => value.replace(/^./, (c) => c.toUpperCase());
 const mlText = (ml: number) => `${ml} mL`;
 
-/** Sentences from the record (the OT note, the PAC, the bed transfer and the old flat keys), each aimed at the slot that holds its field. Source: OT note. */
+/** Sentences from the record (the OT note, the PAC, the bed transfer and the old flat keys), each aimed at the slot that holds its field. Source: the Hospital OT note. */
 export function recordCandidates(sheet: BeatSheet, facts: SurgeonFacts): Candidate[] {
   const out: Candidate[] = [];
   const add = (id: string, ask: string[], line: string | null) => {
@@ -154,7 +155,7 @@ export function recordCandidates(sheet: BeatSheet, facts: SurgeonFacts): Candida
   const named = facts.team.filter((member) => member.name?.trim());
   const roleName = (pattern: RegExp) => named.find((member) => pattern.test(member.role))?.name?.trim();
   const surgeon = facts.ot.surgeon ?? roleName(/^surgeon$/i);
-  const assistant = roleName(/^assistant/i);
+  const assistant = facts.ot.assistants ?? roleName(/^assistant/i);
   const anaesthetist = facts.ot.anaesthetist ?? roleName(/^anaesthetist/i);
   add("surgeon", ["surgeon"], surgeon ? sentence(surgeon) : null);
   add("assistant", ["assistant"], assistant ? sentence(assistant) : null);
@@ -167,7 +168,8 @@ export function recordCandidates(sheet: BeatSheet, facts: SurgeonFacts): Candida
   add("specimens", ["specimens"], facts.ot.specimens ? sentence(upper(facts.ot.specimens)) : null);
   add("drains", ["drains", "drain", "packing_drain"], facts.drain ? sentence(`Drain: ${facts.drain}`) : null);
   add("blood_loss", ["blood_loss"], facts.eblMl != null ? `Blood loss ${mlText(facts.eblMl)}.` : null);
-  add("blood_given", ["blood_given", "transfusion"], facts.rbcUnits != null ? `${facts.rbcUnits} ${facts.rbcUnits === 1 ? "unit" : "units"} of red cells given.` : null);
+  add("blood_given", ["blood_given", "transfusion"], facts.rbcUnits != null ? (facts.rbcUnits === 0 ? "No blood given." : `${facts.rbcUnits} ${facts.rbcUnits === 1 ? "unit" : "units"} of red cells given.`) : facts.ot.blood_given === false ? "No blood given." : facts.ot.blood_given === true ? "Blood given." : null);
+  add("preop", ["pre_op_diagnosis", "indication_side", "indication_wound", "diagnosis"], facts.pac.diagnosis ? sentence(upper(facts.pac.diagnosis)) : null);
   add("complications", ["complications"], facts.ot.complications ? sentence(upper(facts.ot.complications)) : null);
   add("postop_orders", ["postop_plan"], facts.ot.post_op_orders?.length ? facts.ot.post_op_orders.map(sentence).join(" ") : null);
   return out;

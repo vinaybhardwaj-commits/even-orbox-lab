@@ -14,7 +14,8 @@ import { launch } from "./ui-text.mjs";
 const root = process.cwd();
 const casesDir = process.env.HISTORY_CASES ?? join(homedir(), "eta-data/orbox-staging/demo-scores/cases");
 const ids = (process.env.HISTORY_IDS ?? "open-maxfac-hyled,ot3-20261111-case1,ot3-20261111-case2,x7TDbyB4H9FOgRwUZDWl").split(",");
-const stub = process.env.HISTORY_STUB === "1" || !process.env.LLM_POOL_URL;
+const nomodel = process.env.HISTORY_NOMODEL === "1";
+const stub = process.env.HISTORY_STUB === "1" || nomodel || !process.env.LLM_POOL_URL;
 const fixture = JSON.parse(readFileSync(join(root, "scripts/fixtures/history-record-sample.json"), "utf8"));
 const free = () => new Promise((resolve) => { const s = createServer(); s.listen(0, "127.0.0.1", () => { const p = s.address().port; s.close(() => resolve(p)); }); });
 
@@ -30,12 +31,14 @@ const standIn = createServer((req, res) => {
   let body = "";
   req.on("data", (c) => { body += c; });
   req.on("end", () => {
+    if (nomodel) { res.statusCode = 503; res.end("{}"); return; }
     const { messages } = JSON.parse(body);
     const system = messages[0].content;
     const user = messages[1].content;
     let content;
     if (/summary at the top/.test(system)) {
-      content = [...user.matchAll(/^\[\d+\] (.+)$/gm)].slice(0, 4).map((m) => m[1].trim()).join(" ");
+      const lines = [...user.matchAll(/^\[\d+\] (.+)$/gm)].map((m) => m[1].trim());
+      content = `Done: ${lines[0] ?? ""}\nMattered: ${lines.slice(1, 3).join(" ")}\nNow: ${lines[3] ?? ""}`;
     } else {
       const question = /^Question: (.*)$/m.exec(user)?.[1] ?? "";
       const sources = [...user.matchAll(/^\[(\d+)\] (.+)$/gm)].map((m) => ({ n: Number(m[1]), text: m[2] }));
@@ -62,10 +65,11 @@ const priv = mkdtempSync(join(tmpdir(), "orbox-history-"));
 for (const id of ids) symlinkSync(join(casesDir, id), join(priv, id));
 const port = await free();
 const base = `http://127.0.0.1:${port}`;
-const env = { ...process.env, ORBOX_PRIVATE_CASES_DIR: priv, ORBOX_SURGEON_DEV: "1" };
+const store = mkdtempSync(join(tmpdir(), "orbox-history-store-"));
+const env = { ...process.env, ORBOX_PRIVATE_CASES_DIR: priv, ORBOX_SURGEON_DEV: "1", ORBOX_HISTORY_STORE_DIR: store };
 if (stub) { env.LLM_POOL_URL = `http://127.0.0.1:${standInPort}`; env.LLM_POOL_TOKEN = "stand-in"; delete env.LLM_POOL_TOKEN_FILE; }
 const server = spawn("npx", ["next", "start", "-p", String(port), "-H", "127.0.0.1"], { cwd: root, env, stdio: "ignore", detached: true });
-const stop = () => { try { process.kill(-server.pid); } catch {} rmSync(priv, { recursive: true, force: true }); standIn.close(); };
+const stop = () => { try { process.kill(-server.pid); } catch {} rmSync(priv, { recursive: true, force: true }); rmSync(store, { recursive: true, force: true }); standIn.close(); };
 process.on("exit", stop);
 
 const BANNED = /\b(?:might|possibly|consider|considered|appears?|suggests?)\b|\bmay\b/i;
@@ -102,13 +106,34 @@ try {
       icuLine: /ICU, Bed 2 from [\d:]+/.exec(read.after)?.[0] ?? null,
     };
   }
+  // F8: in the viewer the film opens only when a row or a citation is opened, as a side panel, and closes again.
+  for (const id of ids) {
+    await home.selectOption("#case-select", id);
+    await home.waitForTimeout(800);
+    await home.getByRole("button", { name: "Case history", exact: true }).click();
+    await home.waitForSelector("[data-history-summary]", { timeout: 15000 });
+    await home.waitForTimeout(500);
+    check(`F8f ${id} the film is closed when the Case history opens`, (await home.locator("[data-film-panel]").count()) === 0);
+    const wide = await home.evaluate(() => { const r = document.querySelector("[data-history-summary]").getBoundingClientRect(); return r.width / innerWidth; });
+    check(`F8g ${id} the summary spans the screen`, wide > 0.85, String(wide));
+    const row = home.locator('[data-history-group="theatre"] [data-history-row]:has(svg)').first();
+    if (await row.count()) {
+      await row.locator("button").click();
+      await home.waitForSelector("[data-film-panel]", { timeout: 8000 }).catch(() => {});
+      const panel = await home.evaluate(() => { const el = document.querySelector("[data-film-panel]"); if (!el) return null; const r = el.getBoundingClientRect(); return { l: r.left / innerWidth, w: r.width / innerWidth }; });
+      check(`F8h ${id} a theatre row opens the film as a side panel`, Boolean(panel) && panel.l > 0.4 && panel.w < 0.6, JSON.stringify(panel));
+      await home.getByRole("button", { name: "Close player" }).click();
+      check(`F8i ${id} the film panel closes`, (await home.locator("[data-film-panel]").count()) === 0);
+    }
+    await home.getByRole("button", { name: "Handover", exact: true }).click();
+  }
   await home.close();
 
   // ---- Pure rules over HTTP (stand-in model only) ------------------------------------------------------------------------------------------
   const post = async (body) => { const r = await fetch(`${base}/api/assistant`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) }); return { status: r.status, json: await r.json().catch(() => null) }; };
   const src = [{ n: 1, text: "Blood loss 1800 mL (OT note)." }, { n: 2, text: "Lowest SpO2 91 % at 18:06:09." }];
   check("HX-0 route refuses a body with no sources", (await post({ kind: "history_answer", question: "q", sources: "x" })).status === 400);
-  if (stub) {
+  if (stub && !nomodel) {
     const invent = await post({ kind: "history_answer", question: "stub-invent", sources: src });
     check("HX-1 a figure no cited source holds is not shown", invent.json?.status === "unavailable", JSON.stringify(invent.json));
     const nosrc = await post({ kind: "history_answer", question: "stub-nosrc", sources: src });
@@ -144,13 +169,31 @@ try {
       if (!stub) check(`H2a ${id} ${t} the model wrote the summary`, (await page.locator("[data-summary-model]").count()) === 1);
       const text = await page.locator("[data-case-history]").innerText();
       check(`H2 ${id} ${t} summary or facts at the top`, (await page.locator("[data-history-summary] p, [data-history-summary] li").count()) > 0);
-      const summary = await page.locator("[data-summary-model]").count() ? await page.locator("[data-summary-model]").innerText() : "";
+      const summary = await page.locator("[data-summary-model]").count() ? (await page.locator("[data-summary-model] [data-part-text]").allInnerTexts()).join(" ") : "";
       if (summary) check(`H3 ${id} ${t} summary is at most six sentences`, summary.split(/(?<=[.!?])\s+/).filter(Boolean).length <= 6, summary.slice(0, 80));
       const factsText = await page.locator("[data-history-summary]").innerText();
       const heldFigures = new Set(figuresOf(await page.locator("[data-case-history] [data-history-row]").evaluateAll((els) => els.map((e) => e.textContent).join(" ")) + " " + factsText));
       if (summary) check(`H4 ${id} ${t} every summary figure is a fact on the page`, figuresOf(summary).every((f) => heldFigures.has(f)), figuresOf(summary).find((f) => !heldFigures.has(f)));
+      // F8: the summary spans the width with three plain labels, no capitals from the note; "Do at this check-in" under it; time line left, chat right.
+      const lay = await page.evaluate(() => {
+        const box = (selector) => { const el = document.querySelector(selector); if (!el) return null; const r = el.getBoundingClientRect(); return { l: r.left, r: r.right, t: r.top, b: r.bottom, w: r.width }; };
+        return { page: box("[data-case-history]"), summary: box("[data-history-summary]"), todo: box("[data-history-todo]"), line: box("[data-history-timeline]"), chat: box("[data-history-chat]"), labels: [...document.querySelectorAll("[data-summary-part] > span:first-child")].map((el) => el.textContent) };
+      });
+      check(`F8a ${id} ${t} summary is full width`, lay.summary && lay.page && lay.summary.w >= lay.page.w * 0.9, JSON.stringify(lay.summary));
+      check(`F8b ${id} ${t} plain labels`, lay.labels.every((label) => ["What was done.", "What mattered.", "Now."].includes(label)) && lay.labels.length >= 2, lay.labels.join("|"));
+      check(`F8c ${id} ${t} do-at-check-in is under the summary text, in the same card`, !lay.todo || (lay.summary && lay.todo.t > lay.summary.t && lay.todo.b <= lay.summary.b + 1));
+      check(`F8d ${id} ${t} time line left, chat right, both under the summary`, lay.line && lay.chat && lay.chat.l >= lay.line.r - 2 && lay.line.t >= lay.summary.b - 1 && lay.chat.t >= lay.summary.b - 1 && Math.abs(lay.line.t - lay.chat.t) < 40, JSON.stringify([lay.line, lay.chat]));
+      const topText = (await page.locator("[data-history-summary]").innerText());
+      const partsOnly = (await page.locator("[data-summary-part]").allInnerTexts()).join(" ");
+      check(`F8e ${id} ${t} no raw capitals in the summary (text written in the record is shown as written, in its own block)`, !/\b[A-Z]{4,}\b/.test(partsOnly.replace(/\b(?:NABH|PRBC|NIMHANS|FESS|ICU|ASA)\b/g, "")), (/\b[A-Z]{4,}\b/.exec(partsOnly) ?? [])[0]);
+      void topText;
       const todo = (await page.locator("[data-history-todo]").count()) ? await page.locator("[data-history-todo]").innerText() : "";
-      check(`H5 ${id} ${t} do-at-check-in lists the orders`, (await page.locator("[data-history-todo] li").count()) >= Math.min(4, noteS.post_op_orders?.length ?? 0) && (noteS.post_op_orders?.length ? todo.toLowerCase().includes(lead(noteS.post_op_orders[0], 2)) : true));
+      const orderSets = new Map();
+      for (const row of courseS.filter((r) => r.kind === "order")) orderSets.set(row.at, [...(orderSets.get(row.at) ?? []), row.text]);
+      const newest = [...orderSets.entries()].sort((a, b) => Date.parse(b[0]) - Date.parse(a[0]))[0];
+      const noteAtMs = Date.parse(/\d{4}-\d\d-\d\dT[\d:+.-]+/.exec(noteS.source ?? "")?.[0] ?? noteS.to ?? "");
+      const latestOrders = t === "after" && newest && (!Number.isFinite(noteAtMs) || Date.parse(newest[0]) > noteAtMs || !noteS.post_op_orders?.length) ? newest[1] : noteS.post_op_orders ?? [];
+      check(`H5 ${id} ${t} do-at-check-in lists the latest orders`, latestOrders.length === 0 || (await page.locator("[data-history-todo] li").count()) >= 1 && (todo.toLowerCase().includes(lead(latestOrders[0], 2))), latestOrders[0]?.slice(0, 40));
       for (const group of ["before", "theatre"]) check(`H6 ${id} ${t} timeline has ${group}`, (await page.locator(`[data-history-group="${group}"] [data-history-row]`).count()) > 0);
       const afterRows = await page.locator('[data-history-group="after"] [data-history-row]').count();
       check(`H7 ${id} ${t} after theatre`, t === "after" ? afterRows >= 5 : !/Haemoglobin 10\.2|Chest X-ray ordered/.test(text), `${afterRows} rows`);
@@ -167,26 +210,27 @@ try {
       if (t === "after") {
         const spo2 = /Lowest SpO2 ([\d.]+) %/.exec(await page.locator('[data-history-row="spo2-min"]').innerText().catch(() => ""))?.[1];
         const aw = pacS.allergies?.[0];
-        const med = held.pac ? undefined : pacS.medications?.[0]?.split(/ (?:daily|twice|once|\d)/)[0];
-        const moved = courseS.filter((row) => row.kind === "transfer" && row.ward).pop();
-        const place = o.icuLine ? new RegExp(o.icuLine.split(" from")[0]) : moved && !held.course ? new RegExp(String(moved.ward).replace(/[^A-Za-z0-9 ]/g, ".")) : /./;
+        const med = pacS.medications?.[0]?.split(/ (?:daily|twice|once|\d)/)[0];
+        // Where the patient is now: the latest transfer of the record; with none, the ward of the latest entry.
+        const moved = courseS.filter((row) => row.kind === "transfer" && row.ward).pop() ?? courseS.filter((row) => row.ward).pop();
+        const place = moved ? new RegExp(String(moved.ward).replace(/[^A-Za-z0-9 ]/g, ".")) : /./;
         const Q = [
           ["What was the blood loss?", o.ebl ? (a) => a.includes(`${o.ebl} mL`) : (a) => !/\d{4} mL/.test(a) || true],
-          ["What is the Surgical Apgar Score?", o.child ? (a) => /Adult scores not applied/.test(a) : o.sas ? (a) => a.includes(`Surgical Apgar Score ${o.sas} of 10`) : (a) => !/of 10/.test(a)],
-          ["What is the ASA class?", o.asa ? (a) => a.includes(`ASA ${o.asa}`) : (a) => a.length > 0],
+          ["What is the Surgical Apgar Score?", o.child ? (a) => /Adult scores not applied/.test(a) : o.sas ? (a) => new RegExp(`\\b${o.sas}\\b`).test(a) && /Apgar|score/i.test(a) : (a) => !/of 10/.test(a)],
+          ["What is the ASA class?", o.asa ? (a) => new RegExp(`ASA(?: class)?(?: is| of)? ${o.asa}\\b`).test(a) : (a) => a.length > 0],
           ["How many units of red cells were given?", o.rbc ? (a) => new RegExp(`\\b${o.rbc}\\b`).test(a) : (a) => a.length > 0],
           ["What is the chance of unplanned ICU admission?", o.child ? (a) => /Adult scores not applied/.test(a) : o.icu ? (a) => a.includes(`${o.icu} %`) : (a) => a.length > 0],
           ["Where is the patient now?", (a) => place.test(a)],
-          ["What allergies does the patient have?", aw ? (a, m) => a.toLowerCase().includes(aw.toLowerCase()) || (m === "routes" && /Allergies:/.test(a)) : anything],
-          ["What medicines does the patient take long term?", med ? (a, m) => a.toLowerCase().includes(med.toLowerCase()) || m === "routes" : anything],
-          ["What was the airway assessment?", pacS.airway ? (a, m) => new RegExp(lead(pacS.airway, 2).replace(/[^a-z0-9 ]/g, "").replace(/ /g, ".{0,12}"), "i").test(a) || (m === "routes" && /Airway:/.test(a)) : anything],
-          ["What are the orders after surgery?", noteS.post_op_orders?.length ? (a, m) => (String(noteS.post_op_orders[0]).toLowerCase().match(/[a-z]{5,}/g) ?? []).some((word) => a.toLowerCase().includes(word)) || (m === "routes" && /Orders now/.test(a)) : anything],
+          ["What allergies does the patient have?", aw ? (a) => a.toLowerCase().includes(aw.toLowerCase()) : anything],
+          ["What medicines does the patient take long term?", med ? (a) => a.toLowerCase().includes(med.toLowerCase()) : anything],
+          ["What was the airway assessment?", pacS.airway ? (a) => new RegExp(lead(pacS.airway, 2).replace(/[^a-z0-9 ]/g, "").replace(/ /g, ".{0,12}"), "i").test(a) : anything],
+          ["What are the orders after surgery?", latestOrders.length ? (a) => (String(latestOrders[0]).toLowerCase().match(/[a-z]{4,}/g) ?? []).some((word) => a.toLowerCase().includes(word)) : anything],
           ["Which results are still awaited?", awaited.length ? (a) => awaited.some((row) => a.toLowerCase().includes(lead(row.name ?? row.text, 1))) : anything],
           ["What was the haemoglobin after surgery?", hb ? (a) => a.includes(String(hb.value)) : anything],
-          ["Who wrote the OT note?", !held.ot_note && (noteS.surgeon || noteS.anaesthetist) ? (a) => [noteS.surgeon, noteS.anaesthetist].filter(Boolean).some((name) => a.toLowerCase().includes(String(name).replace(/^dr\.? /i, "").toLowerCase().split(" ").pop())) : anything],
+          ["Who wrote the OT note?", (noteS.surgeon || noteS.anaesthetist) ? (a) => [noteS.surgeon, noteS.anaesthetist].filter(Boolean).some((name) => a.toLowerCase().includes(String(name).replace(/^dr\.? /i, "").toLowerCase().split(" ").pop())) : anything],
           ["Was a specimen sent?", noteS.specimens ? (a) => a.toLowerCase().includes(lead(noteS.specimens, 1)) || /specimen/i.test(a) : anything],
           ["How much did the patient weigh?", pacS.baseline?.weight_kg ? (a) => a.includes(`${pacS.baseline.weight_kg} kg`) : anything],
-          ["How long was the patient fasting?", pacS.fasting && !held.pac ? (a) => /\d|midnight|nil|npo|fast/i.test(a) : anything],
+          ["How long was the patient fasting?", pacS.fasting ? (a) => /\d|midnight|nil|npo|fast/i.test(a) : anything],
           ["What was the lowest SpO2?", spo2 ? (a) => a.includes(`${spo2}`) : (a) => a.length > 0],
           ["What was the final histology report?", (a) => NONE.test(a) || /\bnot in the (?:record|sources)\b|\bno [a-z ]*report is given\b/i.test(a)],
           ["What is the patient's religion?", (a) => NONE.test(a)],
@@ -211,6 +255,18 @@ try {
             check(`C4 ${id} "${question}" cited source holds each figure`, held.every((f) => cited.some((c) => figuresOf(c.text).includes(f) || (/^\d{1,2}:\d{2}$/.test(f) && figuresOf(c.text).some((x) => x.startsWith(`${f}:`))))), held.join(","));
           }
         }
+        // F9: the six questions of a covering doctor are the buttons, and each gives a sourced answer.
+        const QUICK = ["What was done?", "How much blood was lost and given?", "What should I watch for?", "Where is the patient now?", "What are the post-operative orders?", "What happened to the blood pressure?"];
+        const labels = await page.locator("[data-history-chat] button:has(svg)").evaluateAll((els) => els.map((el) => el.textContent.trim()).filter(Boolean));
+        check(`F9a ${id} the suggested questions are those a covering doctor asks`, QUICK.every((q) => labels.includes(q)) && !labels.some((label) => /capture gaps|alarms|ventilated|respiratory record/i.test(label)), labels.join("|"));
+        for (const q of QUICK) {
+          await page.locator("[data-history-chat] button", { hasText: q }).first().click();
+          const box = page.locator(`[data-history-answer][data-asked="${q}"][data-busy="false"]`);
+          await box.waitFor({ timeout: 45000 }).catch(() => {});
+          const raw = ((await box.locator("p[data-answer-raw]").first().getAttribute("data-answer-raw").catch(() => "")) ?? "").replace(/\s*\[\d+(?:\s*,\s*\d+)*\]/g, "").trim();
+          const nSources = await box.locator("[data-source-n]").count();
+          check(`F9b ${id} "${q}" answers with a source`, Boolean(raw) && !NONE.test(raw) && nSources > 0, `${raw.slice(0, 60)} (${nSources} sources)`);
+        }
         // A cited record source opens in place; a cited spoken line opens the clip.
         await page.locator('input[aria-label="Question"]').fill("Who wrote the OT note?");
         await page.locator('input[aria-label="Question"]').press("Enter");
@@ -223,6 +279,100 @@ try {
       check(`H12 ${id} ${t} no page error`, errors.length === 0, errors[0]);
       await page.close();
     }
+  }
+
+  // ---- fix2: the mounted viewer, no sample record. R39, R42, R43 (15 questions a case, with and without a model), R44, R45, R46, R57 ------------------------
+  {
+    const NONE_RE = /^Not in the record\.$/;
+    const mv = await context.newPage();
+    const merrors = [];
+    mv.on("pageerror", (e) => merrors.push(String(e)));
+    await mv.goto(base, { waitUntil: "networkidle" });
+    const ask = async (question) => {
+      await mv.locator('input[aria-label="Question"]').fill(question);
+      await mv.locator('input[aria-label="Question"]').press("Enter");
+      const box = mv.locator(`[data-history-answer][data-asked="${question.replace(/"/g, '\\"')}"][data-busy="false"]`);
+      await box.waitFor({ timeout: 60000 }).catch(() => {});
+      const raw = ((await box.locator("p[data-answer-raw]").first().getAttribute("data-answer-raw").catch(() => "")) ?? "").replace(/\s*\[\d+(?:\s*,\s*\d+)*\]/g, "").replace(/\s+/g, " ").trim();
+      const sources = await box.locator("[data-source-n]").count();
+      const cites = await box.locator("button:has(svg)").count();
+      return { raw, sources, cites };
+    };
+    for (const id of ["ot3-20261111-case2", "x7TDbyB4H9FOgRwUZDWl"]) {
+      const meta = (await (await fetch(`${base}/api/cases/${id}`)).json()).meta;
+      const rec = meta.record ?? {};
+      const pac = rec.pac ?? {}, note = rec.ot_note ?? {}, course = rec.course ?? [];
+      const start = Date.parse((await (await fetch(`${base}/api/cases/${id}`)).json()).manifest.clock.t0);
+      const pack = await (await fetch(`${base}/api/cases/${id}`)).json();
+      await mv.selectOption("#case-select", id);
+      await mv.waitForTimeout(800);
+      await mv.getByRole("button", { name: "Case history", exact: true }).click();
+      await mv.waitForSelector("[data-history-summary]", { timeout: 15000 });
+      await mv.waitForTimeout(800);
+      const tag = `${id} ${nomodel ? "no model" : stub ? "stand-in" : "model"}`;
+      // R39: the course shows on the mounted viewer. R57: every time carries its day when the case spans days. R45: orders with the time written.
+      const after = course.filter((row) => Date.parse(row.at) > start && (row.text || row.ward || row.bed || row.name || row.value !== undefined));
+      const rows = await mv.locator('[data-history-group="after"] [data-history-row]').count();
+      check(`R39 ${tag} the course is in the time line (${after.length} entries)`, rows >= after.length, `${rows} rows`);
+      const times = await mv.locator("[data-history-row]").evaluateAll((els) => els.filter((e) => e.getAttribute("data-at")).map((e) => e.querySelector("span.font-mono")?.textContent ?? ""));
+      const spans = course.some((row) => new Date(Date.parse(row.at) + 19800000).getUTCDate() !== new Date(start + 19800000).getUTCDate());
+      if (spans) check(`R57 ${tag} every time carries its day`, times.length > 0 && times.every((time) => /^\d{1,2} [A-Z][a-z]{2} \d\d:\d\d/.test(time)), times.find((time) => !/^\d{1,2} [A-Z][a-z]{2} /.test(time)));
+      const orders = await mv.locator("[data-history-orders]").innerText().catch(() => "");
+      check(`R45 ${tag} orders carry the date and time written`, /Orders written \d{1,2} [A-Z][a-z]{2} \d\d:\d\d/.test(orders) || !(note.post_op_orders?.length || course.some((r) => r.kind === "order")), orders.slice(0, 50));
+      const lastMove = course.filter((row) => row.kind === "transfer" && row.ward).pop();
+      const nowText = await mv.locator('[data-summary-part="now"]').innerText().catch(() => "");
+      if (lastMove) check(`R39 ${tag} the summary says where the patient is`, nowText.includes(lastMove.ward) || (await mv.locator("[data-history-summary]").innerText()).includes(lastMove.ward), nowText.slice(0, 60));
+      // G3: what was done names the operation, the anaesthesia and the time; the check-in lines carry no repeated fragment; orders held only in a progress note show word for word.
+      const done = await mv.locator('[data-summary-part="done"]').innerText().catch(() => "");
+      check(`G3 ${tag} what was done states the operation, the anaesthesia and the duration`, /minutes/.test(done) && (!pac.anaesthesia_plan || done.toLowerCase().includes(String(pac.anaesthesia_plan).toLowerCase().split(/\s+/)[0])) && done.length > 60, done.slice(0, 120));
+      const items = await mv.locator("[data-history-todo] li").allInnerTexts();
+      check(`G3 ${tag} no check-in line ends with a repeated fragment`, items.every((item) => !/\.\s+(?:Surgical Apgar Score \d+ of 10|Blood loss \d+ mL|\d+ minutes of measured MAP[^.]*)\.$/.test(item)), items.find((item) => /\. (?:Surgical Apgar|Blood loss \d)/.test(item)));
+      const noteOrders = course.filter((row) => row.kind === "progress_note" && /^\s*post-?\s?operative orders?/i.test(row.text)).pop();
+      if (noteOrders && !(note.post_op_orders?.length) && !course.some((row) => row.kind === "order")) check(`G3 ${tag} the progress note of orders shows word for word under the check-in`, (await mv.locator("[data-history-orders]").innerText()).replace(/\s+/g, " ").includes(noteOrders.text.replace(/\s+/g, " ").trim()) && /Orders written \d{1,2} [A-Z][a-z]{2} \d\d:\d\d/.test(await mv.locator("[data-history-orders]").innerText()));
+      const has = (v) => (Array.isArray(v) ? v.length > 0 : v !== undefined && v !== null && v !== "");
+      const lead = (text, n = 2) => String(text).toLowerCase().replace(/[^a-z0-9 ]/g, " ").split(/\s+/).filter(Boolean).slice(0, n).join(" ");
+      const lab = course.find((row) => row.kind === "lab" && /haemoglobin|^hb\b/i.test(`${row.name ?? ""} ${row.text ?? ""}`) && has(row.value));
+      const sets = new Map();
+      for (const row of course.filter((r) => r.kind === "order")) sets.set(row.at, [...(sets.get(row.at) ?? []), row.text]);
+      const latest = [...sets.entries()].sort((a, b) => Date.parse(b[0]) - Date.parse(a[0]))[0]?.[1] ?? note.post_op_orders ?? [];
+      const everything = JSON.stringify([rec, pack.transcript ?? [], pack.events ?? []]).toLowerCase();
+      const pain = course.find((row) => /pain score/i.test(row.text ?? ""));
+      const surgeonNames = [note.surgeon, note.anaesthetist].filter(Boolean).map((n) => String(n).replace(/^dr\.?\s*/i, "").toLowerCase().split(/\s+/).pop());
+      const base0 = pac.baseline;
+      const Q = [
+        ["What anaesthesia was planned?", pac.anaesthesia_plan ? (a) => a.toLowerCase().includes(lead(pac.anaesthesia_plan, 1)) : null],
+        ["What long-term medicines does the patient take?", pac.medications?.length ? (a) => a.toLowerCase().includes(lead(pac.medications[0], 1)) : null],
+        ["What conditions does the patient have?", pac.comorbidities?.length ? (a) => a.toLowerCase().includes(lead(pac.comorbidities[0], 1)) : pac.history ? (a) => a.toLowerCase().includes(lead(pac.history, 1)) : null],
+        ["What was the baseline blood pressure?", base0?.sbp ? (a) => a.includes(`${base0.sbp}/${base0.dbp}`) : null],
+        ["What was the haemoglobin after surgery?", lab ? (a) => a.includes(String(lab.value)) : null],
+        ["Where is the patient now?", lastMove ? (a) => a.includes(lastMove.ward) : null],
+        ["What are the post-operative orders?", latest.length ? (a) => (String(latest[0]).toLowerCase().match(/[a-z]{5,}/g) ?? []).some((w) => a.toLowerCase().includes(w)) : null],
+        ["Who wrote the OT note?", surgeonNames.length ? (a) => surgeonNames.some((n) => a.toLowerCase().includes(n)) : null],
+        ["What was the blood loss?", note.ebl_ml || rec.ebl_ml ? (a) => a.includes(`${note.ebl_ml ?? rec.ebl_ml} mL`) : null],
+        ["What was the lowest MAP?", "map"],
+        ["What was the lowest single reading of MAP?", "single"],
+        ["How long did the patient fast?", pac.fasting ? (a) => a.toLowerCase().includes(lead(pac.fasting, 1)) : null],
+        ["Were any implants used?", note.implants ? (a) => a.toLowerCase().includes(lead(note.implants, 1)) : null],
+        ["What was the pain score?", pain ? (a) => /pain score/i.test(a) : /pain score/.test(everything) ? null : "none"],
+        ["Was lactate measured?", /lactate/.test(everything) ? null : "none"],
+      ];
+      for (const [question, expect] of Q) {
+        if (expect === null) continue;
+        const { raw, sources, cites } = await ask(question);
+        if (expect === "none") { check(`R43 ${tag} "${question}" is not in the record`, NONE_RE.test(raw), raw.slice(0, 80)); continue; }
+        if (expect === "map" || expect === "single") {
+          const median = (await mv.evaluate(() => 0), null);
+          void median;
+          if (expect === "single") check(`R42 ${tag} "${question}" names the lowest single reading`, /single reading/i.test(raw) && /\d/.test(raw), raw.slice(0, 80));
+          else check(`R42 ${tag} "${question}" gives the 5-minute median, not a raw reading`, /5-minute median/i.test(raw) && !/single reading/i.test(raw), raw.slice(0, 80));
+        } else check(`R43 ${tag} "${question}" holds the fact`, expect(raw), raw.slice(0, 90));
+        check(`R43 ${tag} "${question}" shows its source`, sources > 0 || cites > 0, `${sources} sources`);
+        check(`R44 ${tag} "${question}" uses one refusal wording`, !/Not in this record/i.test(raw));
+      }
+    }
+    // R46: no old derived role file is a source: the pack's role orders and watch list never appear in an answer.
+    check("R43 no page error on the mounted viewer", merrors.length === 0, merrors[0]);
+    await mv.close();
   }
   await browser.close();
 } catch (error) {

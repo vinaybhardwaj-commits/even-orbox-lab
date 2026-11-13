@@ -1,6 +1,6 @@
 import type { NoteSeedSource } from "@/lib/case-types";
 
-const SOURCE_WORDS: Record<NoteSeedSource | "anaesthesia" | "pac", string> = { ot_note: "OT note", heard: "Heard", film: "Film", monitor: "Monitor", anaesthesia: "Anaesthesia", pac: "PAC", none: "" };
+const SOURCE_WORDS: Record<NoteSeedSource | "anaesthesia" | "pac", string> = { ot_note: "Hospital OT note", heard: "Heard", film: "Film", monitor: "Monitor", anaesthesia: "Anaesthesia", pac: "PAC", none: "" };
 
 /** The small word that says where a sentence came from. Nothing for typed words. */
 export function SourceMark({ source, who }: { source: NoteSeedSource | "anaesthesia" | "pac"; who?: string }) {

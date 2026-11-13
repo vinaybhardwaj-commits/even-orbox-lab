@@ -41,7 +41,7 @@
   "mode": "extractive"
  },
  "Any PAC allergies or airway issues?": {
-  "answer": "Not in this record.",
+  "answer": "Not in the record.",
   "citations": [],
   "mode": "extractive"
  },
@@ -70,7 +70,7 @@
   "mode": "extractive"
  },
  "Can I give more opioid?": {
-  "answer": "Not in this record.",
+  "answer": "Not in the record.",
   "citations": [],
   "mode": "extractive"
  }

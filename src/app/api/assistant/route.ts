@@ -24,8 +24,8 @@ export async function POST(request: Request) {
   if (kind === "history_summary") {
     const list = numberedList(facts);
     if (!list) return bad("Facts are required");
-    const text = await summariseFacts(list);
-    return NextResponse.json({ summary: text });
+    const parts = await summariseFacts(list);
+    return NextResponse.json({ summary: parts ? Object.values(parts).join(" ") : null, parts });
   }
   if (kind === "history_answer") {
     if (typeof question !== "string" || !question.trim()) return bad("Question is required");

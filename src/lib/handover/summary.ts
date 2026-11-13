@@ -8,13 +8,14 @@ import * as answer from "@/lib/note-agent/answer";
 
 export type Reader = "anaesthetist" | "intensivist";
 export const READERS: Reader[] = ["anaesthetist", "intensivist"];
-export const BUCKET_MS = 5 * 60000;
 export const MAX_SENTENCES = 5;
 
 export const storeDir = () => process.env.ORBOX_HANDOVER_STORE_DIR?.trim() || join(tmpdir(), "orbox-handover-store");
 
 const SAFE = /^[A-Za-z0-9._-]{1,80}$/;
-export const cacheKey = (caseId: string, reader: Reader, now: number) => `${caseId}.${reader}.${Math.floor(now / BUCKET_MS)}`;
+/** The summary is held by the hash of the facts it is written from: the same facts give the same text, other facts never reuse it. */
+export const factsDigest = (facts: unknown) => createHash("sha256").update(JSON.stringify(facts)).digest("hex").slice(0, 24);
+export const cacheKey = (caseId: string, reader: Reader, facts: unknown) => `${caseId}.${reader}.${factsDigest(facts)}`;
 
 const HEDGE = /\b(?:may|might|possibly|consider|appears?|suggests?|likely|probably|perhaps)\b/i;
 
@@ -34,6 +35,7 @@ const SYSTEM = [
   "Use only facts in the JSON. State every figure with its unit and time exactly as the JSON gives it. Never add a figure, a name or a diagnosis.",
   "Never write: may, might, possibly, consider, appears, suggests. Skip a fact the JSON does not hold. Never write zero for a missing value.",
   "Reader anaesthetist: lead with airway, ventilation, pressure and what was given. Reader intensivist: lead with what the patient needs in the ICU in the first hour.",
+  "When the facts hold order_of_sentences, write in that order and state no ventilator value.",
   "Output the sentences only.",
 ].join(" ");
 
@@ -47,12 +49,11 @@ async function ask(prompt: string, signal: AbortSignal): Promise<string | null> 
   }
 }
 
-/** The summary sentences for (case, reader, 5-minute bucket): from the folder when held, else from the model. Empty when there is no model or it fails. */
-export async function summaryFor(caseId: string, reader: Reader, now: number, facts: unknown): Promise<string[]> {
+/** The summary sentences for (case, reader, facts): from the folder when held, else from the model. Empty when there is no model or it fails. */
+export async function summaryFor(caseId: string, reader: Reader, facts: unknown): Promise<string[]> {
   if (!SAFE.test(caseId)) return [];
   const dir = storeDir();
-  const key = cacheKey(caseId, reader, now);
-  const digest = createHash("sha256").update(JSON.stringify(facts)).digest("hex").slice(0, 12);
+  const key = cacheKey(caseId, reader, facts);
   const file = join(dir, `${key}.json`);
   try {
     const held = JSON.parse(await readFile(file, "utf8")) as { sentences?: string[] };
@@ -68,7 +69,7 @@ export async function summaryFor(caseId: string, reader: Reader, now: number, fa
     if (process.env.HANDOVER_DEBUG === "1") (await import("node:fs")).appendFileSync(join(tmpdir(), "handover-debug.log"), JSON.stringify({ raw, kept: sentences.length }) + "\n");
     if (sentences.length) {
       await mkdir(dir, { recursive: true });
-      await writeFile(file, JSON.stringify({ case: caseId, reader, bucket: Math.floor(now / BUCKET_MS), digest, sentences }));
+      await writeFile(file, JSON.stringify({ case: caseId, reader, digest: factsDigest(facts), sentences }));
     }
     return sentences;
   } catch (error) {

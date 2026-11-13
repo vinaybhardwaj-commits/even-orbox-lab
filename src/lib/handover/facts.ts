@@ -20,9 +20,9 @@ export type HandoverFacts = {
   now: number;
   moment: Moment;
   caseId: string;
-  z1: { patient: string | null; age: number | null; sex: string | null; operation: string; stage: string; minutes: number | null; discharge: string | null };
-  z2: { asa: string | null; plan: string | null; comorbidities: string[]; medications: string[]; allergies: string[]; airway: string | null; baseline: string | null; fasting: string | null };
-  z3: { tiles: { label: string; value: string }[]; runs: ModeRun[]; marks: Mark[]; from: number; to: number } | null;
+  z1: { patient: string | null; age: number | null; sex: string | null; operation: string; stage: string; minutes: number | null; discharge: string | null; where: string | null; whereSince: string | null; nowAt: string | null };
+  z2: { asa: string | null; plan: string | null; diagnosis: string | null; plannedOperation: string | null; history: string | null; comorbidities: string[]; medications: string[]; allergies: string[]; airway: string | null; baseline: string | null; fasting: string | null };
+  z3: { tiles: { label: string; value: string }[]; off: OffVentilator | null; runs: ModeRun[]; marks: Mark[]; from: number; to: number } | null;
   z4: {
     series: { t: number; map: number | null; hr: number | null; spo2: number | null }[];
     marks: Mark[];
@@ -36,22 +36,30 @@ export type HandoverFacts = {
   z5: { drugs: { text: string; t: number | null }[]; fluids: string[]; blood: string | null; bloodLoss: string | null; urine: string | null; labs: { t: number | null } | null };
   z6: { t: number; text: string }[];
   z7: { ended: boolean; parts: { label: string; value: string; t?: number }[]; scores: Z7Scores | null; lines: { id: string; line: string; basis: string }[] };
-  z8: { destination: string | null; pending: string[]; analgesia: string[]; orders: string[] };
-  course: { t: number; text: string }[];
+  z8: { destination: string | null; destinationLabel: string; pending: string[]; analgesia: string[]; orders: string[] };
+  course: CourseLine[];
 };
+
+/** The patient is off the machine: since when (case ms) and the last values measured while ventilated, with their time. */
+export type OffVentilator = { since: number; sinceClock: string; lastAt: number; lastClock: string; tiles: { label: string; value: string }[] };
+/** One course entry on the course zone: date and time, kind, the whole text. */
+export type CourseLine = { t: number; at: string; kind: string; by: string | null; text: string };
 
 const ANALGESIA = /analges|paracetamol|acetaminophen|tramadol|fentanyl|morphine|diclofenac|ketorolac|ibuprofen|nsaid|opioid|\bpca\b|nerve block|epidural|pain/i;
 /** `step`: the smallest difference that is a change of the set value (readings of FiO₂ and volume drift by less). */
 const SET_KEYS = [
-  { key: "vent_rate", label: "Rate", unit: "/min", step: 1 },
+  { key: "vent_rate", label: "Ventilator rate", unit: "/min", step: 1 },
   { key: "peep", label: "PEEP", unit: "cmH₂O", step: 1 },
-  { key: "fio2", label: "FiO₂", unit: "%", step: 3 },
+  { key: "fio2", label: "FiO₂", unit: "%", step: 5 },
   { key: "vt_insp", label: "Vt", unit: "mL", step: 20 },
 ] as const;
 export const SET_CHANGE_MIN_MS = 60000;
 const MERGE_MS = 30000;
 
-/** Changes of a set value: a value held for at least a minute that differs from the value held before it. Manual and Standby frames are not read. */
+/**
+ * Changes of a set value: a value held for at least a minute that differs, by the step or more, from the value held just before it.
+ * Both values are held. A reading that drifts a little at a time is no change and gets no mark. Manual and Standby frames are not read.
+ */
 export function setChanges(physio: PhysioSample[]): Mark[] {
   const marks: Mark[] = [];
   const frames = physio.filter((row) => row.vent_mode && row.vent_mode !== "Manual" && row.vent_state?.toLowerCase() !== "standby");
@@ -69,7 +77,7 @@ export function setChanges(physio: PhysioSample[]): Mark[] {
     let before: number | null = null;
     for (const group of held) {
       if (before !== null && Math.abs(group.value - before) >= step) marks.push({ t: group.start, label: `${label} ${Math.round(before)} to ${Math.round(group.value)} ${unit}` });
-      if (before === null || Math.abs(group.value - before) >= step) before = group.value;
+      before = group.value;
     }
   }
   return marks;
@@ -113,7 +121,33 @@ function lastOf(physio: PhysioSample[], t: number, key: Exclude<keyof PhysioSamp
   return null;
 }
 
-export type FactsContext = RiskContext & { extras?: LiveExtras | null; draft?: boolean };
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+/** Date and time of case ms `t` on the room clock: "12 Nov 18:57", with the year when `year` is set. Null when t0 cannot be read. */
+export function stampOf(pack: Pick<CasePack, "manifest">, t: number, year = false): string | null {
+  const t0 = pack.manifest.clock.t0;
+  const start = Date.parse(t0);
+  const time = roomClock(pack, t);
+  if (!Number.isFinite(start) || time === null) return null;
+  const zone = /([+-])(\d\d):?(\d\d)$/.exec(t0);
+  const offset = zone ? (zone[1] === "-" ? -1 : 1) * (Number(zone[2]) * 60 + Number(zone[3])) * 60000 : 0;
+  const at = new Date(start + t + offset);
+  return `${at.getUTCDate()} ${MONTHS[at.getUTCMonth()]}${year ? ` ${at.getUTCFullYear()}` : ""} ${time}`;
+}
+
+/** A breath is measured when the EtCO₂ reads 10 mmHg or more. */
+export const BREATH_MMHG = 10;
+/** No breath measured for this long (or the machine in Standby) is "off the ventilator". */
+export const OFF_VENTILATOR_MS = 60000;
+
+/** One figure on every surface: the 5-minute median of risk.ts, named as what it is. */
+export const LOWEST_MAP = "Lowest MAP (5-minute median)";
+export const LOWEST_HR = "Lowest heart rate (5-minute median)";
+
+const KIND_WORDS: Record<RecordCourseEntry["kind"], string> = { transfer: "Move", progress_note: "Progress note", lab: "Result", imaging: "Imaging", order: "Order", vitals: "Vitals", discharge: "Discharge" };
+
+/** `cvpAt`: the time (case ms) of the first reading of the CVP trace, null when there is none. The central line shows from then. */
+export type FactsContext = RiskContext & { extras?: LiveExtras | null; draft?: boolean; cvpAt?: number | null };
 
 export function handoverFacts(pack: CasePack, now: number, context: FactsContext = {}): HandoverFacts {
   const moment = momentOf(pack, now);
@@ -132,6 +166,10 @@ export function handoverFacts(pack: CasePack, now: number, context: FactsContext
   const stage = moment.after ? "After theatre" : moment.ended ? "Table empty" : moment.on === null || now < moment.on ? "Before the patient is on the table" : phase?.label ?? "On the table";
   const minutes = moment.on !== null && moment.until >= moment.on ? Math.round((moment.until - moment.on) / 60000) : null;
   const patientName = text(pack.meta.patient);
+  // Where the patient is now: the latest transfer of the record up to now (a pack with no transfer entry: the move the flat keys state).
+  const courseNow = courseOf(pack).filter((entry) => entry.t <= now);
+  const lastMove = [...courseNow].reverse().find((entry) => entry.kind === "transfer" && (entry.ward || entry.bed));
+  const whereNow = lastMove ? [lastMove.ward, lastMove.bed].filter(Boolean).join(", ") : movedLine(pack, now);
   const z1: HandoverFacts["z1"] = {
     patient: patientName || null,
     age,
@@ -140,18 +178,24 @@ export function handoverFacts(pack: CasePack, now: number, context: FactsContext
     stage,
     minutes,
     discharge: discharged !== null && now > discharged ? clock(discharged) : null,
+    where: moment.after ? whereNow || null : null,
+    whereSince: moment.after && lastMove ? stampOf(pack, lastMove.t) : null,
+    nowAt: stampOf(pack, now, true),
   };
 
   // Z2
   const pac = record.pac ?? null;
   const rolePac = pack.role?.pac;
-  const asaTile = headerAsa(pack);
+  const asaTile = headerAsa(view);
   const base = pac?.baseline;
   const baseline = base ? [base.sbp != null && base.dbp != null ? `BP ${base.sbp}/${base.dbp}` : "", base.hr != null ? `HR ${base.hr}` : "", base.spo2 != null ? `SpO₂ ${base.spo2}%` : "", base.weight_kg != null ? `${base.weight_kg} kg` : ""].filter(Boolean).join(", ") : "";
   const keep = (value: string | null | undefined) => (value && !NONE_WORDS.test(value.trim()) ? value.trim() : null);
   const z2: HandoverFacts["z2"] = {
     asa: asaTile?.text ?? keep(text(pac?.asa) ? `ASA ${text(pac?.asa)}` : text(rolePac?.asa)),
     plan: keep(text(pac?.anaesthesia_plan)),
+    diagnosis: keep(text(pac?.diagnosis)),
+    plannedOperation: keep(text(pac?.planned_operation)),
+    history: keep(text(pac?.history)),
     comorbidities: pac ? list(pac.comorbidities) : list(keep(rolePac?.comorbidities)),
     medications: pac ? list(pac.medications) : list(pack.meta.medications?.filter((item) => keep(item))),
     allergies: pac ? list(pac.allergies) : list(keep(rolePac?.allergies)),
@@ -165,28 +209,44 @@ export function handoverFacts(pack: CasePack, now: number, context: FactsContext
   const vent = hasVentilator(theatre);
   let z3: HandoverFacts["z3"] = null;
   if (vent) {
-    const tiles: { label: string; value: string }[] = [];
+    const agent = extras?.agent?.filter((item) => item.t <= moment.until).sort((a, b) => b.t - a.t)[0];
+    const tilesAt = (rows: PhysioSample[], at: number, ended: boolean, mode: string | null) => {
+      const tiles: { label: string; value: string }[] = [];
+      if (mode) tiles.push({ label: "Mode", value: mode });
+      const add = (label: string, key: Parameters<typeof lastOf>[2], unit: string) => {
+        const value = lastOf(rows, at, key, ended);
+        // A ventilator that is not breathing writes 0: that is no reading. Only PEEP can be 0.
+        if (value !== null && (value !== 0 || key === "peep")) tiles.push({ label, value: `${value} ${unit}` });
+      };
+      add("Ppeak", "ppeak", "cmH₂O");
+      add("Pplat", "pplat", "cmH₂O");
+      add("PEEP", "peep", "cmH₂O");
+      add("Vt", "vt_exp", "mL");
+      add("MV", "mv", "L/min");
+      add("Ventilator rate", "vent_rate", "/min");
+      add("FiO₂", "fio2", "%");
+      add("EtCO₂", "etco2", "mmHg");
+      return tiles;
+    };
     const runs = modeRuns(theatre);
     const running = [...runs].reverse().find((run) => run.mode !== "Standby");
     const mode = moment.ended ? running?.mode ?? null : modeAt(theatre, moment.until);
-    if (mode) tiles.push({ label: "Mode", value: mode });
-    const add = (label: string, key: Parameters<typeof lastOf>[2], unit: string) => {
-      const value = lastOf(theatre, moment.until, key, moment.ended);
-      // A ventilator that is not breathing writes 0: that is no reading. Only PEEP can be 0.
-      if (value !== null && (value !== 0 || key === "peep")) tiles.push({ label, value: `${value} ${unit}` });
-    };
-    add("Ppeak", "ppeak", "cmH₂O");
-    add("Pplat", "pplat", "cmH₂O");
-    add("PEEP", "peep", "cmH₂O");
-    add("Vt", "vt_exp", "mL");
-    add("MV", "mv", "L/min");
-    add("Rate", "vent_rate", "/min");
-    add("FiO₂", "fio2", "%");
-    add("EtCO₂", "etco2", "mmHg");
-    const agent = extras?.agent?.filter((item) => item.t <= moment.until).sort((a, b) => b.t - a.t)[0];
-    if (agent?.name) tiles.push({ label: "Agent", value: agent.name });
-    if (agent?.mac != null) tiles.push({ label: "MAC", value: String(agent.mac) });
-    z3 = { tiles, runs, marks: ventMarks(theatre), from: moment.on ?? theatre[0]?.t ?? 0, to: moment.until };
+    // Off the ventilator: the machine is in Standby, or no breath was measured for 60 s (no EtCO₂, or under 10 mmHg).
+    const lastBreath = [...theatre].reverse().find((row) => row.etco2 != null && row.etco2 >= BREATH_MMHG);
+    const recent = theatre.filter((row) => row.t > moment.until - OFF_VENTILATOR_MS);
+    const standby = modeAt(theatre, moment.until) === "Standby";
+    const isOff = standby || (recent.length > 0 && !recent.some((row) => row.etco2 != null && row.etco2 >= BREATH_MMHG));
+    let off: OffVentilator | null = null;
+    if (isOff && lastBreath) {
+      const upTo = theatre.filter((row) => row.t <= lastBreath.t);
+      const next = theatre.find((row) => row.t > lastBreath.t);
+      const since = next ? next.t : moment.until;
+      off = { since, sinceClock: clock(since), lastAt: lastBreath.t, lastClock: clock(lastBreath.t), tiles: tilesAt(upTo, lastBreath.t, false, modeAt(upTo, lastBreath.t)) };
+    }
+    const tiles = off ? [] : tilesAt(theatre, moment.until, moment.ended, mode);
+    if (!off && agent?.name) tiles.push({ label: "Agent", value: agent.name });
+    if (!off && agent?.mac != null) tiles.push({ label: "MAC", value: String(agent.mac) });
+    z3 = { tiles, off, runs, marks: ventMarks(theatre), from: moment.on ?? theatre[0]?.t ?? 0, to: moment.until };
   }
 
   // Z4
@@ -199,8 +259,10 @@ export function handoverFacts(pack: CasePack, now: number, context: FactsContext
     const marks = pack.events.filter((event) => kinds.has(event.kind) && event.t_start <= moment.until).map((event) => ({ t: event.t_start, label: event.label }));
     const lines: string[] = [];
     if (rows.some((row) => row.art)) lines.push("Arterial line");
-    const central = context.cvp === true || centralLineStated(statementUnits(view, riskContext).filter((unit) => moment.ended || (unit.t !== null && unit.t <= now))) !== null;
-    if (central) lines.push("Central line");
+    // A line shows from the first reading of its trace (arterial pressure, CVP), or from the time the room said it was in.
+    const stated = centralLineStated(statementUnits(view, riskContext).filter((unit) => unit.t !== null && unit.t <= moment.until)) !== null;
+    const traced = typeof context.cvpAt === "number" && context.cvpAt <= moment.until;
+    if (traced || stated) lines.push("Central line");
     z4 = {
       series,
       marks,
@@ -223,11 +285,11 @@ export function handoverFacts(pack: CasePack, now: number, context: FactsContext
   const recBlood = moment.ended ? recordRbc(pack) : null;
   const bloodUnits = recBlood ? recBlood.units : givenBlood(units)?.value ?? null;
   const labs = labsSent(units);
-  const fluidEvents = pack.events.filter((event) => event.kind === "drugs/fluids" && event.t_start <= now).sort((a, b) => b.t_start - a.t_start).slice(0, 3);
+  const fluidEvents = pack.events.filter((event) => event.kind === "drugs/fluids" && event.t_start <= now).sort((a, b) => b.t_start - a.t_start);
   const z5: HandoverFacts["z5"] = {
-    drugs: [...drugs, ...fluidEvents.map((event) => ({ text: event.label, t: event.t_start }))].slice(0, 5),
+    drugs: [...drugs, ...fluidEvents.map((event) => ({ text: event.label, t: event.t_start }))],
     fluids: extras?.fluids?.filter((item) => item.t <= now).map((item) => `${item.text}`) ?? [],
-    blood: bloodUnits !== null ? `${bloodUnits} ${bloodUnits === 1 ? "unit" : "units"} red cells` : null,
+    blood: bloodUnits !== null ? `${bloodUnits} ${bloodUnits === 1 ? "unit" : "units"}` : null,
     bloodLoss: inputs.ebl ? eblWords(inputs.ebl.ml) : null,
     urine: extras?.urine_ml != null ? `${extras.urine_ml} mL` : null,
     labs: labs ? { t: labs.t } : null,
@@ -242,8 +304,8 @@ export function handoverFacts(pack: CasePack, now: number, context: FactsContext
 
   // Z7
   const parts: HandoverFacts["z7"]["parts"] = [];
-  if (inputs.map) parts.push({ label: inputs.map.kind === "cuff" ? "Lowest cuff MAP" : "Lowest MAP", value: `${medianWords(inputs.map.value)} mmHg`, t: inputs.map.t });
-  if (inputs.hr) parts.push({ label: "Lowest heart rate", value: `${medianWords(inputs.hr.value)} per minute`, t: inputs.hr.t });
+  if (inputs.map) parts.push({ label: LOWEST_MAP, value: `${medianWords(inputs.map.value)} mmHg`, t: inputs.map.t });
+  if (inputs.hr) parts.push({ label: LOWEST_HR, value: `${medianWords(inputs.hr.value)} per minute`, t: inputs.hr.t });
   if (inputs.ebl) parts.push({ label: "Blood loss", value: eblWords(inputs.ebl.ml) });
   if (minutes !== null) parts.push({ label: "Minutes on the table", value: `${minutes} min` });
   let scores: Z7Scores | null = null;
@@ -258,30 +320,33 @@ export function handoverFacts(pack: CasePack, now: number, context: FactsContext
       band: risk.band ? bandWords(risk.band) : null,
       icu: icu ? icu.percent : null,
       planned: risk.icuPlanned && risk.childAge === null,
-      after: movedLine(pack, now),
+      // The record's own transfers say where the patient is (Z1 and Z8); the flat key states only the first move.
+      after: courseOf(pack).some((entry) => entry.kind === "transfer") ? null : movedLine(pack, now),
       aged: risk.childAge !== null ? `Patient aged ${risk.childAge}. Adult scores not applied.` : null,
     };
   }
-  const z7: HandoverFacts["z7"] = { ended: moment.ended, parts, scores, lines: firedTriggers(pack, now, { saved: context.saved, cvp: context.cvp }, context.draft === true) };
+  const lines = firedTriggers(pack, now, { saved: moment.ended ? context.saved : null, cvp: context.cvp }, context.draft === true);
+  // T1 states the outcome of the score: the reference line would state it twice.
+  if (scores && lines.some((item) => item.id === "T1")) scores.band = null;
+  const z7: HandoverFacts["z7"] = { ended: moment.ended, parts, scores, lines };
 
   // Z8
-  const course = courseOf(pack).filter((entry) => entry.t <= now);
-  const lastTransfer = [...course].reverse().find((entry) => entry.kind === "transfer" && entry.ward);
-  const destination = movedLine(pack, now)
-    ? movedLine(pack, now)
-    : lastTransfer
-      ? [lastTransfer.ward, lastTransfer.bed].filter(Boolean).join(", ")
-      : icuPlanned(pack) ? "ICU, planned before surgery" : null;
+  const course = courseNow;
+  const destination = whereNow || (icuPlanned(pack) ? "ICU, planned before surgery" : null);
   const orders = moment.ended ? list(record.otNote?.post_op_orders) : [];
   const pending = course.filter((entry) => (entry.kind === "lab" || entry.kind === "imaging") && (entry.value === null || entry.value === undefined || entry.value === "")).map((entry) => `${text(entry.name || entry.text)} (${clock(entry.t)})`);
   const z8: HandoverFacts["z8"] = {
     destination: destination || null,
+    destinationLabel: whereNow && moment.after ? "Now in" : "Destination",
     pending,
     analgesia: orders.filter((order) => ANALGESIA.test(order)),
     orders: orders.filter((order) => !ANALGESIA.test(order)),
   };
 
-  const courseRows = moment.after ? [...course].filter((entry) => entry.t > moment.left).reverse().map((entry) => ({ t: entry.t, text: courseText(entry) })) : [];
+  // The course after theatre, newest first, the whole text of each entry.
+  const courseRows: CourseLine[] = moment.after
+    ? [...course].filter((entry) => entry.t > moment.left).reverse().map((entry) => ({ t: entry.t, at: stampOf(pack, entry.t) ?? clock(entry.t), kind: KIND_WORDS[entry.kind], by: [text(entry.author), text(entry.role)].filter(Boolean).join(", ") || null, text: courseText(entry) }))
+    : [];
 
   return { now, moment, caseId: pack.manifest.case_id, z1, z2, z3, z4, z5, z6, z7, z8, course: courseRows };
 }
@@ -291,7 +356,7 @@ export function courseText(entry: RecordCourseEntry): string {
   const where = [entry.ward, entry.bed].filter(Boolean).join(", ");
   const value = entry.value !== null && entry.value !== undefined && entry.value !== "" ? `${entry.value}${entry.unit ? ` ${entry.unit}` : ""}${entry.flag ? `, ${entry.flag}` : ""}` : "";
   switch (entry.kind) {
-    case "transfer": return `Moved to ${where || text(entry.text)}`;
+    case "transfer": return `Moved to ${where || text(entry.text)}${text(entry.text) && text(entry.text) !== where ? `. ${text(entry.text)}` : ""}`;
     case "lab":
     case "imaging": return [text(entry.name), value].filter(Boolean).join(": ") || text(entry.text);
     case "vitals": return text(entry.text) || [text(entry.name), value].filter(Boolean).join(": ");
