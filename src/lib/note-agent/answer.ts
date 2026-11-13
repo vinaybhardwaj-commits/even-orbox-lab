@@ -71,10 +71,15 @@ type Profile = {
   units?: RegExp;
   /** A person's name answers it. */
   people?: boolean;
+  /** A short reply made only of capitalised words (a bare name) also answers it. Only for the surgeon-mode questions about one person. */
+  lone?: boolean;
 };
 
 const YESNO_ELEMENTS = /^(?:drains?|packing_drain|implants?|specimens?|counts|complications|extra_procedure|ioc|spill|adhesions|calot|extraction)$/;
 const PROFILES: { match: RegExp; profile: Profile }[] = [
+  { match: /^(?:surgeon|assistant|anaesthetist)$/, profile: { people: true, none: true, lone: true, vocab: ["operated", "assisted", "scrub", "registrar", "resident", "fellow", "alone", "myself", "anaesthetist", "anesthetist"] } },
+  { match: /^(?:blood_given|transfusion)$/, profile: { yesNo: true, none: true, units: /\b(?:units?|bags?|pints?|prbc|ml|mls)\b/i, vocab: ["transfused", "prbc", "packed cell", "red cell"] } },
+  { match: /^(?:operation_times)$/, profile: { units: /\d\s*(?:am|pm|a\.m|p\.m|hrs?|hours?|o'clock)|\d{1,2}[:.]\d{2}|\d{3,4}\s*(?:to|till|until|-)/i } },
   { match: /^(?:surgeon_assistants)$/, profile: { people: true, vocab: ["assist", "assisted", "assisting", "scrub", "scrubbed", "nurse", "fellow", "resident", "registrar", "senior", "junior", "alone", "nobody", "no one", "tech", "technician"] } },
   { match: /^(?:anaesthesia|anaesthesia_airway)$/, profile: { vocab: ["ga", "ett", "lma", "tiva", "gas", "sedation", "sedated", "regional", "block", "tube", "tubed", "intubated", "supraglottic", "spinal", "epidural", "csea", "mac", "propofol", "sevoflurane", "isoflurane"] } },
   { match: /^(?:drains?|packing_drain)$/, profile: { yesNo: true, none: true, vocab: ["romovac", "tube drain", "redivac", "suction drain", "corrugated", "penrose", "icd"] } },
@@ -130,6 +135,7 @@ export const rulesAnswer: AnswerJudge = (_question, element, reply) => {
   const hits = termHits(element, text);
   if (hits > 0 && !isRequest(text)) return { answer: true, p: 0.9 };
   if (profile.people && !isRequest(text) && (TITLE_NAME.test(text) || onlyNames(text))) return { answer: true, p: 0.85 };
+  if (profile.lone && plain.length <= 4 && text.replace(/[.,;:!?]+/g, " ").split(/\s+/).filter(Boolean).every((token) => /^(?:\p{Lu}[\p{L}.]*|and|dr|aur)$/u.test(token))) return { answer: true, p: 0.8 };
   if (profile.units && /\d|\b(?:one|two|three|four|five|six|seven|eight|nine|ten|twenty|fifty|hundred|half|quarter)\b/i.test(text) && profile.units.test(text)) return { answer: true, p: 0.9 };
   if ((profile.yesNo || profile.none) && plain.length <= 3 && plain.every((word) => BARE_YES_NO.test(word) || ["not", "any", "all"].includes(word)) && BARE_YES_NO.test(plain[0])) {
     if (profile.yesNo || NEGATIVE_START.test(bare)) return { answer: true, p: 0.8 };

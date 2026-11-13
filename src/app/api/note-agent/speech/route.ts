@@ -1,17 +1,39 @@
 import { speakableLines } from "@/lib/note-agent/extras";
+import { openingLine, surgeonFacts, surgeonLines, withOverlay, type Overlay } from "@/lib/note-agent/surgeon";
+import { readNoteContext, readCase } from "@/lib/read-case";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { speechBase } from "@/lib/speech-base";
 
 export const runtime = "nodejs";
 
 export async function POST(request: Request) {
   let text: unknown;
+  let caseId: unknown;
+  let overlay: unknown;
   try {
-    text = ((await request.json()) as { text?: unknown } | null)?.text;
+    const body = (await request.json()) as { text?: unknown; caseId?: unknown; overlay?: unknown } | null;
+    text = body?.text;
+    caseId = body?.caseId;
+    overlay = body?.overlay;
   } catch {
     return Response.json({ error: "Send a JSON body" }, { status: 400 });
   }
   // Only a spoken line of a sheet in src/lib/note-agent may be voiced. Anything else is refused before the key is looked at.
-  if (typeof text !== "string" || !speakableLines().has(text)) {
+  // The surgeon agent adds its own question lines, and its first line: the patient and the operation of the named case, exactly as the page shows it.
+  let allowed = typeof text === "string" && (speakableLines().has(text) || surgeonLines().has(text));
+  if (!allowed && typeof text === "string" && typeof caseId === "string" && caseId.length < 120) {
+    const found = await readNoteContext(caseId).catch(() => null);
+    if (found) {
+      const pack = await readCase(caseId).catch(() => null);
+      let sample: Overlay | null = null;
+      if (overlay === true && (process.env.NODE_ENV !== "production" || process.env.ORBOX_SURGEON_DEV === "1")) {
+        try { sample = JSON.parse(readFileSync(join(process.cwd(), "scripts/fixtures/surgeon-record-sample.json"), "utf8")) as Overlay; } catch { sample = null; }
+      }
+      allowed = text === openingLine(surgeonFacts(found.manifest, withOverlay(pack?.meta ?? null, caseId, sample)));
+    }
+  }
+  if (typeof text !== "string" || !allowed) {
     return Response.json({ error: "Only a machine-sheet gap line may be spoken" }, { status: 400 });
   }
   if (!process.env.ELEVENLABS_API_KEY) {

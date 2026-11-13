@@ -35,6 +35,9 @@ import {
   type NoteLineEx,
 } from "@/lib/note-agent/extras";
 import { classifyReply } from "@/lib/note-agent/reply";
+import { acceptProposals, answerText, fieldStates, nextFieldQuestion, openingLine, preload, recordCandidates, resolveSurgeonSheet, surgeonFacts, withOverlay, type Overlay, type SurgeonFacts } from "@/lib/note-agent/surgeon";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import type { NoteSeed } from "@/lib/case-types";
 import { readCase, readNoteContext } from "@/lib/read-case";
 import { NoteFileError, loadSession, saveSession } from "@/lib/note-agent-store";
@@ -63,7 +66,13 @@ const sessionKey = (context: Context, sessionId: string) => (context.simulated ?
 const bad = (error: string, status = 400) => Response.json({ error }, { status });
 
 type RequestBody = {
-  action?: "commit" | "sign" | "pick" | "insert" | "edit" | "remove" | "ask" | "dismiss";
+  action?: "commit" | "sign" | "pick" | "insert" | "edit" | "remove" | "ask" | "dismiss" | "open" | "finish";
+  /** The surgeon's note agent: the sheet has a place for every field and the questions follow the field list. */
+  surgeon?: boolean;
+  /** Typed chat asks the next question after every reply; voice asks only after an answer. */
+  mode?: "voice" | "type";
+  /** The /dev route only: made-up record fields from scripts/fixtures/surgeon-record-sample.json. */
+  overlay?: boolean;
   candidateId?: string;
   /** The stable id of a sentence of the note: edit, remove and pick address a sentence by it. */
   lineId?: string;
@@ -76,7 +85,17 @@ type RequestBody = {
   currentState?: NoteAgentState;
 };
 
-type Context = { sheet: BeatSheet; noteCase: string; storeKey: string; simulated: boolean; seed: NoteSeed | null; candidates: Candidate[] };
+type Context = { sheet: BeatSheet; noteCase: string; storeKey: string; simulated: boolean; seed: NoteSeed | null; candidates: Candidate[]; surgeon?: { facts: SurgeonFacts; records: Candidate[] } };
+
+/** The fixture overlay is read only when the caller asks for it and this is not a production server (or the check turns it on). */
+function overlayFor(on: boolean | undefined): Overlay | null {
+  if (!on || (process.env.NODE_ENV === "production" && process.env.ORBOX_SURGEON_DEV !== "1")) return null;
+  try {
+    return JSON.parse(readFileSync(join(process.cwd(), "scripts/fixtures/surgeon-record-sample.json"), "utf8")) as Overlay;
+  } catch {
+    return null;
+  }
+}
 
 /** Proposals come from the pack (seed, transcript, events), never from the request. A pack that cannot be read gives the seed alone. */
 async function candidatesFor(caseId: string, sheet: BeatSheet, seed: NoteSeed | null, manifest: { procedure?: string }): Promise<Candidate[]> {
@@ -90,15 +109,30 @@ async function candidatesFor(caseId: string, sheet: BeatSheet, seed: NoteSeed | 
 }
 
 /** The sheet and seed come from the pack, never from the request. */
-async function contextFor(caseId: string | null | undefined): Promise<Context | null> {
+async function contextFor(caseId: string | null | undefined, surgeon = false, overlay = false): Promise<Context | null> {
   if (!caseId) return null;
   const found = await readNoteContext(caseId);
-  const resolved = found ? resolveSheet(found.manifest) : null;
+  const resolved = found ? (surgeon ? resolveSurgeonSheet(found.manifest) : resolveSheet(found.manifest)) : null;
   if (!found || !resolved) return null;
+  if (surgeon) {
+    const pack = await readCase(caseId).catch(() => null);
+    const meta = withOverlay(pack?.meta ?? null, caseId, overlayFor(overlay));
+    const facts = surgeonFacts(found.manifest, meta);
+    const records = recordCandidates(resolved.sheet, facts);
+    // The record's sentences replace the two summary proposals the plain sheet makes from the same facts.
+    const base = (await candidatesFor(caseId, resolved.sheet, found.seed, found.manifest)).filter((candidate) => candidate.id !== "mprocedure" && candidate.id !== "mteam");
+    return { sheet: resolved.sheet, noteCase: resolved.noteCase, storeKey: resolved.storeKey, simulated: resolved.simulated, seed: found.seed, candidates: [...base, ...records], surgeon: { facts, records } };
+  }
   return { sheet: resolved.sheet, noteCase: resolved.noteCase, storeKey: resolved.storeKey, simulated: resolved.simulated, seed: found.seed, candidates: await candidatesFor(caseId, resolved.sheet, found.seed, found.manifest) };
 }
 
-const startFor = (context: Context) => startState(context.noteCase, context.sheet, context.seed, context.candidates);
+const startFor = (context: Context) => {
+  const start = startState(context.noteCase, context.sheet, context.seed, context.candidates);
+  return context.surgeon ? preload(context.sheet, start, context.surgeon.records) : start;
+};
+
+/** What the surgeon page needs besides the note: the first line and each field's state. */
+const surgeonView = (context: Context, state: NoteAgentState) => context.surgeon ? { opening: openingLine(context.surgeon.facts), fields: fieldStates(context.sheet, state, context.candidates, context.surgeon.facts) } : {};
 
 /** Rebuild from the pack, then take over only what is valid in the client's copy. Used when the server has no session. */
 function safeClientState(context: Context, value: NoteAgentState | undefined): NoteAgentState {
@@ -163,7 +197,7 @@ export async function GET(request: Request) {
   const sessionId = params.get("sessionId");
   if (!sessionId) return bad("sessionId is required");
   if (sessionId.length > MAX_SESSION_ID) return bad("sessionId is too long", 413);
-  const context = await contextFor(params.get("caseId"));
+  const context = await contextFor(params.get("caseId"), params.get("surgeon") === "1", params.get("overlay") === "1");
   if (!context) return Response.json({ error: "This case has no note sheet" }, { status: 404 });
   let stored: Awaited<ReturnType<typeof stateFor>>;
   try {
@@ -172,9 +206,11 @@ export async function GET(request: Request) {
     if (error instanceof NoteFileError) return bad(error.message, 500);
     throw error;
   }
+  const view = stored ? viewFor(stored.state, asksOf(stored, sessionId)) : startFor(context);
   return Response.json({
     // This session's view: its own waiting question and question count.
-    state: stored ? viewFor(stored.state, asksOf(stored, sessionId)) : startFor(context),
+    state: view,
+    ...surgeonView(context, view),
     // True when a note was saved for this case; false when the state is the start of a new one (the risk block reads only a saved note).
     saved: Boolean(stored),
     speech: {
@@ -198,7 +234,7 @@ export async function POST(request: Request) {
   if (body.caseId != null && typeof body.caseId !== "string") return bad("caseId must be text");
   if (body.text != null && typeof body.text !== "string") return bad("text must be text");
   if (body.expectedText != null && typeof body.expectedText !== "string") return bad("expectedText must be text");
-  if (body.action != null && !["commit", "sign", "pick", "insert", "edit", "remove", "ask", "dismiss"].includes(body.action)) return bad("Unknown action");
+  if (body.action != null && !["commit", "sign", "pick", "insert", "edit", "remove", "ask", "dismiss", "open", "finish"].includes(body.action)) return bad("Unknown action");
   if (body.action === "edit" && typeof body.expectedText !== "string") return bad("expectedText is required to edit a sentence");
   if (body.slot != null && typeof body.slot !== "string") return bad("slot must be text");
   if (body.candidateId != null && typeof body.candidateId !== "string") return bad("candidateId must be text");
@@ -209,7 +245,7 @@ export async function POST(request: Request) {
   if (sessionId.length > MAX_SESSION_ID) return bad("sessionId is too long", 413);
   if (typeof body.text === "string" && body.text.length > MAX_TEXT) return bad("text is too long", 413);
 
-  const context = await contextFor(body.caseId);
+  const context = await contextFor(body.caseId, body.surgeon === true, body.overlay === true);
   if (!context) return Response.json({ error: "This case has no note sheet" }, { status: 404 });
   // Every write is made against the version it read. A refused write means another request got in between: redo this one on the fresh note.
   try {
@@ -242,8 +278,24 @@ async function applyOnce(body: RequestBody, sessionId: string, context: Context)
   };
 
   // A signed note is closed: nothing changes.
-  if (baseState.signed && body.action !== "sign") return bad("This note is signed", 409);
-  if (baseState.signed) return Response.json({ state: baseState, say: null, mode: "signed" });
+  if (baseState.signed && body.action !== "sign" && body.action !== "finish") return bad("This note is signed", 409);
+  if (baseState.signed) return Response.json({ state: baseState, say: null, mode: "signed", ...surgeonView(context, baseState) });
+
+  const surgeon = context.surgeon;
+  const typed = body.mode === "type";
+  /** The next question of the field list (surgeon mode) or of the sheet's own rules. */
+  const upNext = (state: NoteAgentState) => (surgeon ? nextFieldQuestion(machineSheet, state, withUnplaced(context.candidates, state), surgeon.facts) : nextQuestion(machineSheet, state, withUnplaced(context.candidates, state)));
+
+  if (body.action === "open") {
+    if (!surgeon) return bad("open is for the surgeon note");
+    // The record goes in the note first; then the first question. A question already waiting is repeated, not counted again.
+    let opened = preload(machineSheet, baseState, surgeon.records);
+    const waiting = opened.pendingQuestionSlot ? machineSheet.slots.find((slot) => slot.id === opened.pendingQuestionSlot) : null;
+    const question = waiting ?? upNext(opened);
+    if (question && question !== waiting) opened = markAsked(opened, question);
+    if (opened !== baseState && !(await persist(opened, priorText))) return null;
+    return Response.json({ state: opened, say: question?.mouth.say ?? null, mode: "keyword", ...surgeonView(context, opened) });
+  }
 
   if (body.action === "pick") {
     let index = -1;
@@ -261,18 +313,20 @@ async function applyOnce(body: RequestBody, sessionId: string, context: Context)
     return Response.json({ state: picked, say: null, mode: "keyword" });
   }
 
-  if (body.action === "sign") {
-    if (unresolvedConflicts(baseState).length) {
+  if (body.action === "sign" || body.action === "finish") {
+    // The end of a surgeon session: what the room speech and the film hold for a field with no sentence goes in the note, then it is saved.
+    const closing = body.action === "finish" && surgeon ? acceptProposals(machineSheet, baseState, withUnplaced(context.candidates, baseState)) : baseState;
+    if (unresolvedConflicts(closing).length) {
       return Response.json({ error: "Pick a value for each row that shows two before signing" }, { status: 409 });
     }
     const signed = {
-      ...baseState,
+      ...closing,
       signed: true,
       pendingQuestionSlot: null,
-      compiledVisualList: compileVisualList(machineSheet, baseState, priorText),
+      compiledVisualList: compileVisualList(machineSheet, closing, priorText),
     };
     if (!(await persist(signed, priorText))) return null;
-    return Response.json({ state: signed, say: null, mode: "signed" });
+    return Response.json({ state: signed, say: null, mode: "signed", ...surgeonView(context, signed) });
   }
 
   const slotQuestions = bySlot(machineSheet) && machineSheet.id !== LAP_SHEET_ID;
@@ -310,8 +364,8 @@ async function applyOnce(body: RequestBody, sessionId: string, context: Context)
     if (!slotQuestions) return Response.json({ state: baseState, say: null, mode: "keyword" });
     const waiting = baseState.pendingQuestionSlot ? machineSheet.slots.find((slot) => slot.id === baseState.pendingQuestionSlot) : null;
     if (waiting?.mouth.say) return Response.json({ state: baseState, say: waiting.mouth.say, mode: "keyword" });
-    const question = nextQuestion(machineSheet, baseState, withUnplaced(context.candidates, baseState));
-    if (!question?.mouth.say) return Response.json({ state: baseState, say: null, mode: "keyword" });
+    const question = upNext(baseState);
+    if (!question?.mouth.say) return Response.json({ state: baseState, say: null, mode: "keyword", ...surgeonView(context, baseState) });
     const asked = markAsked(baseState, question);
     if (!(await persist(asked, priorText))) return null;
     return Response.json({ state: asked, say: question.mouth.say, mode: "keyword" });
@@ -322,14 +376,16 @@ async function applyOnce(body: RequestBody, sessionId: string, context: Context)
   // The cap is per session (per person), not per case.
   if (mine.commits >= MAX_COMMITS) return bad("Too many lines in this session", 413);
   // Filler ("okay", "one second") is nothing for a note: dropped, and a waiting question keeps waiting.
+  const pendingNow = machineSheet.slots.find((slot) => slot.id === baseState.pendingQuestionSlot);
   const kind = slotQuestions ? await classifyReply(machineSheet, baseState, latestCommit) : "dictation";
-  if (kind === "filler") return Response.json({ state: baseState, say: null, mode: "keyword" });
+  if (kind === "filler") return Response.json({ state: baseState, say: surgeon && typed ? (pendingNow?.mouth.say ?? null) : null, mode: "keyword", ...surgeonView(context, baseState) });
   const committedText = [priorText, latestCommit].filter(Boolean).join(" ");
   // On a slot sheet the words said after a question are filed under it only when they are an answer; any other words are placed by
   // their content, or kept in Not placed when they fit nothing, and the question keeps waiting.
   const isAnswer = kind === "answer";
+  const pendingSlot = machineSheet.slots.find((slot) => slot.id === baseState.pendingQuestionSlot);
   let nextState = isAnswer
-    ? answerQuestion(machineSheet, baseState, latestCommit)
+    ? answerQuestion(machineSheet, baseState, surgeon && pendingSlot ? answerText(pendingSlot, latestCommit) : latestCommit)
     : keywordUpdate(machineSheet, baseState, latestCommit, committedText, slotQuestions);
   if (slotQuestions && !isAnswer) {
     const placed = nextState.lines.length !== baseState.lines.length || machineSheet.slots.some((slot) => nextState.slots[slot.id] !== baseState.slots[slot.id]);
@@ -338,7 +394,7 @@ async function applyOnce(body: RequestBody, sessionId: string, context: Context)
   // The lap sheet keeps its own gap rules; every other sheet asks for what its required elements still lack.
   // On a slot sheet a question is asked when the surgeon presses Talk and then follows each answer; free dictation is never interrupted.
   const fallbackGap = slotQuestions
-    ? (isAnswer ? nextQuestion(machineSheet, nextState, withUnplaced(context.candidates, nextState)) : null)
+    ? (isAnswer || (surgeon && typed && !nextState.pendingQuestionSlot) ? upNext(nextState) : null)
     : allowedGap(machineSheet, nextState, committedText, machineSheet.id === LAP_SHEET_ID ? LAP_AGE : 0);
   let selectedGapId: string | null = fallbackGap?.id ?? null;
   let mode: "gateway" | "keyword" = "keyword";
@@ -407,7 +463,8 @@ async function applyOnce(body: RequestBody, sessionId: string, context: Context)
   }
 
   const selectedGap = machineSheet.slots.find((slot) => slot.id === selectedGapId) ?? null;
-  const say = selectedGap?.mouth.say ?? null;
+  // Typed chat: a reply that was not the answer gets the waiting question again, so the chat always has a next line.
+  const say = selectedGap?.mouth.say ?? (surgeon && typed && nextState.pendingQuestionSlot ? (machineSheet.slots.find((slot) => slot.id === nextState.pendingQuestionSlot)?.mouth.say ?? null) : null);
   if (say && selectedGap && nextState.questionsAsked < machineSheet.policy.max_gap_questions_per_session) {
     nextState = {
       ...nextState,
@@ -420,5 +477,5 @@ async function applyOnce(body: RequestBody, sessionId: string, context: Context)
   }
 
   if (!(await persist(nextState, committedText, 1))) return null;
-  return Response.json({ state: nextState, say, mode });
+  return Response.json({ state: nextState, say, mode, ...surgeonView(context, nextState) });
 }
