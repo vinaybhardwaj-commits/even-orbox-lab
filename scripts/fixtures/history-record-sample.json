@@ -1,0 +1,124 @@
+{
+  "_note": "Made-up names and values. Applied on /dev/case-history only, and only for fields the pack lacks. Times are minutes from the case start (rel_start) or from table empty (rel_end); the overlay turns them into ISO times on the pack clock.",
+  "uhid": "SAMPLE-0001",
+  "encounter_id": "SAMPLE-ENC-1",
+  "pac": {
+    "asa": 3,
+    "anaesthesia_plan": "General anaesthesia with an arterial line",
+    "comorbidities": [
+      "Hypertension",
+      "Type 2 diabetes"
+    ],
+    "medications": [
+      "Amlodipine 5 mg daily",
+      "Metformin 500 mg twice daily"
+    ],
+    "allergies": [
+      "Penicillin"
+    ],
+    "airway": "Mallampati 2, mouth opening 4 cm",
+    "baseline": {
+      "sbp": 138,
+      "dbp": 84,
+      "hr": 78,
+      "spo2": 98,
+      "weight_kg": 71
+    },
+    "fasting": "Fasted 8 hours",
+    "investigations": [
+      "Haemoglobin 12.4 g/dL",
+      "Creatinine 0.9 mg/dL"
+    ],
+    "rel_start_min": -240,
+    "source": "PAC by Dr Meera Kulkarni"
+  },
+  "ot_note": {
+    "procedure": "Operation as booked, done under general anaesthesia",
+    "surgeon": "Dr Rohan Deshmukh",
+    "anaesthetist": "Dr Anita Sharma",
+    "findings": "Findings as expected, no surprise",
+    "steps": "Standard steps, wound closed in layers",
+    "drains": "One drain left in",
+    "specimens": "One specimen sent for histology",
+    "implants": "None",
+    "complications": "None noted by the surgeon",
+    "post_op_orders": [
+      "Check the drain output every 4 hours",
+      "Haemoglobin at 06:00",
+      "Paracetamol 1 g every 6 hours",
+      "Keep the head of the bed raised 30 degrees"
+    ],
+    "rel_end_min": 25,
+    "source": "OT note by Dr Rohan Deshmukh"
+  },
+  "course": [
+    {
+      "rel_end_min": 20,
+      "kind": "transfer",
+      "author": "Sister Latha Menon",
+      "role": "nurse",
+      "text": "Shifted from theatre to the recovery unit",
+      "ward": "Recovery",
+      "bed": "Bed 3"
+    },
+    {
+      "rel_end_min": 35,
+      "kind": "vitals",
+      "author": "Sister Latha Menon",
+      "role": "nurse",
+      "text": "Pressure 118/72, pulse 84, SpO2 98 percent on room air"
+    },
+    {
+      "rel_end_min": 60,
+      "kind": "lab",
+      "author": "Lab",
+      "role": "lab",
+      "name": "Haemoglobin",
+      "text": "Haemoglobin after surgery",
+      "value": 10.2,
+      "unit": "g/dL",
+      "flag": "low"
+    },
+    {
+      "rel_end_min": 75,
+      "kind": "lab",
+      "author": "Lab",
+      "role": "lab",
+      "name": "Lactate",
+      "text": "Lactate sent after surgery"
+    },
+    {
+      "rel_end_min": 90,
+      "kind": "transfer",
+      "author": "Sister Latha Menon",
+      "role": "nurse",
+      "text": "Shifted from recovery to the ward",
+      "ward": "Ward 4",
+      "bed": "Bed 12",
+      "only_without_after": true
+    },
+    {
+      "rel_end_min": 150,
+      "kind": "progress_note",
+      "author": "Dr Rohan Deshmukh",
+      "role": "surgeon",
+      "text": "Wound dry, drain 40 mL since arrival, patient awake and in mild pain"
+    },
+    {
+      "rel_end_min": 180,
+      "kind": "order",
+      "author": "Dr Rohan Deshmukh",
+      "role": "surgeon",
+      "text": "Chest X-ray in the morning"
+    },
+    {
+      "rel_end_min": 240,
+      "kind": "imaging",
+      "author": "Radiology",
+      "role": "radiology",
+      "name": "Chest X-ray",
+      "text": "Chest X-ray ordered, report awaited"
+    }
+  ],
+  "discharged_at": null
+}

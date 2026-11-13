@@ -57,7 +57,7 @@ function drainEvent(pack: CasePack) {
     : undefined;
 }
 
-type Found = { answer: string; ids: string[]; extra?: Citation[] };
+type Found = { answer: string; ids: string[]; extra?: Citation[]; /** From the last-resort passage match, not from a named route. */ generic?: boolean };
 
 const normalise = (value: string) => value.toLowerCase().replace(/\s+/g, " ").trim();
 
@@ -613,6 +613,8 @@ const DEST_Q = /\bwhere\b.*\b(?:go|gone|went|taken|shifted|transferred|sent|goin
 /** The Night answers that must agree with the block and the header: ASA, the Wanderer inputs, blood loss, the destination. Null when the question is none of these. */
 function nightInputAnswer(pack: CasePack, q: string): Found | null {
   if (!riskShown(pack) || SAID_Q.test(q)) return null;
+  // A result asked for after surgery or still awaited is not the intra-operative lab input.
+  if (LAB_Q.test(q) && (AFTER_OP.test(q) || /\bawait\w*|\bpending\b|still waiting/.test(q))) return null;
   if (/\basa\b|physical status/.test(q) && !RISK_Q.test(q)) {
     const asa = headerAsa(pack);
     return asa ? { answer: `${asa.text}${asa.source ? ` (${SOURCE_NAME[asa.source]})` : ""}.`, ids: [] } : miss;
@@ -851,6 +853,7 @@ function answerFor(question: string, pack: CasePack): Found {
     ? {
         answer: candidates.map(({ passage }) => passage.answer).join(" "),
         ids: candidates.map(({ passage }) => passage.id).filter(Boolean),
+        generic: true,
       }
     : miss;
 }
@@ -897,7 +900,8 @@ function clean(text: string): string {
     .trim();
 }
 
-export function extractiveAnswer(question: string, pack: CasePack, context: RiskContext = {}): AssistantAnswer {
+/** The routes' answer, and whether it came from the last-resort passage match (no named route answered). */
+export function routedAnswer(question: string, pack: CasePack, context: RiskContext = {}): AssistantAnswer & { generic: boolean } {
   riskContext = context;
   let result: Found;
   try { result = answerFor(question, pack); } finally { riskContext = {}; }
@@ -905,7 +909,13 @@ export function extractiveAnswer(question: string, pack: CasePack, context: Risk
     answer: clean(result.answer) || miss.answer,
     citations: [...result.ids.map((id) => cite(pack, id)).filter((item): item is Citation => Boolean(item)), ...(result.extra ?? [])],
     mode: "extractive",
+    generic: result.generic === true,
   };
+}
+
+export function extractiveAnswer(question: string, pack: CasePack, context: RiskContext = {}): AssistantAnswer {
+  const routed = routedAnswer(question, pack, context);
+  return { answer: routed.answer, citations: routed.citations, mode: routed.mode };
 }
 
 export function retrieveContext(question: string, pack: CasePack) {
