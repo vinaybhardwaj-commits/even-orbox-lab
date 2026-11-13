@@ -80,8 +80,10 @@ const latest = (rows) => rows.map((r) => ({ f: fieldsOf(r), at: "" })).map((x) =
 
 // ---- the mappers ------------------------------------------------------------------------------------------------------------
 const GENERIC = ["_id", "_path", "_doc_id", "_create_time", "_update_time", "_collection_name", "_parent_path", "_parent_id", "_parent_doc_id", "_backfill_version", "x_trace_id", "x_trace_metadata", "uid", "hospital_uid", "facility_id", "fetched_at", "raw_record", "template_json", "template_id", "template_type", "template_version", "g_creation_time", "g_modify_time", "title", "patient_name", "patient_mobile", "patient_age", "patient_gender", "patient_type", "admitting_doctor", "admitting_doctor_id", "current_treating_doctor", "current_treating_doctor_id", "ordering_doctor_name", "ordering_doctor_id", "finalized_by_username", "ward", "bed_no", "modified_at", "role", "module", "specialisation", "specialisation_code", "speciality", "speciality_code", "template_name", "uhid", "encounter_id", "visit_id", "patient_id", "id", "created_at", "updated_at", "modified_at", "created_on", "created_by", "form", "template", "template_name", "date", "status", "version"];
+/** Section titles (TF-, TMP- codes) and "false" values are not facts: never stored. */
+const notFact = (k, v) => /^(TF|TMP)-/i.test(k) || String(text(v) ?? "").toLowerCase() === "false";
 const setRaw = (raw, form, f, used) => {
-  for (const [k, v] of Object.entries(f)) if (!used.has(k) && !GENERIC.includes(k.toLowerCase()) && present(v)) { raw[form] ??= {}; raw[form][k] = v; }
+  for (const [k, v] of Object.entries(f)) if (!used.has(k) && !GENERIC.includes(k.toLowerCase()) && present(v) && !notFact(k, v)) { raw[form] ??= {}; raw[form][k] = v; }
 };
 const compact = (o) => { for (const k of Object.keys(o)) { const v = o[k]; if (v && typeof v === "object" && !Array.isArray(v)) { compact(v); if (!Object.keys(v).length) delete o[k]; } else if (!present(v)) delete o[k]; } return o; };
 
@@ -96,11 +98,28 @@ function mapPac(rows, rec, raw) {
     if (asa !== null && asa >= 1 && asa <= 6) pac.asa = asa;
     const plan = text(get(f, used, "Q8888", "anaesthesia_plan", "anaesthesia_type"));
     if (plan) pac.anaesthesia_plan = plan;
-    for (const [key, names, as] of [["comorbidities", ["comorbidities", "comorbidity"], list], ["medications", ["medications", "long_term_medication"], list], ["allergies", ["allergies", "allergy", "Allergies222"], list], ["investigations", ["investigations"], list], ["airway", ["airway", "mallampati"], text], ["fasting", ["fasting", "npo"], text]]) {
-      const v = as(get(f, used, ...names)); if (v) pac[key] = v;
+    const lines = (v) => { const t = Array.isArray(v) ? text(v) : text(v); return t; };
+    const set = (key, v) => { if (v) pac[key] = v; };
+    for (const [key, names, as] of [["comorbidities", ["comorbidities", "comorbidity"], list], ["investigations", ["investigations"], list], ["fasting", ["Q2D5F", "fasting", "npo"], text], ["diagnosis", ["iu87"], text], ["planned_operation", ["za"], text], ["history", ["Q9D5V2"], text], ["cardiac", ["poiuyt"], text], ["lungs", ["s85da"], text], ["examination", ["OKGS"], text], ["plan", ["QQQWWW_g"], text]]) set(key, as(get(f, used, ...names)));
+    const allergies = ["Allergies220", "Allergies221", "Allergies222", "allergies", "allergy"].flatMap((k) => list(get(f, used, k)) ?? []);
+    if (allergies.length) pac.allergies = [...new Set(allergies)];
+    const meds = [...(list(get(f, used, "Q6D5F")) ?? []), ...(list(get(f, used, "SC85FA")) ?? []), ...(list(get(f, used, "medications", "long_term_medication")) ?? [])];
+    if (meds.length) pac.medications = [...new Set(meds)];
+    const airway = [text(get(f, used, "OKDLKD", "airway", "mallampati")), text(get(f, used, "Others  Specify"))].filter(Boolean);
+    if (airway.length) pac.airway = airway.join(". ");
+    // k8976: a JSON list of { name, value, units }
+    let vitals = [];
+    try { const raw8 = get(f, used, "k8976"); const parsed = typeof raw8 === "string" ? JSON.parse(raw8) : raw8; vitals = Array.isArray(parsed) ? parsed : []; } catch { vitals = []; }
+    const BASE = { "bp(systolic)": "sbp", "bp(diastolic)": "dbp", "pulse rate": "hr", spo2: "spo2", weight: "weight_kg", height: "height_cm", "respiratory rate": "rr", temperature: "temp" };
+    for (const v of vitals) {
+      const key = BASE[String(v?.name ?? "").trim().toLowerCase()]; const n = num(v?.value);
+      if (!key || n === null || n <= 0) continue;
+      (pac.baseline ??= {})[key] = n;
+      if (key === "temp" && text(v.units)) pac.baseline.temp_unit = text(v.units);
     }
     const base = { sbp: num(get(f, used, "sbp", "bp_sys")), dbp: num(get(f, used, "dbp", "bp_dia")), hr: num(get(f, used, "hr", "pulse")), spo2: num(get(f, used, "spo2")), weight_kg: num(get(f, used, "weight_kg", "weight")) };
     for (const [k, v] of Object.entries(base)) if (v !== null && v > 0) (pac.baseline ??= {})[k] = v;
+    void lines;
     const age = num(get(f, used, "Age")); if (age !== null && age > 0 && age < 130) rec.age_years = age;
     if (at) pac.date = at;
     pac.source = `PAC${at ? `, ${at}` : ""}`;
@@ -120,19 +139,29 @@ function mapOtNote(rows, rec, raw) {
     set("procedure", text(get(f, used, "surgery-name", "surgery_name", "procedure")));
     set("from", iso(get(f, used, "ot-from", "ot_from")));
     set("to", iso(get(f, used, "ot-to", "ot_to")));
-    const ebl = num(get(f, used, "cksnc", "ebl_ml"));
-    if (ebl !== null && ebl > 0) note.ebl_ml = ebl;
+    const eblText = text(get(f, used, "cksnc", "ebl_ml"));
+    const ebl = num(eblText);
+    if (ebl !== null && ebl > 0) { note.ebl_ml = ebl; note.ebl_text = eblText; }
+    const given = text(get(f, used, "KSNC"))?.toUpperCase();
+    if (given === "YES") note.blood_given = true; else if (given === "NO") note.blood_given = false;
     set("steps", text(get(f, used, "ot_no")));
     set("surgeon", text(get(f, used, "surgeon", "surgeaon_ot_notes")));
     set("anaesthetist", text(get(f, used, "anaesthetist", "ans")));
-    const parts = ["right-left", "ptnt_position", "pat-a-drap", "incision-plan"].map((k) => text(get(f, used, k))).filter(Boolean);
-    set("steps", [note.steps, parts.length ? parts.join("; ") : null].filter(Boolean).join("\n") || undefined);
-    set("findings", text(get(f, used, "findings")));
+    const assistants = [text(get(f, used, "ot_asst")), text(get(f, used, "assist_notes"))].filter(Boolean);
+    set("assistants", assistants.length ? [...new Set(assistants)].join(", ") : undefined);
+    const side = String(text(get(f, used, "right-left")) ?? "").toLowerCase();
+    set("side", /left/.test(side) ? "left" : /right/.test(side) ? "right" : undefined);
+    set("position", text(get(f, used, "ptnt_position")));
+    set("incision", text(get(f, used, "incision-plan")));
+    const equip = (text(get(f, used, "special-equpiments")) ?? "").split(/\n+/).map((l) => l.trim()).filter((l) => l && !/^\d+\s*[.)]?$/.test(l));
+    set("equipment", equip.length ? equip.join("\n") : undefined);
+    set("findings", text(get(f, used, "opfinf", "findings")));
     set("drains", text(get(f, used, "drains", "drain")));
     set("specimens", text(get(f, used, "specimens")));
     set("implants", text(get(f, used, "implants")));
     set("complications", text(get(f, used, "complications")));
-    const orders = list(get(f, used, "post_op_orders")); if (orders) note.post_op_orders = orders;
+    const orders = (text(get(f, used, "JHBSC", "post_op_orders")) ?? "").split(/\n+/).map((l) => l.trim()).filter(Boolean);
+    if (orders.length) note.post_op_orders = orders;
     if (at) note.source = `OT note, ${at}`;
     setRaw(raw, "ot_note", f, used);
     const u = text(get(f, used, "uhid")); if (u) rec.uhid = u;
@@ -152,12 +181,16 @@ function entriesOf(rows, kind, raw, form) {
   for (const r of rows ?? []) {
     const f = fieldsOf(r);
     const used = new Set();
-    const at = iso(get(f, used, "at", "time", "datetime", "created_at", "transfer_time", "result_time", "date"));
+    const created = iso(get(f, used, "at", "time", "datetime", "created_at", "transfer_time", "result_time", "date"));
+    // The clinical time the doctor stated wins when it falls within 24 hours of the row's creation; else the row time.
+    const stated = kind === "progress_note" ? iso(get(f, used, "progressnote_date_time")) : null;
+    const at = created && stated && Math.abs(Date.parse(stated) - Date.parse(created)) <= 24 * 3600 * 1000 ? stated : created;
     if (!at) { dropped += 1; continue; }
     const e = { at, kind };
-    const author = text(get(f, used, "author", "created_by", "doctor", "user", "created_by_name")); if (author) e.author = author;
+    const author = kind === "transfer" ? null : text(get(f, used, "author", "created_by", "doctor", "user", "created_by_name")); if (author) e.author = author;
     const role = text(get(f, used, "role", "designation", "created_by_role")); if (role) e.role = role;
     const body = text([get(f, used, "text", "progress_note", "T-3"), get(f, used, "T-35")].map(text).filter(Boolean).join("\n") || get(f, used, "note", "remarks", "description")); if (body) e.text = body;
+    if (kind === "transfer") { const why = text(get(f, used, "transfer_reason")); if (why) e.text = why; }
     const ward = text(get(f, used, "ward", "to_ward", "location")); if (ward) e.ward = ward;
     const bed = text(get(f, used, "bed", "to_bed", "bed_no")); if (bed) e.bed = bed;
     const name = text(get(f, used, "name", "test_name", "test", "parameter")); if (name) e.name = name;

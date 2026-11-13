@@ -106,7 +106,14 @@ export type RecordPac = {
   medications?: string[] | null;
   allergies?: string[] | null;
   airway?: string | null;
-  baseline?: { sbp?: number | null; dbp?: number | null; hr?: number | null; spo2?: number | null; weight_kg?: number | null } | null;
+  baseline?: { sbp?: number | null; dbp?: number | null; hr?: number | null; spo2?: number | null; weight_kg?: number | null; height_cm?: number | null; rr?: number | null; temp?: number | null; temp_unit?: string | null } | null;
+  diagnosis?: string | null;
+  planned_operation?: string | null;
+  history?: string | null;
+  cardiac?: string | null;
+  lungs?: string | null;
+  examination?: string | null;
+  plan?: string | null;
   fasting?: string | null;
   investigations?: string[] | null;
   date?: string | null;
@@ -122,6 +129,15 @@ export type RecordOtNote = {
   findings?: string | null;
   steps?: string | null;
   ebl_ml?: number | null;
+  /** The blood loss as written in the note. */
+  ebl_text?: string | null;
+  /** Blood or blood products given (KSNC YES or NO). */
+  blood_given?: boolean | null;
+  side?: "left" | "right" | null;
+  assistants?: string | null;
+  equipment?: string | null;
+  position?: string | null;
+  incision?: string | null;
   drains?: string | null;
   specimens?: string | null;
   implants?: string | null;

@@ -2391,17 +2391,19 @@ function recordProblems(rec) {
     if (typeof p !== "object" || Array.isArray(p)) bad.push("pac: not an object");
     else {
       if (p.asa != null && !(Number.isInteger(p.asa) && p.asa >= 1 && p.asa <= 6)) bad.push("pac.asa: not 1 to 6");
-      for (const k of ["anaesthesia_plan", "airway", "fasting", "date", "source"]) str(`pac.${k}`, p[k]);
+      for (const k of ["anaesthesia_plan", "airway", "fasting", "date", "source", "diagnosis", "planned_operation", "history", "cardiac", "lungs", "examination", "plan"]) str(`pac.${k}`, p[k]);
       for (const k of ["comorbidities", "medications", "allergies", "investigations"]) strList(`pac.${k}`, p[k]);
       if (p.date != null && !isTime(p.date)) bad.push("pac.date: not an ISO time");
-      if (p.baseline != null) for (const k of ["sbp", "dbp", "hr", "spo2", "weight_kg"]) pos(`pac.baseline.${k}`, p.baseline[k]);
+      if (p.baseline != null) for (const k of ["sbp", "dbp", "hr", "spo2", "weight_kg", "height_cm", "rr", "temp"]) pos(`pac.baseline.${k}`, p.baseline[k]);
     }
   }
   if (rec.ot_note != null) {
     const n = rec.ot_note;
     if (typeof n !== "object" || Array.isArray(n)) bad.push("ot_note: not an object");
     else {
-      for (const k of ["procedure", "surgeon", "anaesthetist", "findings", "steps", "drains", "specimens", "implants", "complications", "source"]) str(`ot_note.${k}`, n[k]);
+      for (const k of ["procedure", "surgeon", "anaesthetist", "findings", "steps", "drains", "specimens", "implants", "complications", "source", "ebl_text", "assistants", "equipment", "position", "incision"]) str(`ot_note.${k}`, n[k]);
+      if (n.side != null && !["left", "right"].includes(n.side)) bad.push("ot_note.side: not left or right");
+      if (n.blood_given != null && typeof n.blood_given !== "boolean") bad.push("ot_note.blood_given: not true or false");
       for (const k of ["from", "to"]) { str(`ot_note.${k}`, n[k]); if (n[k] != null && !isTime(n[k])) bad.push(`ot_note.${k}: not an ISO time`); }
       if (n.from && n.to && Date.parse(n.to) < Date.parse(n.from)) bad.push("ot_note: to before from");
       pos("ot_note.ebl_ml", n.ebl_ml); strList("ot_note.post_op_orders", n.post_op_orders);
@@ -2467,7 +2469,8 @@ check("REC3 pull-record on the made-up rows gives a v2 record that passes the sh
   assert.deepEqual(recordProblems(rec), []);
   assert.equal(rec.pac.asa, 3); assert.equal(rec.asa, 3); assert.equal(rec.ot_note.ebl_ml, 1800, "the later OT note version wins");
   assert.equal(rec.ot_note.procedure, "Test craniotomy");
-  assert.deepEqual(Object.keys(rec.raw.ot_note).sort(), ["JHBSC", "KSNC", "opfinf"], "ans is the anaesthetist, the rest stay raw");
+  assert.equal(rec.raw.ot_note, undefined, "KSNC, opfinf, JHBSC and ans are mapped now");
+  assert.equal(rec.ot_note.findings, "b"); assert.deepEqual(rec.ot_note.post_op_orders, ["c"]); assert.equal(rec.ot_note.blood_given, undefined, "a KSNC that is not YES or NO is no value");
   assert.equal(rec.ot_note.anaesthetist, "d");
   assert.equal(rec.raw.pac.ZZ1, "made-up free text");
   assert.equal(rec.course.length, 5, "the progress row with no time is left out");
@@ -2497,6 +2500,31 @@ check("REC4 apply-record merges into the held record (new keys win, nothing drop
   assert.ok(fields["record.course[2026-11-09T08:00:00+05:30]"], "course entry has provenance");
   assert.equal(fields["record.asa"].source, "PAC, new");
   assert.ok(existsSync(join(work, "c1/meta.json.before-record")));
+});
+
+await checkAsync("REC6 pull-record on the real export files (when present): codes mapped as ruled, no section titles or false values kept, transfers one entry per row", async () => {
+  const mb = join(homedir(), "eta-data/orbox-staging/demo-record/metabase");
+  const { pullCase } = await import(join(root, "scripts/pull-record.mjs"));
+  const count = (id, form) => { const f = join(mb, id, `${form}.json`); return existsSync(f) ? JSON.parse(readFileSync(f, "utf8")).length : 0; };
+  let seen = 0;
+  for (const id of existsSync(mb) ? readdirSync(mb) : []) {
+    const { record: rec } = pullCase(join(mb, id));
+    seen += 1;
+    assert.deepEqual(recordProblems(rec), [], id);
+    assert.equal(rec.course.filter((e) => e.kind === "transfer").length, count(id, "transfers"), `${id}: one transfer entry per row`);
+    for (const form of Object.values(rec.raw ?? {})) for (const [code, v] of Object.entries(form)) { assert.ok(!/^(TF|TMP)-/i.test(code), code); assert.notEqual(String(v).toLowerCase(), "false", code); }
+    for (const code of ["CSJBCJS", "cknck"]) assert.ok(!rec.ot_note?.[code]);
+    if (count(id, "pac")) {
+      assert.ok(rec.pac.baseline.sbp && rec.pac.baseline.dbp && rec.pac.baseline.hr, `${id}: baseline`);
+      assert.ok(rec.pac.airway, `${id}: airway`); assert.ok(rec.pac.allergies?.length, `${id}: allergies`);
+      assert.ok(["left", "right"].includes(rec.ot_note.side), `${id}: side`);
+      assert.equal(rec.course.filter((e) => e.kind === "transfer").length, 2, `${id}: two transfers`);
+      assert.equal(rec.pac.comorbidities, undefined, "no review-of-systems text code: comorbidities stay empty");
+    } else {
+      assert.ok(rec.ot_note.findings, `${id}: findings`); assert.ok(rec.ot_note.post_op_orders?.length, `${id}: post-op orders`);
+    }
+  }
+  void seen;
 });
 
 console.log(failures ? `\n${failures} check(s) FAILED` : "\nall checks passed");
