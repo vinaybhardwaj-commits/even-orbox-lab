@@ -1,0 +1,23 @@
+{
+ "caseId": "fixture-bad",
+ "source": "film-only read",
+ "model": "fixture-model",
+ "clips": [
+  {
+   "id": "a",
+   "file": "a.mp4",
+   "captions": [
+    {
+     "t_start_s": 0,
+     "t_end_s": 30,
+     "text": "The surgeon said the forceps may hold the cut edge of the cheek while suction clears the blood."
+    },
+    {
+     "t_start_s": 29,
+     "t_end_s": 33,
+     "text": "Suction was used."
+    }
+   ]
+  }
+ ]
+}
