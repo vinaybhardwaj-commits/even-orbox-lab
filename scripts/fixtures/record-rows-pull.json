@@ -1,0 +1,17 @@
+{
+  "pac": [{ "uhid": "UH000001", "encounter_id": "ENC-1", "created_at": "2026-11-10 11:11:00", "component_json": "{\"WWW8S\":\"3\",\"Q8888\":\"General anaesthesia\",\"ZZ1\":\"made-up free text\",\"comorbidities\":\"Hypertension; Type 2 diabetes\",\"sbp\":\"142\",\"dbp\":\"86\",\"hr\":\"78\",\"weight\":\"72\"}" }],
+  "ot_note": [
+    { "uhid": "UH000001", "updated_at": "2026-11-11 20:00:00", "component_json": "{\"surgery-name\":\"Draft name\",\"cksnc\":\"900 ml\"}" },
+    { "uhid": "UH000001", "updated_at": "2026-11-11 21:51:00", "component_json": "{\"surgery-name\":\"Test craniotomy\",\"ot-from\":\"2026-11-11 18:00\",\"ot-to\":\"2026-11-11 21:40\",\"cksnc\":\"1800 ml\",\"KSNC\":\"a\",\"ot_no\":\"Made-up narrative.\",\"opfinf\":\"b\",\"JHBSC\":\"c\",\"ans\":\"d\",\"blank\":\"\"}" }
+  ],
+  "progress": [
+    { "created_at": "2026-11-12 08:00:00", "created_by": "Dr Test One", "role": "Resident", "component_json": "[{\"code\":\"text\",\"value\":\"Made-up progress note, day 1.\"},{\"code\":\"XQ1\",\"value\":\"x\"}]" },
+    { "created_at": "2026-11-11 23:30:00", "created_by": "Dr Test Two", "text": "Made-up note, night of surgery." },
+    { "created_at": "", "text": "No time, dropped." }
+  ],
+  "transfers": [
+    { "at": "2026-11-11 22:59:41", "ward": "ICU", "bed": "Bed 2", "type": "transfer" },
+    { "at": "2026-11-14 10:00:00", "ward": "Ward 5", "bed": "12", "type": "discharge" }
+  ],
+  "labs": [{ "result_time": "2026-11-12 06:00:00", "test_name": "Hb", "value": "10.4", "unit": "g/dL", "flag": "L" }]
+}

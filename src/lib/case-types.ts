@@ -86,6 +86,82 @@ export type CaseRecord = {
   icu_planned?: boolean | null;
   after?: { icu_transfer_at?: string | null; ward?: string | null; bed?: string | null; reason?: string | null } | null;
   procedure_from_note?: string | null;
+  // ---- Record contract v2. Every field optional; empty means missing, never 0 or "". ----
+  uhid?: string | null;
+  encounter_id?: string | null;
+  pac?: RecordPac | null;
+  ot_note?: RecordOtNote | null;
+  /** Post-operative course in time order (oldest first). */
+  course?: RecordCourseEntry[] | null;
+  /** ISO time of discharge; null while the patient is in hospital. */
+  discharged_at?: string | null;
+  /** Hospital fields the puller could not map, kept by form and field code so nothing is lost. */
+  raw?: Record<string, unknown> | null;
+};
+
+export type RecordPac = {
+  asa?: number | null;
+  anaesthesia_plan?: string | null;
+  comorbidities?: string[] | null;
+  medications?: string[] | null;
+  allergies?: string[] | null;
+  airway?: string | null;
+  baseline?: { sbp?: number | null; dbp?: number | null; hr?: number | null; spo2?: number | null; weight_kg?: number | null; height_cm?: number | null; rr?: number | null; temp?: number | null; temp_unit?: string | null } | null;
+  diagnosis?: string | null;
+  planned_operation?: string | null;
+  history?: string | null;
+  cardiac?: string | null;
+  lungs?: string | null;
+  examination?: string | null;
+  plan?: string | null;
+  fasting?: string | null;
+  investigations?: string[] | null;
+  date?: string | null;
+  source?: string | null;
+};
+
+export type RecordOtNote = {
+  procedure?: string | null;
+  surgeon?: string | null;
+  anaesthetist?: string | null;
+  from?: string | null;
+  to?: string | null;
+  findings?: string | null;
+  steps?: string | null;
+  ebl_ml?: number | null;
+  /** The blood loss as written in the note. */
+  ebl_text?: string | null;
+  /** Blood or blood products given (KSNC YES or NO). */
+  blood_given?: boolean | null;
+  side?: "left" | "right" | null;
+  assistants?: string | null;
+  equipment?: string | null;
+  position?: string | null;
+  incision?: string | null;
+  drains?: string | null;
+  specimens?: string | null;
+  implants?: string | null;
+  complications?: string | null;
+  post_op_orders?: string[] | null;
+  source?: string | null;
+};
+
+export type RecordCourseKind = "transfer" | "progress_note" | "lab" | "imaging" | "order" | "vitals" | "discharge";
+
+export type RecordCourseEntry = {
+  /** ISO time. */
+  at: string;
+  kind: RecordCourseKind;
+  author?: string | null;
+  role?: string | null;
+  text?: string | null;
+  ward?: string | null;
+  bed?: string | null;
+  /** Lab or vitals name, with value and unit. */
+  name?: string | null;
+  value?: string | number | null;
+  unit?: string | null;
+  flag?: "high" | "low" | null;
 };
 
 export type CaseEvent = {
