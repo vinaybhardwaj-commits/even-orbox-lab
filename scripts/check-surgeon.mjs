@@ -1,0 +1,202 @@
+#!/usr/bin/env node
+// Surgeon note checks against a production build (next build --webpack first).
+// Starts its own `next start` with the four demo cases linked into a temporary private-cases folder.
+// A scripted typed session on each case must reach a complete note without asking for a field the record holds.
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
+import { join } from "node:path";
+import { launch } from "./ui-text.mjs";
+
+const root = process.cwd();
+const port = Number(process.env.PORT ?? 43512);
+const url = `http://127.0.0.1:${port}`;
+const casesDir = process.env.SURGEON_CASES ?? join(homedir(), "eta-data/orbox-staging/demo-scores/cases");
+const IDS = ["x7TDbyB4H9FOgRwUZDWl", "open-maxfac-hyled", "ot3-20261111-case1", "ot3-20261111-case2"];
+const work = mkdtempSync(join(tmpdir(), "orbox-surgeon-"));
+const priv = join(work, "private");
+mkdirSync(priv);
+for (const id of IDS) symlinkSync(join(casesDir, id), join(priv, id));
+const shots = join(root, ".bc/shots");
+mkdirSync(shots, { recursive: true });
+
+// The model route stays off here so the run is the same every time; the rules classify the replies.
+let server = null;
+let failed = 0;
+const killServer = () => { if (server) { try { process.kill(-server.pid); } catch { /* gone */ } server = null; } };
+/** A fresh server with an empty note store: a saved note stays saved, so each phase starts its own. */
+async function boot(tag) {
+  killServer();
+  server = spawn("npx", ["next", "start", "-p", String(port), "-H", "127.0.0.1"], {
+    cwd: root, detached: true, stdio: "ignore",
+    env: { ...process.env, ORBOX_PRIVATE_CASES_DIR: priv, ORBOX_NOTE_STORE_DIR: join(work, `store-${tag}`), ORBOX_SURGEON_DEV: "1", NOTE_ANSWER_MODEL_OFF: "1", JEV_API_KEY: "" },
+  });
+  await new Promise((r) => setTimeout(r, 1500));
+  for (let i = 0; i < 120; i += 1) {
+    try { if ((await fetch(`${url}/api/cases/${IDS[0]}`)).ok) return; } catch { /* not up yet */ }
+    await new Promise((r) => setTimeout(r, 500));
+  }
+  throw new Error("server did not start");
+}
+const stop = () => { killServer(); rmSync(work, { recursive: true, force: true }); };
+process.on("exit", stop);
+
+async function check(name, fn) {
+  try { await fn(); console.log(`ok   ${name}`); } catch (error) { failed += 1; console.log(`FAIL ${name}\n     ${error.message}`); }
+}
+const post = async (body) => {
+  const res = await fetch(`${url}/api/note-agent`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+  return { status: res.status, json: await res.json() };
+};
+const get = async (caseId, sessionId, overlay) => (await fetch(`${url}/api/note-agent?caseId=${caseId}&sessionId=${sessionId}&surgeon=1${overlay ? "&overlay=1" : ""}`)).json();
+const metaOf = (id) => JSON.parse(readFileSync(join(casesDir, id, "meta.json"), "utf8"));
+const sheetFiles = ["tkr-beat-sheet.json", "open-facial-repair-beat-sheet.json", "generic-operative-note-sheet.json"];
+const sheets = Object.fromEntries(sheetFiles.map((f) => { const s = JSON.parse(readFileSync(join(root, "lib/note-agent", f), "utf8")); return [s.id, s]; }));
+
+// What the surgeon types for each question. A slot not listed gets a sentence made of the slot's own words.
+const REPLY = {
+  surgeon: "Dr Test Surgeon", assistant: "Dr Test Assistant", anaesthetist: "Dr Test Anaesthetist",
+  blood_loss: "Blood loss 300 mL.", blood_given: "No blood given.", operation_times: "It started at 10:00 and ended at 12:00.",
+  counts: "Counts correct.", complications: "None.", drains: "No drain.", drain: "No drain.", packing_drain: "No drain.", specimens: "No specimen sent.", implants: "No implant.", implant: "No implant.",
+  steps: "The incision was made, the lesion was dissected and the wound was closed in layers.",
+  postop_plan: "Post-operative plan: analgesia and review in the ward.", postop_diagnosis: "Post-operative diagnosis same as before.",
+  anaesthesia: "General anaesthesia with an oral tube.", anaesthesia_airway: "General anaesthesia with an oral tube.",
+};
+const own = (sheetId, slotId) => {
+  const slot = sheets[sheetId]?.slots.find((s) => s.id === slotId);
+  const terms = (slot?.listen ?? []).slice(0, 2);
+  return terms.length ? `The ${terms.join(" and ")} was as planned and nothing unusual.` : "Done as planned.";
+};
+
+/** One typed session to the end. Returns what was asked and the final note. */
+async function session(caseId, tag, overlay = false) {
+  const base = { sessionId: `surgeon-${tag}`, caseId, surgeon: true, mode: "type", ...(overlay ? { overlay: true } : {}) };
+  const opened = await post({ ...base, action: "open" });
+  assert.equal(opened.status, 200, JSON.stringify(opened.json));
+  const held = new Set(opened.json.state.lines.filter((l) => l.slot !== "packing_drain" || /drain/i.test(l.text)).map((l) => l.slot));
+  const asked = [];
+  let reply = opened.json;
+  let guard = 0;
+  while (reply.state.pendingQuestionSlot && guard++ < 60) {
+    const slot = reply.state.pendingQuestionSlot;
+    assert.ok(!held.has(slot), `${caseId}: asked for ${slot}, which the note already held when it opened`);
+    asked.push(slot);
+    const text = REPLY[slot] ?? own(reply.state.sheetId, slot);
+    const res = await post({ ...base, text });
+    assert.equal(res.status, 200, `${slot}: ${JSON.stringify(res.json)}`);
+    assert.notEqual(res.json.state.pendingQuestionSlot, slot, `${caseId}: the reply to ${slot} was not taken as the answer (${text})`);
+    reply = res.json;
+  }
+  assert.ok(guard < 60, `${caseId}: the questions did not end`);
+  return { opened: opened.json, asked, last: reply };
+}
+
+await boot("a");
+for (const id of IDS) {
+  await check(`${id}: the first line names the patient and the operation as facts; no confirmation is asked`, async () => {
+    const meta = metaOf(id);
+    const opened = (await post({ sessionId: `surgeon-first-${id}`, caseId: id, surgeon: true, mode: "type", action: "open" })).json;
+    assert.ok(opened.opening.includes(meta.patient), "patient");
+    const operation = meta.record?.procedure_from_note ?? meta.procedure;
+    assert.ok(opened.opening.includes(operation.replace(/[.!?]+$/, "")), `operation: ${opened.opening}`);
+    assert.ok(!/\b(?:is this|confirm|correct\?|right\?)/i.test(`${opened.opening} ${opened.say ?? ""}`));
+    assert.ok(opened.say && !/patient|booking|confirm/i.test(opened.say), `first question: ${opened.say}`);
+  });
+
+  await check(`${id}: a typed session reaches a complete note and never asks for a field the record holds`, async () => {
+    const meta = metaOf(id);
+    const { opened, asked, last } = await session(id, `typed-${id}`);
+    const record = meta.record ?? {};
+    const has = (slot) => opened.state.lines.some((l) => l.slot === slot);
+    // fields the record holds: blood loss and red cells (meta.record), drain, a named surgeon
+    if (record.ebl_ml != null) assert.ok(!asked.includes("blood_loss"), "blood loss is in the record");
+    if (record.rbc_units != null) assert.ok(!asked.some((s) => s === "blood_given" || s === "transfusion"), "red cells are in the record");
+    if (record.drain) assert.ok(!asked.some((s) => ["drains", "drain", "packing_drain"].includes(s)), "the drain is in the record");
+    if (meta.team?.some((m) => /^surgeon$/i.test(m.role) && m.name)) assert.ok(!asked.includes("surgeon"), "the surgeon is named in the record");
+    if (record.ebl_ml == null && meta.ebl == null) assert.ok(asked.includes("blood_loss"), "blood loss is asked when nothing holds it");
+    assert.ok(has("procedure_performed"), "the operation is in the note from the start");
+    // finish: every field has a value
+    const done = await post({ sessionId: `surgeon-typed-${id}`, caseId: id, surgeon: true, mode: "type", action: "finish" });
+    assert.equal(done.status, 200, JSON.stringify(done.json));
+    assert.ok(done.json.state.signed, "saved");
+    const open = done.json.fields.filter((f) => f.status !== "note");
+    assert.deepEqual(open, [], `fields without a value: ${JSON.stringify(open)}`);
+    const fresh = await get(id, `surgeon-typed-${id}`);
+    assert.ok(fresh.state.signed && fresh.saved, "the saved note reads back");
+    assert.ok(last.state.lines.length > 0);
+  });
+}
+
+await boot("b");
+await check("fixture overlay (the /dev route only): record fields from the overlay are not asked; without the flag they are", async () => {
+  const id = "ot3-20261111-case1";
+  const withOverlay = await session(id, "overlay", true);
+  const without = await session("x7TDbyB4H9FOgRwUZDWl", "no-overlay", false);
+  for (const slot of ["surgeon", "findings", "specimens"]) {
+    assert.ok(!withOverlay.asked.includes(slot), `${slot} asked despite the overlay`);
+  }
+  assert.ok(without.asked.includes("surgeon"), `no overlay, so the surgeon is asked: ${without.asked}`);
+  assert.ok(withOverlay.opened.opening.includes("Test Patient"));
+});
+
+await boot("c");
+await check("the overlay is refused on a production server unless the check turns it on (route code)", async () => {
+  const page = readFileSync(join(root, "src/app/dev/surgeon-note/page.tsx"), "utf8");
+  assert.ok(/NODE_ENV !== "production" \|\| process\.env\.ORBOX_SURGEON_DEV/.test(page));
+});
+
+await check("saving Blood loss 900 mL by typing is a Blood loss line the tile and block read (as R28 expects)", async () => {
+  const id = "ot3-20261111-case1";
+  const base = { sessionId: "surgeon-r28", caseId: id, surgeon: true, mode: "type" };
+  const res = await post({ ...base, text: "Blood loss 900 mL." });
+  assert.equal(res.status, 200);
+  const lines = res.json.state.lines.filter((l) => l.slot === "blood_loss");
+  assert.ok(lines.some((l) => /900 mL/.test(l.text)), JSON.stringify(lines));
+  const saved = await post({ ...base, action: "finish" });
+  assert.ok(saved.json.state.signed);
+  const plain = await (await fetch(`${url}/api/note-agent?caseId=${id}&sessionId=surgeon-r28`)).json();
+  assert.ok(plain.state.lines.some((l) => l.slot === "blood_loss" && /900 mL/.test(l.text)), "the plain reader sees the same line");
+});
+
+await check("voice requests are unchanged: the same call without surgeon mode gives the plain sheet and the plain first question", async () => {
+  const id = "ot3-20261111-case2";
+  const res = await post({ sessionId: "plain-voice", caseId: id, action: "ask" });
+  assert.equal(res.status, 200);
+  assert.equal(res.json.opening, undefined);
+  assert.equal(res.json.fields, undefined);
+});
+
+await boot("d");
+await check("browser: /dev/surgeon-note shows the first line, types an answer, switches to voice and back, keeps the session", async () => {
+  const browser = await launch();
+  try {
+    for (const id of IDS) {
+      const page = await browser.newPage({ viewport: { width: 1180, height: 820 } });
+      await page.goto(`${url}/dev/surgeon-note?case=${id}&mode=type`, { waitUntil: "networkidle" });
+      await page.locator("[data-turn=agent]").first().waitFor();
+      const first = await page.locator("[data-turn=agent]").first().innerText();
+      const meta = metaOf(id);
+      assert.ok(first.includes("Test Patient") || first.includes(meta.patient), first);
+      assert.equal(await page.locator("[data-surgeon-note]").getAttribute("data-mode"), "type");
+      assert.equal(await page.getByRole("button", { name: /Talk operative note/ }).count(), 0, "no microphone in typing");
+      const before = await page.locator("[data-turn]").count();
+      await page.locator("#note-pause").fill("Dr Test Surgeon");
+      await page.locator("#note-pause").press("Enter").catch(() => undefined);
+      await page.getByRole("button", { name: "Commit pause" }).click().catch(() => undefined);
+      await page.waitForTimeout(800);
+      assert.ok((await page.locator("[data-turn]").count()) >= before, "turns stay");
+      await page.locator("[data-mode-switch=voice]").click();
+      assert.ok(await page.getByRole("button", { name: /Talk operative note/ }).count() === 1, "voice has its button");
+      const turnsInVoice = await page.locator("[data-turn]").count();
+      await page.locator("[data-mode-switch=type]").click();
+      assert.equal(await page.locator("[data-turn]").count(), turnsInVoice, "the conversation is the same after switching");
+      await page.screenshot({ path: join(shots, `surgeon-${id}.png`) });
+      await page.close();
+    }
+  } finally { await browser.close(); }
+});
+
+stop();
+console.log(failed ? `${failed} failed` : "all passed");
+process.exit(failed ? 1 : 0);

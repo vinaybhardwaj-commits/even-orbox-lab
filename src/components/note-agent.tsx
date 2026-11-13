@@ -17,6 +17,7 @@ import {
   type NoteAgentState,
 } from "@/lib/note-agent";
 import { buildCandidates, recordFacts, resolveSheet, startState, withUnplaced, type NoteLineEx } from "@/lib/note-agent/extras";
+import { openingLine, preload, recordCandidates, resolveSurgeonSheet, surgeonFacts } from "@/lib/note-agent/surgeon";
 import { NoteNabh } from "@/components/note-nabh";
 import { NoteProposals } from "@/components/note-proposals";
 import { SourceMark } from "@/components/note-source-mark";
@@ -79,20 +80,44 @@ function getSessionId(caseId: string) {
   return created;
 }
 
-type Props = { pack: CasePack; onSigned?: () => void; onSeek?: (ms: number) => void };
+/** The surgeon note: the same agent by voice or by typing. `mode` can change at any point; the session goes on. */
+export type SurgeonMode = { mode: "voice" | "type"; overlay?: boolean };
+type Props = { pack: CasePack; onSigned?: () => void; onSeek?: (ms: number) => void; surgeon?: SurgeonMode };
+type Turn = { who: "agent" | "you"; text: string };
+const ALL_DONE = "Every field has a value. Save the note when you are ready.";
+type FieldView = { id: string; status: "note" | "proposal" | "open" }[];
 
 /** The agent block for the sheet the manifest names; nothing at all when there is none. */
 export default function NoteAgent(props: Props) {
-  const resolved = resolveSheet(props.pack.manifest);
+  const resolved = props.surgeon ? resolveSurgeonSheet(props.pack.manifest) : resolveSheet(props.pack.manifest);
   if (!resolved) return null;
   return <Agent key={`${props.pack.manifest.case_id}:${resolved.sheet.id}`} {...props} sheet={resolved.sheet} noteCase={resolved.noteCase} />;
 }
 
-function Agent({ pack, sheet, noteCase, onSigned, onSeek }: Props & { sheet: BeatSheet; noteCase: string }) {
+function Agent({ pack, sheet, noteCase, onSigned, onSeek, surgeon }: Props & { sheet: BeatSheet; noteCase: string }) {
   const caseId = pack.manifest.case_id;
   const layout = bySlot(sheet);
-  const candidates = useMemo(() => (layout ? buildCandidates(sheet, pack.noteSeed, pack.transcript, pack.events, recordFacts(pack.manifest, pack.meta)) : []), [layout, sheet, pack.noteSeed, pack.transcript, pack.events, pack.manifest, pack.meta]);
-  const [state, setState] = useState<NoteAgentState>(() => startState(noteCase, sheet, pack.noteSeed, candidates));
+  const facts = useMemo(() => surgeonFacts(pack.manifest, pack.meta), [pack.manifest, pack.meta]);
+  const records = useMemo(() => (surgeon ? recordCandidates(sheet, facts) : []), [surgeon, sheet, facts]);
+  const candidates = useMemo(() => {
+    if (!layout) return [];
+    const base = buildCandidates(sheet, pack.noteSeed, pack.transcript, pack.events, recordFacts(pack.manifest, pack.meta));
+    return surgeon ? [...base.filter((item) => item.id !== "mprocedure" && item.id !== "mteam"), ...records] : base;
+  }, [layout, sheet, pack.noteSeed, pack.transcript, pack.events, pack.manifest, pack.meta, surgeon, records]);
+  const [state, setState] = useState<NoteAgentState>(() => {
+    const start = startState(noteCase, sheet, pack.noteSeed, candidates);
+    return surgeon ? preload(sheet, start, records) : start;
+  });
+  // What the server needs to know about a surgeon session; nothing for the plain agent.
+  const mode = surgeon?.mode ?? "voice";
+  const typed = Boolean(surgeon) && mode === "type";
+  const ex = useMemo(() => (surgeon ? { surgeon: true, mode, ...(surgeon.overlay ? { overlay: true } : {}) } : {}), [surgeon, mode]);
+  const exRef = useRef(ex);
+  useEffect(() => { exRef.current = ex; }, [ex]);
+  const [turns, setTurns] = useState<Turn[]>([]);
+  const openedRef = useRef(false);
+  const say = useCallback((text: string | null | undefined) => { if (text) setTurns((all) => (all.at(-1)?.who === "agent" && all.at(-1)?.text === text ? all : [...all, { who: "agent", text }])); }, []);
+  const openingSpokenRef = useRef(false);
   const [editing, setEditing] = useState<string | null>(null);
   const [editText, setEditText] = useState("");
   const rootRef = useRef<HTMLElement | null>(null);
@@ -117,7 +142,7 @@ function Agent({ pack, sheet, noteCase, onSigned, onSeek }: Props & { sheet: Bea
 
   /** The server's copy of the note. A refusal for an out-of-date view ends here too, so the next tap hits what is really there. */
   const reload = useCallback(() => {
-    return fetch(`/api/note-agent?sessionId=${encodeURIComponent(sessionIdRef.current)}&caseId=${encodeURIComponent(caseId)}`)
+    return fetch(`/api/note-agent?sessionId=${encodeURIComponent(sessionIdRef.current)}&caseId=${encodeURIComponent(caseId)}${surgeon ? "&surgeon=1" : ""}${surgeon?.overlay ? "&overlay=1" : ""}`)
       .then(async (response) => {
         if (!response.ok) {
           const failure = await response.json().catch(() => null) as { error?: string } | null;
@@ -130,26 +155,66 @@ function Agent({ pack, sheet, noteCase, onSigned, onSeek }: Props & { sheet: Bea
         setState(data.state);
         setSpeechAvailable(data.speech.realtime);
       });
-  }, [caseId]);
+  }, [caseId, surgeon]);
+
+  /** The surgeon session opens loaded: the record is in the note, the first line states the patient and the operation, then the first question. */
+  const openSession = useCallback(async () => {
+    if (!surgeon || openedRef.current) return;
+    openedRef.current = true;
+    // A saved note is not asked anything more: the first line still states the patient and the operation.
+    if (stateRef.current.signed) {
+      setTurns([{ who: "agent", text: openingLine(facts) }]);
+      return;
+    }
+    try {
+      const response = await fetch("/api/note-agent", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ ...exRef.current, action: "open", sessionId: sessionIdRef.current, caseId, currentState: stateRef.current }),
+      });
+      const data = await response.json() as { state?: NoteAgentState; say?: string | null; opening?: string; fields?: FieldView };
+      if (!response.ok || !data.state) return;
+      stateRef.current = data.state;
+      setState(data.state);
+      setTurns((all) => (all.length ? all : [{ who: "agent", text: data.opening ?? openingLine(facts) }]));
+      say(data.say);
+      if (!data.say && data.fields?.every((field) => field.status !== "open")) say(ALL_DONE);
+    } catch {
+      openedRef.current = false;
+    }
+  }, [surgeon, caseId, facts, say]);
 
   useEffect(() => {
     sessionIdRef.current = getSessionId(caseId);
-    reload().catch((reason: Error) => setError(reason.message));
+    reload().then(() => openSession()).catch((reason: Error) => setError(reason.message));
     return () => {
       realtimeRef.current?.close();
       browserRef.current?.stop();
     };
-  }, [caseId, reload]);
+  }, [caseId, reload, openSession]);
+
+  // Switching to typing stops the microphone; the session, the note and the question carry on.
+  useEffect(() => {
+    if (!typed) return;
+    realtimeRef.current?.close();
+    realtimeRef.current = null;
+    browserRef.current?.stop();
+    browserRef.current = null;
+    // The microphone is off, so the screen says so: a state set from outside React (the recogniser) is mirrored here.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setListening(false);
+    setLiveText("");
+  }, [typed]);
 
   // Resolves when the question has been played (or could not be), so listening starts after it, not over it.
   const speakGap = useCallback(async (text: string) => {
-    if (!speechAvailable) return;
+    if (!speechAvailable || typed) return;
     speakingRef.current = true;
     try {
       const response = await fetch("/api/note-agent/speech", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ text }),
+        body: JSON.stringify({ text, ...(surgeon ? { caseId, ...(surgeon.overlay ? { overlay: true } : {}) } : {}) }),
       });
       if (!response.ok) return;
       const url = URL.createObjectURL(await response.blob());
@@ -166,7 +231,7 @@ function Agent({ pack, sheet, noteCase, onSigned, onSeek }: Props & { sheet: Bea
     } finally {
       speakingRef.current = false;
     }
-  }, [speechAvailable]);
+  }, [speechAvailable, typed, surgeon, caseId]);
 
   const sendPause = useCallback(async (clean: string) => {
     setError("");
@@ -175,6 +240,7 @@ function Agent({ pack, sheet, noteCase, onSigned, onSeek }: Props & { sheet: Bea
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
+          ...exRef.current,
           action: "commit",
           sessionId: sessionIdRef.current,
           caseId,
@@ -186,8 +252,12 @@ function Agent({ pack, sheet, noteCase, onSigned, onSeek }: Props & { sheet: Bea
         state?: NoteAgentState;
         say?: string | null;
         error?: string;
+        fields?: FieldView;
       };
       if (!response.ok || !data.state) throw new Error(data.error ?? "This pause could not be committed.");
+      if (surgeon) setTurns((all) => [...all, { who: "you", text: clean }]);
+      say(data.say);
+      if (surgeon && !data.say && data.fields && !data.state.pendingQuestionSlot && data.fields.every((field) => field.status !== "open")) say(ALL_DONE);
       stateRef.current = data.state;
       setState(data.state);
       setInput("");
@@ -198,7 +268,7 @@ function Agent({ pack, sheet, noteCase, onSigned, onSeek }: Props & { sheet: Bea
       setError(reason instanceof Error ? reason.message : "This pause could not be committed.");
       return false;
     }
-  }, [speakGap, caseId]);
+  }, [speakGap, caseId, surgeon, say]);
 
   // Pauses run one at a time so the server always merges against the state the
   // previous pause returned. A pause spoken while one is still in flight is
@@ -276,21 +346,26 @@ function Agent({ pack, sheet, noteCase, onSigned, onSeek }: Props & { sheet: Bea
       const response = await fetch("/api/note-agent", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ action: "ask", sessionId: sessionIdRef.current, caseId, currentState: stateRef.current }),
+        body: JSON.stringify({ ...exRef.current, action: "ask", sessionId: sessionIdRef.current, caseId, currentState: stateRef.current }),
       });
       const data = await response.json() as { state?: NoteAgentState; say?: string | null };
       if (!response.ok || !data.state) return;
       stateRef.current = data.state;
       setState(data.state);
+      say(data.say);
       if (data.say) await speakGap(data.say);
     } catch {
       // Listening goes on without a question.
     }
-  }, [layout, caseId, speakGap]);
+  }, [layout, caseId, speakGap, say]);
 
   const startListening = useCallback(async () => {
     setError("");
     lastTranscriptRef.current = "";
+    if (surgeon && !openingSpokenRef.current) {
+      openingSpokenRef.current = true;
+      await speakGap(openingLine(facts));
+    }
     await askQuestion();
     if (!speechAvailable) {
       startBrowserSpeech();
@@ -338,7 +413,7 @@ function Agent({ pack, sheet, noteCase, onSigned, onSeek }: Props & { sheet: Bea
       setSpeechAvailable(false);
       startBrowserSpeech();
     }
-  }, [speechAvailable, startBrowserSpeech, submitTranscript, sheet, askQuestion]);
+  }, [speechAvailable, startBrowserSpeech, submitTranscript, sheet, askQuestion, surgeon, facts, speakGap]);
 
   const stopListening = () => {
     realtimeRef.current?.close();
@@ -357,7 +432,7 @@ function Agent({ pack, sheet, noteCase, onSigned, onSeek }: Props & { sheet: Bea
       const response = await fetch("/api/note-agent", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ action: "dismiss", sessionId: sessionIdRef.current, caseId, currentState: stateRef.current }),
+        body: JSON.stringify({ ...exRef.current, action: "dismiss", sessionId: sessionIdRef.current, caseId, currentState: stateRef.current }),
       });
       const data = await response.json() as { state?: NoteAgentState };
       if (response.ok && data.state) { stateRef.current = data.state; setState(data.state); }
@@ -374,7 +449,7 @@ function Agent({ pack, sheet, noteCase, onSigned, onSeek }: Props & { sheet: Bea
       const response = await fetch("/api/note-agent", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ sessionId: sessionIdRef.current, caseId, currentState: stateRef.current, ...body }),
+        body: JSON.stringify({ ...exRef.current, sessionId: sessionIdRef.current, caseId, currentState: stateRef.current, ...body }),
       });
       const data = await response.json() as { state?: NoteAgentState; error?: string };
       if (!response.ok || !data.state) {
@@ -412,7 +487,7 @@ function Agent({ pack, sheet, noteCase, onSigned, onSeek }: Props & { sheet: Bea
       const response = await fetch("/api/note-agent", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ action: "sign", sessionId: sessionIdRef.current, caseId, currentState: stateRef.current }),
+        body: JSON.stringify({ ...exRef.current, action: surgeon ? "finish" : "sign", sessionId: sessionIdRef.current, caseId, currentState: stateRef.current }),
       });
       const data = await response.json() as { state?: NoteAgentState; error?: string };
       if (!response.ok || !data.state) throw new Error(data.error ?? "The note could not be signed.");
@@ -435,7 +510,7 @@ function Agent({ pack, sheet, noteCase, onSigned, onSeek }: Props & { sheet: Bea
       const response = await fetch("/api/note-agent", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ action: "pick", sessionId: sessionIdRef.current, caseId, slot, lineId, currentState: stateRef.current }),
+        body: JSON.stringify({ ...exRef.current, action: "pick", sessionId: sessionIdRef.current, caseId, slot, lineId, currentState: stateRef.current }),
       });
       const data = await response.json() as { state?: NoteAgentState; error?: string };
       if (!response.ok || !data.state) {
@@ -475,15 +550,15 @@ function Agent({ pack, sheet, noteCase, onSigned, onSeek }: Props & { sheet: Bea
             <p className="font-mono text-[10px] text-zinc-400">{layout ? `${filled}/${sheet.slots.length} sections` : `${filled}/${sheet.slots.length} beats heard`}</p>
           </div>
         </div>
-        <Button
+        {typed ? null : <Button
           onClick={listening ? () => void stopAndWithdraw() : startListening}
           disabled={busy || state.signed}
           className={`mt-4 h-12 w-full rounded-sm text-sm font-semibold ${listening ? "bg-red-500 text-white hover:bg-red-400" : "bg-emerald-300 text-zinc-950 hover:bg-emerald-200"}`}
         >
           {listening ? <MicOff /> : <Mic />}
           {listening ? "Stop listening" : "Talk operative note"}
-        </Button>
-        {liveText ? <p className="mt-3 border-l border-emerald-400 pl-3 text-sm leading-5 text-zinc-200">{liveText}</p> : null}
+        </Button>}
+        {liveText && !typed ? <p className="mt-3 border-l border-emerald-400 pl-3 text-sm leading-5 text-zinc-200">{liveText}</p> : null}
       </div>
 
       <div className="p-4">
@@ -509,7 +584,7 @@ function Agent({ pack, sheet, noteCase, onSigned, onSeek }: Props & { sheet: Bea
           })}
         </div>}
 
-        {gap ? (
+        {gap && !typed ? (
           <div className="mt-4 flex items-start gap-2 border border-sky-200 bg-sky-50 px-3 py-2.5 text-sm text-sky-950">
             {speechAvailable ? <Volume2 className="mt-0.5 size-4 shrink-0 text-sky-700" /> : <Mic className="mt-0.5 size-4 shrink-0 text-sky-700" />}
             <div>
@@ -518,6 +593,14 @@ function Agent({ pack, sheet, noteCase, onSigned, onSeek }: Props & { sheet: Bea
             </div>
             {layout ? null : <Badge className="ml-auto rounded-full bg-white text-sky-800">{state.questionsAsked}/3</Badge>}
           </div>
+        ) : null}
+
+        {surgeon && turns.length ? (
+          <ol data-chat aria-label="Conversation" className="mt-4 space-y-1.5">
+            {turns.map((turn, at) => (
+              <li key={at} data-turn={turn.who} className={`max-w-[92%] border px-3 py-2 text-sm ${turn.who === "agent" ? "border-sky-200 bg-sky-50 text-sky-950" : "ml-auto border-zinc-300 bg-white text-zinc-900"}`}>{turn.text}</li>
+            ))}
+          </ol>
         ) : null}
 
         {!state.signed ? (
@@ -534,7 +617,7 @@ function Agent({ pack, sheet, noteCase, onSigned, onSeek }: Props & { sheet: Bea
                 aria-label="Type an operative note"
                 value={input}
                 onChange={(event) => setInput(event.target.value)}
-                placeholder={layout ? (openQuestions[0]?.open_q ?? "Type what was done…") : "e.g. Dense adhesions to an inflamed gallbladder…"}
+                placeholder={surgeon ? "Type your answer, or dictate the note…" : layout ? (openQuestions[0]?.open_q ?? "Type what was done…") : "e.g. Dense adhesions to an inflamed gallbladder…"}
                 className="min-h-20 rounded-sm border-zinc-300 text-sm"
               />
               <Button type="submit" size="icon-lg" disabled={!input.trim() || busy} aria-label="Commit pause" className="size-11 shrink-0 rounded-sm sm:size-9">
@@ -636,7 +719,7 @@ function Agent({ pack, sheet, noteCase, onSigned, onSeek }: Props & { sheet: Bea
             className="h-auto min-h-12 w-full rounded-sm bg-zinc-950 px-6 text-white hover:bg-zinc-800 @lg:h-auto @lg:self-start @lg:min-h-14 @lg:w-auto @lg:min-w-32"
           >
             <FileCheck2 />
-            {state.signed ? "Signed" : "Sign"}
+            {state.signed ? (surgeon ? "Saved" : "Signed") : (surgeon ? "Save note" : "Sign")}
           </Button>
         </div>
 

@@ -26,7 +26,8 @@ export async function classifyReply(sheet: BeatSheet, state: NoteAgentState, tex
   }
   // Words that belong to another section and say nothing of this one are that section's dictation.
   const other = matchSlot(sheet, text);
-  if (other && other !== slot.id && termHits(slot, text) === 0) return "dictation";
+  // (A question about a person has no words of its own, so a name that holds "Surgeon" is still its answer.)
+  if (other && other !== slot.id && slot.listen.length > 0 && termHits(slot, text) === 0) return "dictation";
   const verdict = await judge(slot.mouth.say ?? slot.open_q ?? slot.id, slot, text);
   if (verdict.answer) return "answer";
   // "um, yeah" to a question it does not answer is nothing for the note, and not worth a place in Not placed.

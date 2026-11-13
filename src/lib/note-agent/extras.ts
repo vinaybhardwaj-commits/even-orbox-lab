@@ -68,10 +68,13 @@ export function speakableLines(): Set<string> {
 /** The required elements as this sheet covers them, in the list's own order. An element the sheet has no slot for is left out. */
 export function nabhList(sheet: BeatSheet): NabhElement[] {
   const mapped = NABH.sheets[sheet.id] ?? {};
+  // The surgeon-mode sheet adds slots of its own to the elements they belong to.
+  const added: Record<string, string[]> = { team: ["surgeon", "assistant", "anaesthetist"], anaesthesia: ["anaesthetist"], procedure: ["steps"], postop_instructions: [] };
   return NABH.elements.flatMap((element): NabhElement[] => {
     if (element.by) return [{ ...element }];
     const cover = mapped[element.id];
-    return cover ? [{ id: element.id, element: element.element, slots: cover.slots, ...(cover.match ? { match: cover.match } : {}) }] : [];
+    const more = (added[element.id] ?? []).filter((id) => sheet.slots.some((slot) => slot.id === id) && !cover?.slots.includes(id));
+    return cover ? [{ id: element.id, element: element.element, slots: [...cover.slots, ...more], ...(cover.match ? { match: cover.match } : {}) }] : [];
   });
 }
 
