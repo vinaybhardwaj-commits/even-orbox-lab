@@ -14,7 +14,7 @@ import { launch, codecChrome, launchCodec } from "./ui-text.mjs";
 const root = process.cwd();
 const port = Number(process.env.PORT ?? 43391);
 const host = process.env.HOST ?? "localhost";
-const url = `http://${host}:${port}/?film=open`;
+const url = `http://${host}:${port}`;
 const work = mkdtempSync(join(tmpdir(), "orbox-ui-"));
 const priv = join(work, "private");
 const store = join(work, "store");
@@ -256,6 +256,9 @@ await check("F7 media route: ids shadowed by a public pack are not served", asyn
 
 // ---- browser
 const browser = await launch();
+// The film checks of the old views expect the film open on the Case history; the viewer opens it on demand unless the page says so.
+const filmOpenContext = browser.newContext.bind(browser);
+browser.newContext = async (...args) => { const context = await filmOpenContext(...args); await context.addInitScript(() => { window.__orboxFilmOpen = true; }); return context; };
 // The viewer opens on the Handover. A check that opens the home page and needs the film or the note starts on the Surgeon note; one that needs another surface clicks it.
 const startOnSurgeonNote = (p) => {
   const goto = p.goto.bind(p);
@@ -894,7 +897,7 @@ await check("N1 seeded pack opens already written: more than 8 sentences, none s
   assert.equal(await agent().getByText("signed", { exact: true }).count(), 0, "no badge before signing");
   const words = new Set(await marks());
   for (const word of words) assert.ok(["Hospital OT note", "Heard", "Film", "Monitor"].includes(word), word);
-  assert.ok(words.has("OT note") && words.has("Heard") && words.has("Film") && words.has("Monitor"), [...words].join());
+  assert.ok(words.has("Hospital OT note") && words.has("Heard") && words.has("Film") && words.has("Monitor"), [...words].join());
   const orders = agent().locator("[data-note-line][data-source=none]");
   assert.ok(await orders.count() >= 1, "an item that cites nothing");
   assert.equal(await orders.locator("[data-source-mark]").count(), 0, "no mark on an item that cites nothing");

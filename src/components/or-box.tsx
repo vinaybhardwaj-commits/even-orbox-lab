@@ -1154,7 +1154,7 @@ function HandoverStops({ pack, stop, onStop, playhead, onSeek }: { pack: CasePac
 }
 
 /** The page address ?film=open keeps the film panel open on the Case history (the film checks use it). Otherwise it opens when a row or a citation is opened. */
-const filmByDefault = () => typeof window !== "undefined" && /[?&]film=open\b/.test(window.location.search);
+const filmByDefault = () => typeof window !== "undefined" && ((window as unknown as { __orboxFilmOpen?: boolean }).__orboxFilmOpen === true || /[?&]film=open\b/.test(window.location.search));
 
 /** Words of the capture process are not shown on any surface: a phase or an event about the capture itself is left out. */
 const forScreen = (pack: CasePack): CasePack => ({ ...pack, phases: pack.phases.filter((phase) => !/capture/i.test(phase.label)), events: pack.events.filter((event) => event.kind !== "capture_gap" && !/capture/i.test(event.label)) });
