@@ -2376,5 +2376,128 @@ check("R28-1 one blood loss resolver for the tile and the block: a saved Blood l
   assert.equal(noteEbl({ meta: {} }, heardOnly), null);
 });
 
+// ---- Record contract v2 (meta.record): shape of the facts the three surfaces read ----------------------------------------------
+const KINDS = ["transfer", "progress_note", "lab", "imaging", "order", "vitals", "discharge"];
+/** Returns a list of problems in a v2 record; empty when the shape is right. Empty means missing: no "" and no 0 for a missing value. */
+function recordProblems(rec) {
+  const bad = [];
+  const isTime = (v) => typeof v === "string" && !Number.isNaN(Date.parse(v)) && /^\d{4}-\d{2}-\d{2}T/.test(v);
+  const str = (path, v) => { if (v === undefined || v === null) return; if (typeof v !== "string") bad.push(`${path}: not a string`); else if (v.trim() === "") bad.push(`${path}: empty string`); };
+  const pos = (path, v) => { if (v === undefined || v === null) return; if (typeof v !== "number" || !Number.isFinite(v)) bad.push(`${path}: not a number`); else if (v <= 0) bad.push(`${path}: ${v} stands for missing`); };
+  const strList = (path, v) => { if (v === undefined || v === null) return; if (!Array.isArray(v)) return bad.push(`${path}: not a list`); if (!v.length) bad.push(`${path}: empty list`); v.forEach((x, i) => str(`${path}[${i}]`, x ?? "")); };
+  str("uhid", rec.uhid); str("encounter_id", rec.encounter_id);
+  if (rec.pac != null) {
+    const p = rec.pac;
+    if (typeof p !== "object" || Array.isArray(p)) bad.push("pac: not an object");
+    else {
+      if (p.asa != null && !(Number.isInteger(p.asa) && p.asa >= 1 && p.asa <= 6)) bad.push("pac.asa: not 1 to 6");
+      for (const k of ["anaesthesia_plan", "airway", "fasting", "date", "source"]) str(`pac.${k}`, p[k]);
+      for (const k of ["comorbidities", "medications", "allergies", "investigations"]) strList(`pac.${k}`, p[k]);
+      if (p.date != null && !isTime(p.date)) bad.push("pac.date: not an ISO time");
+      if (p.baseline != null) for (const k of ["sbp", "dbp", "hr", "spo2", "weight_kg"]) pos(`pac.baseline.${k}`, p.baseline[k]);
+    }
+  }
+  if (rec.ot_note != null) {
+    const n = rec.ot_note;
+    if (typeof n !== "object" || Array.isArray(n)) bad.push("ot_note: not an object");
+    else {
+      for (const k of ["procedure", "surgeon", "anaesthetist", "findings", "steps", "drains", "specimens", "implants", "complications", "source"]) str(`ot_note.${k}`, n[k]);
+      for (const k of ["from", "to"]) { str(`ot_note.${k}`, n[k]); if (n[k] != null && !isTime(n[k])) bad.push(`ot_note.${k}: not an ISO time`); }
+      if (n.from && n.to && Date.parse(n.to) < Date.parse(n.from)) bad.push("ot_note: to before from");
+      pos("ot_note.ebl_ml", n.ebl_ml); strList("ot_note.post_op_orders", n.post_op_orders);
+    }
+  }
+  if (rec.course != null) {
+    if (!Array.isArray(rec.course)) bad.push("course: not a list");
+    else {
+      let last = -Infinity;
+      rec.course.forEach((e, i) => {
+        const at = `course[${i}]`;
+        if (!e || typeof e !== "object") return bad.push(`${at}: not an object`);
+        if (!isTime(e.at)) bad.push(`${at}.at: not an ISO time`);
+        else { if (Date.parse(e.at) < last) bad.push(`${at}.at: out of time order`); last = Date.parse(e.at); }
+        if (!KINDS.includes(e.kind)) bad.push(`${at}.kind: ${e.kind}`);
+        for (const k of ["author", "role", "text", "ward", "bed", "name", "unit"]) str(`${at}.${k}`, e[k]);
+        if (e.value !== undefined && e.value !== null) { if (typeof e.value === "string") str(`${at}.value`, e.value); else if (typeof e.value !== "number" || !Number.isFinite(e.value)) bad.push(`${at}.value: not a number or string`); }
+        if (e.flag !== undefined && e.flag !== null && !["high", "low"].includes(e.flag)) bad.push(`${at}.flag: ${e.flag}`);
+        if (e.kind === "lab" && (!e.name || e.value == null)) bad.push(`${at}: a lab needs a name and a value`);
+        if (e.kind === "transfer" && !e.ward) bad.push(`${at}: a transfer needs a ward`);
+      });
+    }
+  }
+  if (rec.discharged_at != null && !isTime(rec.discharged_at)) bad.push("discharged_at: not an ISO time or null");
+  if (rec.raw != null && (typeof rec.raw !== "object" || Array.isArray(rec.raw))) bad.push("raw: not an object");
+  return bad;
+}
+
+check("REC1 record contract v2: every pack's meta.record has the right shape (types, course in time order, no empty strings, no 0 for missing)", () => {
+  let seen = 0;
+  for (const [id, pack] of Object.entries(all)) {
+    const rec = pack.meta.record;
+    if (!rec) continue;
+    seen += 1;
+    assert.deepEqual(recordProblems(rec), [], id);
+  }
+  assert.ok(seen >= 0);
+});
+
+check("REC2 the shape check catches an empty string, a 0 for missing, a wrong time order, a wrong kind and a bad ASA", () => {
+  assert.deepEqual(recordProblems({ pac: { asa: 2, baseline: { sbp: 120 } }, course: [{ at: "2026-11-09T10:00:00+05:30", kind: "order", text: "x" }] }), []);
+  const cases = [
+    [{ uhid: "" }, "empty string"],
+    [{ pac: { baseline: { hr: 0 } } }, "stands for missing"],
+    [{ ot_note: { ebl_ml: 0 } }, "stands for missing"],
+    [{ pac: { asa: 7 } }, "not 1 to 6"],
+    [{ course: [{ at: "2026-11-09T11:00:00+05:30", kind: "order" }, { at: "2026-11-09T10:00:00+05:30", kind: "order" }] }, "out of time order"],
+    [{ course: [{ at: "2026-11-09T10:00:00+05:30", kind: "visit" }] }, "kind"],
+    [{ course: [{ at: "yesterday", kind: "order" }] }, "ISO"],
+    [{ ot_note: { from: "2026-11-09T10:00:00+05:30", to: "2026-11-09T09:00:00+05:30" } }, "to before from"],
+    [{ pac: { allergies: [] } }, "empty list"],
+  ];
+  for (const [rec, word] of cases) assert.ok(recordProblems(rec).some((p) => p.includes(word)), `${JSON.stringify(rec)} -> ${recordProblems(rec)}`);
+});
+
+check("REC3 pull-record on the made-up rows gives a v2 record that passes the shape check, keeps unmapped fields under raw, lists their codes", () => {
+  const work = mkdtempSync(join(tmpdir(), "orbox-pull-"));
+  const rows = JSON.parse(readFileSync(join(root, "scripts/fixtures/record-rows-pull.json"), "utf8"));
+  mkdirSync(join(work, "mb/case-a"), { recursive: true });
+  for (const [name, list] of Object.entries(rows)) writeFileSync(join(work, "mb/case-a", `${name}.json`), JSON.stringify(list));
+  const err = execFileSync("node", ["scripts/pull-record.mjs", join(work, "mb"), "--out", join(work, "facts.json")], { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+  const rec = JSON.parse(readFileSync(join(work, "facts.json"), "utf8"))["case-a"];
+  assert.deepEqual(recordProblems(rec), []);
+  assert.equal(rec.pac.asa, 3); assert.equal(rec.asa, 3); assert.equal(rec.ot_note.ebl_ml, 1800, "the later OT note version wins");
+  assert.equal(rec.ot_note.procedure, "Test craniotomy");
+  assert.deepEqual(Object.keys(rec.raw.ot_note).sort(), ["JHBSC", "KSNC", "opfinf"], "ans is the anaesthetist, the rest stay raw");
+  assert.equal(rec.ot_note.anaesthetist, "d");
+  assert.equal(rec.raw.pac.ZZ1, "made-up free text");
+  assert.equal(rec.course.length, 5, "the progress row with no time is left out");
+  assert.equal(rec.course.at(-1).kind, "discharge"); assert.equal(rec.discharged_at, rec.course.at(-1).at);
+  assert.ok(!JSON.stringify(rec).includes('""'), "no empty string");
+  void err;
+});
+
+check("REC4 apply-record merges into the held record (new keys win, nothing dropped), writes provenance per nested field, kind generated is kept apart", () => {
+  const work = mkdtempSync(join(tmpdir(), "orbox-apply-"));
+  mkdirSync(join(work, "c1"), { recursive: true });
+  writeFileSync(join(work, "c1/meta.json"), JSON.stringify({ case_label: "x", procedure: "x", date: "d", record: { age_years: 40, asa: 2, asa_source: "PAC, held", course: [{ at: "2026-11-09T09:00:00+05:30", kind: "order", text: "held" }], pac: { airway: "held airway", baseline: { sbp: 120, hr: 70 } } } }));
+  writeFileSync(join(work, "c1/PROVENANCE.json"), JSON.stringify({ records: [{ field: "record.age_years", value: 40, source: "hospital record", kind: "record", date: "2026-11-12" }] }));
+  const facts = { c1: { asa: 3, asa_source: "PAC, new", pac: { asa: 3, baseline: { sbp: 130 }, comorbidities: ["Test"], allergies: [] }, course: [{ at: "2026-11-09T08:00:00+05:30", kind: "transfer", ward: "W" }], uhid: "" } };
+  execFileSync("node", ["scripts/apply-record.mjs", work, JSON.stringify(facts), "--kind", "generated", "--date", "2026-11-13"], { cwd: root, stdio: "pipe" });
+  const meta = JSON.parse(readFileSync(join(work, "c1/meta.json"), "utf8")).record;
+  assert.equal(meta.age_years, 40, "held key stays"); assert.equal(meta.asa, 3, "new key wins");
+  assert.equal(meta.pac.airway, "held airway"); assert.equal(meta.pac.baseline.hr, 70); assert.equal(meta.pac.baseline.sbp, 130);
+  assert.equal(meta.pac.allergies, undefined, "an empty list does not replace or create");
+  assert.equal(meta.uhid, undefined, "an empty string is not written");
+  assert.deepEqual(meta.course.map((e) => e.kind), ["transfer", "order"], "course joined and in time order");
+  assert.deepEqual(recordProblems(meta), []);
+  const prov = JSON.parse(readFileSync(join(work, "c1/PROVENANCE.json"), "utf8")).records;
+  assert.ok(prov.some((r) => r.field === "record.age_years" && r.kind === "record"), "earlier entry kept");
+  const fields = Object.fromEntries(prov.map((r) => [r.field, r]));
+  assert.equal(fields["record.pac.asa"].kind, "generated"); assert.equal(fields["record.pac.baseline"].kind, "generated");
+  assert.ok(fields["record.course[2026-11-09T08:00:00+05:30]"], "course entry has provenance");
+  assert.equal(fields["record.asa"].source, "PAC, new");
+  assert.ok(existsSync(join(work, "c1/meta.json.before-record")));
+});
+
 console.log(failures ? `\n${failures} check(s) FAILED` : "\nall checks passed");
 process.exit(failures ? 1 : 0);
