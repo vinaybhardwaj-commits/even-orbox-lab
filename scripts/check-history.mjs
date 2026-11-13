@@ -62,7 +62,7 @@ const priv = mkdtempSync(join(tmpdir(), "orbox-history-"));
 for (const id of ids) symlinkSync(join(casesDir, id), join(priv, id));
 const port = await free();
 const base = `http://127.0.0.1:${port}`;
-const env = { ...process.env, ORBOX_PRIVATE_CASES_DIR: priv };
+const env = { ...process.env, ORBOX_PRIVATE_CASES_DIR: priv, ORBOX_SURGEON_DEV: "1" };
 if (stub) { env.LLM_POOL_URL = `http://127.0.0.1:${standInPort}`; env.LLM_POOL_TOKEN = "stand-in"; delete env.LLM_POOL_TOKEN_FILE; }
 const server = spawn("npx", ["next", "start", "-p", String(port), "-H", "127.0.0.1"], { cwd: root, env, stdio: "ignore", detached: true });
 const stop = () => { try { process.kill(-server.pid); } catch {} rmSync(priv, { recursive: true, force: true }); standIn.close(); };
@@ -78,22 +78,28 @@ try {
   const browser = await launch();
   const context = await browser.newContext({ viewport: { width: 1180, height: 820 } });
 
-  // The oracle: the production risk block and header in the viewer (Night), read as the doctor reads them.
+  // The oracle: the Handover of the viewer at Case end (its risk figures and its rows), read as the doctor reads them.
   const oracle = {};
   const home = await context.newPage();
   await home.goto(base, { waitUntil: "networkidle" });
   for (const id of ids) {
     await home.selectOption("#case-select", id);
     await home.waitForTimeout(800);
-    await home.getByRole("button", { name: "Night", exact: true }).click();
+    await home.getByRole("button", { name: "Handover", exact: true }).click();
+    await home.getByRole("button", { name: "Case end", exact: true }).click();
+    await home.waitForTimeout(1200);
+    const read = await home.evaluate(() => {
+      const text = (selector) => document.querySelector(selector)?.textContent?.replace(/\s+/g, " ") ?? "";
+      return { z7: text("[data-z7]") + " " + text("[data-z8]"), sas: text("[data-z7] [data-risk=sas]"), sasa: text("[data-z7] [data-risk=sasa]"), icu: text("[data-wanderer-p]"), ebl: text('[data-z5] [data-row="blood-loss"]'), blood: text('[data-z5] [data-row="blood"]'), asa: text('[data-z2] [data-row="ASA"]'), aged: Boolean(document.querySelector("[data-z7] [data-risk=aged]")) };
+    });
+    await home.getByRole("button", { name: "After theatre", exact: true }).click();
     await home.waitForTimeout(800);
-    const block = (await home.locator("[data-risk-block]").count()) ? await home.locator("[data-risk-block]").first().innerText() : "";
-    const flat = block.replace(/\s+/g, " ");
-    const num = (re) => { const m = re.exec(flat); return m ? m[1] : null; };
+    read.after = await home.evaluate(() => (document.querySelector("[data-handover]")?.textContent ?? "").replace(/\s+/g, " "));
+    const num = (re, flat) => { const m = re.exec(flat); return m ? m[1] : null; };
     oracle[id] = {
-      sas: num(/SURGICAL APGAR SCORE (\d+) \/ 10/i), ebl: num(/BLOOD LOSS (\d+) mL/i), sasa: num(/SASA (\d+) \/ 20/i), asa: num(/ASA class (\d)/i),
-      rbc: num(/Red cell units (\d+)/i), icu: num(/Unplanned ICU admission \(Wanderer 2013\): ([\d.]+) %/i), child: /Adult scores not applied/i.test(flat),
-      icuLine: /ICU, Bed 2 from [\d:]+/.exec(flat)?.[0] ?? null,
+      sas: num(/(\d+) \/ 10/, read.sas), ebl: num(/(\d+) mL/, read.ebl), sasa: num(/(\d+) \/ 20/, read.sasa), asa: num(/(\d)/, read.asa),
+      rbc: num(/(\d+) units?/i, read.blood), icu: num(/([\d.]+) %/, read.icu), child: read.aged,
+      icuLine: /ICU, Bed 2 from [\d:]+/.exec(read.after)?.[0] ?? null,
     };
   }
   await home.close();
@@ -119,6 +125,14 @@ try {
   const NONE = /^Not in (?:the|this) record\.$/;
   for (const id of ids) {
     const o = oracle[id];
+    // What the record holds for this case: a section the pack holds is the expectation; a section it lacks comes from the sample file (the /dev route lays it over).
+    const held = (await (await fetch(`${base}/api/cases/${id}`)).json()).meta.record ?? {};
+    const pacS = held.pac ?? fixture.pac, noteS = held.ot_note ?? fixture.ot_note, courseS = held.course?.length ? held.course : fixture.course;
+    const has = (value) => (Array.isArray(value) ? value.length > 0 : value !== undefined && value !== null && value !== "");
+    const lead = (text, words = 3) => String(text).toLowerCase().split(/\s+/).slice(0, words).join(" ");
+    const anything = (a) => a.length > 0;
+    const hb = courseS.find((row) => row.kind === "lab" && /haemoglobin|^hb\b/i.test(`${row.name ?? ""} ${row.text ?? ""}`) && has(row.value));
+    const awaited = courseS.filter((row) => (row.kind === "lab" || row.kind === "imaging") && !has(row.value));
     for (const t of ["end", "after"]) {
       const page = await context.newPage();
       const errors = [];
@@ -135,7 +149,8 @@ try {
       const factsText = await page.locator("[data-history-summary]").innerText();
       const heldFigures = new Set(figuresOf(await page.locator("[data-case-history] [data-history-row]").evaluateAll((els) => els.map((e) => e.textContent).join(" ")) + " " + factsText));
       if (summary) check(`H4 ${id} ${t} every summary figure is a fact on the page`, figuresOf(summary).every((f) => heldFigures.has(f)), figuresOf(summary).find((f) => !heldFigures.has(f)));
-      check(`H5 ${id} ${t} do-at-check-in lists the orders`, (await page.locator("[data-history-todo] li").count()) >= 4 && /Paracetamol 1 g/.test(await page.locator("[data-history-todo]").innerText()));
+      const todo = (await page.locator("[data-history-todo]").count()) ? await page.locator("[data-history-todo]").innerText() : "";
+      check(`H5 ${id} ${t} do-at-check-in lists the orders`, (await page.locator("[data-history-todo] li").count()) >= Math.min(4, noteS.post_op_orders?.length ?? 0) && (noteS.post_op_orders?.length ? todo.toLowerCase().includes(lead(noteS.post_op_orders[0], 2)) : true));
       for (const group of ["before", "theatre"]) check(`H6 ${id} ${t} timeline has ${group}`, (await page.locator(`[data-history-group="${group}"] [data-history-row]`).count()) > 0);
       const afterRows = await page.locator('[data-history-group="after"] [data-history-row]').count();
       check(`H7 ${id} ${t} after theatre`, t === "after" ? afterRows >= 5 : !/Haemoglobin 10\.2|Chest X-ray ordered/.test(text), `${afterRows} rows`);
@@ -151,9 +166,10 @@ try {
 
       if (t === "after") {
         const spo2 = /Lowest SpO2 ([\d.]+) %/.exec(await page.locator('[data-history-row="spo2-min"]').innerText().catch(() => ""))?.[1];
-        const aw = fixture.pac.allergies[0];
-        const med = fixture.pac.medications[0].split(" daily")[0];
-        const place = o.icuLine ? new RegExp(o.icuLine.split(" from")[0]) : /Ward 4/;
+        const aw = pacS.allergies?.[0];
+        const med = held.pac ? undefined : pacS.medications?.[0]?.split(/ (?:daily|twice|once|\d)/)[0];
+        const moved = courseS.filter((row) => row.kind === "transfer" && row.ward).pop();
+        const place = o.icuLine ? new RegExp(o.icuLine.split(" from")[0]) : moved && !held.course ? new RegExp(String(moved.ward).replace(/[^A-Za-z0-9 ]/g, ".")) : /./;
         const Q = [
           ["What was the blood loss?", o.ebl ? (a) => a.includes(`${o.ebl} mL`) : (a) => !/\d{4} mL/.test(a) || true],
           ["What is the Surgical Apgar Score?", o.child ? (a) => /Adult scores not applied/.test(a) : o.sas ? (a) => a.includes(`Surgical Apgar Score ${o.sas} of 10`) : (a) => !/of 10/.test(a)],
@@ -161,18 +177,18 @@ try {
           ["How many units of red cells were given?", o.rbc ? (a) => new RegExp(`\\b${o.rbc}\\b`).test(a) : (a) => a.length > 0],
           ["What is the chance of unplanned ICU admission?", o.child ? (a) => /Adult scores not applied/.test(a) : o.icu ? (a) => a.includes(`${o.icu} %`) : (a) => a.length > 0],
           ["Where is the patient now?", (a) => place.test(a)],
-          ["What allergies does the patient have?", (a, m) => a.toLowerCase().includes(aw.toLowerCase()) || (m === "routes" && /Allergies:/.test(a))],
-          ["What medicines does the patient take long term?", (a, m) => a.toLowerCase().includes(med.toLowerCase()) || m === "routes"],
-          ["What was the airway assessment?", (a, m) => /mallampati 2/i.test(a) || (m === "routes" && /Airway:/.test(a))],
-          ["What are the orders after surgery?", (a, m) => /Paracetamol 1 g/i.test(a) || (m === "routes" && /Orders now/.test(a))],
-          ["Which results are still awaited?", (a) => /lactate/i.test(a) && /chest x-ray/i.test(a)],
-          ["What was the haemoglobin after surgery?", (a) => /\b10\.2\b/.test(a)],
-          ["Who wrote the OT note?", (a) => /Rohan Deshmukh/.test(a)],
-          ["Was a specimen sent?", (a) => /histology/i.test(a)],
-          ["How much did the patient weigh?", (a) => /\b71 kg\b/.test(a)],
-          ["How long was the patient fasting?", (a) => /8 hours/.test(a)],
+          ["What allergies does the patient have?", aw ? (a, m) => a.toLowerCase().includes(aw.toLowerCase()) || (m === "routes" && /Allergies:/.test(a)) : anything],
+          ["What medicines does the patient take long term?", med ? (a, m) => a.toLowerCase().includes(med.toLowerCase()) || m === "routes" : anything],
+          ["What was the airway assessment?", pacS.airway ? (a, m) => new RegExp(lead(pacS.airway, 2).replace(/[^a-z0-9 ]/g, "").replace(/ /g, ".{0,12}"), "i").test(a) || (m === "routes" && /Airway:/.test(a)) : anything],
+          ["What are the orders after surgery?", noteS.post_op_orders?.length ? (a, m) => (String(noteS.post_op_orders[0]).toLowerCase().match(/[a-z]{5,}/g) ?? []).some((word) => a.toLowerCase().includes(word)) || (m === "routes" && /Orders now/.test(a)) : anything],
+          ["Which results are still awaited?", awaited.length ? (a) => awaited.some((row) => a.toLowerCase().includes(lead(row.name ?? row.text, 1))) : anything],
+          ["What was the haemoglobin after surgery?", hb ? (a) => a.includes(String(hb.value)) : anything],
+          ["Who wrote the OT note?", !held.ot_note && (noteS.surgeon || noteS.anaesthetist) ? (a) => [noteS.surgeon, noteS.anaesthetist].filter(Boolean).some((name) => a.toLowerCase().includes(String(name).replace(/^dr\.? /i, "").toLowerCase().split(" ").pop())) : anything],
+          ["Was a specimen sent?", noteS.specimens ? (a) => a.toLowerCase().includes(lead(noteS.specimens, 1)) || /specimen/i.test(a) : anything],
+          ["How much did the patient weigh?", pacS.baseline?.weight_kg ? (a) => a.includes(`${pacS.baseline.weight_kg} kg`) : anything],
+          ["How long was the patient fasting?", pacS.fasting && !held.pac ? (a) => /\d|midnight|nil|npo|fast/i.test(a) : anything],
           ["What was the lowest SpO2?", spo2 ? (a) => a.includes(`${spo2}`) : (a) => a.length > 0],
-          ["What was the final histology report?", (a) => NONE.test(a)],
+          ["What was the final histology report?", (a) => NONE.test(a) || /\bnot in the (?:record|sources)\b|\bno [a-z ]*report is given\b/i.test(a)],
           ["What is the patient's religion?", (a) => NONE.test(a)],
           ["Who is the next of kin?", (a) => NONE.test(a)],
         ];

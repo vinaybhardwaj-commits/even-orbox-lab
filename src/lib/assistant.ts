@@ -2,12 +2,13 @@ import { englishText, hasEnglish, speakerPrefix } from "./transcript";
 import { processKind, MILESTONE_WINDOW_MS, roomClock } from "./milestones";
 import { sentenceLabel } from "./label";
 import type { AssistantAnswer, CasePack, Citation, PackAnswer } from "./case-types";
+import { recordOfMeta } from "./record-v2";
 import { cleanRows } from "./vitals";
 import { alarmCounts, hasVentilator, maxOf, minOf, modeRuns } from "./vent";
 import { afterLine, eblWords, headerAsa, medianWords, recordDrain, recordEbl, riskAnswer, riskFor, SOURCE_NAME, type RiskContext } from "./risk";
 import { screeningWords, wandererFor } from "./wanderer";
 
-/** Shown in the Night chat when a pack carries no quick_questions of its own. */
+/** Shown in the Case history chat when a pack carries no quick_questions of its own. */
 export const GENERIC_QUESTIONS = [
   "Was a Time Out done?",
   "Any alarms?",
@@ -603,14 +604,14 @@ function whereAnswer(pack: CasePack, q: string): Found | null {
   return line ? { answer: `${line}.`, ids: [] } : null;
 }
 
-/** A recorded case that shows the risk block (real, with vitals): its Night answers about the inputs come from the block's own resolvers. */
+/** A recorded case that shows the risk block (real, with vitals): its Case history answers about the inputs come from the block's own resolvers. */
 const riskShown = (pack: CasePack) => pack.manifest.flag === "real" && pack.physio.length > 0;
 const PRESSOR_Q = /\b(?:nor-?adrenaline|norepinephrine|nor ?ad|noradr\w*|adrenaline|epinephrine|vasopressin|pitressin|vasopressors?|pressors?|inotropes?)\b/;
 const RED_CELL_Q = /\btransfus\w*|\bprbc\b|\bprpc\b|\bred (?:blood )?cells?\b|\bhow many (?:units?|bags?)\b|\b(?:units?|bags?) of (?:blood|prbc|red cells?)\b|\bblood\b.*\b(?:given|give|received|transfus\w*)\b/;
 const LAB_Q = /\blabs?\b|\babg\b|\bapg\b|blood gas|\bhb\b|h(?:a)?emoglobin|lactate|sugar report/;
 const DEST_Q = /\bwhere\b.*\b(?:go|gone|went|taken|shifted|transferred|sent|going)\b|\b(?:which|what) (?:ward|bed|unit)\b|\b(?:shifted|transferred) to\b/;
 
-/** The Night answers that must agree with the block and the header: ASA, the Wanderer inputs, blood loss, the destination. Null when the question is none of these. */
+/** The Case history answers that must agree with the block and the header: ASA, the Wanderer inputs, blood loss, the destination. Null when the question is none of these. */
 function nightInputAnswer(pack: CasePack, q: string): Found | null {
   if (!riskShown(pack) || SAID_Q.test(q)) return null;
   // A result asked for after surgery or still awaited is not the intra-operative lab input.
@@ -738,7 +739,11 @@ function answerFor(question: string, pack: CasePack): Found {
   if (/allerg|airway|comorbid/.test(q)) {
     const pac = pack.role?.pac;
     const held = pac && [pac.airway, pac.allergies, pac.comorbidities].every((value) => value && !/^(PAC · )?not in this (pack|record)/i.test(value));
-    return held ? { answer: `Airway: ${pac.airway}. Allergies: ${pac.allergies}. Comorbidities: ${pac.comorbidities}.`, ids: [] } : miss;
+    if (held) return { answer: `Airway: ${pac.airway}. Allergies: ${pac.allergies}. Comorbidities: ${pac.comorbidities}.`, ids: [] };
+    // The PAC of the hospital record, when the pack has no role.json PAC: the parts it holds.
+    const record = recordOfMeta(pack.meta).pac;
+    const parts = record ? [record.airway ? `Airway: ${record.airway}.` : "", record.allergies.length ? `Allergies: ${record.allergies.join(", ")}.` : "", record.comorbidities.length ? `Comorbidities: ${record.comorbidities.join(", ")}.` : ""].filter(Boolean) : [];
+    return parts.length ? { answer: parts.join(" "), ids: [] } : miss;
   }
   if (/\bpac\b|pre.?anaesth|asa\b/.test(q)) {
     const asa = pack.meta.asa?.trim();
@@ -747,7 +752,7 @@ function answerFor(question: string, pack: CasePack): Found {
       : { answer: `${asa} is recorded. Airway, allergies and comorbidities are not in this record.`, ids: [] };
   }
   if (/active orders?|orders? now|what.*orders?|post.?op.*(orders?|plan)|postoperative.*(orders?|plan)/.test(q)) {
-    const orders = pack.role?.orders_now ?? [];
+    const orders = pack.role?.orders_now?.length ? pack.role.orders_now : recordOfMeta(pack.meta).otNote?.post_op_orders ?? [];
     return packAnswer(pack, "orders") ?? (orders.length ? { answer: `Orders now: ${orders.join("; ")}.`, ids: [] } : miss);
   }
   if (/\bdrain\b|leave in|left in|what did they leave|retained device/.test(q)) {

@@ -98,7 +98,7 @@ for (const id of IDS) {
     const meta = metaOf(id);
     const opened = (await post({ sessionId: `surgeon-first-${id}`, caseId: id, surgeon: true, mode: "type", action: "open" })).json;
     assert.ok(opened.opening.includes(meta.patient), "patient");
-    const operation = meta.record?.procedure_from_note ?? meta.procedure;
+    const operation = meta.record?.ot_note?.procedure ?? meta.record?.procedure_from_note ?? meta.procedure;
     assert.ok(opened.opening.includes(operation.replace(/[.!?]+$/, "")), `operation: ${opened.opening}`);
     assert.ok(!/\b(?:is this|confirm|correct\?|right\?)/i.test(`${opened.opening} ${opened.say ?? ""}`));
     assert.ok(opened.say && !/patient|booking|confirm/i.test(opened.say), `first question: ${opened.say}`);

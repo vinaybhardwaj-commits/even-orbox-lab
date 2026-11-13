@@ -12,21 +12,6 @@ export async function launch() {
   return chromium.launch({ executablePath: exe });
 }
 
-export async function lapRoleText(page, url) {
-  const out = {};
-  await page.goto(url, { waitUntil: "networkidle" });
-  for (const role of ["Surgeon", "PACU", "Night"]) {
-    await page.getByRole("button", { name: role, exact: true }).click();
-    await page.waitForTimeout(400);
-    out[role] = await page.evaluate(() => {
-      const main = document.querySelector("main").cloneNode(true);
-      main.querySelectorAll("header, section.shadow-2xl").forEach((n) => n.remove());
-      return main.innerText.split("\n").map((s) => s.trim()).filter(Boolean);
-    });
-  }
-  return out;
-}
-
 /** A Chrome that plays H.264 (Chrome for Testing in ~/.cache/cft, or CHROME_PATH), or null. */
 export function codecChrome() {
   if (process.env.CHROME_PATH) return existsSync(process.env.CHROME_PATH) ? process.env.CHROME_PATH : null;

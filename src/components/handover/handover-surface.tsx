@@ -11,9 +11,10 @@ import type { LiveExtras } from "@/lib/handover/feed";
 /**
  * Handover surface, zones Z1 to Z8, one screen at 1180 x 820 with no scrolling.
  * `now` is a time on the case clock (ms from manifest.clock.t0). Every zone shows the state as of `now` and nothing later.
- * Optional: `extras` (what the live board adds), `showDraft` (show entries of triggers.ts that V has not ratified; the /dev route only).
+ * Optional: `extras` (what the live board adds), `showDraft` (show entries of triggers.ts that V has not ratified; the /dev route only),
+ * `controls` (the stops of "now", drawn in the first zone). The surface fills its parent: the parent gives the height.
  */
-export function HandoverSurface({ pack, now, onSeek, extras = null, showDraft = false }: { pack: CasePack; now: number; onSeek: (ms: number) => void; extras?: LiveExtras | null; showDraft?: boolean }) {
+export function HandoverSurface({ pack, now, onSeek, extras = null, showDraft = false, controls }: { pack: CasePack; now: number; onSeek: (ms: number) => void; extras?: LiveExtras | null; showDraft?: boolean; controls?: ReactNode }) {
   const [saved, setSaved] = useState<{ forCase: string; note: SavedNote } | null>(null);
   const [cvp, setCvp] = useState<{ forCase: string; value: boolean } | null>(null);
   const caseId = pack.manifest.case_id;
@@ -45,8 +46,8 @@ export function HandoverSurface({ pack, now, onSeek, extras = null, showDraft = 
   const [draftLine, setDraftLine] = useState("");
 
   return (
-    <main data-handover data-now={Math.round(now)} className="box-border flex h-dvh min-h-[820px] w-full min-w-[1180px] flex-col gap-1.5 overflow-hidden bg-zinc-100 p-2 text-zinc-900">
-      <Z1 facts={facts} clock={clock} />
+    <div data-handover data-now={Math.round(now)} className="box-border flex h-full min-h-0 w-full min-w-[1180px] flex-col gap-1.5 overflow-hidden bg-zinc-100 p-2 text-zinc-900">
+      <Z1 facts={facts} clock={clock} controls={controls} />
       <Summary facts={facts} />
       {facts.course.length > 0 && <CourseStrip facts={facts} clock={clock} onSeek={onSeek} />}
       <div className={`grid min-h-0 flex-1 grid-cols-12 ${facts.course.length > 0 ? "grid-rows-[minmax(0,0.9fr)_minmax(0,0.7fr)_minmax(0,1.5fr)]" : "grid-rows-[minmax(0,0.85fr)_minmax(0,0.85fr)_minmax(0,1.4fr)]"} gap-1.5`}>
@@ -66,7 +67,7 @@ export function HandoverSurface({ pack, now, onSeek, extras = null, showDraft = 
           )}
         </Zone>
       </div>
-    </main>
+    </div>
   );
 }
 
@@ -85,7 +86,7 @@ const Row = ({ label, children, id }: { label: string; children: ReactNode; id?:
 
 // ---- Z1 ------------------------------------------------------------------------------------------------------------
 
-function Z1({ facts, clock }: { facts: HandoverFacts; clock: (t: number) => string }) {
+function Z1({ facts, clock, controls }: { facts: HandoverFacts; clock: (t: number) => string; controls?: ReactNode }) {
   const { z1 } = facts;
   const who = [z1.patient, z1.age !== null && !/\d/.test(z1.patient ?? "") ? `${z1.age} years` : null, z1.sex && !new RegExp(`\\b${z1.sex}\\b`, "i").test(z1.patient ?? "") ? z1.sex : null].filter(Boolean).join(", ");
   void clock;
@@ -96,6 +97,7 @@ function Z1({ facts, clock }: { facts: HandoverFacts; clock: (t: number) => stri
           <h1 className="line-clamp-2 text-sm font-semibold leading-tight">{z1.operation}</h1>
           <p className="mt-0.5 truncate text-[11px] text-zinc-700" data-z1="patient">{who}</p>
         </div>
+        {controls}
         <div className="shrink-0 text-right text-[11px]">
           <p className="font-semibold" data-z1="stage">{z1.stage}</p>
           {z1.minutes !== null && <p className="text-zinc-700" data-z1="minutes">{z1.minutes} min on the table</p>}

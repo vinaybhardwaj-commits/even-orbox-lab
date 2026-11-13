@@ -211,17 +211,19 @@ async function poolKey() {
 /** Spend counters for a bench run: calls and tokens as the gateway reports them. */
 export const modelUse = { calls: 0, inTokens: 0, outTokens: 0, fallbacks: 0 };
 
-async function askModel(system: string, prompt: string, signal: AbortSignal): Promise<string> {
+/** One model call by the route of modelRoute(). Shared by the note answer, the Handover summary and the Case history. */
+export async function askModel(system: string, prompt: string, signal: AbortSignal, options: { maxTokens?: number; caller?: string } = {}): Promise<string> {
+  const maxTokens = options.maxTokens ?? 500;
   const route = modelRoute();
   if (route === "pool") {
     const base = process.env.LLM_POOL_URL!.trim().replace(/\/+$/, "");
     const response = await fetch(`${base}/chat/completions`, {
       method: "POST",
       signal,
-      headers: { "content-type": "application/json", authorization: `Bearer ${await poolKey()}`, "x-llm-pool-caller": "orbox-note-answer" },
+      headers: { "content-type": "application/json", authorization: `Bearer ${await poolKey()}`, "x-llm-pool-caller": options.caller ?? "orbox-note-answer" },
       body: JSON.stringify({
         model: process.env.NOTE_ANSWER_MODEL?.trim() || "sonnet",
-        max_tokens: 500,
+        max_tokens: maxTokens,
         messages: [{ role: "system", content: system }, { role: "user", content: prompt }],
       }),
     });
@@ -234,7 +236,7 @@ async function askModel(system: string, prompt: string, signal: AbortSignal): Pr
   }
   // The AI gateway the lap flow already uses (the same client as the gap-question call in the note route).
   const { generateText } = await import("ai");
-  const result = await generateText({ model: process.env.NOTE_ANSWER_MODEL?.trim() || "openai/gpt-5.6-sol-fast", system, prompt, abortSignal: signal, maxOutputTokens: 500 });
+  const result = await generateText({ model: process.env.NOTE_ANSWER_MODEL?.trim() || "openai/gpt-5.6-sol-fast", system, prompt, abortSignal: signal, maxOutputTokens: maxTokens });
   modelUse.calls += 1;
   return result.text;
 }

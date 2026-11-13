@@ -38,21 +38,13 @@ const SYSTEM = [
 ].join(" ");
 
 async function ask(prompt: string, signal: AbortSignal): Promise<string | null> {
-  // The call of src/lib/note-agent/answer.ts, when that file exports it. Until then the same pool route, with the same settings.
-  const shared = (answer as unknown as Record<string, unknown>).askModel;
-  if (typeof shared === "function") return String(await (shared as (system: string, prompt: string, signal: AbortSignal) => Promise<string>)(SYSTEM, prompt, signal));
-  if (answer.modelRoute() !== "pool") return null;
-  const base = process.env.LLM_POOL_URL!.trim().replace(/\/+$/, "");
-  const token = process.env.LLM_POOL_TOKEN?.trim() || (await readFile(process.env.LLM_POOL_TOKEN_FILE!.trim(), "utf8")).trim();
-  const response = await fetch(`${base}/chat/completions`, {
-    method: "POST",
-    signal,
-    headers: { "content-type": "application/json", authorization: `Bearer ${token}`, "x-llm-pool-caller": "orbox-handover-summary" },
-    body: JSON.stringify({ model: process.env.NOTE_ANSWER_MODEL?.trim() || "sonnet", max_tokens: 2500, messages: [{ role: "system", content: SYSTEM }, { role: "user", content: prompt }] }),
-  });
-  if (!response.ok) { await response.arrayBuffer(); if (process.env.HANDOVER_DEBUG === "1") console.error("handover summary: model route", response.status); return null; }
-  const data = (await response.json()) as { choices?: { message?: { content?: string } }[] };
-  return data.choices?.[0]?.message?.content ?? null;
+  if (answer.modelRoute() === null) return null;
+  try {
+    return await answer.askModel(SYSTEM, prompt, signal, { maxTokens: 2500, caller: "orbox-handover-summary" });
+  } catch (error) {
+    if (process.env.HANDOVER_DEBUG === "1") console.error("handover summary: model call failed", String(error));
+    return null;
+  }
 }
 
 /** The summary sentences for (case, reader, 5-minute bucket): from the folder when held, else from the model. Empty when there is no model or it fails. */

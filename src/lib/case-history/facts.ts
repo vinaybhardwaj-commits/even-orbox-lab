@@ -5,7 +5,7 @@ import { screeningWords, wandererFor } from "../wanderer";
 import { saidBloodLoss, recordFacts } from "../note-agent/extras";
 import { englishText, speakerPrefix } from "../transcript";
 import { cleanRows } from "../vitals";
-import { caseEndMs, caseStartMs, recordV2, type CourseEntry } from "./record";
+import { caseEndMs, caseStartMs, recordV2, type CourseRow as CourseEntry } from "../record-v2";
 
 /** Where an entry comes from: a record entry opens in place, a theatre moment opens the film, a spoken line is a theatre moment too. */
 export type EntryKind = "record" | "theatre" | "speech";
@@ -177,7 +177,7 @@ export function buildHistory(pack: CasePack, nowValue: NowValue, context: RiskCo
   const note = record.otNote;
   if (note) {
     const who = [note.surgeon ? `Surgeon ${note.surgeon}` : "", note.anaesthetist ? `anaesthetist ${note.anaesthetist}` : ""].filter(Boolean).join(", ");
-    const fields: [string, string | undefined][] = [["Findings", note.findings], ["Steps", note.steps], ["Specimens", note.specimens], ["Implants", note.implants], ["Complications", note.complications]];
+    const fields: [string, string | null | undefined][] = [["Findings", note.findings], ["Steps", note.steps], ["Specimens", note.specimens], ["Implants", note.implants], ["Complications", note.complications]];
     const held = fields.filter((item): item is [string, string] => Boolean(item[1]));
     if (held.length) add({ id: "ot-note", kind: "record", group: "after", label: "OT note", text: sentence(held.map(([name, value]) => `${name}: ${value}`).slice(0, 3).join(". ")), detail: `${held.map(([name, value]) => sentence(`${name}: ${value}`)).join(" ")}${who ? ` ${sentence(who)}` : ""}${note.source ? ` ${sentence(note.source)}` : ""}`, sort: end + 1, at: null });
     if (note.post_op_orders.length) add({ id: "ot-orders", kind: "record", group: "after", label: "Post-operative orders", text: sentence(`Orders after surgery: ${note.post_op_orders.join("; ")}`), detail: note.post_op_orders.map(sentence).join(" "), sort: end + 3, at: null });

@@ -101,7 +101,7 @@ export function recordRbc(pack: Pick<CasePack, "meta">): { units: number; source
   return record && typeof record.rbc_units === "number" && Number.isFinite(record.rbc_units) && record.rbc_units >= 0 ? { units: record.rbc_units, source: recordMark(record.rbc_source) } : null;
 }
 
-/** The ASA the header tile shows: the record's class with its mark, else the pack's own text. One resolver for the tile and the Night answer. */
+/** The ASA the header tile shows: the record's class with its mark, else the pack's own text. One resolver for the tile and the Case history answer. */
 export function headerAsa(pack: Pick<CasePack, "meta">): { text: string; source: "pac" | "ot_note" | null } | null {
   const record = recordAsa(pack);
   if (record) return { text: `ASA ${record.value}`, source: record.source };
@@ -452,7 +452,7 @@ export function childWords(pack: Pick<CasePack, "manifest">, risk: Risk): string
   return held.length ? `${line} ${held[0][0].toUpperCase()}${held[0].slice(1)}${held.length > 1 ? `, ${held.slice(1).join(", ")}` : ""}.` : line;
 }
 
-/** The whole block as one answer for the Night questions. Null when nothing can be said. "icu" is the ICU question: a planned ICU stay leads. */
+/** The whole block as one answer for the Case history questions. Null when nothing can be said. "icu" is the ICU question: a planned ICU stay leads. */
 export function riskAnswer(pack: CasePack, risk: Risk, kind: "all" | "reoperation" | "icu" = "all", between = ""): string | null {
   if (risk.childAge !== null) return childWords(pack, risk);
   const planned = risk.icuPlanned ? ["ICU admission was planned before surgery.", ...(risk.after ? [`${risk.after}.`] : [])] : [];

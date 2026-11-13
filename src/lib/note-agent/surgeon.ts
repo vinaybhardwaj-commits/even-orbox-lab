@@ -2,6 +2,7 @@ import type { BeatSheet, BeatSlot, NoteAgentState } from "@/lib/note-agent";
 import { bySlot, layoutDraft, withIds } from "@/lib/note-agent";
 import { openProposals, resolveSheet, type Candidate, type NoteLineEx } from "@/lib/note-agent/extras";
 import type { CaseManifest } from "@/lib/case-types";
+import { recordOfMeta, type OtNoteFacts, type PacFacts } from "@/lib/record-v2";
 
 /**
  * The surgeon's note agent: the same session logic for voice and for typing. This file holds what both share:
@@ -11,8 +12,8 @@ import type { CaseManifest } from "@/lib/case-types";
 
 // ---- The record, read through one narrow accessor (record contract v2) ---------------------------------------------
 
-export type OtNote = { procedure?: string; surgeon?: string; anaesthetist?: string; findings?: string; steps?: string; ebl_ml?: number; drains?: string; specimens?: string; implants?: string; complications?: string; post_op_orders?: string[] };
-export type Pac = { asa?: number | string; anaesthesia_plan?: string; comorbidities?: string[]; allergies?: string[] };
+export type OtNote = Partial<OtNoteFacts>;
+export type Pac = Partial<PacFacts>;
 
 export type SurgeonFacts = {
   patient: string | null;
@@ -34,7 +35,6 @@ type MetaLike = { patient?: string | null; procedure?: string; start?: string | 
 
 const text = (value: unknown) => (typeof value === "string" && value.trim() ? value.trim() : undefined);
 const num = (value: unknown) => (typeof value === "number" && Number.isFinite(value) ? value : undefined);
-const list = (value: unknown) => (Array.isArray(value) ? value.filter((item): item is string => typeof item === "string" && item.trim().length > 0).map((item) => item.trim()) : undefined);
 
 /** Overlay for the /dev route: made-up record fields laid over a case's meta. Never used on any other route. */
 export type Overlay = Record<string, { patient?: string; record?: Record<string, unknown> }>;
@@ -46,14 +46,10 @@ export function withOverlay<T extends MetaLike>(meta: T, caseId: string, overlay
 
 export function surgeonFacts(manifest: Pick<CaseManifest, "procedure">, meta: MetaLike): SurgeonFacts {
   const record = ((meta?.record && typeof meta.record === "object" ? meta.record : {}) as Record<string, unknown>);
-  const otRaw = ((record.ot_note && typeof record.ot_note === "object" ? record.ot_note : {}) as Record<string, unknown>);
-  const pacRaw = ((record.pac && typeof record.pac === "object" ? record.pac : {}) as Record<string, unknown>);
+  const { otNote, pac: pacRead } = recordOfMeta(meta);
   const sex = text(record.sex)?.toLowerCase();
-  const ot: OtNote = {
-    procedure: text(otRaw.procedure), surgeon: text(otRaw.surgeon), anaesthetist: text(otRaw.anaesthetist), findings: text(otRaw.findings), steps: text(otRaw.steps),
-    ebl_ml: num(otRaw.ebl_ml), drains: text(otRaw.drains), specimens: text(otRaw.specimens), implants: text(otRaw.implants), complications: text(otRaw.complications), post_op_orders: list(otRaw.post_op_orders),
-  };
-  const pac: Pac = { asa: typeof pacRaw.asa === "number" || typeof pacRaw.asa === "string" ? pacRaw.asa : undefined, anaesthesia_plan: text(pacRaw.anaesthesia_plan), comorbidities: list(pacRaw.comorbidities), allergies: list(pacRaw.allergies) };
+  const ot: OtNote = otNote ?? {};
+  const pac: Pac = pacRead ?? {};
   return {
     patient: text(meta?.patient) ?? null,
     age: num(record.age_years) ?? null,
@@ -109,7 +105,7 @@ export const FIELDS: Field[] = [
   { id: "steps", label: "Steps", ask: ["steps"], cover: [{ slot: "steps" }, { slot: "approach" }, { slot: "bone_cuts" }, { slot: "extra_procedures" }, { slot: "debridement_irrigation" }, { slot: "bone_dental" }, { slot: "mucosal_repair" }, { slot: "deep_repair" }, { slot: "skin_closure" }] },
   { id: "implants", label: "Implants", ask: ["implants", "implant"], cover: [{ slot: "implants" }, { slot: "implant" }] },
   { id: "specimens", label: "Specimens", ask: ["specimens"], cover: [{ slot: "specimens" }] },
-  { id: "drains", label: "Drains", ask: ["drains", "drain", "packing_drain"], cover: [{ slot: "drains" }, { slot: "drain" }, { slot: "packing_drain", match: /drain/i }] },
+  { id: "drains", label: "Drains", ask: ["drains", "drain", "packing_drain"], cover: [{ slot: "drains" }, { slot: "drain" }, { slot: "packing_drain", match: /drain/i }], record: (facts) => has(facts.drain) },
   { id: "blood_loss", label: "Blood loss", ask: ["blood_loss"], cover: [{ slot: "blood_loss" }] },
   { id: "blood_given", label: "Blood given", ask: ["blood_given", "transfusion"], cover: [{ slot: "blood_given" }, { slot: "transfusion" }] },
   { id: "counts", label: "Counts correct", ask: ["counts"], cover: [{ slot: "counts" }] },

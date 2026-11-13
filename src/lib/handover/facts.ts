@@ -5,7 +5,8 @@ import { isMilestoneEcho, roomClock } from "@/lib/milestones";
 import { cleanRows } from "@/lib/vitals";
 import { afterLine, bandWords, eblWords, headerAsa, icuPlanned, medianWords, packAge, riskFor, recordRbc, type Risk, type RiskContext } from "@/lib/risk";
 import { centralLineStated, givenBlood, givenDrug, labsSent, statementUnits, wandererFor, type Wanderer } from "@/lib/wanderer";
-import { courseOf, dischargedMs, recordV2, type CourseEntry } from "./record";
+import { recordV2, type RecordCourseEntry } from "../record-v2";
+import { courseOf, dischargedMs } from "./record";
 import { inputsAt, mapSeries, minutesUnder65, momentOf, packAsOf, riskContextAt, type Moment } from "./asof";
 import { firedTriggers } from "./triggers";
 import type { LiveExtras } from "./feed";
@@ -271,7 +272,7 @@ export function handoverFacts(pack: CasePack, now: number, context: FactsContext
     : lastTransfer
       ? [lastTransfer.ward, lastTransfer.bed].filter(Boolean).join(", ")
       : icuPlanned(pack) ? "ICU, planned before surgery" : null;
-  const orders = moment.ended ? list(record.ot_note?.post_op_orders) : [];
+  const orders = moment.ended ? list(record.otNote?.post_op_orders) : [];
   const pending = course.filter((entry) => (entry.kind === "lab" || entry.kind === "imaging") && (entry.value === null || entry.value === undefined || entry.value === "")).map((entry) => `${text(entry.name || entry.text)} (${clock(entry.t)})`);
   const z8: HandoverFacts["z8"] = {
     destination: destination || null,
@@ -286,7 +287,7 @@ export function handoverFacts(pack: CasePack, now: number, context: FactsContext
 }
 
 /** One course entry in a line. */
-export function courseText(entry: CourseEntry): string {
+export function courseText(entry: RecordCourseEntry): string {
   const where = [entry.ward, entry.bed].filter(Boolean).join(", ");
   const value = entry.value !== null && entry.value !== undefined && entry.value !== "" ? `${entry.value}${entry.unit ? ` ${entry.unit}` : ""}${entry.flag ? `, ${entry.flag}` : ""}` : "";
   switch (entry.kind) {

@@ -3,7 +3,7 @@
 // Usage: node scripts/build-open-pack.mjs [read.md] [out-dir]
 // Writes only manifest/meta/derived/tracks/captions/VALIDATION. It never touches media/.
 // Nothing here is committed: the output lives outside the repo.
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 
@@ -109,7 +109,8 @@ save(join(out, "derived/timeline.json"), phases.map((p, i) => ({
 save(join(out, "derived/clips.json"), clips);
 save(join(out, "derived/watchlist.json"), []);
 save(join(out, "derived/handoff.json"), { summary: NIP, actions: [] });
-save(join(out, "captions.json"), captions);
+// captions.json is written by scripts/build-captions.mjs from the film frames; this script writes the phase-based placeholder only when none exists.
+if (!existsSync(join(out, "captions.json"))) save(join(out, "captions.json"), captions);
 save(join(out, "tracks/physio.csv"), "t_rel_ms,hr,abp_sys,abp_dia,spo2,etco2,temp,nibp_sys,nibp_dia,nibp_map,rr\n");
 
 const cueCount = captions.clips.map((c) => `${c.id}: ${c.captions.length}`).join(", ");

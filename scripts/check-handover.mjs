@@ -2,7 +2,7 @@
 // Handover surface check. For each case at t = 30 min, end and after:
 //  - no zone shows a time later than "now" (clock text, event marks, change marks), and minutes on the table never pass "now";
 //  - no scroll at 1180 x 820 (page and every zone);
-//  - the scores at end equal the live risk block of the viewer (PACU role);
+//  - the scores at end equal the Handover of the viewer at Case end;
 //  - none of the banned words of the COMMON brief, and no placeholder, is on screen.
 // Needs a running viewer: HANDOVER_URL=http://localhost:43911 (dev or production build) with ORBOX_PRIVATE_CASES_DIR set to the cases.
 // Env: HANDOVER_CASES=id1,id2 (default: all four demo cases), SHOT_DIR=<dir> to save screenshots.
@@ -91,7 +91,7 @@ for (const id of cases) {
       if (!closed && !(await page.locator("form").count())) fail(where, "an open note does not take lines");
     }
 
-    // 4. figures at end equal the live risk block
+    // 4. figures at end equal the Handover of the viewer at Case end (one component, one set of figures)
     if (t === "end") {
       const mine = await page.evaluate(() => {
         const get = (name) => document.querySelector(`[data-risk=${name}]`)?.textContent ?? null;
@@ -101,17 +101,18 @@ for (const id of cases) {
       await live.goto(base, { waitUntil: "networkidle" });
       await live.selectOption("#case-select", id);
       await live.waitForTimeout(600);
-      await live.getByRole("button", { name: "PACU", exact: true }).click();
-      await live.waitForSelector("[data-risk-block]", { timeout: 15000 });
+      await live.getByRole("button", { name: "Handover", exact: true }).click();
+      await live.getByRole("button", { name: "Case end", exact: true }).click();
+      await live.waitForSelector("[data-z7]", { timeout: 15000 });
       await live.waitForTimeout(800);
       const block = await live.evaluate(() => {
-        const get = (name) => document.querySelector(`[data-risk-block] [data-risk=${name}]`)?.textContent ?? null;
-        const part = (name) => document.querySelector(`[data-risk-block] [data-risk-part=${name}]`)?.textContent ?? null;
-        return { sas: get("sas"), sasa: get("sasa"), msas: get("msas"), p: document.querySelector("[data-wanderer-p]")?.textContent ?? null, ebl: part("ebl"), map: part("map"), hr: part("hr") };
+        const get = (name) => document.querySelector(`[data-z7] [data-risk=${name}]`)?.textContent ?? null;
+        const row = (name) => document.querySelector(`[data-z7] [data-row="${name}"]`)?.textContent ?? null;
+        return { sas: get("sas"), sasa: get("sasa"), msas: get("msas"), p: document.querySelector("[data-wanderer-p]")?.textContent ?? null, ebl: row("Blood loss"), map: row("Lowest MAP") ?? row("Lowest cuff MAP"), hr: row("Lowest heart rate") };
       });
       await live.close();
       const digits = (value, pattern) => pattern.exec(value ?? "")?.[0] ?? null;
-      const same = (name, a, b) => { if (a !== b) fail(where, `${name}: surface ${JSON.stringify(a)} vs live block ${JSON.stringify(b)}`); };
+      const same = (name, a, b) => { if (a !== b) fail(where, `${name}: surface ${JSON.stringify(a)} vs viewer Handover ${JSON.stringify(b)}`); };
       same("SAS", digits(mine.sas, /\d+ \/ 10/), digits(block.sas, /\d+ \/ 10/));
       same("SASA", digits(mine.sasa, /\d+ \/ 20/), digits(block.sasa, /\d+ \/ 20/));
       same("time-adjusted", digits(mine.msas, /\d+ \/ 10/), digits(block.msas, /\d+ \/ 10/));

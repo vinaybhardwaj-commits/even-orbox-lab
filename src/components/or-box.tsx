@@ -1,52 +1,44 @@
 "use client";
 
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type CSSProperties, type RefObject } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import {
   Activity,
-  ArrowRight,
-  Check,
-  CircleAlert,
-  MessageSquareText,
   Mic2,
   Pause,
   Keyboard,
-  Pin,
   Play,
-  Search,
   ScanLine,
   X,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import NoteAgent from "@/components/note-agent";
-import { isMilestoneEcho, lastValueWindow, patientWindowMs, roomClock } from "@/lib/milestones";
+import { SurgeonNote } from "@/components/note-surgeon";
+import { HandoverSurface } from "@/components/handover/handover-surface";
+import { CaseHistorySurface } from "@/components/case-history/case-history-surface";
+import { momentOf } from "@/lib/handover/asof";
+import { firedTriggers } from "@/lib/handover/triggers";
+import { afterTheatreMs } from "@/lib/record-v2";
+import { patientWindowMs, roomClock, isMilestoneEcho } from "@/lib/milestones";
 import type {
   AlarmSpan,
-  AssistantAnswer,
   CaseListItem,
   CasePack,
   Citation,
-  Clip,
   NumericPhysioKey,
   PhysioSample,
   Role,
 } from "@/lib/case-types";
-import { extractiveAnswer, GENERIC_QUESTIONS } from "@/lib/assistant";
 import { loadCase } from "@/lib/load-case";
 import { recordFacts, saidBloodLoss } from "@/lib/note-agent/extras";
-import { SourceMark } from "@/components/note-source-mark";
-import { scrubWatch } from "@/lib/watch";
-import { bandWords, medianWords, eblWords, headerAsa, recordDrain, noteEbl, riskFor, type RiskContext, type SavedNote } from "@/lib/risk";
+import type { RiskContext, SavedNote } from "@/lib/risk";
 import { resolveNoteSheet } from "@/lib/note-agent";
-import { screeningWords, wandererFor } from "@/lib/wanderer";
-import type { NoteSeedSource, VideoSpec } from "@/lib/case-types";
+import type { VideoSpec } from "@/lib/case-types";
 import { englishText, hasEnglish, hasKinds, isClinical, kindWord, nowLine, speakerLabel, topicLabel } from "@/lib/transcript";
 import { WaveStrip } from "@/components/wave-strip";
 import { latestArterial, latestVital, tracePath, VENT_KEYS } from "@/lib/physio";
-import { clusterAlarms, differingPulse, hasVentilator, isAlarmEcho, lastRecorded, modeAt, modeRuns, topPriority, ventAtEnd, type AlarmCluster } from "@/lib/vent";
+import { clusterAlarms, differingPulse, hasVentilator, isAlarmEcho, modeAt, modeRuns, topPriority, type AlarmCluster } from "@/lib/vent";
 
 const KIND_TAG = { none: "No video", lap: "Lap", open: "Open field" } as const;
-const ROLES: Role[] = ["Surgeon", "PACU", "Night"];
+const ROLES: Role[] = ["Surgeon note", "Handover", "Case history"];
 
 function timecode(ms: number, compact = false) {
   const seconds = Math.max(0, Math.floor(ms / 1000));
@@ -1091,89 +1083,8 @@ function FilmPlayer({
   );
 }
 
-/** A fact the pack holds. What it does not hold is not drawn: no tile, no row, no phrase. */
-const held = (value: string | null | undefined): value is string => Boolean(value?.trim()) && !/^(?:not in this (?:pack|record)|none in pack)\.?$/i.test(value!.trim());
-
-function procedureTime(pack: CasePack) {
-  const on = pack.milestones.find((item) => item.kind === "patient_on_table");
-  const off = [...pack.milestones].reverse().find((item) => item.kind === "table_empty");
-  if (on && off && off.t_rel_ms > on.t_rel_ms) {
-    const from = roomClock(pack, on.t_rel_ms);
-    const to = roomClock(pack, off.t_rel_ms);
-    if (from && to) return `${from}–${to}`;
-  }
-  return held(pack.meta.start) && held(pack.meta.end) ? `${pack.meta.start}–${pack.meta.end}` : "";
-}
-
-function sourceFact(pack: CasePack) {
-  if (pack.role?.safety_record) return { label: "Safety record", value: pack.role.safety_record };
-  if (pack.video.camera) return { label: "Source", value: pack.video.camera };
-  if (pack.manifest.flag === "pseudonymized") return { label: "Source", value: "Mindray export" };
-  return null;
-}
-
-function captureSummary(pack: CasePack) {
-  const parts = [
-    pack.availability.transcript ? "Speech" : "",
-    pack.physio.length ? "Vitals" : "",
-    pack.video.kind !== "none" ? "Film" : "",
-  ].filter(Boolean);
-  if (!parts.length) return "";
-  return parts.length > 1 ? "Multi-source" : `${parts[0]} only`;
-}
-
-function EncounterHeader({ pack, role }: { pack: CasePack; role: Role }) {
-  // The EBL as the risk block reads it: a saved note line filed as the Blood loss element with a quantity; else the record; else the pack; else the one said in the room.
-  const saved = useContext(SavedNoteContext);
-  // One resolver with the block (noteEbl): a saved Blood loss line with a quantity is the note, whatever proposal it came from; a line with no quantity is no value (N24).
-  const first = noteEbl(pack, saved);
-  const recordedEbl = first ? { value: eblWords(first.ml), source: first.source } : held(pack.meta.ebl) ? { value: pack.meta.ebl, source: "none" as const } : null;
-  const ebl = recordedEbl ?? saidBloodLoss(pack.manifest, pack.noteSeed, pack.transcript, pack.events, recordFacts(pack.manifest, pack.meta));
-  const source = sourceFact(pack);
-  const drainRecord = recordDrain(pack);
-  const asaTile = headerAsa(pack);
-  const metrics: { label: string; value: string; mark?: NoteSeedSource | "pac" }[] = [
-    ...(ebl ? [{ label: "EBL", value: ebl.value, mark: ebl.source }] : []),
-    ...(drainRecord ? [{ label: "Drain", value: drainRecord, mark: "ot_note" as const }] : held(pack.meta.drain) ? [{ label: "Drain", value: pack.meta.drain }] : []),
-    ...(asaTile ? [{ label: "ASA", value: asaTile.text, ...(asaTile.source ? { mark: asaTile.source } : {}) }] : []),
-  ];
-  const medication = (pack.meta.medications ?? []).filter(held).join(", ");
-  const facts = [
-    ...(source ? [source] : []),
-    ...(held(procedureTime(pack)) ? [{ label: "Procedure time", value: procedureTime(pack) }] : []),
-    ...(medication ? [{ label: "Medication", value: medication }] : []),
-    ...(captureSummary(pack) ? [{ label: "Capture", value: captureSummary(pack) }] : []),
-  ];
-  const roleLabel = role === "Surgeon" ? "Surgeon · room close" : role === "PACU" ? "PACU · receive" : "Night";
-  return (
-    <section className="border border-zinc-300 bg-white">
-      <div className="flex flex-wrap items-start justify-between gap-3 border-b border-zinc-200 px-4 py-4 sm:gap-4 sm:px-5">
-        <div>
-          <div className="mb-1 flex items-center gap-2 text-[10px] font-bold uppercase tracking-[0.18em] text-zinc-500"><span className="size-1.5 rounded-full bg-emerald-600" /> {roleLabel}</div>
-          <h1 className="text-base font-semibold tracking-tight text-zinc-950 sm:text-lg">{pack.meta.procedure}</h1>
-          {[pack.meta.patient, pack.meta.date, procedureTime(pack)].some(held) && <p className="mt-1 font-mono text-[11px] text-zinc-500 sm:text-xs">{[pack.meta.patient, pack.meta.date, procedureTime(pack)].filter(held).join(" · ")}</p>}
-        </div>
-        {metrics.length > 0 && (
-          <div className="grid w-full divide-x divide-zinc-200 border border-zinc-200 text-center sm:w-auto" style={{ gridTemplateColumns: `repeat(${metrics.length}, minmax(0, 1fr))` }}>
-            {metrics.map((metric) => <Metric key={metric.label} {...metric} />)}
-          </div>
-        )}
-      </div>
-      {facts.length > 0 && (
-        <div className="grid grid-cols-2 divide-x divide-y divide-zinc-200 sm:divide-y-0 md:[grid-template-columns:repeat(var(--facts),minmax(0,1fr))]" style={{ "--facts": facts.length } as CSSProperties}>
-          {facts.map((fact) => <Fact key={fact.label} {...fact} />)}
-        </div>
-      )}
-      {role === "PACU" && pack.manifest.flag === "real" && <LastRecorded pack={pack} />}
-      {role === "PACU" && <RiskBlock pack={pack} />}
-    </section>
-  );
-}
-
 
 /** The saved note of the open case (its Blood loss sentences), read from the note store; null until read or when the case has no note. */
-const SavedNoteContext = createContext<SavedNote>(null);
-
 function useSavedNote(pack: CasePack | null, role: Role): SavedNote {
   const [saved, setSaved] = useState<{ forCase: string; note: SavedNote } | null>(null);
   const open = pack?.manifest.case_id ?? null;
@@ -1194,11 +1105,9 @@ function useSavedNote(pack: CasePack | null, role: Role): SavedNote {
 }
 
 /** True when the open case has a CVP wave channel (a central line), read from the wave index. */
-const CvpContext = createContext<boolean>(false);
-
 function useCvp(pack: CasePack | null): boolean {
   const [seen, setSeen] = useState<{ forCase: string; cvp: boolean } | null>(null);
-  const open = pack?.manifest.flag === "real" ? pack.manifest.case_id : null; // the risk block is drawn for recorded cases only
+  const open = pack?.manifest.flag === "real" ? pack.manifest.case_id : null; // the risk figures are drawn for recorded cases only
   useEffect(() => {
     if (!open) return;
     let active = true;
@@ -1214,427 +1123,40 @@ function useCvp(pack: CasePack | null): boolean {
 /** The blood loss said in the room, as the header words it ("1.2 litres"), for the score. */
 const spokenBloodLoss = (pack: CasePack) => saidBloodLoss(pack.manifest, pack.noteSeed, pack.transcript, pack.events, recordFacts(pack.manifest, pack.meta))?.value ?? null;
 
-/** Saved note and spoken blood loss, the two inputs the pack file does not hold. */
-function useRiskContext(pack: CasePack): RiskContext {
-  const saved = useContext(SavedNoteContext);
-  const cvp = useContext(CvpContext);
-  return useMemo(() => ({ saved, spoken: spokenBloodLoss(pack), cvp }), [saved, pack, cvp]);
+/** The three stops of "now" on the Handover. */
+type Stop = "theatre" | "end" | "after";
+const STOPS: { id: Stop; label: string }[] = [
+  { id: "theatre", label: "In theatre" },
+  { id: "end", label: "Case end" },
+  { id: "after", label: "After theatre" },
+];
+
+/** "Now" of the Handover: the play head, the end of the case, or the last entry after theatre. Case ms. */
+function nowAt(pack: CasePack, stop: Stop, playhead: number) {
+  if (stop === "theatre") return Math.max(0, Math.min(playhead, pack.manifest.clock.duration_ms));
+  return stop === "end" ? momentOf(pack, 0).left : afterTheatreMs(pack);
 }
 
-/** Risk after surgery: the Surgical Apgar Score with its three parts, SASA, the time-adjusted score and the band. Computed in code from the pack. */
-function RiskBlock({ pack, compact = false }: { pack: CasePack; compact?: boolean }) {
-  const context = useRiskContext(pack);
-  const risk = useMemo(() => riskFor(pack, context), [pack, context]);
-  const icu = useMemo(() => wandererFor(pack, context), [pack, context]);
-  if (!pack.physio.length || pack.manifest.flag !== "real") return null;
-  const { inputs } = risk;
-  const time = (t: number) => roomClock(pack, t, true) ?? timecode(t, true);
-  const none = "Not in this record";
-  const parts = risk.sas;
-  const pad = compact ? "px-3 py-2" : "px-4 py-2 sm:px-5";
-  const cell = (key: string, label: string, body: React.ReactNode, points?: number) => (
-    <div key={key} data-risk-part={key} className={compact ? "px-3 py-2" : "px-4 py-2 sm:px-5"}>
-      <p className="font-mono text-[9px] uppercase tracking-wider text-zinc-400">{label}</p>
-      <p className="mt-0.5 text-xs font-semibold text-zinc-800">{body}{points !== undefined ? <> <span className="ml-1.5 font-mono text-[10px] font-normal text-zinc-500">{points} {points === 1 ? "point" : "points"}</span></> : null}</p>
-    </div>
-  );
+/** The three stops and, in theatre, a slider on the play head. Sits in the first zone of the Handover. */
+function HandoverStops({ pack, stop, onStop, playhead, onSeek }: { pack: CasePack; stop: Stop; onStop: (stop: Stop) => void; playhead: number; onSeek: (ms: number) => void }) {
   return (
-    <div className={`border-t border-zinc-200 ${compact ? "mb-3 border border-zinc-300 bg-white" : ""}`} data-risk-block data-compact={compact ? "true" : undefined}>
-      <p className={`font-mono text-[9px] font-bold uppercase tracking-[0.16em] text-zinc-500 ${compact ? "px-3 pt-2" : "px-4 pt-3 sm:px-5"}`}>Risk after surgery</p>
-      <div className={`grid grid-cols-2 divide-x divide-y divide-zinc-200 ${compact ? "md:grid-cols-6" : "sm:grid-cols-3 sm:divide-y-0 md:grid-cols-6"}`}>
-        {risk.childAge === null && (
-          <>
-        <div data-risk="sas" className={compact ? "px-3 py-2" : "px-4 py-2 sm:px-5"}>
-          <p className="font-mono text-[9px] uppercase tracking-wider text-zinc-400">Surgical Apgar Score</p>
-          <p className="mt-0.5 text-sm font-semibold text-zinc-900">{parts ? `${parts.total} / 10` : none}</p>
-        </div>
-          </>
-        )}
-        {(risk.childAge === null || inputs.ebl) && cell("ebl", "Blood loss", inputs.ebl ? <>{eblWords(inputs.ebl.ml)}{inputs.ebl.source !== "fill" ? <SourceMark source={inputs.ebl.source} /> : null}</> : none, parts?.ebl)}
-        {cell("map", inputs.map?.kind === "cuff" ? "Lowest cuff mean pressure" : "Lowest mean pressure", inputs.map ? <>{medianWords(inputs.map.value)} mmHg <span className="font-mono text-[10px] font-normal text-zinc-500">at {time(inputs.map.t)}</span></> : none, parts?.map)}
-        {cell("hr", "Lowest heart rate", inputs.hr ? <>{medianWords(inputs.hr.value)} per minute <span className="font-mono text-[10px] font-normal text-zinc-500">at {time(inputs.hr.t)}</span></> : none, parts?.hr)}
-        {risk.childAge !== null && inputs.minutes !== null && cell("minutes", "Minutes on the table", <>{inputs.minutes} min</>)}
-        {risk.childAge === null && (
-          <>
-        <div data-risk="sasa" className={compact ? "px-3 py-2" : "px-4 py-2 sm:px-5"}>
-          <p className="font-mono text-[9px] uppercase tracking-wider text-zinc-400">SASA</p>
-          <p className="mt-0.5 text-sm font-semibold text-zinc-900">{risk.sasa !== null ? `${risk.sasa} / 20` : none}</p>
-        </div>
-        <div data-risk="msas" className={compact ? "px-3 py-2" : "px-4 py-2 sm:px-5"}>
-          <p className="font-mono text-[9px] uppercase tracking-wider text-zinc-400">Time-adjusted SAS</p>
-          <p className="mt-0.5 text-sm font-semibold text-zinc-900">{risk.msas !== null ? `${risk.msas} / 10` : none}{inputs.minutes !== null ? <> <span className="ml-1.5 font-mono text-[10px] font-normal text-zinc-500">{inputs.minutes} min on the table</span></> : null}</p>
-        </div>
-          </>
-        )}
-      </div>
-      {risk.childAge !== null && <p data-risk="aged" className={`border-t border-zinc-200 text-xs text-zinc-700 ${pad}`}>Patient aged {risk.childAge}. Adult scores not applied.</p>}
-      {risk.band && <p data-risk="band" className={`border-t border-zinc-200 text-xs text-zinc-700 ${pad}`}>{bandWords(risk.band)}</p>}
-      {risk.icuPlanned && risk.childAge === null && <p data-risk="icu-planned" className={`border-t border-zinc-200 text-xs font-semibold text-zinc-900 ${pad}`}>ICU admission planned before surgery</p>}
-      {risk.after && <p data-risk="after" className={`border-t border-zinc-200 text-xs text-zinc-700 ${pad}`}>{risk.after}</p>}
-      {icu && (
-        <div data-wanderer className={`border-t border-zinc-200 ${pad}`}>
-          <p className="text-xs text-zinc-700"><span className="font-semibold text-zinc-900">Unplanned ICU admission (Wanderer 2013): <span data-wanderer-p>{icu.percent}</span></span>{" "}{!icu.ageMissing && <span data-wanderer-threshold className="ml-3 font-mono text-[10px] text-zinc-500">{screeningWords}</span>}</p>
-          <ul data-wanderer-inputs className="mt-1 flex flex-wrap gap-x-4 gap-y-0.5 text-[11px] text-zinc-600">
-            {icu.inputs.filter((item) => item.held).map((item) => <li key={item.key} data-wanderer-input={item.key}>{item.label} {item.text}{item.source ? <SourceMark source={item.source === "fill" ? "none" : item.source} /> : null}{item.t !== undefined ? <> <span className="ml-1 font-mono text-[10px] text-zinc-500">at {time(item.t)}</span></> : null}</li>)}
-          </ul>
-          {icu.notHeld.length > 0 && <p data-wanderer-missing className="mt-1 text-[11px] text-zinc-500">Not in this record: {icu.notHeld.join(", ")}</p>}
-        </div>
-      )}
-    </div>
-  );
-}
-
-/** PACU strip: the last recorded value of each monitor number with its time, and the ventilator at the end. */
-function LastRecorded({ pack }: { pack: CasePack }) {
-  const values = lastRecorded(pack.physio, lastValueWindow(pack));
-  const vent = hasVentilator(pack.physio) ? ventAtEnd(pack.physio) : null;
-  if (!values.length && !vent) return null;
-  const time = (t: number) => roomClock(pack, t, true) ?? timecode(t, true);
-  return (
-    <div className="border-t border-zinc-200" data-last-recorded>
-      <p className="px-4 pt-3 font-mono text-[9px] font-bold uppercase tracking-[0.16em] text-zinc-500 sm:px-5">Last recorded</p>
-      <div className="grid grid-cols-2 divide-x divide-y divide-zinc-200 sm:grid-cols-3 sm:divide-y-0 md:grid-cols-6">
-        {values.map((item) => (
-          <div key={item.label} data-last={item.label} className="px-4 py-2 sm:px-5"><p className="font-mono text-[9px] uppercase tracking-wider text-zinc-400">{item.label}</p><p className="mt-0.5 text-xs font-semibold text-zinc-800">{item.text} <span className="font-mono text-[10px] font-normal text-zinc-500">at {time(item.t)}</span></p></div>
+    <div className="flex items-center gap-2" data-handover-stops>
+      <div role="group" aria-label="Now" className="flex gap-0.5 rounded-sm border border-zinc-300 bg-zinc-100 p-0.5">
+        {STOPS.map((item) => (
+          <button key={item.id} type="button" aria-pressed={stop === item.id} onClick={() => onStop(item.id)} className={`whitespace-nowrap rounded-[2px] px-2 py-0.5 text-[11px] font-semibold ${stop === item.id ? "bg-zinc-900 text-white" : "text-zinc-700 hover:bg-white"}`}>{item.label}</button>
         ))}
-        {vent && (
-          <div data-last="Ventilator" className="px-4 py-2 sm:px-5"><p className="font-mono text-[9px] uppercase tracking-wider text-zinc-400">Ventilator at the end</p><p className="mt-0.5 text-xs font-semibold text-zinc-800">{vent.mode} <span className="font-mono text-[10px] font-normal text-zinc-500">from {time(vent.since)}{vent.standbySince !== null ? `, then Standby from ${time(vent.standbySince)}` : ""}</span></p></div>
-        )}
       </div>
-    </div>
-  );
-}
-
-function Metric({ label, value, mark }: { label: string; value: string; mark?: NoteSeedSource | "pac" }) {
-  return <div className="min-w-20 px-3 py-2" data-metric={label}><p className="font-mono text-[9px] uppercase tracking-wider text-zinc-400">{label}</p><p className="mt-1 text-xs font-semibold text-zinc-800">{value}{mark ? <SourceMark source={mark} /> : null}</p></div>;
-}
-function Fact({ label, value, alert }: { label: string; value: string; alert?: boolean }) {
-  return <div className="px-4 py-3 sm:px-5"><p className="font-mono text-[9px] uppercase tracking-wider text-zinc-400">{label}</p><p className={`mt-1 text-xs font-semibold ${alert ? "text-amber-700" : "text-zinc-800"}`}>{value}</p></div>;
-}
-
-function Clips({
-  pack,
-  role,
-  pins,
-  onPin,
-  onOpen,
-}: {
-  pack: CasePack;
-  role: Role;
-  pins: string[];
-  onPin: (id: string) => void;
-  onOpen: (clip: Clip) => void;
-}) {
-  const stamp = useStamp();
-  if (!pack.clips.length) return null;
-  return (
-    <section className="@container border border-zinc-300 bg-white">
-      <div className="border-b border-zinc-200 px-4 py-3"><p className="text-sm font-semibold text-zinc-900">{pack.video.kind === "none" ? "Spoken spans" : pack.video.kind === "open" ? "Open-field film" : "Field film"}</p>{pack.video.kind === "none" && <p className="mt-0.5 text-[11px] text-zinc-500">Open a span on the case timeline</p>}</div>
-      <div className="grid gap-2 p-3 @xl:grid-cols-2">
-        {pack.clips.map((clip) => {
-          const localMedia = pack.media.fieldClips.find((item) => item.filename === clip.media_filename);
-          const mediaReady = Boolean(pack.media.fieldProxy?.available || localMedia?.available);
-          // A clip whose file is absent is shown as a plain card: no status word and nothing to play.
-          const absent = Boolean(clip.media_filename) && !mediaReady;
-          const head = <div className="mb-2 flex items-center justify-between font-mono text-[9px] uppercase tracking-wider text-zinc-400">
-            <span />
-            <span>{!clip.media_filename && pack.video.kind === "none" ? "speech" : ""}</span>
-            <span>{stamp(clip.t_start)}</span>
-          </div>;
-          const body = <><p className="text-xs font-semibold text-zinc-900">{clip.title}</p><p className="mt-1 line-clamp-2 text-[11px] leading-4 text-zinc-500">{clip.note}</p></>;
-          return <div key={clip.id} className={`border border-zinc-200 p-3 ${absent ? "" : "hover:border-zinc-400"}`} data-film-card={absent ? "absent" : "playable"}>
-            {absent
-              ? <div className="w-full py-1 text-left">{head}{body}</div>
-              : <button onClick={() => onOpen(clip)} className="w-full py-1 text-left">{head}{body}</button>}
-            {role === "Surgeon" && <Button variant="outline" size="sm" className="mt-2 min-h-11 w-full rounded-sm border-zinc-300 px-3 text-xs sm:min-h-0 sm:h-7 sm:w-auto sm:px-2 sm:text-[10px]" onClick={() => onPin(clip.id)}><Pin className={pins.includes(clip.id) ? "fill-current" : ""} />{pins.includes(clip.id) ? "Pinned" : "Pin clip"}</Button>}
-          </div>
-        })}
-      </div>
-    </section>
-  );
-}
-
-function Assistant({
-  pack,
-  attested,
-  onSeek,
-}: {
-  pack: CasePack;
-  attested: boolean;
-  onSeek: (citation: Citation) => void;
-}) {
-  const stamp = useStamp();
-  const [question, setQuestion] = useState("");
-  const riskContext = useRiskContext(pack);
-  const [answer, setAnswer] = useState<AssistantAnswer | null>(null);
-
-  const ask = (value: string) => {
-    if (!value.trim()) return;
-    setQuestion(value);
-    if (/family|plain language/i.test(value) && !attested) {
-      setAnswer({ answer: "Family summary is held until a surgeon attests the case reduction.", citations: [], mode: "extractive" });
-      return;
-    }
-    setAnswer(extractiveAnswer(value, pack, riskContext));
-  };
-
-  return (
-    <section className="flex min-h-[420px] flex-col border border-zinc-700 bg-[#111416] text-zinc-100 lg:min-h-[560px]">
-      <div className="flex items-center gap-2 border-b border-zinc-700 px-4 py-3">
-        <MessageSquareText className="size-4 text-emerald-300" />
-        <p className="text-sm font-semibold">Case Record Chat</p>
-      </div>
-      <form onSubmit={(event) => { event.preventDefault(); ask(question); }} className="border-b border-zinc-700 p-3">
-        <div className="flex gap-2">
-          <Input value={question} onChange={(event) => setQuestion(event.target.value)} placeholder="Ask the case record…" className="h-11 rounded-sm border-zinc-700 bg-zinc-900 text-sm text-white placeholder:text-zinc-600 sm:h-9 sm:text-xs" />
-          <Button type="submit" size="icon" aria-label="Ask case record" className="size-11 shrink-0 rounded-sm bg-zinc-100 text-zinc-950 hover:bg-white sm:size-9"><Search /></Button>
-        </div>
-      </form>
-      <div className="flex-1 overflow-y-auto p-4">
-        <p className="mb-2 font-mono text-[9px] uppercase tracking-widest text-zinc-600">Night queries</p>
-        <div className="space-y-1.5">
-          {(pack.role?.quick_questions?.length ? pack.role.quick_questions : GENERIC_QUESTIONS).map((item) => <button key={item} onClick={() => ask(item)} className="flex min-h-11 w-full items-center justify-between gap-3 border border-zinc-800 px-3 py-2 text-left text-xs text-zinc-400 transition hover:border-zinc-600 hover:text-white active:border-zinc-500 active:text-white sm:text-[11px]"><span>{item}</span><ArrowRight className="size-3 shrink-0" /></button>)}
-        </div>
-        {answer && (
-          <div className="mt-5 border-t border-zinc-800 pt-4">
-            <p className="mb-1 font-mono text-[9px] uppercase tracking-widest text-zinc-600">Question</p>
-            <p className="mb-3 text-xs text-zinc-500">{question}</p>
-            <p className="mb-2 font-mono text-[9px] uppercase tracking-widest text-zinc-600">Answer</p>
-            <p className="text-sm leading-6 text-zinc-200">{answer.answer}</p>
-            {!!answer.citations.length && (
-              <div className="mt-5 space-y-2">
-                <p className="font-mono text-[9px] uppercase tracking-widest text-zinc-600">Source spans</p>
-                {answer.citations.map((citation, index) => (
-                  <button key={`${citation.artefact_id}-${index}`} onClick={() => onSeek(citation)} className="flex min-h-11 w-full items-start gap-3 border border-zinc-700 bg-zinc-900 px-3 py-2.5 text-left hover:border-sky-600 active:border-sky-500">
-                    <span className="font-mono text-[10px] font-bold text-sky-300">{stamp(citation.t_start)}</span>
-                    <span className="line-clamp-2 text-[11px] leading-4 text-zinc-400">{citation.label ?? citation.artefact_id}</span>
-                    <Play className="ml-auto mt-0.5 size-3 text-zinc-500" />
-                  </button>
-                ))}
-              </div>
-            )}
-          </div>
-        )}
-      </div>
-    </section>
-  );
-}
-
-type ReductionRow = {
-  id: string;
-  text: string;
-  t_start: number;
-  t_end: number;
-  alert?: boolean;
-};
-
-function eventRow(pack: CasePack, id: string, text: string, alert = false): ReductionRow | null {
-  const item = pack.events.find((event) => event.id === id);
-  return item ? { id, text, t_start: item.t_start, t_end: item.t_end, alert } : null;
-}
-
-function SeekRows({ rows, onOpen }: { rows: ReductionRow[]; onOpen: (clip: Clip) => void }) {
-  const stamp = useStamp();
-  if (!rows.length) return null;
-  return (
-    <div className="divide-y divide-zinc-200">
-      {rows.map((row) => (
-        <button
-          key={row.id}
-          onClick={() => onOpen({ id: row.id, title: row.text, t_start: row.t_start, t_end: row.t_end, source: "reduction", note: row.text })}
-          className="group grid min-h-12 w-full grid-cols-[64px_1fr_auto] items-start gap-3 px-4 py-3 text-left hover:bg-zinc-50 active:bg-zinc-100 sm:grid-cols-[72px_1fr_auto]"
-        >
-          <span className="pt-0.5 font-mono text-[10px] font-bold text-sky-700">{stamp(row.t_start)}</span>
-          <span className={`text-xs leading-5 ${row.alert ? "font-semibold text-amber-800" : "text-zinc-700"}`}>{row.text}</span>
-          <Play className="mt-1 size-3 text-zinc-400 group-hover:text-sky-700" />
-        </button>
-      ))}
-    </div>
-  );
-}
-
-
-function RoomRecord({ pack, onOpen }: { pack: CasePack; onOpen: (clip: Clip) => void }) {
-  const rows = pack.role?.room_record
-    ? pack.role.room_record
-        .filter((row) => { const event = pack.events.find((item) => item.id === row.event_id); return !(event && isMilestoneEcho(pack, event)); })
-        .map((row) => eventRow(pack, row.event_id, row.text, Boolean(row.alert))).filter((row): row is ReductionRow => Boolean(row))
-    : pack.timeline.map((item) => ({ ...item, id: `record-${item.id}` }));
-  const marks: ReductionRow[] = pack.milestones.map((item) => ({ id: item.id, text: item.label, t_start: item.t_rel_ms, t_end: item.t_rel_ms }));
-  if (marks.length) rows.push(...marks);
-  if (marks.length) rows.sort((a, b) => a.t_start - b.t_start);
-  return (
-    <section className="border border-zinc-300 bg-white">
-      <div className="border-b border-zinc-200 px-4 py-3">
-        <p className="font-mono text-[9px] font-bold uppercase tracking-[0.16em] text-emerald-700">Even Scribe · room record</p>
-        <h2 className="mt-1 text-sm font-semibold text-zinc-900">What was said and recorded</h2>
-        <p className="mt-0.5 text-[11px] text-zinc-500">Select a sentence to seek.</p>
-      </div>
-      <SeekRows rows={rows} onOpen={onOpen} />
-    </section>
-  );
-}
-
-function OrdersCard({ pack, receive = false }: { pack: CasePack; receive?: boolean }) {
-  const fromRole = receive ? pack.role?.orders_now : pack.role?.orders_placed;
-  const orders = (fromRole ?? [
-    ...(held(pack.meta.drain) ? [pack.meta.drain] : []),
-    ...(pack.meta.medications ?? []).filter(held).map((medication) => `${medication} was given.`),
-  ]).filter(held);
-  if (!orders.length) return null;
-  return (
-    <section className="border border-zinc-300 bg-white">
-      <div className="border-b border-zinc-200 px-4 py-3">
-        <p className="text-sm font-semibold text-zinc-900">{receive ? "Orders now" : "Orders I placed"}</p>
-        <p className="mt-0.5 text-[11px] text-zinc-500">{receive ? "Receive and continue from this pack" : "Recorded for handover"}</p>
-      </div>
-      <ul className="space-y-2 p-4">
-        {orders.map((order) => <li key={order} className="flex gap-2 text-xs leading-5 text-zinc-700"><Check className="mt-1 size-3 shrink-0 text-emerald-700" />{order}</li>)}
-      </ul>
-    </section>
-  );
-}
-
-function PacCard({ pack, compact = false }: { pack: CasePack; compact?: boolean }) {
-  const pac = pack.role?.pac;
-  const facts = [
-    { label: "ASA", value: pac?.asa ?? pack.meta.asa },
-    { label: "Airway", value: pac?.airway },
-    { label: "Allergies", value: pac?.allergies },
-    { label: "Comorbidities", value: pac?.comorbidities },
-  ].filter((fact): fact is { label: string; value: string } => held(fact.value));
-  if (!facts.length) return null;
-  return (
-    <section className="border border-zinc-300 bg-white">
-      <div className="border-b border-zinc-200 px-4 py-3">
-        <p className="text-sm font-semibold text-zinc-900">PAC</p>
-        <p className="mt-0.5 text-[11px] text-zinc-500">Pre-anaesthesia slot</p>
-      </div>
-      <div className={`grid ${compact ? "grid-cols-2" : "sm:grid-cols-2"}`}>
-        {facts.map((fact) => <Fact key={fact.label} {...fact} />)}
-      </div>
-    </section>
-  );
-}
-
-function WhatChanged({ pack, onOpen }: { pack: CasePack; onOpen: (clip: Clip) => void }) {
-  const rows = (pack.role?.what_changed ?? []).map((row) => eventRow(pack, row.event_id, row.text)).filter((row): row is ReductionRow => Boolean(row));
-  if (!rows.length) return null;
-  return (
-    <section className="border border-zinc-300 bg-white">
-      <div className="border-b border-zinc-200 px-4 py-3"><p className="text-sm font-semibold text-zinc-900">What changed in the room</p><p className="mt-0.5 text-[11px] text-zinc-500">{pack.role?.what_changed_subtitle ?? "Source-linked changes for receive"}</p></div>
-      <SeekRows rows={rows} onOpen={onOpen} />
-    </section>
-  );
-}
-
-function PacuWatch({ pack, onOpen }: { pack: CasePack; onOpen: (clip: Clip) => void }) {
-  const items = (pack.role?.pacu_watch ?? pack.watchlist.map((item) => item.detail)).map((item) => scrubWatch(pack, item));
-  // role.json may carry one event id per watch item; when it does, the item seeks to that event.
-  const ids = pack.role?.pacu_watch_event_ids;
-  const linked = Array.isArray(ids) && ids.length === items.length ? ids : [];
-  if (!items.length) return null;
-  return (
-    <section className="border border-zinc-300 bg-white">
-      <div className="border-b border-zinc-200 px-4 py-3"><p className="text-sm font-semibold text-zinc-900">Watch</p></div>
-      {items.length > 0 && (
-        <ul className="space-y-2 p-4">
-          {items.map((item, index) => {
-            const event = linked[index] ? pack.events.find((entry) => entry.id === linked[index]) : undefined;
-            const body = <><CircleAlert className="mt-1 size-3 shrink-0 text-amber-700" />{item}</>;
-            return <li key={item} className="text-xs leading-5 text-zinc-700">
-              {event
-                ? <button onClick={() => onOpen({ id: event.id, title: item, t_start: event.t_start, t_end: event.t_end, source: "reduction", note: item })} className="flex w-full gap-2 text-left hover:text-zinc-950" data-watch-seek>{body}</button>
-                : <div className="flex gap-2">{body}</div>}
-            </li>;
-          })}
-        </ul>
+      {stop === "theatre" && (
+        <input type="range" aria-label="Time in theatre" data-handover-playhead min={0} max={Math.max(1000, pack.manifest.clock.duration_ms)} step={1000} value={Math.max(0, Math.min(playhead, pack.manifest.clock.duration_ms))} onChange={(event) => onSeek(Number(event.target.value))} className="w-40" />
       )}
-    </section>
-  );
-}
-
-function NightRail({ pack }: { pack: CasePack }) {
-  const pac = pack.role?.pac;
-  const pacLine = pack.role?.night_rail?.pac ?? (pac && [pac.asa, pac.airway, pac.allergies, pac.comorbidities].every(held) ? `${pac.asa} · airway ${pac.airway}, allergies ${pac.allergies}, comorbidities ${pac.comorbidities}` : null);
-  const cells = [
-    { label: "Active orders", text: pack.role?.night_rail?.orders },
-    { label: "PAC", text: pacLine },
-    { label: "Intraoperative story", text: pack.role?.night_rail?.story },
-  ].filter((cell): cell is { label: string; text: string } => held(cell.text));
-  if (!cells.length) return null;
-  return (
-    <section className="mb-3 grid border border-zinc-700 bg-[#111416] text-zinc-200 md:divide-x md:divide-zinc-700" style={{ gridTemplateColumns: `repeat(${cells.length}, minmax(0, 1fr))` }}>
-      {cells.map((cell) => <div key={cell.label} className="px-4 py-3"><p className="font-mono text-[9px] uppercase tracking-widest text-zinc-500">{cell.label}</p><p className="mt-1 text-xs leading-5">{cell.text}</p></div>)}
-    </section>
-  );
-}
-
-function Reduction({
-  pack,
-  role,
-  pins,
-  onPin,
-  onOpen,
-  onSeek,
-  setStatus,
-}: {
-  pack: CasePack;
-  role: Role;
-  pins: string[];
-  onPin: (id: string) => void;
-  onOpen: (clip: Clip) => void;
-  onSeek: (ms: number) => void;
-  setStatus: (value: "draft" | "attested" | "amended") => void;
-}) {
-  if (role === "Surgeon") {
-    return (
-      <div className="@container space-y-3">
-        <EncounterHeader pack={pack} role={role} />
-        <div className="grid items-start gap-3 @4xl:grid-cols-[1.45fr_1fr]">
-          <div className="space-y-3">
-            <NoteAgent pack={pack} onSigned={() => setStatus("attested")} onSeek={onSeek} />
-            <RoomRecord pack={pack} onOpen={onOpen} />
-            <Clips pack={pack} role={role} pins={pins} onPin={onPin} onOpen={onOpen} />
-          </div>
-          <div className="space-y-3">
-            <OrdersCard pack={pack} />
-            <PacCard pack={pack} />
-          </div>
-        </div>
-      </div>
-    );
-  }
-
-  if (role === "PACU") {
-    return (
-      <div className="@container space-y-3">
-        <EncounterHeader pack={pack} role={role} />
-        <div className="grid items-start gap-3 @4xl:grid-cols-[1.45fr_1fr]">
-          <div className="space-y-3">
-            <OrdersCard pack={pack} receive />
-            <WhatChanged pack={pack} onOpen={onOpen} />
-            <PacuWatch pack={pack} onOpen={onOpen} />
-          </div>
-          <div className="space-y-3">
-            <PacCard pack={pack} />
-            <Clips pack={pack} role={role} pins={pins} onPin={onPin} onOpen={onOpen} />
-          </div>
-        </div>
-      </div>
-    );
-  }
-
-  return (
-    <div className="space-y-3">
-      <Clips pack={pack} role={role} pins={pins} onPin={onPin} onOpen={onOpen} />
     </div>
   );
 }
 
 export default function OrBox({ initialPack, cases }: { initialPack: CasePack; cases: CaseListItem[] }) {
   const [caseId, setCaseId] = useState(initialPack.manifest.case_id);
-  const [role, setRole] = useState<Role>("PACU");
+  const [role, setRole] = useState<Role>("Handover");
+  const [stop, setStop] = useState<Stop>("end");
   const [pack, setPack] = useState<CasePack | null>(initialPack);
   const savedNote = useSavedNote(pack, role);
   const cvp = useCvp(pack);
@@ -1642,12 +1164,9 @@ export default function OrBox({ initialPack, cases }: { initialPack: CasePack; c
   const [playhead, setPlayhead] = useState(initialPack.clips[0]?.t_start ?? 0);
   const [playing, setPlaying] = useState(false);
   const [spanEnd, setSpanEnd] = useState<number | null>(null);
-  // null = default: the player sits beside the reduction on desktop and is closed on phones.
+  // null = default: the player sits beside the surface on desktop and is closed on phones.
   const [openFilm, setOpenFilm] = useState<boolean | null>(null);
   const [speechChoice, setSpeechChoice] = useState<SpeechView | null>(null);
-  const [pins, setPins] = useState<string[]>([]);
-  const [status, setStatus] = useState<"draft" | "attested" | "amended">("draft");
-  const [spanDescription, setSpanDescription] = useState("");
   const [seekToken, setSeekToken] = useState(0);
   const [revealToken, setRevealToken] = useState(0);
   const filmRef = useRef<HTMLDivElement>(null);
@@ -1659,7 +1178,7 @@ export default function OrBox({ initialPack, cases }: { initialPack: CasePack; c
   }, []);
   const clearSpan = useCallback(() => setSpanEnd(null), []);
 
-  // Below the desktop breakpoint the film sits above the reduction, so opening a
+  // Below the desktop breakpoint the film sits above the surface, so opening a
   // clip from a card further down the page has to bring the player into view.
   useEffect(() => {
     if (!revealToken) return;
@@ -1680,11 +1199,6 @@ export default function OrBox({ initialPack, cases }: { initialPack: CasePack; c
       setPack(next);
       setLoadError("");
       if (!isInitial) seek(next.clips[0]?.t_start ?? 0);
-      try {
-        const state = JSON.parse(localStorage.getItem(`orbox:${caseId}`) ?? "{}");
-        setPins(Array.isArray(state.pins) ? state.pins : []);
-        setStatus(["draft", "attested", "amended"].includes(state.status) ? state.status : "draft");
-      } catch { setPins([]); setStatus("draft"); }
     }).catch((error: unknown) => {
       if (!active) return;
       setPack(null);
@@ -1693,18 +1207,6 @@ export default function OrBox({ initialPack, cases }: { initialPack: CasePack; c
     return () => { active = false; };
   }, [caseId, seek, initialPack.manifest.case_id]);
 
-  useEffect(() => {
-    if (!pack) return;
-    try { localStorage.setItem(`orbox:${caseId}`, JSON.stringify({ pins, status })); } catch {}
-  }, [caseId, pack, pins, status]);
-
-  const open = useCallback((clip: Clip) => {
-    seek(clip.t_start);
-    setSpanEnd(clip.t_end);
-    setPlaying(true);
-    setOpenFilm(true);
-    setRevealToken((token) => token + 1);
-  }, [seek]);
   const cite = useCallback((citation: Citation) => {
     seek(Math.min(citation.t_end, Math.max(citation.t_start, citation.t_start)));
     setSpanEnd(citation.t_end);
@@ -1712,82 +1214,63 @@ export default function OrBox({ initialPack, cases }: { initialPack: CasePack; c
     setOpenFilm(true);
     setRevealToken((token) => token + 1);
   }, [seek]);
-  const pin = (id: string) => setPins((current) => current.includes(id) ? current.filter((item) => item !== id) : [...current, id]);
   const changeCase = (id: string) => {
     if (id === caseId) return;
     setPack(null);
     setLoadError("");
     setCaseId(id);
     setSpeechChoice(null);
-    setOpenFilm(role === "Night" ? true : null);
+    setOpenFilm(role === "Handover" ? null : true);
     setPlaying(false);
     setSpanEnd(null);
-    setSpanDescription("");
   };
   const changeRole = (nextRole: Role) => {
     setRole(nextRole);
-    if (nextRole === "Night" || nextRole === "Surgeon") setOpenFilm(true);
+    if (nextRole !== "Handover") setOpenFilm(true);
   };
+
+  // What the Case history and the Handover share: the saved note, the blood loss said in the room, the central line.
+  const riskContext = useMemo<RiskContext>(() => ({ saved: savedNote, spoken: pack ? spokenBloodLoss(pack) : null, cvp }), [savedNote, pack, cvp]);
+  // Case history reads the case after theatre. Only ratified triggers give recommendation lines.
+  const recommendations = useMemo(
+    () => (pack && role === "Case history" ? firedTriggers(pack, afterTheatreMs(pack), riskContext).map((item) => `${item.line} ${item.basis}.`) : []),
+    [pack, role, riskContext],
+  );
 
   return (
     <ClockContext.Provider value={pack?.manifest.clock.t0 ?? null}>
-    <SavedNoteContext.Provider value={savedNote}>
-    <CvpContext.Provider value={cvp}>
     <main className="min-h-screen bg-[#e8e9e7] text-zinc-900">
       <TopBar cases={cases} caseId={caseId} role={role} onCase={changeCase} onRole={changeRole} />
       {!pack && !loadError && <LoadingSurface />}
       {loadError && <div className="grid min-h-[80vh] place-items-center px-4"><div className="max-w-md border border-red-200 bg-white p-6"><p className="font-mono text-[10px] font-bold uppercase tracking-widest text-red-700">Case package unavailable</p><p className="mt-2 text-sm text-red-900">{loadError}</p></div></div>}
-      {pack && (
+      {pack && role === "Handover" && (
+        <div className="h-[calc(100dvh-57px)] min-h-[600px]">
+          <HandoverSurface pack={pack} now={nowAt(pack, stop, playhead)} onSeek={seek} controls={<HandoverStops pack={pack} stop={stop} onStop={setStop} playhead={playhead} onSeek={seek} />} />
+        </div>
+      )}
+      {pack && role !== "Handover" && (
         <div className="mx-auto max-w-[1600px] p-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] md:p-5 md:pb-[calc(1.25rem+env(safe-area-inset-bottom))]">
-          {role === "Night" ? (
-            <>
-              <div className="mb-3 hidden items-end justify-between lg:flex"><div><p className="font-mono text-[10px] font-bold uppercase tracking-[0.2em] text-zinc-500">Night review</p><h1 className="mt-1 text-xl font-semibold tracking-tight">{pack.video.kind === "none" || !pack.availability.mediaField ? "Case timeline and case record chat" : "Operation film and grounded assistant"}</h1></div><p className="max-w-sm text-right text-xs leading-5 text-zinc-500">The reduction stays available below. Citations seek the same case clock.</p></div>
-              <RiskBlock pack={pack} compact />
-              <NightRail pack={pack} />
-              <div className="grid gap-3 lg:grid-cols-[minmax(0,1.5fr)_minmax(340px,0.75fr)]">
-                <div ref={filmRef} className="min-w-0 scroll-mt-24">
-                  <FilmPlayer pack={pack} caseId={caseId} playhead={playhead} setPlayhead={setPlayhead} onSeek={seek} seekToken={seekToken} playing={playing} setPlaying={setPlaying} spanEnd={spanEnd} onSpanComplete={clearSpan} speechChoice={speechChoice} onSpeechChoice={setSpeechChoice} />
-                </div>
-                <Assistant pack={pack} attested={status !== "draft"} onSeek={cite} />
-              </div>
-              <div className="mt-3"><Reduction pack={pack} role={role} pins={pins} onPin={pin} onOpen={open} onSeek={seek} setStatus={setStatus} /></div>
-            </>
-          ) : (
-            <div className={`grid items-start gap-3 ${openFilm !== false ? "xl:grid-cols-[minmax(520px,0.9fr)_minmax(620px,1.1fr)]" : ""}`}>
-              {openFilm !== true && (
-                <button
-                  onClick={() => { setOpenFilm(true); setRevealToken((token) => token + 1); }}
-                  className="order-1 flex min-h-12 w-full items-center justify-center gap-2 border border-zinc-400 bg-white font-mono text-[11px] font-bold uppercase tracking-[0.16em] text-zinc-700 active:bg-zinc-100 lg:hidden"
-                >
-                  <Play className="size-4" /> Open case film
-                </button>
-              )}
-              <div className="order-2 xl:order-1">
-                <Reduction pack={pack} role={role} pins={pins} onPin={pin} onOpen={open} onSeek={seek} setStatus={setStatus} />
-              </div>
-              {openFilm !== false && <div ref={filmRef} className={`${openFilm === null ? "hidden lg:block " : ""}order-1 min-w-0 scroll-mt-24 lg:sticky lg:top-[88px] xl:order-2`}>
-                <FilmPlayer pack={pack} caseId={caseId} playhead={playhead} setPlayhead={setPlayhead} onSeek={seek} seekToken={seekToken} playing={playing} setPlaying={setPlaying} spanEnd={spanEnd} onSpanComplete={clearSpan} speechChoice={speechChoice} onSpeechChoice={setSpeechChoice} close={() => { setOpenFilm(false); setPlaying(false); }} />
-                {role === "Surgeon" && pins.length > 0 && (
-                  <div className="border-x border-b border-zinc-700 bg-[#111416] p-3 text-xs text-zinc-400">
-                    <div className="flex flex-wrap items-center gap-2">
-                      <Pin className="size-3" />
-                      <span>{pins.length} pinned clip{pins.length === 1 ? "" : "s"}</span>
-                      <Button variant="outline" size="sm" className="ml-auto min-h-11 rounded-sm border-zinc-700 bg-transparent px-3 text-xs text-zinc-300 hover:bg-zinc-800 hover:text-white sm:h-7 sm:min-h-0 sm:text-[10px]" onClick={() => {
-                        const selected = pack.clips.find((clip) => pins.includes(clip.id) && playhead >= clip.t_start - 1000 && playhead <= clip.t_end + 1000) ?? pack.clips.find((clip) => pins.includes(clip.id));
-                        setSpanDescription(selected ? `${selected.note} Description is composed from events and transcript in this span; no visual model was used.` : "");
-                      }}>Describe this span</Button>
-                    </div>
-                    {spanDescription && <p className="mt-3 border-l border-zinc-700 pl-3 text-[11px] leading-5 text-zinc-400">{spanDescription}</p>}
-                  </div>
-                )}
-              </div>}
+          <div className={`grid items-start gap-3 ${openFilm !== false ? "lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] xl:grid-cols-[minmax(520px,0.9fr)_minmax(620px,1.1fr)]" : ""}`}>
+            {openFilm !== true && (
+              <button
+                onClick={() => { setOpenFilm(true); setRevealToken((token) => token + 1); }}
+                className="order-1 flex min-h-12 w-full items-center justify-center gap-2 border border-zinc-400 bg-white font-mono text-[11px] font-bold uppercase tracking-[0.16em] text-zinc-700 active:bg-zinc-100 lg:hidden"
+              >
+                <Play className="size-4" /> Open case film
+              </button>
+            )}
+            <div className="@container order-2 min-w-0 lg:order-1">
+              {role === "Surgeon note"
+                ? <SurgeonNote pack={pack} onSeek={seek} />
+                : <CaseHistorySurface pack={pack} now={afterTheatreMs(pack)} onOpenClip={cite} recommendations={recommendations} riskContext={riskContext} />}
             </div>
-          )}
+            {openFilm !== false && <div ref={filmRef} className={`${openFilm === null ? "hidden lg:block " : ""}order-1 min-w-0 scroll-mt-24 lg:sticky lg:top-[88px] lg:order-2`}>
+              <FilmPlayer pack={pack} caseId={caseId} playhead={playhead} setPlayhead={setPlayhead} onSeek={seek} seekToken={seekToken} playing={playing} setPlaying={setPlaying} spanEnd={spanEnd} onSpanComplete={clearSpan} speechChoice={speechChoice} onSpeechChoice={setSpeechChoice} close={() => { setOpenFilm(false); setPlaying(false); }} />
+            </div>}
+          </div>
         </div>
       )}
     </main>
-    </CvpContext.Provider>
-    </SavedNoteContext.Provider>
     </ClockContext.Provider>
   );
 }

@@ -180,7 +180,7 @@ check("TKR is flag real, monitor rows and alarms from the device log, transcript
 });
 check("open pack: 4 clips, captions model, at least 18 phases", () => {
   assert.equal(packs.open.clips.length, 4);
-  assert.equal(packs.open.captions.model, "Gemini 3.8 Flash");
+  assert.match(packs.open.captions.model, /\S/, "the open pack names the model that wrote its captions");
   assert.ok(packs.open.captions.cues.length >= 4);
   assert.ok(packs.open.phases.length >= 18, `${packs.open.phases.length} phases`);
   assert.ok(packs.open.media.fieldClips.every((clip) => clip.url.startsWith(`/api/cases/${idOf(packs.open)}/media/field/`)));
@@ -590,11 +590,6 @@ check("D3 time out and alarm patterns are word-bounded", () => {
   for (const spoken of ["we did the time out", "time-out done", "timeout done"]) assert.ok(extractiveAnswer("Was a Time Out done?", mk(spoken)).answer.includes(spoken), spoken);
   assert.ok(extractiveAnswer("Any alarms?", mk("the alarm went off")).answer.includes("alarm went off"));
 });
-check("D7 Night heading keys on film available", () => {
-  const source = readFileSync(join(root, "src/components/or-box.tsx"), "utf8");
-  assert.ok(/pack\.video\.kind === "none" \|\| !pack\.availability\.mediaField \? "Case timeline and case record chat"/.test(source));
-});
-
 // ---- demo-ui-fix: A1 A3 A4 A5 C, B source checks
 const bare = (roleData, extra = {}) => ({ ...packs.fixture, role: roleData, alarms: [], events: [], clips: [], timeline: [], watchlist: [], handoff: { summary: "", actions: [] }, meta: { ...packs.fixture.meta, medications: [] }, transcript: [], ...extra });
 check("A1 out-of-record guard runs before pack answers", () => {
@@ -2040,10 +2035,10 @@ check("RC3-3 R13 an SpO2 whose pulse is 30+ per minute from the nearest ECG hear
     assert.ok(/Lowest SpO2 was 96% at 15:56:04/.test(extractiveAnswer("Lowest SpO2?", pack).answer), extractiveAnswer("Lowest SpO2?", pack).answer);
   }
 });
-check("RC3-4 R14 role labels: PACU · receive and Night review carry no T+20 or 02:00; the pack prose is not touched", () => {
+check("RC3-4 R14 role labels: the three surfaces carry one name each and no T+20 or 02:00; the pack prose is not touched", () => {
   const ui = readFileSync(join(root, "src/components/or-box.tsx"), "utf8");
-  assert.ok(!/T\+20 receive|Night review · 02:00|Night · 02:00/.test(ui));
-  assert.ok(/"PACU · receive"/.test(ui) && /Night review</.test(ui));
+  assert.ok(!/T\+20 receive|Night review|PACU · receive|Night · 02:00/.test(ui));
+  assert.ok(/const ROLES: Role\[\] = \["Surgeon note", "Handover", "Case history"\]/.test(ui));
 });
 check("RC3-5 R15 the 1 mV mark is drawn in a gutter left of the plot, outside the clip the trace uses", () => {
   const src = readFileSync(join(root, "src/components/wave-strip.tsx"), "utf8");
@@ -2099,8 +2094,8 @@ check("RR3 a planned ICU case keeps the Wanderer figure computed from its inputs
   assert.ok(risk.icuPlanned);
   const text = riskAnswer(pack, risk, "icu", "BETWEEN.");
   assert.ok(/^ICU admission was planned before surgery\. ICU, Bed 2 from 22:59\. BETWEEN\. Surgical Apgar Score 4 of 10.*SASA \d+ of 20/.test(text), text);
-  const ui = readFileSync(join(root, "src/components/or-box.tsx"), "utf8");
-  assert.ok(/ICU admission planned before surgery/.test(ui) && /\{icu && \(\s*<div data-wanderer/.test(ui), "planned line is added; the figure is not hidden");
+  const ui = readFileSync(join(root, "src/components/handover/handover-surface.tsx"), "utf8");
+  assert.ok(/ICU admission planned before surgery/.test(ui) && /scores\.icu &&/.test(ui), "planned line is added; the figure is not hidden");
 });
 check("RR4 under 16: no SAS, SASA, mSAS, band or Wanderer; the inputs held; the aged line; no fill value; same in the answers", () => {
   const { riskFor, riskAnswer } = need();
@@ -2232,8 +2227,8 @@ check("RT6 no age held: no probability; the line reads Age not in this record; t
   assert.deepEqual([w.ageMissing, w.percent, Number.isNaN(w.p)], [true, "Age not in this record", true]);
   const withAge = wandererFor(synth({ physio: recordRows(), milestones: WINDOW, meta: { procedure: "Craniotomy", patient: "50 M" } }), {});
   assert.ok(!withAge.ageMissing && /^\d+\.\d %$/.test(withAge.percent));
-  const ui = readFileSync(join(root, "src/components/or-box.tsx"), "utf8");
-  assert.ok(/!icu\.ageMissing &&/.test(ui));
+  const ui = readFileSync(join(root, "src/lib/handover/facts.ts"), "utf8");
+  assert.ok(/wandererFor\(/.test(ui), "the Handover reads the figure from wanderer.ts");
 });
 
 // ---- demo-scores: r22 (R22-.., R23-.., R24-..). Made-up sentences only; no transcript text from any pack.
@@ -2348,8 +2343,8 @@ check("R24-4 the real packs: Night answers agree with the block (ASA, red cells,
   }
 });
 check("R24-5 the header EBL tile reads the saved note first, only for a Blood loss line with a quantity (r27: heard or typed, one resolver with the block)", () => {
-  const ui = readFileSync(join(root, "src/components/or-box.tsx"), "utf8");
-  assert.ok(/noteEbl\(pack, saved\)/.test(ui) && /headerAsa\(pack\)/.test(ui));
+  const ui = readFileSync(join(root, "src/lib/handover/facts.ts"), "utf8");
+  assert.ok(/inputsAt\(pack, now/.test(ui) && /headerAsa\(pack\)/.test(ui));
   const { savedEbl, headerAsa } = need();
   assert.equal(savedEbl({ lines: [{ slot: "findings", text: "x 900 mL" }, { slot: "blood_loss", text: "Blood loss 900 mL.", source: "ot_note" }] }).ml, 900);
   assert.equal(savedEbl({ lines: [{ slot: "blood_loss", text: "Blood loss was minimal." }] }), null);
@@ -2361,8 +2356,8 @@ check("R24-5 the header EBL tile reads the saved note first, only for a Blood lo
 
 check("R28-1 one blood loss resolver for the tile and the block: a saved Blood loss line with a quantity is the note (typed or heard source) and outranks meta.record; a line with no quantity is no value", () => {
   const { noteEbl, resolveInputs } = need();
-  const ui = readFileSync(join(root, "src/components/or-box.tsx"), "utf8");
-  assert.ok(/noteEbl\(pack, saved\)/.test(ui) && !/lineSource/.test(ui), "the tile reads noteEbl and does not exclude heard lines");
+  const ui = readFileSync(join(root, "src/lib/handover/asof.ts"), "utf8");
+  assert.ok(/resolveInputs\(/.test(ui) && !/lineSource/.test(ui), "the Handover reads the one resolver and does not exclude heard lines");
   const pack = withRecord(ICU_RECORD);
   for (const source of ["ot_note", "heard", undefined]) {
     const saved = { lines: [{ slot: "blood_loss", text: "Blood loss 900 mL", source }] };

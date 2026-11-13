@@ -1,4 +1,4 @@
-export type Role = "Surgeon" | "PACU" | "Night";
+export type Role = "Surgeon note" | "Handover" | "Case history";
 
 export type Citation = {
   t_start: number;
