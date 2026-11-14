@@ -100,11 +100,11 @@ export const INTENTS: Intent[] = [
     pick: (e) => unique(ids(e, ["f-pac-fasting", "pac-main"])), notes: /\bnpo\b|\bnbm\b|nil (?:by|per) mouth|nothing by mouth|\bfasting\b/i },
   { id: "allergies", match: /allerg|reaction to (?:any )?(?:drug|medicine)/i,
     pick: (e) => unique(ids(e, ["f-pac-allergies", "pac-medicines"])), notes: /allerg/i },
-  { id: "conditions", match: /co-?morbid\w*|\b(?:medical|past|health) (?:history|conditions?|problems?)\b|\bconditions?\b|\billnesses\b|\bdiseases\b|\bhistory of\b/i,
+  { id: "conditions", match: /co-?morbid\w*|\b(?:does|did|has|have|is|was)\b.{0,30}\b(?:diabet\w*|hypertens\w*|high (?:blood )?pressure|asthma\w*|thyroid|heart disease|kidney disease|epilep\w*)|\b(?:medical|past|health) (?:history|conditions?|problems?)\b|\bconditions?\b|\billnesses\b|\bdiseases\b|\bhistory of\b/i,
     pick: (e) => unique(ids(e, ["f-pac-comorbidities", "pac-conditions", "f-pac-history"])), notes: /co-?morbid|\bk\/c\/o\b|known case|history of|\bh\/o\b|diabet|hypertens|asthma|thyroid/i },
   { id: "age", match: /\bhow old\b|\bage\b|\byears? old\b|\byear-old\b/i,
     pick: (e) => ids(e, ["age"]), notes: /\b\d{1,3}\s*(?:y|yr|yrs|years?|months?|mths?)\b|\bage\b/i },
-  { id: "home-medicines", match: /(?:home|long.?term|regular|usual|daily|chronic|existing|current|routine|pre-?op\w*)\s+(?:medicines?|medications?|meds|drugs|tablets|treatment)|(?:medicines?|medications?|meds|tablets|drugs)\s+(?:at home|taken at home|long.?term|regularly|usually|before (?:the )?(?:surgery|admission))|\b(?:takes?|taking|taken)\b.{0,25}\b(?:medicines?|medications?|meds|tablets)\b|what (?:medicines?|medications?|meds|tablets|drugs)\b.{0,30}\b(?:take|taking|on)\b/i,
+  { id: "home-medicines", match: /\b(?:home|long.?term|regular|usual|daily|chronic)\b[\w\s-]{0,30}?\b(?:medicines?|medications?|meds|drugs|tablets)\b|(?:home|long.?term|regular|usual|daily|chronic|existing|current|routine|pre-?op\w*)\s+(?:medicines?|medications?|meds|drugs|tablets|treatment)|(?:medicines?|medications?|meds|tablets|drugs)\s+(?:at home|taken at home|long.?term|regularly|usually|before (?:the )?(?:surgery|admission))|\b(?:takes?|taking|taken)\b.{0,25}\b(?:medicines?|medications?|meds|tablets)\b|what (?:medicines?|medications?|meds|tablets|drugs)\b.{0,30}\b(?:take|taking|on)\b/i,
     pick: (e) => unique(ids(e, ["f-pac-medications", "pac-medicines"])) },
   { id: "airway", match: /airway|mallampati|\bmp\s*(?:class|grade|score)?\s*[1-4]\b|difficult (?:intubation|airway)|neck (?:movement|extension)|mouth opening|thyromental|dentition/i,
     pick: (e) => unique(ids(e, ["f-pac-airway", "pac-airway"])) },
@@ -197,3 +197,16 @@ export const intentOf = (question: string): Intent | null => INTENTS.find((item)
 /** True when the question asks about the pressure or the rate, not both: used to keep the single-reading sources to those named. */
 export const namesMap = (question: string) => WHAT_MAP.test(question);
 export const namesRate = (question: string) => WHAT_RATE.test(question);
+
+/**
+ * Questions that name a thing the record does not hold, though a nearby field has a similar word: the pressure on day one, the drain output, the antibiotic
+ * before surgery. The answer never comes from the nearby field: it is the model's reading of the whole record, or with no model the reply that names no answer.
+ */
+const DAY_ONE = /\bday[- ]?(?:one|1|two|2)\b|\bfirst day\b|\bnext day\b|\bpost-?op(?:erative)? day\b|\btomorrow\b/i;
+const DRAIN_OUTPUT = /\bdrain\w*\b.{0,30}\b(?:output|amount|volume|collected|how much|ml)\b|\b(?:output|amount|volume|how much)\b.{0,30}\bdrain\w*\b/i;
+const PRE_OP_KIND = /\bpre-?op\w*\b|\bbefore (?:the )?(?:surgery|operation|incision|induction)\b/i;
+export function namesUnheldThing(question: string, intent: Intent | null): boolean {
+  if (DAY_ONE.test(question) && (!intent || ["pressure", "heart", "single"].includes(intent.id))) return true;
+  if (DRAIN_OUTPUT.test(question)) return true;
+  return PRE_OP_KIND.test(question) && kindsAsked(question).length > 0 && /antibiotic/i.test(kindsAsked(question).join(" "));
+}

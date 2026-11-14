@@ -896,12 +896,13 @@ await check("N1 seeded pack opens already written: more than 8 sentences, none s
   assert.ok(!/\bdraft\b/i.test(text), "no draft badge");
   assert.equal(await agent().getByText("signed", { exact: true }).count(), 0, "no badge before signing");
   const words = new Set(await marks());
-  for (const word of words) assert.ok(["Hospital OT note", "Heard", "Film", "Monitor"].includes(word), word);
-  assert.ok(words.has("Hospital OT note") && words.has("Heard") && words.has("Film") && words.has("Monitor"), [...words].join());
+  for (const word of words) assert.ok(["Hospital OT note", "Heard", "Film"].includes(word), word);
+  assert.ok(words.has("Hospital OT note") && words.has("Heard") && words.has("Film"), [...words].join());
+  // R89: a monitor line never fills Complications.
+  assert.equal(await agent().locator("[data-note-line][data-source=monitor]").count(), 0, "a monitor line is in the note");
   const orders = agent().locator("[data-note-line][data-source=none]");
   assert.ok(await orders.count() >= 1, "an item that cites nothing");
   assert.equal(await orders.locator("[data-source-mark]").count(), 0, "no mark on an item that cites nothing");
-  assert.equal(await agent().locator("[data-note-line][data-source=monitor] [data-source-mark]").first().textContent(), "Monitor");
   assert.ok(await page.getByRole("button", { name: /Talk operative note/ }).isVisible(), "listening control stays");
   assert.equal(await page.locator("#note-pause").count(), 1, "typing control stays");
 });
@@ -970,9 +971,12 @@ if (tkrState?.declared && tkrState.seeded) {
     assert.ok(/500 mL/.test(loss), loss);
     assert.ok(/Expected blood loss of 250 to 300 mL per knee was stated at the briefing\./.test(loss), loss);
     assert.ok(!/sign-out/i.test(await agent().innerText()), "sign-out wording");
-    const comp = flat(await agent().locator("[data-note-slot=complications]").innerText());
+    // R89: an empty Complications slot shows nothing, so the slot may be absent.
+    const compSlot = agent().locator("[data-note-slot=complications]");
+    const comp = (await compSlot.count()) ? flat(await compSlot.innerText()) : "";
     assert.ok(!/no expected|unexpected complications/i.test(comp), comp);
-    assert.ok(/ephedrine/i.test(comp), comp);
+    // R89: no seed line (monitor or order) fills Complications.
+    assert.ok(!/ephedrine|saturation dip|pressure fell/i.test(comp), comp);
   });
 }
 if (openState?.declared && openState.seeded) {
@@ -1414,7 +1418,7 @@ await check("VU11 case selector: private packs after the public ones, in manifes
   assert.ok(options.slice(0, firstPrivate).every((o) => !realPacks.some((item) => item.id === o[0])), "public first");
   for (const id of VENT_IDS) {
     const label = options.find((o) => o[0] === id)[1];
-    assert.ok(label.startsWith(apis[id].meta.case_label), `${id}: "${label}" vs "${apis[id].meta.case_label}"`);
+    assert.ok(label.startsWith(apis[id].meta.case_label.replace(/\b(?:mindray\s+)?hy-?led\s+light camera\b/gi, "Operation light camera")), `${id}: "${label}" vs "${apis[id].meta.case_label}"`);
   }
   assert.equal(await page.locator("#case-select").inputValue(), options[0][0], "the first listed pack is open");
 });
@@ -2633,6 +2637,15 @@ await check("R82 R83 the Surgeon note screen: rows read HH:MM, no zero count, th
     assert.ok(!/Mindray|HyLED|light camera ·/i.test(header), `${item.id}: the film header names a maker: ${header.slice(0, 80)}`);
     if (await page.locator('[data-film-pane="open"]').count()) assert.ok(/Operation light camera/i.test(header), `${item.id}: the film header reads ${header.slice(0, 80)}`);
     assert.ok(!/Blood transfusion|Postop plan|POSTOP PLAN|BLOOD TRANSFUSION/.test(screen), `${item.id}: ${(/Blood transfusion|Postop plan|POSTOP PLAN|BLOOD TRANSFUSION/.exec(screen) ?? [])[0]}`);
+  }
+});
+await check("R93 the case selector and the Surgeon note title name no camera maker", async () => {
+  for (const item of realPacks) {
+    await openSurface(item.id, "Surgeon note");
+    const options = (await page.locator("#case-select option").allInnerTexts()).join(" | ");
+    assert.ok(!/Mindray|HyLED/i.test(options), `${item.id}: the case selector names a maker: ${options.slice(0, 160)}`);
+    const title = await page.locator("[data-note-agent]").first().innerText().catch(() => "");
+    assert.ok(!/Mindray|HyLED/i.test(title), `${item.id}: the Surgeon note names a maker`);
   }
 });
 await check("R9 swearing is never listed in Not placed: dropped on its own, stripped from a sentence that has content; an old entry is not shown", async () => {

@@ -125,10 +125,13 @@ function courseEntry(pack: CasePack, row: CourseEntry, index: number, stamp: (ab
   }
 }
 
-/** Result rows with no value whose name has no later row that carries one. */
+/** A result row holds its result: a value, or a written report (an imaging row whose text states what was seen, not that it was asked for). */
+const holdsResult = (row: CourseEntry) => held(row.value) || (typeof row.text === "string" && row.text.trim().length > 0 && !/\b(?:ordered|order|requested|request|sent|awaited|pending|advised|asked|to be done|please|repeat)\b/i.test(row.text));
+
+/** Result rows with no result whose name has no later row that carries one. */
 function pendingResults(rows: CourseEntry[], now: number): CourseEntry[] {
   const upTo = rows.filter((row) => row.ms <= now);
-  return upTo.filter((row) => (row.kind === "lab" || row.kind === "imaging") && !held(row.value) && !upTo.some((other) => other.ms > row.ms && other.kind === row.kind && (other.name ?? other.text) === (row.name ?? row.text) && held(other.value)));
+  return upTo.filter((row) => (row.kind === "lab" || row.kind === "imaging") && !holdsResult(row) && !upTo.some((other) => other.ms > row.ms && other.kind === row.kind && (other.name ?? other.text) === (row.name ?? row.text) && holdsResult(other)));
 }
 
 /** Build everything the surface shows and the chat reads. Figures come from risk.ts and wanderer.ts; the record gives the rest. Reads record v2 only. */

@@ -383,6 +383,23 @@ await check("R89: the question is 'Any complication?' and the reply 'none' is st
   if (before) assert.equal(before.say, "Any complication?", `asked: ${before.say}`);
   assert.ok(/none/i.test(turn.line ?? ""), `stored "${turn.line}"`);
 });
+await check("R93: a signed note shows the plain fact line \"Signed HH:MM\" with the surgeon's name, no chip; the title names no camera maker", async () => {
+  const id = "open-maxfac-hyled";
+  const base = { sessionId: "surgeon-r93", caseId: id, surgeon: true, mode: "type" };
+  await post({ ...base, action: "open" });
+  const done = (await post({ ...base, action: "finish" })).json;
+  assert.ok(done.state.signed && /^\d\d:\d\d$/.test(done.state.signedClock ?? ""), `signedClock: ${done.state.signedClock}`);
+  const browser = await launch();
+  try {
+    const page = await browser.newPage({ viewport: { width: 1180, height: 820 } });
+    await page.goto(`${url}/dev/surgeon-note?case=${id}&mode=type`, { waitUntil: "networkidle" });
+    const line = (await page.locator("[data-signed]").first().innerText()).trim();
+    assert.match(line, /^Signed \d\d:\d\d(?:, .+)?$/, `signed line: ${line}`);
+    assert.equal(await page.locator("[data-note-agent] .bg-emerald-100").count(), 0, "a signed chip shows");
+    const title = await page.locator("[data-note-agent]").first().innerText();
+    assert.ok(!/Mindray|HyLED/i.test(title), "the Surgeon note title names a camera maker");
+  } finally { await browser.close(); }
+});
 stop();
 console.log(failed ? `${failed} failed` : "all passed");
 process.exit(failed ? 1 : 0);

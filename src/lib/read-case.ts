@@ -1,5 +1,6 @@
 import { filmMasks } from "./film-masks";
 import "server-only";
+import { plainCaseLabel } from "./case-label";
 import { alarmLabel, alarmProse, alarmProseDeep, sentenceLabel } from "./label";
 
 export { alarmLabel };
@@ -111,7 +112,7 @@ export async function listCases(): Promise<CaseListItem[]> {
     const manifest = await json<CaseManifest>(join(base, "manifest.json"));
     const meta = await json<CaseMeta>(join(base, "meta.json"));
     const clips = await json<Clip[]>(join(base, "derived", "clips.json")).catch(() => [] as Clip[]);
-    return { id, label: meta.case_label?.trim() || manifest.procedure, kind: resolveVideo(manifest, clips).kind, private: isPrivate };
+    return { id, label: plainCaseLabel(meta.case_label?.trim() || manifest.procedure), kind: resolveVideo(manifest, clips).kind, private: isPrivate };
   }));
 }
 

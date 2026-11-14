@@ -180,6 +180,12 @@ for (const id of cases) {
       // F7: no second statement of the outcome.
       if ((await page.locator("[data-trigger=T1]").count()) && (await page.locator("[data-risk=band]").count())) fail(where, "Z7 states the Surgical Apgar outcome twice");
       if (id.endsWith("case2") && !(await page.locator("[data-trigger=T4]").count())) fail(where, "T4 does not show for blood loss over 1000 mL");
+      // R92: the blood-loss line states the figure once.
+      if (await page.locator("[data-trigger=T4]").count()) {
+        const t4 = (await page.locator("[data-trigger=T4]").first().innerText()).replace(/\s+/g, " ");
+        const figures = t4.match(/\d[\d,.]*\s?mL/g) ?? [];
+        if (figures.length !== 1) fail(where, `the blood-loss Watch line states the figure ${figures.length} times: ${t4}`);
+      }
       // F5: Z2 holds the history, diagnosis, planned operation and comorbidities the PAC holds.
       const z2 = norm(zones.Z2);
       const pac = record.pac ?? {};

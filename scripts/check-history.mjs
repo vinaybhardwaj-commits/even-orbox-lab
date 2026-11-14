@@ -173,7 +173,8 @@ try {
     const lead = (text, words = 3) => String(text).toLowerCase().split(/\s+/).slice(0, words).join(" ");
     const anything = (a) => a.length > 0;
     const hb = courseS.find((row) => row.kind === "lab" && /haemoglobin|^hb\b/i.test(`${row.name ?? ""} ${row.text ?? ""}`) && has(row.value));
-    const awaited = courseS.filter((row) => (row.kind === "lab" || row.kind === "imaging") && !has(row.value));
+    // R94: a test whose report is written in the row is not awaited.
+    const awaited = courseS.filter((row) => (row.kind === "lab" || row.kind === "imaging") && !has(row.value) && !(/\w/.test(row.text ?? "") && !/\b(?:ordered|order|requested|request|sent|awaited|pending|advised|asked|to be done|please|repeat)\b/i.test(row.text)));
     for (const t of ["end", "after"]) {
       const page = await context.newPage();
       const errors = [];
@@ -580,6 +581,46 @@ try {
           check(`R84 ${tag} a no-model answer shows each source text once`, times <= 1, `${times} times: ${probe}`);
         }
       }
+    }
+    // ---- fix6 R90 R91 R94 -------------------------------------------------------------------------------------------------------------------
+    for (const id of ids) {
+      const tag = `${id} ${nomodel ? "no model" : stub ? "stand-in" : "model"}`;
+      const pack = await (await fetch(`${base}/api/cases/${id}`)).json();
+      const rec = pack.meta.record ?? {};
+      await mv.selectOption("#case-select", id);
+      await mv.waitForTimeout(800);
+      await mv.getByRole("button", { name: "Case history", exact: true }).click();
+      await mv.waitForSelector("[data-history-summary]", { timeout: 15000 });
+      await mv.waitForTimeout(500);
+      if (nomodel) {
+        // R90: an answer comes from the field asked; a thing the record does not hold gets the reply that names no answer.
+        const homeMed = await ask("What is the home blood pressure medicine?");
+        check(`R90 ${tag} home blood-pressure medicine is not answered with a pressure figure`, !/\bMAP\b|Observations/.test(homeMed.raw), homeMed.raw.slice(0, 100));
+        if (!rec.pac?.medications?.length) check(`R90 ${tag} home medicine: no field holds it, the reply names no answer`, /^(?:No answer without the model\.|Not in the record\.)/.test(homeMed.raw) || !/\bMAP\b/.test(homeMed.raw), homeMed.raw.slice(0, 100));
+        const dayOne = await ask("What was the day-one pressure?");
+        check(`R90 ${tag} day-one pressure is not the theatre lowest MAP`, !/\bMAP\b/.test(dayOne.raw), dayOne.raw.slice(0, 100));
+        const cond = await ask("Does the patient have diabetes or high blood pressure?");
+        check(`R90 ${tag} diabetes or high blood pressure is not the theatre lowest MAP`, !/\bMAP\b/.test(cond.raw), cond.raw.slice(0, 100));
+        const drain = await ask("What was the drain output?");
+        if (!/output/i.test(JSON.stringify(rec))) check(`R90 ${tag} drain output: the reply names no answer, not the drain type`, drain.raw === NO_MODEL_REPLY, drain.raw.slice(0, 100));
+        const pre = await ask("Which antibiotic was given before surgery?");
+        if (!/antibiotic|cef/i.test(JSON.stringify([rec.pac, (rec.course ?? []).filter((row) => new Date(row.at) < new Date(rec.ot_note?.from ?? pack.meta.start ?? 0))]))) check(`R90 ${tag} the pre-operative antibiotic is not the post-operative order`, pre.raw === NO_MODEL_REPLY, pre.raw.slice(0, 100));
+      }
+      // R94: "Result awaited" shows only for a test with no result in the record.
+      const whole = (await mv.locator("[data-case-history]").innerText()).replace(/\s+/g, " ");
+      const report = (row) => row.value != null && row.value !== "" || (/\w/.test(row.text ?? "") && !/\b(?:ordered|order|requested|request|sent|awaited|pending|advised|asked|to be done|please|repeat)\b/i.test(row.text));
+      const tests = (rec.course ?? []).filter((row) => row.kind === "lab" || row.kind === "imaging");
+      const waiting = tests.filter((row) => !report(row) && !tests.some((other) => other.at > row.at && other.kind === row.kind && (other.name ?? other.text) === (row.name ?? row.text) && report(other)));
+      const shown = (whole.match(/Result awaited:/g) ?? []).length;
+      check(`R94 ${tag} "Result awaited" shows only for a test with no result in the record (${shown} shown, ${waiting.length} without a result)`, shown <= waiting.length, `${shown} shown`);
+    }
+    {
+      // R91: the drug-kind table.
+      const table = readFileSync(join(root, "src/lib/case-history/drug-kinds.ts"), "utf8");
+      const kindLine = (name) => (table.split("\n").find((line) => line.trimStart().startsWith(name)) ?? "");
+      check("R91 ondansetron, ondem and emeset are not antacids", !/ondansetron|ondem|emeset/.test(kindLine("antacid:")));
+      check("R91 ondansetron, ondem and emeset are anti-sickness medicine", /ondansetron/.test(kindLine('"anti-sickness":')) && /ondem/.test(kindLine('"anti-sickness":')) && /emeset/.test(kindLine('"anti-sickness":')));
+      check("R91 the bare word lactate is not a fluid; ringer lactate and RL are", !/"lactate"/.test(kindLine("fluids:")) && /"ringer lactate"/.test(kindLine("fluids:")) && /" rl "/.test(kindLine("fluids:")));
     }
     {
       const surface = readFileSync(join(root, "src/components/case-history/case-history-surface.tsx"), "utf8");

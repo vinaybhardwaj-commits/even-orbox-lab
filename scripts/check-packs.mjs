@@ -1235,7 +1235,10 @@ check("V8 case list: private packs in manifest order (by the clock start), label
   assert.ok(list.findIndex((item) => item.private) > list.findLastIndex((item) => !item.private) || !list.some((item) => item.private), "public packs first");
   for (const item of privateItems) {
     const meta = JSON.parse(readFileSync(join(folderOf(item.id), "meta.json"), "utf8"));
-    assert.equal(item.label, meta.case_label?.trim() || JSON.parse(readFileSync(join(folderOf(item.id), "manifest.json"), "utf8")).procedure, item.id);
+    // R93: the label names no camera maker.
+    const written = meta.case_label?.trim() || JSON.parse(readFileSync(join(folderOf(item.id), "manifest.json"), "utf8")).procedure;
+    assert.equal(item.label, written.replace(/\b(?:mindray\s+)?hy-?led\s+light camera\b/gi, "Operation light camera"), item.id);
+    assert.ok(!/Mindray|HyLED/i.test(item.label), `${item.id}: the label names a maker`);
   }
 });
 check("V9 the viewer reads no pack id: no id in src (except the public default list), check-packs names none", () => {

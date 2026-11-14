@@ -74,7 +74,7 @@ export const TRIGGERS: Trigger[] = [
       const { inputs } = inputsAt(pack, now, context);
       return inputs.ebl && inputs.ebl.ml > 1000 ? { ebl: inputs.ebl.ml } : null;
     },
-    line: (data) => `Blood loss is ${data.ebl} mL. Check haemoglobin.`,
+    line: () => "Check haemoglobin.",
     basis: (data) => `Blood loss ${data.ebl} mL`,
   }),
 ];

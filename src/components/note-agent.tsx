@@ -17,6 +17,7 @@ import {
   type NoteAgentState,
 } from "@/lib/note-agent";
 import { buildCandidates, recordFacts, resolveSheet, startState, withUnplaced, type NoteLineEx } from "@/lib/note-agent/extras";
+import { plainCaseLabel } from "@/lib/case-label";
 import { openingLine, preload, recordCandidates, resolveSurgeonSheet, surgeonFacts } from "@/lib/note-agent/surgeon";
 import { NoteNabh } from "@/components/note-nabh";
 import { NoteProposals } from "@/components/note-proposals";
@@ -536,7 +537,7 @@ function Agent({ pack, sheet, noteCase, onSigned, onSeek, surgeon }: Props & { s
   const unresolved = layout ? unresolvedConflicts(state) : [];
   const openQuestions = layout ? sheet.slots.filter((slot) => state.slots[slot.id] === "empty" && slot.open_q) : [];
   const subtitle = layout ? sheet.procedure : "Laparoscopic cholecystectomy · PAC document: none";
-  const title = layout ? pack.meta.case_label : `Case ${noteCase} · 73M`;
+  const title = layout ? plainCaseLabel(pack.meta.case_label) : `Case ${noteCase} · 73M`;
   return (
     <section ref={rootRef} data-note-agent={sheet.id} className="@container overflow-hidden border border-zinc-300 bg-white">
       <div className="border-b border-zinc-200 bg-zinc-950 px-4 py-4 text-white sm:px-5">
@@ -640,7 +641,7 @@ function Agent({ pack, sheet, noteCase, onSigned, onSeek, surgeon }: Props & { s
             <div className="mb-3 flex items-center gap-2">
               <FileCheck2 className="size-4 text-zinc-500" />
               <p className="text-sm font-semibold text-zinc-900">KX OT Note</p>
-              {state.signed ? <Badge className="ml-auto rounded-sm bg-emerald-100 text-emerald-800">signed</Badge> : null}
+              {state.signed ? <p data-signed className="ml-auto text-xs text-zinc-600">{signedLine(state)}</p> : null}
             </div>
             {layout ? (
               <div data-note-body className="space-y-3">
@@ -742,4 +743,14 @@ function Agent({ pack, sheet, noteCase, onSigned, onSeek, surgeon }: Props & { s
       </div>
     </section>
   );
+}
+
+/** The surgeon's name as the note holds it: the sentence of the Surgeon field, without its full stop. */
+function signedLine(state: { signedClock?: string; lines: { slot: string; text: string }[] }): string {
+  const name = signerName(state);
+  return `Signed${state.signedClock ? ` ${state.signedClock}` : ""}${name ? `, ${name}` : ""}`;
+}
+function signerName(state: { lines: { slot: string; text: string }[] }): string | null {
+  const line = state.lines.find((item) => item.slot === "surgeon")?.text.trim().replace(/[.!?]+$/, "");
+  return line || null;
 }

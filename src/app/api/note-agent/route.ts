@@ -326,6 +326,7 @@ async function applyOnce(body: RequestBody, sessionId: string, context: Context)
     const signed = {
       ...closing,
       signed: true,
+      signedClock: new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit", hour12: false, timeZone: "Asia/Kolkata" }).format(new Date()),
       pendingQuestionSlot: null,
       compiledVisualList: compileVisualList(machineSheet, closing, priorText),
     };

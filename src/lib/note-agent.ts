@@ -37,6 +37,8 @@ export type NoteAgentState = {
   /** Dictated words that fit no section and are not an answer: kept apart (the Not placed list) until the surgeon sends them to a section. */
   unplaced?: { id: string; text: string }[];
   signed: boolean;
+  /** The room clock when the note was signed, "HH:MM". */
+  signedClock?: string;
 };
 
 export type BeatSlot = {

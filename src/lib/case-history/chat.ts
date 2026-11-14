@@ -3,7 +3,7 @@ import type { CasePack, Citation } from "../case-types";
 import type { RiskContext } from "../risk";
 import { ISO_STAMP, stampOf, type Entry, type History } from "./facts";
 import { NOT_IN_RECORD, validateAnswer, type Numbered } from "./grounding";
-import { contentHits, holdsOrders, intentOf, kindEntries, namesField, namesMap, namesRate, pickFor, retrieve } from "./retrieve";
+import { contentHits, holdsOrders, intentOf, kindEntries, namesField, namesMap, namesRate, namesUnheldThing, pickFor, retrieve } from "./retrieve";
 
 export type CitedSource = { n: number; entry: Entry };
 export type HistoryReply = {
@@ -90,6 +90,8 @@ export async function askHistory(question: string, pack: CasePack, history: Hist
   };
 
   // Orders by kind (antibiotic, pain medicine, blood thinner, ...): the order lines of that kind from every order set, word for word.
+  // A thing the record does not hold (day-one pressure, drain output, the antibiotic before surgery): no nearby field stands in for it.
+  if (namesUnheldThing(question, intentOf(question))) return fromSources([], true, [], false);
   const byKind = kindEntries(question, history.entries);
   if (byKind?.length) return fromSources(byKind, false);
   const intent = intentOf(question);
