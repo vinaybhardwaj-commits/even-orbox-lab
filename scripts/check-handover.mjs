@@ -9,14 +9,31 @@
 //    the Surgical Apgar outcome is stated once (F7);
 //  - running figures never move the wrong way minute by minute (R41); FiO2 marks need both values held and a step of 5 (R47); a line shows from the first
 //    reading of its trace (R49); under 16 there is no warning line (R51); the cases API sends no raw record (R54).
-// Needs a running viewer: HANDOVER_URL=http://localhost:43911 with ORBOX_PRIVATE_CASES_DIR set to the cases.
+// Starts its own viewer (`next start`) on a free port with a temporary private-cases folder that links the cases. HANDOVER_URL=<url> checks a viewer that already runs instead.
 // Env: HANDOVER_CASES=id1,id2 (default: all four demo cases), SHOT_DIR=<dir> for screenshots, HANDOVER_SKIP_MINUTES=1 to skip the minute-by-minute walk.
-import { mkdirSync } from "node:fs";
+import { spawn } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync } from "node:fs";
+import { createServer as netServer } from "node:net";
+import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { launch } from "./ui-text.mjs";
 
-const base = process.env.HANDOVER_URL ?? "http://localhost:43911";
 const cases = (process.env.HANDOVER_CASES ?? "open-maxfac-hyled,ot3-20261111-case1,ot3-20261111-case2,x7TDbyB4H9FOgRwUZDWl").split(",");
+// Own server on a free port (no fixed default port: a port may belong to another worktree's running server).
+let ownServer = null;
+let ownDir = null;
+const stopOwn = () => { if (ownServer) { try { process.kill(-ownServer.pid); } catch { /* gone */ } ownServer = null; } if (ownDir) { rmSync(ownDir, { recursive: true, force: true }); ownDir = null; } };
+process.on("exit", stopOwn);
+let base = process.env.HANDOVER_URL;
+if (!base) {
+  const port = await new Promise((resolveFree) => { const srv = netServer(); srv.listen(0, "127.0.0.1", () => { const p = srv.address().port; srv.close(() => resolveFree(p)); }); });
+  const casesRoot = process.env.HANDOVER_CASES_DIR ?? join(homedir(), "eta-data/orbox-staging/demo-three/cases");
+  ownDir = mkdtempSync(join(tmpdir(), "orbox-handover-"));
+  for (const id of cases) symlinkSync(join(casesRoot, id), join(ownDir, id));
+  ownServer = spawn("npx", ["next", "start", "-p", String(port), "-H", "127.0.0.1"], { cwd: process.cwd(), env: { ...process.env, ORBOX_PRIVATE_CASES_DIR: ownDir, ORBOX_SURGEON_DEV: "1", NOTE_ANSWER_MODEL_OFF: "1", LLM_POOL_URL: "", LLM_POOL_TOKEN: "", LLM_POOL_TOKEN_FILE: "" }, stdio: "ignore", detached: true });
+  base = `http://127.0.0.1:${port}`;
+  for (let i = 0; i < 120; i += 1) { try { if ((await fetch(`${base}/api/cases/${cases[0]}`)).ok) break; } catch { /* starting */ } await new Promise((r) => setTimeout(r, 500)); }
+}
 const shots = process.env.SHOT_DIR ? resolve(process.env.SHOT_DIR) : null;
 if (shots) mkdirSync(shots, { recursive: true });
 const BANNED = /\b(?:may|might|possibly|consider|appears?|suggests?)\b/i;

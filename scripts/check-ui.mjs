@@ -1,10 +1,11 @@
 #!/usr/bin/env node
 // Browser + HTTP checks against a production build (npm run build first).
-// Starts its own `next start` on PORT (default 43391) with a temporary private-cases dir.
+// Starts its own `next start` on a free port (PORT=<n> to choose one) with a temporary private-cases dir.
 // Needs the Playwright install from ~/.cache/eta-browser-check (see scripts/ui-text.mjs).
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { createServer } from "node:http";
+import { createServer as netServer } from "node:net";
 import { chmodSync, copyFileSync, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
@@ -12,7 +13,10 @@ import { makeWavePack } from "./fixtures/make-wave-pack.mjs";
 import { launch, codecChrome, launchCodec } from "./ui-text.mjs";
 
 const root = process.cwd();
-const port = Number(process.env.PORT ?? 43391);
+// No fixed default port: three free ports from the system (the plain viewer, the speech stand-in, the viewer with a key).
+const freePorts = async (count) => { const out = []; const held = []; for (let i = 0; i < count; i += 1) { const srv = netServer(); await new Promise((r) => srv.listen(0, "127.0.0.1", r)); out.push(srv.address().port); held.push(srv); } await Promise.all(held.map((srv) => new Promise((r) => srv.close(r)))); return out; };
+const [freeA, freeB, freeC] = await freePorts(3);
+const port = Number(process.env.PORT ?? freeA);
 const host = process.env.HOST ?? "localhost";
 const url = `http://${host}:${port}`;
 const work = mkdtempSync(join(tmpdir(), "orbox-ui-"));
@@ -199,8 +203,8 @@ writeFileSync(join(priv, "interim-milestones/derived/milestones.json"), readFile
 if (await fetch(url).then(() => true, () => false)) throw new Error(`port ${port} is already in use; set PORT`);
 const server = spawn("npx", ["next", "start", "-p", String(port), "-H", host], { cwd: root, env: { ...process.env, ORBOX_PRIVATE_CASES_DIR: priv }, stdio: "ignore", detached: true });
 // A second server with a key present, its speech upstream pointed at a stand-in (ports PORT+1 and PORT+2). The key is not a real one.
-const stubPort = port + 1;
-const keyedPort = port + 2;
+const stubPort = process.env.PORT ? port + 1 : freeB;
+const keyedPort = process.env.PORT ? port + 2 : freeC;
 const stubCalls = [];
 const stub = createServer((req, res) => {
   let body = "";

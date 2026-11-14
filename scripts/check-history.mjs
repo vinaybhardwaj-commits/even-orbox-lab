@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Case history checks against a production build (npm run build first; webpack: next build --webpack).
 // Starts its own `next start` on a free port with a temporary private-cases dir (links to the cases, never copies).
-// Model: with LLM_POOL_URL set the real model route is used; otherwise (or with HISTORY_STUB=1) a local stand-in model answers from the numbered sources.
+// Model: with LLM_POOL_URL set the real model route is used. With none set the check runs with no model (the default mode passes); HISTORY_STUB=1 asks for the local stand-in model instead (it is no reader: its answer checks are for rules only).
 //   HISTORY_CASES=<dir with the case folders>  HISTORY_IDS=a,b,c  HISTORY_SHOTS=<dir for 1180x820 screenshots>
 // Fails on a tree without /dev/case-history.
 import { spawn } from "node:child_process";
@@ -14,7 +14,7 @@ import { launch } from "./ui-text.mjs";
 const root = process.cwd();
 const casesDir = process.env.HISTORY_CASES ?? join(homedir(), "eta-data/orbox-staging/demo-three/cases");
 const ids = (process.env.HISTORY_IDS ?? "open-maxfac-hyled,ot3-20261111-case1,ot3-20261111-case2,x7TDbyB4H9FOgRwUZDWl").split(",");
-const nomodel = process.env.HISTORY_NOMODEL === "1";
+const nomodel = process.env.HISTORY_NOMODEL === "1" || (!process.env.LLM_POOL_URL && process.env.HISTORY_STUB !== "1");
 const stub = process.env.HISTORY_STUB === "1" || nomodel || !process.env.LLM_POOL_URL;
 const fixture = JSON.parse(readFileSync(join(root, "scripts/fixtures/history-record-sample.json"), "utf8"));
 /** Every order set of the record up to nowAbs, newest first: the Hospital OT note's, later order entries, later progress notes that start "POSTOPERATIVE ORDER". */
@@ -637,5 +637,5 @@ try {
 } finally {
   stop();
 }
-console.log(`${passes} passed, ${failures} failed (${stub ? "stand-in model" : "real model route"})`);
+console.log(`${passes} passed, ${failures} failed (${nomodel ? "no model" : stub ? "stand-in model" : "real model route"})`);
 process.exit(failures ? 1 : 0);

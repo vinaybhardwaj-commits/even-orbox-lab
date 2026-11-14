@@ -36,9 +36,9 @@ import {
   type NoteLineEx,
 } from "@/lib/note-agent/extras";
 import { classifyReply } from "@/lib/note-agent/reply";
-import { classifierName, isAnswer as judgeAnswer, modelAnswer, modelRoute, rulesAnswer } from "@/lib/note-agent/answer";
+import { askModel, classifierName, isAnswer as judgeAnswer, isRequest, isStall, modelAnswer, modelRoute, rulesAnswer, termHits as elementHits } from "@/lib/note-agent/answer";
 import { isFiller, openProposals } from "@/lib/note-agent/extras";
-import { acceptOne, acceptProposals, answerText, complicationsQuestion, guardReply, isGuardWordText, twinOf, fieldStates, PLAIN_FIRST, filmCandidates, nextFieldQuestion, openingLine, preload, preopDiagnosis, recordCandidates, resolveSurgeonSheet, surgeonFacts, withOverlay, type Overlay, type SurgeonFacts } from "@/lib/note-agent/surgeon";
+import { acceptOne, acceptProposals, classGuard, complicationsQuestion, fieldName, filmCandidates, fieldStates, isGuardWordText, nextFieldQuestion, noTwinLine, openingLine, plainUnits, pointerTail, preload, readBackLine, recordCandidates, replyClass, resolveSurgeonSheet, shapeOf, surgeonFacts, trimFiller, twinOf, withOverlay, withTwin, fieldOfSlot, type Guard, type Overlay, type SurgeonFacts } from "@/lib/note-agent/surgeon";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { NoteSeed } from "@/lib/case-types";
@@ -65,6 +65,50 @@ const MAX_COMMITS = 200;
  * with neither, a service restart starts every note again from its pack. Every write is made against the version it read; a stale write is
  * refused and redone from the fresh note, so a signature cannot be undone by a concurrent write.
  */
+// ---- G-7 (b): the typed model call. It returns a class; the stored text is always the surgeon's own words. ---------------------------------------------------
+
+const REPLY_CLASSES = ["answer", "pointer", "accept", "none", "not_an_answer"] as const;
+type ModelClass = (typeof REPLY_CLASSES)[number];
+const CLASS_SYSTEM = [
+  "You sort one reply of a surgeon who is dictating an operation note. The note agent asked a question about one field of the note. Return the class of the reply as JSON, {\"class\":\"<class>\"}, and nothing else.",
+  "Classes:",
+  "answer: the reply itself states the content of that field: a fact, a finding, a name, a value, or a short phrase that names the thing asked for.",
+  "pointer: the reply points to an earlier text (\"same again\", \"as we planned\") and holds no content of its own.",
+  "accept: the reply agrees or confirms (\"fine by me\", \"that works\", \"haan\", \"yes, correct\") and holds no content of its own.",
+  "none: the reply says there is nothing for this field (\"none\", \"no, nothing given\", \"nahi\"), with or without filler.",
+  "not_an_answer: anything else: filler, a stall (\"one second\"), a remark about the talk itself, chatter, a request, or words that state nothing for this field.",
+  "A reply that mixes agreement or chatter with no content is accept or not_an_answer, never answer. When in doubt choose not_an_answer. Replies may be in English, Hindi or mixed. Never rewrite the reply.",
+  "Examples:",
+  "Field: Drains. Question: Was a drain left? Reply: \"one drain in the left flank\" -> {\"class\":\"answer\"}",
+  "Field: Findings. Question: What were the findings? Reply: \"as we planned\" -> {\"class\":\"pointer\"}",
+  "Field: Implants. Question: Any implant? Reply: \"that works for me\" -> {\"class\":\"accept\"}",
+  "Field: Specimens. Question: Was a specimen sent? Reply: \"no, nothing was sent\" -> {\"class\":\"none\"}",
+  "Field: Steps. Question: What were the main steps? Reply: \"good question, let me think\" -> {\"class\":\"not_an_answer\"}",
+].join("\n");
+const MODEL_CLASS_MS = 2500;
+
+/** The class of one reply, or null when there is no model, it is slow, it errs or its answer is not one of the five classes. */
+async function modelClass(field: string, question: string, reply: string): Promise<ModelClass | null> {
+  if (!modelRoute()) return null;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), MODEL_CLASS_MS);
+  try {
+    const raw = await askModel(CLASS_SYSTEM, `Field: ${field}\nQuestion: ${question}\nReply: ${JSON.stringify(reply)}`, controller.signal, { maxTokens: 40 });
+    const found = /["']?class["']?\s*:\s*["']?([a-z_]+)/i.exec(raw)?.[1]?.toLowerCase();
+    return REPLY_CLASSES.find((name) => name === found) ?? null;
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+/** What one session has done with the waiting field and not yet stored: the read-back awaiting a yes, the read-backs made, the stalls waited out. Lost on a restart: the field then simply asks again. */
+type Side = { slot: string; stalls: number; readBacks: number; rb: string | null };
+const sides = new Map<string, Side>();
+/** Typed words may be a short reply; at three words or fewer a model "answer" may be read back too (NOTE_READBACK_SHORT=1). */
+const readBackShort = () => process.env.NOTE_READBACK_SHORT === "1";
+
 const sessionKey = (context: Context, sessionId: string) => (context.simulated ? `${context.storeKey}:${sessionId}` : context.storeKey);
 const bad = (error: string, status = 400) => Response.json({ error }, { status });
 
@@ -395,65 +439,118 @@ async function applyOnce(body: RequestBody, sessionId: string, context: Context)
   if (!latestCommit) return bad("A committed speech segment is required");
   // The cap is per session (per person), not per case.
   if (mine.commits >= MAX_COMMITS) return bad("Too many lines in this session", 413);
-  // The one guard: a reply made only of pointer, acceptance or filler words is never a field's text (surgeon note, typed or voice, model on or off).
+  // G-7: a reply to a waiting question of the Surgeon note becomes a field's text only by a closed shape, a model verdict, a read-back or a pointer with content.
   const guarded = surgeon && baseState.pendingQuestionSlot ? machineSheet.slots.find((item) => item.id === baseState.pendingQuestionSlot) : null;
   if (surgeon && guarded) {
+    const sideKey = `${key}|${sessionId}`;
+    const prior = sides.get(sideKey);
+    const side: Side = prior && prior.slot === guarded.id ? prior : { slot: guarded.id, stalls: 0, readBacks: 0, rb: null };
     const candidates = withUnplaced(context.candidates, baseState);
-    const proposal = (openProposals(candidates, baseState).bySlot[guarded.id] ?? []).length > 0;
-    const guard = guardReply(guarded, latestCommit, { twin: twinOf(machineSheet, baseState, surgeon.facts, guarded.id), proposal });
-    if (guard.act === "ask" && (baseState.askedTimes ?? 1) < 2) {
-      const again: NoteAgentState = { ...baseState, askedTimes: 2 };
-      if (!(await persist(again, priorText))) return null;
-      return Response.json({ state: again, say: guard.say, mode: "keyword", ...surgeonView(context, again) });
-    }
-    if (guard.act !== "pass") {
-      // The answer goes in, or the field is left empty after the second reply with no content; then the next question.
-      let done: NoteAgentState;
-      if (guard.act === "store") done = answerQuestion(machineSheet, baseState, guard.text);
-      else if (guard.act === "accept") done = acceptOne(machineSheet, baseState, candidates, guarded.id);
-      else done = { ...baseState, pendingQuestionSlot: null, askedTimes: undefined, slots: { ...baseState.slots, [guarded.id]: "left" } };
+    const held = { twin: twinOf(machineSheet, baseState, surgeon.facts, guarded.id), proposal: (openProposals(candidates, baseState).bySlot[guarded.id] ?? []).length > 0 };
+    const field = fieldOfSlot(guarded.id);
+    const fieldId = field?.id ?? guarded.id;
+    const name = fieldName(guarded);
+    const question = guarded.mouth.say ?? guarded.open_q ?? name;
+    const words = (text: string) => text.split(/\s+/).filter(Boolean).length;
+    /** A stall: a short request for time or a put-off, with none of the field's own words. */
+    const stalls = (text: string) => words(text) <= 10 && (isFiller(text) || ((isStall(text) || isRequest(text)) && elementHits(guarded, text) === 0));
+    let verdict: ModelClass | null = null;
+
+    type Outcome = { t: "store"; text: string; lead?: string } | { t: "accept" } | { t: "state"; say: string } | { t: "wait" } | { t: "readback"; text: string; lead?: string } | { t: "left" };
+    const fromGuard = (guard: Guard): Outcome => (guard.act === "store" ? { t: "store", text: guard.text } : guard.act === "accept" ? { t: "accept" } : guard.act === "ask" ? { t: "state", say: guard.say } : { t: "left" });
+    /** (a), (b) then (c) for words with content. `null` means the words are no answer (the model said so, or it said a listed class). */
+    const content = async (text: string, bare: boolean): Promise<Outcome | { t: "class"; cls: Exclude<ModelClass, "answer"> }> => {
+      const own = plainUnits(trimFiller(text).replace(/\s+/g, " ").trim());
+      if (stalls(text)) return { t: "wait" };
+      const shaped = shapeOf(fieldId, text);
+      if (shaped) return { t: "store", text: shaped };
+      if (modelRoute()) {
+        verdict = await modelClass(name, question, bare ? text : own);
+        if (verdict === "answer") return words(own) <= 3 && readBackShort() ? { t: "readback", text: own } : { t: "store", text: own };
+        if (verdict) return { t: "class", cls: verdict };
+      }
+      return { t: "readback", text: own };
+    };
+    const decide = async (): Promise<Outcome> => {
+      // A read-back is waiting for a yes: a listed acceptance stores it, new words with content replace it and are read back once, anything else leaves the field empty.
+      if (side.rb !== null) {
+        const cls = replyClass(latestCommit);
+        if (cls === "accept") return { t: "store", text: side.rb };
+        if (cls === "content" && stalls(latestCommit)) return { t: "wait" };
+        if (cls === "content") {
+          const shaped = shapeOf(fieldId, latestCommit);
+          if (shaped) return { t: "store", text: shaped };
+          if (side.readBacks < 2) return { t: "readback", text: plainUnits(trimFiller(latestCommit).replace(/\s+/g, " ").trim()) };
+        }
+        return { t: "left" };
+      }
+      const cls = replyClass(latestCommit);
+      if (cls !== "content") return fromGuard(classGuard(guarded, cls, held, latestCommit));
+      const tail = pointerTail(latestCommit);
+      if (tail !== null) {
+        // (d) A pointer with words after it: the words go through (a), (b) or (c); the held twin goes before them.
+        const bare = fromGuard(classGuard(guarded, "pointer", held));
+        const got = tail ? await content(tail, true) : null;
+        if (!got || got.t === "class" || got.t === "wait" || got.t === "state" || got.t === "left" || got.t === "accept") return bare;
+        const lead = held.twin ? undefined : noTwinLine(name);
+        const joined = held.twin ? withTwin(held.twin, got.text) : got.text;
+        return got.t === "store" ? { t: "store", text: joined, lead } : { t: "readback", text: joined, lead };
+      }
+      const got = await content(latestCommit, false);
+      if (got.t !== "class") return got;
+      return fromGuard(classGuard(guarded, got.cls === "not_an_answer" ? "empty" : got.cls, held, latestCommit));
+    };
+
+    const outcome = await decide();
+    const leave = (): NoteAgentState => ({ ...baseState, pendingQuestionSlot: null, askedTimes: undefined, slots: { ...baseState.slots, [guarded.id]: "left" } });
+    const reply = (state: NoteAgentState, say: string | null) => Response.json({ state, say, mode: "keyword", ...(process.env.ORBOX_SURGEON_DEV === "1" && verdict ? { verdict } : {}), ...surgeonView(context, state) });
+    const closeWith = async (done: NoteAgentState, lead?: string) => {
+      // The next question follows; the field's side state is over.
       const following = nextFieldQuestion(machineSheet, done, withUnplaced(context.candidates, done), surgeon.facts);
       if (following) done = markAsked(done, following);
       if (!(await persist(done, priorText, 1))) return null;
-      return Response.json({ state: done, say: questionLine(following, done), mode: "keyword", ...surgeonView(context, done) });
+      sides.delete(sideKey);
+      return reply(done, [lead, questionLine(following, done)].filter(Boolean).join(" ") || null);
+    };
+    if (outcome.t === "store") {
+      const done = answerQuestion(machineSheet, baseState, outcome.text);
+      return closeWith(done, outcome.lead ? `${outcome.lead} Saved: ${outcome.text.replace(/[.!?]+$/, "")}.` : undefined);
     }
+    if (outcome.t === "accept") return closeWith(acceptOne(machineSheet, baseState, candidates, guarded.id));
+    if (outcome.t === "left") return closeWith(leave());
+    if (outcome.t === "state") {
+      // G-10: "State the <field name>." once; the next such reply leaves the field empty.
+      if ((baseState.askedTimes ?? 1) < 2) {
+        const again: NoteAgentState = { ...baseState, askedTimes: 2 };
+        if (!(await persist(again, priorText))) return null;
+        return reply(again, outcome.say);
+      }
+      return closeWith(leave());
+    }
+    if (outcome.t === "wait") {
+      // G-9: the wait path two times for one field at most; then the field is left empty.
+      if (side.stalls >= 2) return closeWith(leave());
+      sides.set(sideKey, { ...side, stalls: side.stalls + 1 });
+      if (sides.size > 500) sides.delete(sides.keys().next().value as string);
+      return reply(baseState, typed ? (side.rb !== null ? readBackLine(name, side.rb) : question) : null);
+    }
+    // (c): read back once.
+    sides.set(sideKey, { ...side, readBacks: side.readBacks + 1, rb: outcome.text });
+    if (sides.size > 500) sides.delete(sides.keys().next().value as string);
+    return reply(baseState, [outcome.lead, readBackLine(name, outcome.text)].filter(Boolean).join(" "));
   }
   // Filler ("okay", "one second") is nothing for a note: dropped, and a waiting question keeps waiting.
   const pendingNow = machineSheet.slots.find((slot) => slot.id === baseState.pendingQuestionSlot);
   // With a model, the model reads the reply; without one the rules do.
   const judge: typeof judgeAnswer = classifierName() === "rules" && modelRoute() !== null ? async (...args) => { try { return await modelAnswer(...args); } catch { return rulesAnswer(...args); } } : judgeAnswer;
-  let kind = slotQuestions ? await classifyReply(machineSheet, baseState, latestCommit, judge) : "dictation";
-  // The surgeon's reply to the question just asked IS the answer to that field, whatever its wording. A question is asked at most twice: the second reply is
-  // stored as given and the agent moves on. Without a model every reply that says something is taken as the field's text at once.
-  const waitingSlot = surgeon && baseState.pendingQuestionSlot ? machineSheet.slots.find((item) => item.id === baseState.pendingQuestionSlot) : null;
-  if (waitingSlot) {
-    const second = (baseState.askedTimes ?? 1) >= 2;
-    const noModel = modelRoute() === null && classifierName() === "rules";
-    // The first plain reply to the diagnosis or to a quantity is the answer; a question is asked twice only when the reply holds no content.
-    const plain = PLAIN_FIRST.test(waitingSlot.id) && !isFiller(latestCommit) && /[a-z0-9]/i.test(latestCommit);
-    if (kind === "dictation" && (noModel || second || plain)) kind = "answer";
-    else if (kind === "filler" && second && !isFiller(latestCommit)) kind = "answer";
-  }
+  const kind = slotQuestions ? await classifyReply(machineSheet, baseState, latestCommit, judge) : "dictation";
   if (kind === "filler") return Response.json({ state: baseState, say: surgeon && typed ? (pendingNow?.mouth.say ?? null) : null, mode: "keyword", ...surgeonView(context, baseState) });
   const committedText = [priorText, latestCommit].filter(Boolean).join(" ");
   // On a slot sheet the words said after a question are filed under it only when they are an answer; any other words are placed by
   // their content, or kept in Not placed when they fit nothing, and the question keeps waiting.
   const isAnswer = kind === "answer";
-  const pendingSlot = machineSheet.slots.find((slot) => slot.id === baseState.pendingQuestionSlot);
-  const answered = isAnswer && surgeon && pendingSlot ? answerText(pendingSlot, latestCommit, preopDiagnosis(machineSheet, baseState, surgeon.facts)) : latestCommit;
-  // "Same as pre-op" with no pre-operative diagnosis held: ask once "State the diagnosis."; those words are never stored as a diagnosis.
-  if (isAnswer && surgeon && pendingSlot && answered === null) {
-    if ((baseState.askedTimes ?? 1) < 2) {
-      const again: NoteAgentState = { ...baseState, askedTimes: 2 };
-      if (!(await persist(again, priorText))) return null;
-      return Response.json({ state: again, say: "State the diagnosis.", mode: "keyword", ...surgeonView(context, again) });
-    }
-    const left: NoteAgentState = { ...baseState, pendingQuestionSlot: null, askedTimes: undefined, slots: { ...baseState.slots, [pendingSlot.id]: "left" } };
-    if (!(await persist(left, priorText))) return null;
-    return Response.json({ state: left, say: null, mode: "keyword", ...surgeonView(context, left) });
-  }
   let nextState = isAnswer
-    ? answerQuestion(machineSheet, baseState, answered ?? latestCommit)
+    ? answerQuestion(machineSheet, baseState, latestCommit)
     : keywordUpdate(machineSheet, baseState, latestCommit, committedText, slotQuestions);
   if (slotQuestions && !isAnswer) {
     const placed = nextState.lines.length !== baseState.lines.length || machineSheet.slots.some((slot) => nextState.slots[slot.id] !== baseState.slots[slot.id]);

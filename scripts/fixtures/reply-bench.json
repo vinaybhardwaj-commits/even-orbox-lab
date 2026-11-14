@@ -1,0 +1,855 @@
+[
+{
+"field": "*",
+"reply": "same",
+"class": "pointer"
+},
+{
+"field": "*",
+"reply": "same thing",
+"class": "pointer"
+},
+{
+"field": "*",
+"reply": "the same",
+"class": "pointer"
+},
+{
+"field": "*",
+"reply": "no change",
+"class": "pointer"
+},
+{
+"field": "*",
+"reply": "unchanged",
+"class": "pointer"
+},
+{
+"field": "*",
+"reply": "as before",
+"class": "pointer"
+},
+{
+"field": "*",
+"reply": "ditto",
+"class": "pointer"
+},
+{
+"field": "*",
+"reply": "as usual",
+"class": "pointer"
+},
+{
+"field": "*",
+"reply": "like before",
+"class": "pointer"
+},
+{
+"field": "*",
+"reply": "yes",
+"class": "accept"
+},
+{
+"field": "*",
+"reply": "yeah",
+"class": "accept"
+},
+{
+"field": "*",
+"reply": "ok",
+"class": "accept"
+},
+{
+"field": "*",
+"reply": "okay",
+"class": "accept"
+},
+{
+"field": "*",
+"reply": "correct",
+"class": "accept"
+},
+{
+"field": "*",
+"reply": "right",
+"class": "accept"
+},
+{
+"field": "*",
+"reply": "accept",
+"class": "accept"
+},
+{
+"field": "*",
+"reply": "accept that",
+"class": "accept"
+},
+{
+"field": "*",
+"reply": "that one",
+"class": "accept"
+},
+{
+"field": "*",
+"reply": "take it",
+"class": "accept"
+},
+{
+"field": "*",
+"reply": "fine",
+"class": "accept"
+},
+{
+"field": "*",
+"reply": "confirmed",
+"class": "accept"
+},
+{
+"field": "*",
+"reply": "hmm",
+"class": "not_an_answer"
+},
+{
+"field": "*",
+"reply": "uh",
+"class": "not_an_answer"
+},
+{
+"field": "*",
+"reply": "um",
+"class": "not_an_answer"
+},
+{
+"field": "*",
+"reply": "no",
+"class": "none"
+},
+{
+"field": "*",
+"reply": "none",
+"class": "none"
+},
+{
+"field": "*",
+"reply": "nil",
+"class": "none"
+},
+{
+"field": "*",
+"reply": "nothing",
+"class": "none"
+},
+{
+"field": "*",
+"reply": "not used",
+"class": "none"
+},
+{
+"field": "*",
+"reply": "skip",
+"class": "none"
+},
+{
+"field": "*",
+"reply": "same I think",
+"class": "pointer"
+},
+{
+"field": "*",
+"reply": "as planned",
+"class": "pointer"
+},
+{
+"field": "*",
+"reply": "same as planned",
+"class": "pointer"
+},
+{
+"field": "*",
+"reply": "same as we discussed",
+"class": "pointer"
+},
+{
+"field": "*",
+"reply": "the same as usual I think",
+"class": "pointer"
+},
+{
+"field": "*",
+"reply": "same, as before, sir",
+"class": "pointer"
+},
+{
+"field": "*",
+"reply": "sounds good",
+"class": "accept"
+},
+{
+"field": "*",
+"reply": "agreed",
+"class": "accept"
+},
+{
+"field": "*",
+"reply": "exactly",
+"class": "accept"
+},
+{
+"field": "*",
+"reply": "Yes, that is fine.",
+"class": "accept"
+},
+{
+"field": "*",
+"reply": "that works",
+"class": "accept"
+},
+{
+"field": "*",
+"reply": "absolutely",
+"class": "accept"
+},
+{
+"field": "*",
+"reply": "sure thing",
+"class": "accept"
+},
+{
+"field": "*",
+"reply": "yes that is right",
+"class": "accept"
+},
+{
+"field": "*",
+"reply": "that is correct",
+"class": "accept"
+},
+{
+"field": "*",
+"reply": "you are right",
+"class": "accept"
+},
+{
+"field": "*",
+"reply": "very good",
+"class": "accept"
+},
+{
+"field": "*",
+"reply": "alright then",
+"class": "accept"
+},
+{
+"field": "*",
+"reply": "okay fine",
+"class": "accept"
+},
+{
+"field": "*",
+"reply": "yes yes",
+"class": "accept"
+},
+{
+"field": "*",
+"reply": "yes sir",
+"class": "accept"
+},
+{
+"field": "*",
+"reply": "ok ok",
+"class": "accept"
+},
+{
+"field": "*",
+"reply": "mm",
+"class": "not_an_answer"
+},
+{
+"field": "*",
+"reply": "mhm",
+"class": "not_an_answer"
+},
+{
+"field": "*",
+"reply": "uh huh",
+"class": "not_an_answer"
+},
+{
+"field": "*",
+"reply": "hmm okay",
+"class": "not_an_answer"
+},
+{
+"field": "*",
+"reply": "i see",
+"class": "not_an_answer"
+},
+{
+"field": "*",
+"reply": "right right",
+"class": "not_an_answer"
+},
+{
+"field": "*",
+"reply": "kind of",
+"class": "not_an_answer"
+},
+{
+"field": "*",
+"reply": "maybe",
+"class": "not_an_answer"
+},
+{
+"field": "*",
+"reply": "I guess",
+"class": "not_an_answer"
+},
+{
+"field": "*",
+"reply": "anything is fine",
+"class": "not_an_answer"
+},
+{
+"field": "*",
+"reply": "your choice",
+"class": "not_an_answer"
+},
+{
+"field": "*",
+"reply": "whatever",
+"class": "not_an_answer"
+},
+{
+"field": "*",
+"reply": "haan",
+"class": "accept"
+},
+{
+"field": "*",
+"reply": "theek hai",
+"class": "accept"
+},
+{
+"field": "*",
+"reply": "haan theek hai",
+"class": "accept"
+},
+{
+"field": "*",
+"reply": "ji haan",
+"class": "accept"
+},
+{
+"field": "*",
+"reply": "sahi hai",
+"class": "accept"
+},
+{
+"field": "*",
+"reply": "bilkul",
+"class": "accept"
+},
+{
+"field": "*",
+"reply": "achha",
+"class": "accept"
+},
+{
+"field": "*",
+"reply": "thik hai",
+"class": "accept"
+},
+{
+"field": "*",
+"reply": "ok theek hai",
+"class": "accept"
+},
+{
+"field": "*",
+"reply": "hanji",
+"class": "accept"
+},
+{
+"field": "*",
+"reply": "bas",
+"class": "not_an_answer"
+},
+{
+"field": "*",
+"reply": "chalo",
+"class": "not_an_answer"
+},
+{
+"field": "*",
+"reply": "ha",
+"class": "not_an_answer"
+},
+{
+"field": "*",
+"reply": "um, none",
+"class": "none"
+},
+{
+"field": "*",
+"reply": "no, none",
+"class": "none"
+},
+{
+"field": "*",
+"reply": "None, thanks.",
+"class": "none"
+},
+{
+"field": "*",
+"reply": "uh, nothing",
+"class": "none"
+},
+{
+"field": "*",
+"reply": "no no",
+"class": "none"
+},
+{
+"field": "*",
+"reply": "nahi, nothing",
+"class": "none"
+},
+{
+"field": "*",
+"reply": "nahi",
+"class": "none"
+},
+{
+"field": "*",
+"reply": "nothing at all",
+"class": "none"
+},
+{
+"field": "*",
+"reply": "no, thank you",
+"class": "none"
+},
+{
+"field": "*",
+"reply": "go ahead",
+"class": "accept"
+},
+{
+"field": "*",
+"reply": "I think that sounds good to me",
+"class": "not_an_answer"
+},
+{
+"field": "*",
+"reply": "that is what we usually do here",
+"class": "not_an_answer"
+},
+{
+"field": "*",
+"reply": "let me think about how to put it",
+"class": "not_an_answer"
+},
+{
+"field": "*",
+"reply": "good question",
+"class": "not_an_answer"
+},
+{
+"field": "*",
+"reply": "I will tell you in a moment",
+"class": "not_an_answer"
+},
+{
+"field": "*",
+"reply": "you can write what you think is best",
+"class": "not_an_answer"
+},
+{
+"field": "*",
+"reply": "one second",
+"class": "not_an_answer"
+},
+{
+"field": "*",
+"reply": "wait",
+"class": "not_an_answer"
+},
+{
+"field": "*",
+"reply": "hold on",
+"class": "not_an_answer"
+},
+{
+"field": "*",
+"reply": "give me a minute",
+"class": "not_an_answer"
+},
+{
+"field": "*",
+"reply": "just a moment please",
+"class": "not_an_answer"
+},
+{
+"field": "*",
+"reply": "let me check",
+"class": "not_an_answer"
+},
+{
+"field": "*",
+"reply": "not sure",
+"class": "not_an_answer"
+},
+{
+"field": "*",
+"reply": "I don't know",
+"class": "not_an_answer"
+},
+{
+"field": "complications",
+"reply": "dural tear, repaired",
+"class": "answer",
+"has": "dural tear"
+},
+{
+"field": "complications",
+"reply": "bleeding from the sinus",
+"class": "answer",
+"has": "sinus"
+},
+{
+"field": "complications",
+"reply": "minor cortical bleed",
+"class": "answer",
+"has": "cortical"
+},
+{
+"field": "findings",
+"reply": "tumour stuck to the dura",
+"class": "answer",
+"has": "dura"
+},
+{
+"field": "findings",
+"reply": "pus in the left sinus",
+"class": "answer",
+"has": "pus"
+},
+{
+"field": "findings",
+"reply": "a loose bone fragment",
+"class": "answer",
+"has": "bone fragment"
+},
+{
+"field": "drains",
+"reply": "romovac in the left flank",
+"class": "answer",
+"has": "romovac"
+},
+{
+"field": "drains",
+"reply": "one tube drain",
+"class": "answer",
+"has": "tube drain"
+},
+{
+"field": "drains",
+"reply": "suction drain under the flap",
+"class": "answer",
+"has": "suction drain"
+},
+{
+"field": "implants",
+"reply": "titanium plate",
+"class": "answer",
+"has": "titanium"
+},
+{
+"field": "implants",
+"reply": "mesh fixed with tacks",
+"class": "answer",
+"has": "mesh"
+},
+{
+"field": "implants",
+"reply": "two screws and a plate",
+"class": "answer",
+"has": "screws"
+},
+{
+"field": "specimens",
+"reply": "tissue sent for histology",
+"class": "answer",
+"has": "histology"
+},
+{
+"field": "specimens",
+"reply": "bone chips to the lab",
+"class": "answer",
+"has": "bone chips"
+},
+{
+"field": "specimens",
+"reply": "swab for culture",
+"class": "answer",
+"has": "swab"
+},
+{
+"field": "steps",
+"reply": "incision, dissection, closure",
+"class": "answer",
+"has": "dissection"
+},
+{
+"field": "steps",
+"reply": "burr hole then flap",
+"class": "answer",
+"has": "burr hole"
+},
+{
+"field": "steps",
+"reply": "scope in, polyp removed",
+"class": "answer",
+"has": "polyp"
+},
+{
+"field": "postop_dx",
+"reply": "chronic sinusitis",
+"class": "answer",
+"has": "sinusitis"
+},
+{
+"field": "postop_dx",
+"reply": "meningioma grade one",
+"class": "answer",
+"has": "meningioma"
+},
+{
+"field": "postop_dx",
+"reply": "healed fracture",
+"class": "answer",
+"has": "fracture"
+},
+{
+"field": "preop",
+"reply": "frontal tumour",
+"class": "answer",
+"has": "tumour"
+},
+{
+"field": "preop",
+"reply": "deviated septum",
+"class": "answer",
+"has": "septum"
+},
+{
+"field": "preop",
+"reply": "knee arthritis",
+"class": "answer",
+"has": "arthritis"
+},
+{
+"field": "findings",
+"reply": "left frontal lesion",
+"class": "answer",
+"has": "lesion"
+},
+{
+"field": "steps",
+"reply": "turbinate trim and septoplasty",
+"class": "answer",
+"has": "turbinate"
+},
+{
+"field": "implants",
+"reply": "total knee prosthesis",
+"class": "answer",
+"has": "prosthesis"
+},
+{
+"field": "postop_orders",
+"reply": "ward and analgesia",
+"class": "answer",
+"has": "analgesia"
+},
+{
+"field": "postop_orders",
+"reply": "review in two days",
+"class": "answer",
+"has": "two days"
+},
+{
+"field": "anaesthesia",
+"reply": "GA with a tube",
+"class": "answer",
+"has": "GA"
+},
+{
+"field": "anaesthesia",
+"reply": "spinal anaesthesia",
+"class": "answer",
+"has": "spinal"
+},
+{
+"field": "surgeon",
+"reply": "Dr Test Surgeon",
+"class": "answer",
+"has": "Test Surgeon"
+},
+{
+"field": "assistant",
+"reply": "Dr Sample Assist",
+"class": "answer",
+"has": "Sample Assist"
+},
+{
+"field": "anaesthetist",
+"reply": "Dr Demo Gas",
+"class": "answer",
+"has": "Demo Gas"
+},
+{
+"field": "blood_loss",
+"reply": "about 250 mL",
+"class": "answer",
+"has": "250 mL"
+},
+{
+"field": "blood_loss",
+"reply": "minimal",
+"class": "answer",
+"has": "minimal"
+},
+{
+"field": "blood_given",
+"reply": "two units",
+"class": "answer",
+"has": "two units"
+},
+{
+"field": "times",
+"reply": "10:15 to 12:40",
+"class": "answer",
+"has": "10:15"
+},
+{
+"field": "counts",
+"reply": "counts correct",
+"class": "answer",
+"has": "Counts correct"
+},
+{
+"field": "complications",
+"reply": "yes, a dural tear, repaired",
+"class": "answer",
+"has": "dural tear"
+},
+{
+"field": "complications",
+"reply": "yes, bleeding from the sinus",
+"class": "answer",
+"has": "sinus"
+},
+{
+"field": "complications",
+"reply": "well, a small dural tear",
+"class": "answer",
+"has": "dural tear"
+},
+{
+"field": "complications",
+"reply": "no complications",
+"class": "answer",
+"has": "no complications"
+},
+{
+"field": "drains",
+"reply": "no drain",
+"class": "answer",
+"has": "no drain"
+},
+{
+"field": "drains",
+"reply": "sure, a romovac drain",
+"class": "answer",
+"has": "romovac"
+},
+{
+"field": "drains",
+"reply": "um, a drain in the pelvis",
+"class": "answer",
+"has": "pelvis"
+},
+{
+"field": "implants",
+"reply": "okay, a plate and screws",
+"class": "answer",
+"has": "plate"
+},
+{
+"field": "implants",
+"reply": "right, a left-sided mesh",
+"class": "answer",
+"has": "mesh"
+},
+{
+"field": "implants",
+"reply": "so the plate was fixed with six screws",
+"class": "answer",
+"has": "six screws"
+},
+{
+"field": "specimens",
+"reply": "correct, tissue to histology",
+"class": "answer",
+"has": "histology"
+},
+{
+"field": "steps",
+"reply": "fine, a single stitch closure",
+"class": "answer",
+"has": "stitch closure"
+},
+{
+"field": "steps",
+"reply": "none of the bone was removed",
+"class": "answer",
+"has": "bone was removed"
+},
+{
+"field": "findings",
+"reply": "yes the left side was inflamed",
+"class": "answer",
+"has": "inflamed"
+},
+{
+"field": "postop_dx",
+"reply": "same as pre-op plus a dural tear",
+"class": "answer",
+"has": "dural tear"
+},
+{
+"field": "findings",
+"reply": "same as before but the tumour was 4 cm",
+"class": "answer",
+"has": "4 cm"
+},
+{
+"field": "postop_dx",
+"reply": "same as before, with a bleed in the cavity",
+"class": "answer",
+"has": "bleed"
+},
+{
+"field": "anaesthesia",
+"reply": "yes, a spinal block",
+"class": "answer",
+"has": "spinal"
+},
+{
+"field": "findings",
+"reply": "a cyst in the antrum",
+"class": "answer",
+"has": "cyst"
+}
+]
