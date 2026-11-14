@@ -109,10 +109,12 @@ export function NoteProposals({ pack, sheet, state, candidates, disabled, onInse
           );
         })}
       </div>
+      {notPlaced.length > 0 && (
       <details data-not-placed className="mt-4 min-w-0 border-t border-zinc-200 pt-3">
         <summary className="min-h-11 cursor-pointer text-xs font-semibold text-zinc-700 @lg:min-h-0">Not placed · {notPlaced.length}</summary>
-        {notPlaced.length ? <ul className="mt-2 space-y-1">{notPlaced.map((candidate) => row(candidate, true))}</ul> : <p className="mt-2 text-[11px] text-zinc-400">Every clinical line is in a section.</p>}
+        <ul className="mt-2 space-y-1">{notPlaced.map((candidate) => row(candidate, true))}</ul>
       </details>
+      )}
     </div>
   );
 }

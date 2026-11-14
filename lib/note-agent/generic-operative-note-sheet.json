@@ -197,8 +197,8 @@
     },
     {
       "id": "transfusion",
-      "label": "Blood transfusion",
-      "open_q": "Blood transfusion?",
+      "label": "Red cells given",
+      "open_q": "Red cells given?",
       "listen": [
         "transfus",
         "prbc",

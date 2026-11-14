@@ -34,7 +34,7 @@ export const TRIGGERS: Trigger[] = [
       if (!risk.sas || risk.sas.total > 4 || !risk.band?.complication) return null;
       return { sas: risk.sas.total, percent: risk.band.complication.percent };
     },
-    line: (data) => `Surgical Apgar Score is ${data.sas}. Major complication or death occurred in ${data.percent} % of such patients. Plan a monitored bed.`,
+    line: (data) => `Major complication or death occurred in ${data.percent} % of patients with this score. Plan a monitored bed.`,
     basis: (data) => `Surgical Apgar Score ${data.sas} of 10`,
   }),
   entry<{ p: string }>({

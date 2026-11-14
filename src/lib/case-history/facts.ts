@@ -205,7 +205,7 @@ export function buildHistory(pack: CasePack, nowValue: NowValue, context: RiskCo
   const rows = cleanRows(pack.physio);
   const spo2Rows = rows.flatMap((row) => (row.spo2 != null ? [{ t: row.t, value: row.spo2 as number }] : []));
   const lowSpo2 = spo2Rows.length ? spo2Rows.reduce((best, row) => (row.value < best.value ? row : best)) : null;
-  if (lowSpo2) add({ id: "spo2-min", kind: "theatre", group: "theatre", label: "SpO2", text: sentence(`Lowest SpO2 ${lowSpo2.value} % at ${stamp(start + lowSpo2.t, true)}`), sort: start + lowSpo2.t, at: start + lowSpo2.t, cite: momentCite(pack, "physio-spo2-min", lowSpo2.t, `Lowest SpO2 ${lowSpo2.value}%`), own: true });
+  if (lowSpo2) add({ id: "spo2-min", kind: "theatre", group: "theatre", label: "", text: sentence(`Lowest SpO2 ${lowSpo2.value} % at ${stamp(start + lowSpo2.t, true)}`), sort: start + lowSpo2.t, at: start + lowSpo2.t, cite: momentCite(pack, "physio-spo2-min", lowSpo2.t, `Lowest SpO2 ${lowSpo2.value}%`), own: true });
   // The lowest single readings: a source of the chat only, given when the question asks for a single reading.
   const mapOf = (value: { map?: number | null; sys: number; dia: number }) => value.map ?? Math.round((value.sys + 2 * value.dia) / 3);
   const arterialReads = rows.flatMap((row) => (row.art ? [{ t: row.t, value: mapOf(row.art) }] : []));
@@ -282,7 +282,7 @@ export function buildHistory(pack: CasePack, nowValue: NowValue, context: RiskCo
   if (risk.childAge === null && risk.sas) ownRisk({ id: "risk-sas", label: "Surgical Apgar Score", text: sentence(`${risk.sas.total} of 10. Blood loss ${risk.sas.ebl} points, lowest MAP ${risk.sas.map} points, lowest heart rate ${risk.sas.hr} points`), sort: end, at: null });
   if (risk.childAge === null && risk.sasa !== null && risk.inputs.asa) ownRisk({ id: "risk-sasa", label: "Surgical Apgar Score with ASA", text: sentence(`${risk.sasa} of 20, with ASA ${risk.inputs.asa.value}`), sort: end, at: null });
   if (risk.childAge === null && risk.msas !== null && risk.inputs.minutes !== null) ownRisk({ id: "risk-msas", label: "Surgical Apgar Score, time-adjusted", text: sentence(`${risk.msas} of 10 over ${risk.inputs.minutes} minutes on the table`), sort: end, at: null });
-  if (risk.childAge === null && risk.band && bandWords(risk.band)) ownRisk({ id: "risk-band", label: "Risk of complication", text: sentence(bandWords(risk.band)), sort: end, at: null });
+  if (risk.childAge === null && risk.band && bandWords(risk.band)) ownRisk({ id: "risk-band", label: "Risk of complication", text: sentence(bandWords(risk.band).replace(/ within 30 days/, "")), sort: end, at: null });
   if (wanderer && !wanderer.ageMissing && risk.childAge === null) ownRisk({ id: "risk-icu", label: "Calculated chance of unplanned ICU admission", text: sentence(wanderer.percent), sort: end, at: null });
   if (risk.icuPlanned) ownRisk({ id: "risk-icu-planned", label: "ICU admission", text: "The team planned ICU admission before surgery.", sort: end, at: null });
   // Minutes of measured time with the mean pressure under 65: the figure Handover shows (Z4), kept as a source for the chat.

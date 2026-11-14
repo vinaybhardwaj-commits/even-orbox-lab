@@ -414,7 +414,7 @@ await check("F10 + text_en: flags only as a dot; English main line with original
   assert.equal(await pane.locator('[data-flag="hidden"]').count(), 2, "one dot per flagged line");
   assert.equal(await pane.locator('[data-flag="hidden"]').first().getAttribute("title"), "Note");
   const first = pane.locator("[data-line=a1]");
-  assert.ok(/^(\d\d:\d\d:\d\d|T\+0:00)/.test(await first.innerText()) && (await first.innerText()).includes("hello wound"));
+  assert.ok(/^(\d\d:\d\d|T\+0:00)/.test(await first.innerText()) && (await first.innerText()).includes("hello wound"));
   assert.equal(await first.locator("[data-original]").innerText(), "नमस्ते घाव");
   assert.equal(await pane.locator("[data-line=a2] [data-original]").count(), 0, "no text_en: original only");
   assert.ok((await pane.locator("[data-line=a2]").innerText()).includes("plain english line"));
@@ -521,7 +521,7 @@ await check("A speech lane draws clinical lines brighter in both views; the Scri
   await page.locator('input[aria-label="Case time"]').first().fill("62000");
   await page.waitForTimeout(150);
   await page.locator('[data-speech-control] [data-view="clinical"]').click();
-  const scribe = async () => (await page.locator("text=In the room").first().locator("..").innerText()).replace(/\s+/g, " ");
+  const scribe = async () => (await page.locator("text=In the room").last().locator("..").innerText()).replace(/\s+/g, " ");
   assert.ok((await scribe()).includes("counts are correct") && !(await scribe()).includes("static"), `clinical: ${await scribe()}`);
   await page.locator('[data-speech-control] [data-view="all"]').click();
   assert.ok((await scribe()).includes("static"), `all: ${await scribe()}`);
@@ -1332,7 +1332,7 @@ await check("VU5 alarms: one ALARMS lane; marks coloured by priority; overlappin
       const rows = p.locator("[data-alarm-list] [data-alarm-row]");
       assert.equal(await rows.count(), count, `${id}: list rows = chip count`);
       const text = (await rows.first().innerText()).replace(/\s+/g, " ");
-      assert.ok(/^\d\d:\d\d:\d\d .+ (\d+ s|\d+ min \d+ s|to the end)/.test(text), `${id}: row text "${text}"`);
+      assert.ok(/^\d\d:\d\d .+ (under 1 min|\d+ min|to the end)/.test(text), `${id}: row text "${text}"`);
       if (size.width >= 640) assert.ok(/(high|medium|low|none)$/i.test(text), `${id}: priority in the row "${text}"`);
       const labelsInList = await rows.evaluateAll((els) => els.map((el) => el.innerText));
       assert.ok(labelsInList.every((t) => !/\(\d{3,}\)|\b\d{5,}\b/.test(t)), `${id}: no bare code in the list`);
@@ -1343,10 +1343,11 @@ await check("VU5 alarms: one ALARMS lane; marks coloured by priority; overlappin
       await second.click();
       await p.waitForTimeout(250);
       const at = Number(await p.locator('input[aria-label="Case time"]').first().inputValue());
-      const t = wanted.match(/^(\d\d):(\d\d):(\d\d)/);
+      const t = wanted.match(/^(\d\d):(\d\d)(?::(\d\d))?/);
       const t0 = api.manifest.clock.t0.match(/T(\d\d):(\d\d):(\d\d)/);
-      const secs = ((((Number(t[1]) - Number(t0[1])) * 3600 + (Number(t[2]) - Number(t0[2])) * 60 + Number(t[3]) - Number(t0[3])) + 86400) % 86400) * 1000;
-      assert.ok(Math.abs(at - secs) <= 1000, `${id}: row seeks (${at} vs ${secs})`);
+      const secs = ((((Number(t[1]) - Number(t0[1])) * 3600 + (Number(t[2]) - Number(t0[2])) * 60 + Number(t[3] ?? 0) - Number(t0[3])) + 86400) % 86400) * 1000;
+      // The row reads HH:MM: the seek lands within the minute it names.
+      assert.ok(Math.abs(at - secs) <= (t[3] === undefined ? 60000 : 1000), `${id}: row seeks (${at} vs ${secs})`);
       await p.locator("[data-alarm-list] button[aria-label='Close alarm list']").click();
       assert.equal(await p.locator("[data-alarm-list]").count(), 0);
     }
@@ -2617,6 +2618,21 @@ await check("R5-T the player timecode is the room clock with the elapsed time be
       const visible = await page.locator("[data-player]").innerText();
       assert.ok(!/\bT\+\d/.test(visible), `${id}/${role}: T+ offset in the player text`);
     }
+  }
+});
+await check("R82 R83 the Surgeon note screen: rows read HH:MM, no zero count, the lane is named In the room, the film header names no maker; one name each: Red cells given, Post-operative plan", async () => {
+  for (const item of [...realPacks]) {
+    await openSurface(item.id, "Surgeon note");
+    const screen = (await page.locator("body").innerText()).replace(/\s+/g, " ");
+    const rows = await page.locator("[data-player] [data-line], [data-player] [data-alarm-row]").evaluateAll((els) => els.map((el) => (el.innerText ?? "").replace(/\s+/g, " ").trim()));
+    assert.ok(rows.every((text) => !/^\d\d:\d\d:\d\d\b/.test(text)), `${item.id}: a row reads seconds: ${rows.find((text) => /^\d\d:\d\d:\d\d\b/.test(text))}`);
+    assert.ok(!/\b\d+ s\b/.test(await page.locator("[data-alarm-list]").innerText().catch(() => "")), `${item.id}: an alarm row reads seconds`);
+    assert.ok(!/Not placed · 0/.test(screen), `${item.id}: "Not placed · 0" on the screen`);
+    assert.ok(!/\bSPEECH\b/.test(await page.locator("[data-player]").innerText()), `${item.id}: the lane is still named SPEECH`);
+    const header = (await page.locator("[data-film-pane]").evaluateAll((els) => els.map((el) => el.innerText ?? ""))).join(" ");
+    assert.ok(!/Mindray|HyLED|light camera ·/i.test(header), `${item.id}: the film header names a maker: ${header.slice(0, 80)}`);
+    if (await page.locator('[data-film-pane="open"]').count()) assert.ok(/Operation light camera/i.test(header), `${item.id}: the film header reads ${header.slice(0, 80)}`);
+    assert.ok(!/Blood transfusion|Postop plan|POSTOP PLAN|BLOOD TRANSFUSION/.test(screen), `${item.id}: ${(/Blood transfusion|Postop plan|POSTOP PLAN|BLOOD TRANSFUSION/.exec(screen) ?? [])[0]}`);
   }
 });
 await check("R9 swearing is never listed in Not placed: dropped on its own, stripped from a sentence that has content; an old entry is not shown", async () => {

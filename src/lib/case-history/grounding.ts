@@ -130,7 +130,7 @@ export const ANSWER_SYSTEM = [
   "The sources are the whole hospital record, each labelled with its field. Read all of them: the answer is in the field the question names, whatever words the doctor uses (ASA grade, home medicines, fasting, NPO, airway, Mallampati, findings, implants, orders, ICU time, minutes under 65).",
   "A medicine or test name in the question may be spelled a little differently from the source: treat names that differ by one or two letters as the same name and write it as the source spells it.",
   "A question about the time after surgery is never answered with a value written before surgery. Write every time as 11 Nov 12:08, or 12:08 inside one day, never with seconds and never as an ISO stamp.",
-  "Write Ventilator rate and Heart rate in full. Write the chance of unplanned ICU admission as its own fact, never tied to the Surgical Apgar Score. Write the lowest pressure as Lowest MAP (5-minute median).",
+  "Write Ventilator rate and heart rate in full. Write the chance of unplanned ICU admission as its own fact, never tied to the Surgical Apgar Score. Write the lowest pressure as lowest MAP (5-minute median), with a capital L only at the start of a sentence. Write a drug dose exactly as the source gives it: add no unit and drop none.",
   "Every figure you write must be written exactly as in a source you cite. Write names of medicines, people, wards and tests exactly as the source spells them. Write in sentence case.",
   "Write a medicine or test as the source writes it, letter for letter, even when it looks misspelled or spaced oddly.",
   "If no source states the thing asked, reply with the null answer. Do not answer with a related fact in its place.",
@@ -145,7 +145,7 @@ export const SUMMARY_SYSTEM = [
   "Done: what was done (the operation as named in the facts, the anaesthesia, how long it took). Mattered: what happened that matters (blood lost and given, pressure, complications, the risk figures). Now: where the patient is now (always say it when a fact gives the place) and the last results.",
   "Use only the numbered facts. At most six sentences in all, at most two per line. Every figure must be one of the facts, written as it is there.",
   "Write in sentence case, never in capitals. Short common words. Active voice: the doer is the subject, never \"was done\". One fact per sentence, at most 20 words. Never write zero or a figure the facts do not hold.",
-  "Write the lowest pressure as Lowest MAP (5-minute median) and the lowest rate as Lowest heart rate (5-minute median). Write Ventilator rate and Heart rate in full, never rate alone. State the chance of unplanned ICU admission in its own sentence, never tied to the Surgical Apgar Score. Write times as 11 Nov 12:08, or 12:08 inside one day, no seconds.",
+  "Write the lowest pressure as lowest MAP (5-minute median) and the lowest rate as lowest heart rate (5-minute median), with a capital L only at the start of a sentence. Write Ventilator rate and heart rate in full, never rate alone. Write a drug dose exactly as the facts give it: add no unit and drop none. Never write the words within 30 days. State the chance of unplanned ICU admission in its own sentence, never tied to the Surgical Apgar Score. Write times as 11 Nov 12:08, or 12:08 inside one day, no seconds.",
   "Never use: may, might, possibly, consider, appears, suggests. No headings, no lists, no other labels. Plain text only.",
   "Leave a line out when the facts hold nothing for it.",
 ].join("\n");

@@ -283,8 +283,8 @@
     },
     {
       "id": "postop_plan",
-      "label": "Postop plan",
-      "open_q": "Postop plan?",
+      "label": "Post-operative plan",
+      "open_q": "Post-operative plan?",
       "listen": [
         "postop",
         "post-op",

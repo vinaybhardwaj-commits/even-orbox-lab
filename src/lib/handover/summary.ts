@@ -27,7 +27,7 @@ const SYSTEM = [
   "Write at most five sentences, plain words, active voice (the doer is the subject), at most 20 words each. One fact per sentence.",
   "Use only facts in the JSON. State every figure with its unit and time exactly as the JSON gives it. Times are clock times such as 19:22, written as given. Never add a figure, a name or a diagnosis, and never write zero.",
   "Write the lowest pressure as: Lowest MAP (5-minute median) 64.5 mmHg at 19:22. Write the chance of unplanned ICU admission in its own sentence, never in a sentence with the Surgical Apgar Score.",
-  "Write Ventilator rate and Heart rate in full, never rate alone and never HR.",
+  "Write Ventilator rate and heart rate in full, never rate alone and never HR. Write a drug dose exactly as the facts give it: add no unit and drop none. Call the ventilator values after the patient left the machine Last machine ventilation.",
   "Never write: may, might, possibly, consider, appears, suggests. Skip a fact the JSON does not hold. Never write zero for a missing value.",
   "Reader anaesthetist: lead with airway, ventilation, pressure and what was given. Reader intensivist: lead with what the patient needs in the ICU in the first hour.",
   "When the facts hold order_of_sentences, write in that order and state no ventilator value.",

@@ -431,6 +431,39 @@ if (cases.includes("ot3-20261111-case1")) {
   } finally { try { process.kill(-server.pid); } catch { /* gone */ } rmSync(work, { recursive: true, force: true }); }
 }
 
+// R85: with the model off the summary row is built by rule from the zone facts, in the order of the model summary.
+{
+  const { spawn } = await import("node:child_process");
+  const { mkdtempSync, symlinkSync, rmSync } = await import("node:fs");
+  const { createServer } = await import("node:net");
+  const { tmpdir, homedir } = await import("node:os");
+  const casesDir = process.env.HANDOVER_CASES_DIR ?? join(homedir(), "eta-data/orbox-staging/demo-three/cases");
+  const work = mkdtempSync(join(tmpdir(), "orbox-r85-"));
+  for (const id of cases) symlinkSync(join(casesDir, id), join(work, id));
+  const port = await new Promise((resolve) => { const srv = createServer(); srv.listen(0, "127.0.0.1", () => { const p = srv.address().port; srv.close(() => resolve(p)); }); });
+  const server = spawn("npx", ["next", "start", "-p", String(port), "-H", "127.0.0.1"], { cwd: process.cwd(), env: { ...process.env, ORBOX_PRIVATE_CASES_DIR: work, LLM_POOL_URL: "", LLM_POOL_TOKEN: "", LLM_POOL_TOKEN_FILE: "", NOTE_ANSWER_MODEL_OFF: "1" }, stdio: "ignore", detached: true });
+  const url = `http://127.0.0.1:${port}`;
+  try {
+    for (let i = 0; i < 60; i += 1) { try { if ((await fetch(`${url}/api/cases/${cases[0]}`)).ok) break; } catch { /* starting */ } await new Promise((r) => setTimeout(r, 500)); }
+    const off = await context.newPage();
+    await off.goto(url, { waitUntil: "networkidle" });
+    for (const id of cases) {
+      await off.selectOption("#case-select", id);
+      await off.waitForSelector(`[data-handover][data-case="${id}"]`, { timeout: 20000 });
+      for (const [stage, order] of [["In theatre", [/Airway before surgery/, /ventilator|Ventilator/, /Lowest MAP \(5-minute median\)/, /Blood loss/, /Red cells given/]], ["After theatre", [/^The patient is in/, /Latest note/, /Blood loss/, /Red cells given/, /Lowest MAP \(5-minute median\)/]]]) {
+        await off.getByRole("button", { name: stage, exact: true }).click();
+        await off.waitForTimeout(1500);
+        const text = (await off.locator("[data-summary]").count()) ? norm(await off.locator("[data-summary]").innerText()) : "";
+        if (!text) { if (stage === "After theatre" && !(await off.locator("[data-zone=Z1] [data-z1=where]").count())) continue; fail(`${id} R85 ${stage}`, "the summary row is empty with the model off"); continue; }
+        let at = -1;
+        for (const re of order) { const found = text.search(re); if (found < 0) continue; if (found < at) fail(`${id} R85 ${stage}`, `the rule summary is out of order at ${re}: ${text.slice(0, 160)}`); at = Math.max(at, found); }
+        if (/\bnull\b|undefined|\b0 mmHg\b/.test(text)) fail(`${id} R85 ${stage}`, `the rule summary holds a code or a zero: ${text.slice(0, 120)}`);
+      }
+    }
+    await off.close();
+  } finally { try { process.kill(-server.pid); } catch { /* gone */ } rmSync(work, { recursive: true, force: true }); }
+}
+
 // R74: Z8 after theatre shows the Hospital OT note's orders and every later order entry or progress note that starts "POSTOPERATIVE ORDER", each under the time it was written, newest first, word for word.
 for (const id of cases) {
   const pack = await (await page.request.get(`${base}/api/cases/${id}`)).json();
@@ -511,12 +544,12 @@ for (const id of summaryCases) {
 {
   const { readdirSync, readFileSync } = await import("node:fs");
   const { tmpdir } = await import("node:os");
-  const dir = process.env.HANDOVER_STORE ?? join(tmpdir(), "orbox-handover-store-three-fix4-r4");
+  const dir = process.env.HANDOVER_STORE ?? join(tmpdir(), "orbox-handover-store-three-fix5-r5");
   let files = [];
   try { files = readdirSync(dir).filter((name) => name.endsWith(".json")); } catch { /* fresh store: nothing yet */ }
   for (const name of files) {
     const held = JSON.parse(readFileSync(join(dir, name), "utf8"));
-    const ok = held.code === "three-fix4" && held.rules === 4 && Array.isArray(held.sentences) && held.sentences.length >= 1 && held.sentences.length <= 6 && held.sentences.every((line) => typeof line === "string" && /[A-Za-z]/.test(line) && !/[{}\[\]]|\bnull\b|"answer"/.test(line)) && held.sentences.join(" ").split(/\s+/).length >= 3;
+    const ok = held.code === "three-fix5" && held.rules === 5 && Array.isArray(held.sentences) && held.sentences.length >= 1 && held.sentences.length <= 6 && held.sentences.every((line) => typeof line === "string" && /[A-Za-z]/.test(line) && !/[{}\[\]]|\bnull\b|"answer"/.test(line)) && held.sentences.join(" ").split(/\s+/).length >= 3;
     if (!ok) fail("R60 store", `${name} holds no version or a summary that is not words`);
   }
   if (summariesSeen > 0 && files.length === 0 && !process.env.HANDOVER_STORE_FRESH) fail("R60 store", `no summary was stored in ${dir}`);

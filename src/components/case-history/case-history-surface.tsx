@@ -174,7 +174,7 @@ export function CaseHistorySurface({ pack, now, onOpenClip, recommendations, ris
           {asked && (
             <div className="mt-5 border-t border-zinc-800 pt-4" data-history-answer data-answer-mode={reply?.mode} data-asked={asked} data-busy={busy ? "true" : "false"}>
               <p className="mb-3 text-xs text-zinc-500">{asked}</p>
-              {busy ? <p className="text-sm text-zinc-500">Reading the record…</p> : reply && (
+              {busy ? <p className="text-sm text-zinc-500">Reading the record</p> : reply && (
                 <>
                   <p className="text-sm leading-6 text-zinc-200" data-answer-raw={reply.text}>{reply.mode === "model" || reply.mode === "record" ? marks(reply.text) : reply.text}</p>
                   {reply.citations.length > 0 && (
@@ -195,7 +195,7 @@ export function CaseHistorySurface({ pack, now, onOpenClip, recommendations, ris
                         <div key={n} data-source-n={n} data-source-text={`${entry.label} ${entry.text} ${entry.detail ?? ""}`}>
                           <button onClick={() => (entry.cite ? onOpenClip(entry.cite) : setOpenSource(openSource === n ? null : n))} className="flex w-full items-start gap-3 border border-zinc-700 bg-zinc-900 px-3 py-2 text-left hover:border-sky-600">
                             <span className="font-mono text-[10px] font-bold text-sky-300">{n}</span>
-                            <span className="text-[11px] leading-4 text-zinc-400">{entry.label ? `${entry.label}: ` : ""}{entry.text}</span>
+                            <span className="text-[11px] leading-4 text-zinc-400">{reply.mode === "record" ? (entry.label || entry.text) : `${entry.label ? `${entry.label}: ` : ""}${entry.text}`}</span>
                             {entry.cite ? <Play className="ml-auto mt-0.5 size-3 text-zinc-500" /> : <span />}
                           </button>
                           {openSource === n && !entry.cite && <p className="border border-t-0 border-zinc-700 px-3 py-2 text-[11px] leading-4 text-zinc-300">{entry.detail ?? entry.text}</p>}

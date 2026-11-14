@@ -53,13 +53,13 @@ function timecode(ms: number, compact = false) {
 /** The clock of the case (manifest t0): every time on screen is read on the room clock, the elapsed time only beside it. */
 const ClockContext = createContext<string | null>(null);
 
-/** Room-clock time with seconds (HH:MM:SS); the elapsed time when the pack has no readable clock. */
-function stampAt(t0: string | null | undefined, ms: number) {
-  return (t0 ? roomClock({ manifest: { clock: { t0 } } } as Pick<CasePack, "manifest">, ms, true) : null) ?? timecode(ms, true);
+/** Room-clock time, HH:MM on every row; the film player's own timecode keeps the seconds. The elapsed time when the pack has no readable clock. */
+function stampAt(t0: string | null | undefined, ms: number, seconds: boolean) {
+  return (t0 ? roomClock({ manifest: { clock: { t0 } } } as Pick<CasePack, "manifest">, ms, seconds) : null) ?? timecode(ms, true);
 }
-function useStamp() {
+function useStamp(seconds = false) {
   const t0 = useContext(ClockContext);
-  return useCallback((ms: number) => stampAt(t0, ms), [t0]);
+  return useCallback((ms: number) => stampAt(t0, ms, seconds), [t0, seconds]);
 }
 
 function TopBar({
@@ -411,13 +411,13 @@ function FilmPane({
   failedUrl: string;
   markFailed: (url: string) => void;
 }) {
-  const stamp = useStamp();
+  const stamp = useStamp(true);
   const snapshotRef = useRef<HTMLCanvasElement>(null);
   const { videoRef, activeMedia } = useFilmVideo({ pack, playhead, playing, seekToken, onClock, onDriving, onHold, snapshotRef, failedUrl });
   const open = pack.video.kind === "open";
   const showCvs = !open && Boolean(pack.manifest.overlays?.includes("cvs")) && Boolean(activeMedia);
   const obstructed = open && pack.events.some((item) => item.kind === "obstructed" && playhead >= item.t_start && playhead < item.t_end);
-  const label = open ? `Open field · light camera${pack.video.camera ? ` · ${pack.video.camera}` : ""}` : "Lap · scope";
+  const label = open ? "Operation light camera" : "Lap · scope";
   return (
     <div className="relative aspect-video overflow-hidden border border-zinc-700 bg-black" data-film-pane={pack.video.kind}>
       <canvas ref={snapshotRef} aria-hidden="true" data-film-snapshot className="absolute inset-0 h-full w-full object-contain" style={{ visibility: "hidden" }} />
@@ -615,7 +615,7 @@ const priorityBg = (priority: AlarmSpan["priority"]) => (priority ? PRIORITY_BG[
 
 function spanText(ms: number) {
   const seconds = Math.max(0, Math.round(ms / 1000));
-  return seconds < 60 ? `${seconds} s` : `${Math.floor(seconds / 60)} min ${String(seconds % 60).padStart(2, "0")} s`;
+  return seconds < 60 ? "under 1 min" : `${Math.round(seconds / 60)} min`;
 }
 
 const alarmTitle = (item: AlarmSpan, stamp: (ms: number) => string) => [stamp(item.t_start), item.label, item.priority ? PRIORITY_WORD[item.priority] : "", item.code ? `code ${item.code}` : ""].filter(Boolean).join(" · ");
@@ -784,7 +784,7 @@ function BlendedTimeline({ pack, playhead, onSeek, tall = false, speechView }: {
       <div className="relative">
         {lanes.map((lane) => (
           <div key={lane.label} className={`grid grid-cols-[64px_1fr] border-t border-zinc-800/80 sm:grid-cols-[96px_1fr] ${lane.dim ? "opacity-70" : ""}`} data-lane={lane.label}>
-            <div className="px-2 py-2 font-mono text-[8px] font-bold tracking-wider text-zinc-600 sm:px-3 sm:py-1.5">{lane.label}</div>
+            <div className="px-2 py-2 font-mono text-[8px] font-bold tracking-wider text-zinc-600 sm:px-3 sm:py-1.5">{lane.label === "SPEECH" ? "In the room" : lane.label}</div>
             {lane.alarms ? <AlarmLane lane={lane} duration={duration} playhead={playhead} onSeek={onSeek} /> : <div className="relative h-8 sm:h-6">
               {lane.items.map((item) => {
                 const wide = item.t_end - item.t_start > 5000;
@@ -921,7 +921,7 @@ function FilmPlayer({
   speechChoice: SpeechView | null;
   onSpeechChoice: (view: SpeechView) => void;
 }) {
-  const stamp = useStamp();
+  const stamp = useStamp(true);
   const duration = pack.manifest.clock.duration_ms;
   const timelineOnly = pack.video.kind === "none";
   const playheadRef = useRef(playhead);

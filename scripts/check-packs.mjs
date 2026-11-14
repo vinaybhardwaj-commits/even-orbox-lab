@@ -515,7 +515,7 @@ check("N-G sheet by procedure label; the generic operative-note sheet with the N
   const generic = JSON.parse(readFileSync(join(root, "lib/note-agent/generic-operative-note-sheet.json"), "utf8"));
   assert.equal(generic.id, "generic-operative-note-v0");
   assert.deepEqual(generic.slots.map((slot) => slot.id), ["pre_op_diagnosis", "procedure_performed", "surgeon_assistants", "anaesthesia", "findings", "steps", "implants", "specimens", "blood_loss", "transfusion", "antibiotic_prophylaxis", "complications", "counts", "postop_plan", "postop_diagnosis", "drains"]);
-  assert.deepEqual(generic.slots.map((slot) => slot.label).slice(0, 12), ["Pre-operative diagnosis", "Procedure performed", "Surgeon and assistants", "Anaesthesia", "Findings", "Steps of the operation", "Implants", "Specimens", "Blood loss", "Blood transfusion", "Antibiotic prophylaxis", "Complications"]);
+  assert.deepEqual(generic.slots.map((slot) => slot.label).slice(0, 12), ["Pre-operative diagnosis", "Procedure performed", "Surgeon and assistants", "Anaesthesia", "Findings", "Steps of the operation", "Implants", "Specimens", "Blood loss", "Red cells given", "Antibiotic prophylaxis", "Complications"]);
   assert.equal(generic.layout, "by_slot");
   for (const slot of generic.slots) assert.ok(slot.open_q && slot.listen.length, slot.id);
   const src = readFileSync(join(root, "src/lib/note-agent.ts"), "utf8");

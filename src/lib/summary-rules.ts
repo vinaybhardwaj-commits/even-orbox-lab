@@ -1,8 +1,8 @@
 // Rules for every summary the model writes (Handover and Case history). Pure: no node imports, so the surface can use it too.
 
 /** The version of the code and of the rules that wrote a stored summary. A stored summary of another version is never used. */
-export const SUMMARY_CODE = "three-fix4";
-export const SUMMARY_RULES = 4;
+export const SUMMARY_CODE = "three-fix5";
+export const SUMMARY_RULES = 5;
 /** A summary is one to six sentences. */
 export const MIN_SENTENCES = 1;
 export const MAX_SUMMARY_SENTENCES = 6;
@@ -43,7 +43,9 @@ export function shorten(sentence: string): string[] {
 
 /** The own names of the two lowest figures, always with what they are. */
 export function nameFigures(sentence: string): string {
-  return sentence.replace(/\b(lowest (?:MAP|heart rate))(?!\s*\(5-minute median\))/gi, (_m, name: string) => `${name} ${MAP_PHRASE}`);
+  // "Lowest" opens a sentence; inside a sentence it is "lowest", and the heart rate is never capitalised.
+  return sentence.replace(/\b(lowest) (MAP|heart rate)(?!\s*\(5-minute median\))/gi, (_m, word: string, figure: string, offset: number) => `${offset === 0 ? "Lowest" : word.toLowerCase()} ${/^map$/i.test(figure) ? "MAP" : "heart rate"} ${MAP_PHRASE}`)
+    .replace(/\b(lowest) (MAP|heart rate) (\(5-minute median\))/gi, (_m, word: string, figure: string, phrase: string, offset: number) => `${offset === 0 ? "Lowest" : word.toLowerCase()} ${/^map$/i.test(figure) ? "MAP" : "heart rate"} ${phrase}`);
 }
 
 /** Why a sentence is not shown, or null when it can be. `allowed` holds the number tokens of the facts it was written from. */

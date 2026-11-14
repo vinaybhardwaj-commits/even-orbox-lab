@@ -322,8 +322,8 @@
     },
     {
       "id": "postop_plan",
-      "label": "Postop plan",
-      "open_q": "Postop plan: weight bearing, DVT prophylaxis, physiotherapy?",
+      "label": "Post-operative plan",
+      "open_q": "Post-operative plan: weight bearing, DVT prophylaxis, physiotherapy?",
       "listen": [
         "weight bearing",
         "weight-bearing",

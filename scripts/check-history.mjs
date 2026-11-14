@@ -554,6 +554,37 @@ try {
         }
       }
     }
+    // ---- fix5 R84: text of the summary and of the answers ------------------------------------------------------------------------------------
+    for (const id of ids) {
+      const tag = `${id} ${nomodel ? "no model" : stub ? "stand-in" : "model"}`;
+      await mv.selectOption("#case-select", id);
+      await mv.waitForTimeout(800);
+      await mv.getByRole("button", { name: "Case history", exact: true }).click();
+      await mv.waitForSelector("[data-history-summary]", { timeout: 15000 });
+      await mv.waitForTimeout(600);
+      const summary = (await mv.locator("[data-history-summary] [data-part-text]").allInnerTexts()).join(" ").replace(/\s+/g, " ");
+      const whole = (await mv.locator("[data-case-history]").innerText()).replace(/\s+/g, " ");
+      const rest = whole.replace(summary, "");
+      check(`R84 ${tag} the summary says no "within 30 days" the screen does not show`, !/within 30 days/i.test(summary) || /within 30 days/i.test(rest), (/.{20}within 30 days/i.exec(summary) ?? [])[0]);
+      check(`R84 ${tag} "lowest heart rate" is in lower case inside a sentence`, !/[a-z,;] Lowest (?:MAP|heart rate)|Lowest Heart rate/.test(summary), (/.{20}Lowest .{10}/.exec(summary) ?? [])[0]);
+      check(`R84 ${tag} no doubled label "SpO2 Lowest SpO2"`, !/SpO2:? Lowest SpO2/.test(whole), (/.{10}SpO2:? Lowest SpO2/.exec(whole) ?? [])[0]);
+      if (nomodel) {
+        const pack = await (await fetch(`${base}/api/cases/${id}`)).json();
+        const course = pack.meta.record?.course ?? [];
+        const sample = pack.meta.record?.pac?.allergies?.length || course.some((row) => /allerg/i.test(row.text ?? "")) ? "Allergies" : "Findings";
+        const { raw } = await ask(sample);
+        if (raw && !NONE_RE.test(raw) && raw !== NO_MODEL_REPLY) {
+          const box = (await mv.locator("[data-history-answer]").innerText()).replace(/\s+/g, " ");
+          const probe = raw.replace(/^.*?: /, "").slice(0, 40);
+          const times = probe.length >= 20 ? box.split(probe).length - 1 : 1;
+          check(`R84 ${tag} a no-model answer shows each source text once`, times <= 1, `${times} times: ${probe}`);
+        }
+      }
+    }
+    {
+      const surface = readFileSync(join(root, "src/components/case-history/case-history-surface.tsx"), "utf8");
+      check("R84 \"Reading the record\" has no ellipsis", /Reading the record</.test(surface) && !/Reading the record…|Reading the record\.\.\./.test(surface));
+    }
     // R46: no old derived role file is a source: the pack's role orders and watch list never appear in an answer.
     check("R43 no page error on the mounted viewer", merrors.length === 0, merrors[0]);
     await mv.close();

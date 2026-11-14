@@ -1,5 +1,6 @@
 "use client";
 
+import { ruleSummary } from "@/lib/handover/rule-summary";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import type { CasePack, PhysioSample } from "@/lib/case-types";
 import type { SavedNote } from "@/lib/risk";
@@ -197,7 +198,9 @@ function Summary({ facts, clock }: { facts: HandoverFacts; clock: (t: number) =>
   }, [key, hold, facts.caseId, reader]);
   const held = got?.key === key ? got.sentences : [];
   // Words only: one to six sentences. Never a code, null or an empty answer.
-  const sentences = isSummaryText(held) ? held : [];
+  // With no model text the same row is built by rule from the zone facts, in the same order.
+  const byRule = useMemo(() => ruleSummary(facts, clock), [facts]); // eslint-disable-line react-hooks/exhaustive-deps
+  const sentences = isSummaryText(held) ? held : got?.key === key && isSummaryText(byRule) ? byRule : [];
   if (!sentences.length) return null;
   return (
     <section data-zone="summary" className="shrink-0 border border-zinc-300 bg-white px-3 py-1 text-[11px] leading-snug">

@@ -108,11 +108,11 @@ export const FIELDS: Field[] = [
   { id: "drains", label: "Drains", ask: ["drains", "drain", "packing_drain"], cover: [{ slot: "drains" }, { slot: "drain" }, { slot: "packing_drain", match: /drain/i }], record: (facts) => has(facts.drain) },
   { id: "blood_loss", label: "Blood loss", ask: ["blood_loss"], cover: [{ slot: "blood_loss" }] },
   // "No blood given" is an answer: false in the record closes the field, as true does.
-  { id: "blood_given", label: "Blood given", ask: ["blood_given", "transfusion"], cover: [{ slot: "blood_given" }, { slot: "transfusion" }], record: (facts) => facts.ot.blood_given === true || facts.ot.blood_given === false || facts.rbcUnits != null },
+  { id: "blood_given", label: "Red cells given", ask: ["blood_given", "transfusion"], cover: [{ slot: "blood_given" }, { slot: "transfusion" }], record: (facts) => facts.ot.blood_given === true || facts.ot.blood_given === false || facts.rbcUnits != null },
   { id: "counts", label: "Counts correct", ask: ["counts"], cover: [{ slot: "counts" }] },
   { id: "complications", label: "Complications", ask: ["complications"], cover: [{ slot: "complications" }] },
   { id: "postop_dx", label: "Post-operative diagnosis", ask: ["postop_diagnosis"], cover: [{ slot: "postop_diagnosis" }] },
-  { id: "postop_orders", label: "Post-operative orders", ask: ["postop_plan"], cover: [{ slot: "postop_plan" }] },
+  { id: "postop_orders", label: "Post-operative plan", ask: ["postop_plan"], cover: [{ slot: "postop_plan" }] },
   { id: "times", label: "Start and end time", ask: ["operation_times"], cover: [{ slot: "operation_times" }], record: (facts) => has(facts.start) && has(facts.end) },
 ];
 
