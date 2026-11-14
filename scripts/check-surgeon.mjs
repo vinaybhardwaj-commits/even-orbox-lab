@@ -820,6 +820,12 @@ if (BENCH_ON) {
   });
 } else console.log("skip bench, model on (no LLM_POOL_URL and token file in the environment)");
 
+await check("speech route: the read-back line and the \"No earlier text ... Saved\" line are speakable; free text is still refused", async () => {
+  const speak = async (text) => (await fetch(`${url}/api/note-agent/speech`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text }) })).status;
+  // Allowed lines pass the allow-list and reach the key check (503 with no key); refused text is 400.
+  for (const line of ['Write "a drain in the pelvis" as Drains? Say yes, or state it again.', 'No earlier text is held for Post-operative diagnosis. Write "a dural tear" as Post-operative diagnosis? Say yes, or state it again.', 'No earlier text is held for Findings. Saved: The tumour was 4 cm. Any complication?']) assert.notEqual(await speak(line), 400, `refused: ${line}`);
+  for (const line of ["Tell the patient to leave the building.", 'Write this somewhere', "Saved: anything", 'Write "x" as Drains? Say no.']) assert.equal(await speak(line), 400, `spoken: ${line}`);
+});
 // ---- X1: an aborted request leaves no uncaught exception in the server output ------------------------------------------------------------------------
 await check("X1: 40 media requests closed after the first bytes (whole file and range) leave no uncaught exception in the server output", async () => {
   const log = join(work, "x1.log");

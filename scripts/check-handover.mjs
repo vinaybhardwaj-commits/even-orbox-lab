@@ -583,3 +583,6 @@ if (perrors.length) failures.push(`page errors: ${perrors.slice(0, 3).join(" | "
 await browser.close();
 if (failures.length) { console.error(failures.join("\n")); console.error(`${failures.length} failures`); process.exit(1); }
 console.log(`handover check passed on the mounted viewer: ${cases.length} cases x 4 moments, F1 to F7, R41, R42, R47, R49, R50, R51, R54, R56`);
+// The server of its own would keep the process alive: stop it and leave.
+stopOwn();
+process.exit(0);

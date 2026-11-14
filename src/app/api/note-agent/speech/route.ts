@@ -1,5 +1,5 @@
 import { speakableLines } from "@/lib/note-agent/extras";
-import { openingLine, surgeonFacts, surgeonLines, COMPLICATIONS_READOUT, withOverlay, type Overlay } from "@/lib/note-agent/surgeon";
+import { openingLine, surgeonFacts, surgeonLines, COMPLICATIONS_READOUT, READBACK_READOUT, SAVED_READOUT, withOverlay, type Overlay } from "@/lib/note-agent/surgeon";
 import { readNoteContext, readCase } from "@/lib/read-case";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
@@ -21,7 +21,7 @@ export async function POST(request: Request) {
   }
   // Only a spoken line of a sheet in src/lib/note-agent may be voiced. Anything else is refused before the key is looked at.
   // The surgeon agent adds its own question lines, and its first line: the patient and the operation of the named case, exactly as the page shows it.
-  let allowed = typeof text === "string" && (speakableLines().has(text) || surgeonLines().has(text) || COMPLICATIONS_READOUT.test(text) || /^State the [a-z -]{3,60}\.$/.test(text));
+  let allowed = typeof text === "string" && (speakableLines().has(text) || surgeonLines().has(text) || COMPLICATIONS_READOUT.test(text) || READBACK_READOUT.test(text) || SAVED_READOUT.test(text) || /^State the [a-z -]{3,60}\.$/.test(text));
   if (!allowed && typeof text === "string" && typeof caseId === "string" && caseId.length < 120) {
     const found = await readNoteContext(caseId).catch(() => null);
     if (found) {

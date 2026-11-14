@@ -509,6 +509,8 @@ export function readBackLine(fieldLabel: string, text: string): string {
   return `Write "${text.replace(/\s+/g, " ").trim()}" as ${fieldLabel}? Say yes, or state it again.`;
 }
 export const READBACK_READOUT = /^(?:No earlier text is held for [^.]{1,80}\. )?Write "[^"]{1,600}" as [^?]{1,80}\? Say yes, or state it again\.$/;
+/** "No earlier text is held for <field>. Saved: <text>." with the next question after it. */
+export const SAVED_READOUT = /^No earlier text is held for [^.]{1,80}\. Saved: [^\n]{1,900}$/;
 export const noTwinLine = (fieldLabel: string) => `No earlier text is held for ${fieldLabel}.`;
 /** The held twin and the words after the pointer, as one text: "<twin>, <the words after the pointer>". */
 export const withTwin = (twin: string, tail: string) => `${twin.trim().replace(/[.!?]+$/, "")}, ${tail.trim()}`;
