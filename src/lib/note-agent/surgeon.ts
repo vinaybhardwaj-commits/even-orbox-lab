@@ -185,7 +185,8 @@ export function preload(sheet: BeatSheet, state: NoteAgentState, records: Candid
   const next: NoteLineEx[] = [...lines];
   const slots = { ...state.slots };
   for (const candidate of records) {
-    if (!candidate.slot || next.some((line) => line.from === candidate.id || line.slot === candidate.slot)) continue;
+    // Complications from the Hospital OT note are offered, not filled in: the surgeon accepts or answers.
+    if (!candidate.slot || candidate.slot === "complications" || next.some((line) => line.from === candidate.id || line.slot === candidate.slot)) continue;
     next.push({ slot: candidate.slot, text: candidate.text, source: candidate.source, t_rel_ms: null, cites: [], from: candidate.id });
     if (slots[candidate.slot] === "empty") slots[candidate.slot] = "heard";
   }
@@ -221,7 +222,8 @@ export function fieldStates(sheet: BeatSheet, state: NoteAgentState, candidates:
 export function nextFieldQuestion(sheet: BeatSheet, state: NoteAgentState, candidates: Candidate[], facts: SurgeonFacts): BeatSlot | null {
   if (!bySlot(sheet) || state.signed || state.pendingQuestionSlot) return null;
   for (const field of fieldStates(sheet, state, candidates, facts)) {
-    if (field.status !== "open" || !field.slot) continue;
+    // Complications are asked even with a proposal waiting: the surgeon answers or accepts it.
+    if ((field.status !== "open" && !(field.id === "complications" && field.status === "proposal")) || !field.slot) continue;
     const slot = sheet.slots.find((item) => item.id === field.slot);
     if (slot?.mouth.say && !sheet.policy.never_mouth.includes(slot.id) && state.slots[slot.id] !== "asked") return slot;
   }
@@ -234,7 +236,8 @@ export function noneAnswer(reply: string): boolean {
 }
 
 /** The words that say "the same as the pre-operative diagnosis". */
-const SAME_AS_PREOP = /^\s*(?:(?:it(?:'s| is)?|this is|that(?:'s| is)?)\s+)?(?:the\s+)?same(?:\s+(?:as|like))?\s+(?:the\s+)?(?:pre[- ]?op(?:erative)?|before|above|earlier|what i said|that|it)\b[\s\w-]*[.!]?\s*$/i;
+const SAME_BARE = /^\s*(?:(?:it(?:'s| is)?|this is|that(?:'s| is)?|all)\s+)?(?:(?:the\s+)?same(?:\s+(?:thing|one|diagnosis))?|no\s+change|unchanged|(?:just\s+)?as\s+before|ditto)\s*[.!]*\s*$/i;
+const SAME_AS_PREOP_LONG = /^\s*(?:(?:it(?:'s| is)?|this is|that(?:'s| is)?)\s+)?(?:the\s+)?same(?:\s+(?:as|like))?\s+(?:the\s+)?(?:pre[- ]?op(?:erative)?|before|above|earlier|what i said|that|it)\b[\s\w-]*[.!]?\s*$/i;
 
 /** Plain units: "400 millilitres" is "400 mL". */
 const plainUnits = (reply: string) => reply.replace(/\b(\d+(?:\.\d+)?)\s*(?:millilit(?:re|er)s?|mls?|cc|ccs)\b/gi, "$1 mL");
@@ -245,14 +248,14 @@ const plainUnits = (reply: string) => reply.replace(/\b(\d+(?:\.\d+)?)\s*(?:mill
  */
 export function answerText(slot: BeatSlot, reply: string, preop?: string | null): string | null {
   if (noneAnswer(reply)) return `${slot.label ?? slot.id}: none.`;
-  if (isDiagnosisSlot(slot) && SAME_AS_PREOP.test(reply)) return preop ?? null;
+  if (isDiagnosisSlot(slot) && saysSame(reply)) return preop ?? null;
   return plainUnits(reply);
 }
 
 /** A slot that holds a diagnosis (pre- or post-operative). */
 export const isDiagnosisSlot = (slot: BeatSlot) => /diagnosis/i.test(`${slot.id} ${slot.label ?? ""}`);
 /** True when the reply says "same as before" and the like: a pointer to the pre-operative diagnosis, never a diagnosis in itself. */
-export const saysSame = (reply: string) => SAME_AS_PREOP.test(reply);
+export const saysSame = (reply: string) => SAME_AS_PREOP_LONG.test(reply) || SAME_BARE.test(reply);
 /** Slots whose first plain reply is taken at once: the diagnosis and a quantity (blood loss, blood given, times, counts). */
 export const PLAIN_FIRST = /diagnosis|blood_loss|blood_given|transfusion|operation_times|counts/i;
 
@@ -295,7 +298,7 @@ export function acceptProposals(sheet: BeatSheet, state: NoteAgentState, candida
   const slots = { ...state.slots };
   for (const [slot, list] of Object.entries(waiting)) {
     const first = list[0];
-    if (!first || next.some((line) => line.slot === slot)) continue;
+    if (!first || slot === "complications" || next.some((line) => line.slot === slot)) continue;
     next.push({ slot, text: first.text, source: first.source, t_rel_ms: first.t_rel_ms, ...(first.cite ? { cite: first.cite } : {}), ...(first.value ? { value: first.value } : {}), cites: first.cites, from: first.id });
     if (slots[slot] === "empty") slots[slot] = "heard";
   }

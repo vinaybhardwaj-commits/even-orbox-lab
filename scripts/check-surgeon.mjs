@@ -11,8 +11,10 @@ import { createServer } from "node:http";
 import { launch } from "./ui-text.mjs";
 
 const root = process.cwd();
-const port = Number(process.env.PORT ?? 43512);
-const url = `http://127.0.0.1:${port}`;
+const basePort = Number(process.env.PORT ?? 43512);
+// Every server gets its own port: an old server still shutting down can never answer for the next one.
+let port = basePort;
+let url = `http://127.0.0.1:${port}`;
 const casesDir = process.env.SURGEON_CASES ?? join(homedir(), "eta-data/orbox-staging/demo-three/cases");
 const IDS = ["x7TDbyB4H9FOgRwUZDWl", "open-maxfac-hyled", "ot3-20261111-case1", "ot3-20261111-case2"];
 const work = mkdtempSync(join(tmpdir(), "orbox-surgeon-"));
@@ -29,6 +31,7 @@ const killServer = () => { if (server) { try { process.kill(-server.pid); } catc
 /** A fresh server with an empty note store: a saved note stays saved, so each phase starts its own. */
 async function boot(tag, extra = {}) {
   killServer();
+  port += 1; url = `http://127.0.0.1:${port}`;
   server = spawn("npx", ["next", "start", "-p", String(port), "-H", "127.0.0.1"], {
     cwd: root, detached: true, stdio: "ignore",
     env: { ...process.env, ORBOX_PRIVATE_CASES_DIR: priv, ORBOX_NOTE_STORE_DIR: join(work, `store-${tag}`), ORBOX_SURGEON_DEV: "1", NOTE_ANSWER_MODEL_OFF: "1", JEV_API_KEY: "", ...extra },
@@ -332,6 +335,53 @@ await check("R79: with no diagnosis held, the words given after 'State the diagn
   const second = (await post({ ...base, text: "Chronic sinusitis with a deviated septum" })).json;
   assert.ok(second.state.lines.some((l) => l.slot === "postop_diagnosis" && /sinusitis/i.test(l.text)), "the words given were not stored");
   assert.notEqual(second.state.pendingQuestionSlot, "postop_diagnosis");
+});
+// ---- fix6: R88 a bare "same" is the pointer; R89 monitor alarms never fill Complications ----------------------------------------------------------------------
+const POINTER_WORDS = ["same", "same thing", "the same", "no change", "unchanged", "as before", "ditto"];
+const isPointer = (text) => POINTER_WORDS.some((w) => text.toLowerCase().replace(/[.!\s]+$/g, "").trim() === w) || /\bsame as\b/i.test(text);
+for (const [tag, words] of [["h", ["same", "ditto", "no change", "unchanged"]], ["i", ["same thing", "as before", "the same", "Same."]]]) {
+  await boot(tag);
+  await check(`R88: a bare "${words.join('", "')}" for the post-operative diagnosis is the pointer: the held diagnosis is copied, else "State the diagnosis." once; the pointer words are never stored`, async () => {
+    for (const [index, id] of IDS.entries()) {
+      const meta = metaOf(id);
+      const held = meta.record?.pac?.diagnosis ?? null;
+      const { turns, lines } = await convo(id, `surgeon-r88-${tag}-${id}`, { postop_diagnosis: words[index], pre_op_diagnosis: "none", indication_side: "none", indication_wound: "none", diagnosis: "none" });
+      for (const line of lines) assert.ok(!isPointer(line.text) && !/\bditto\b/i.test(line.text), `${id}: "${line.slot}" stored "${line.text}"`);
+      const turn = turns.find((t) => t.slot === "postop_diagnosis");
+      if (!turn) continue;
+      if (held) assert.ok(turn.line && turn.line.toLowerCase().includes(String(held).toLowerCase().split(/\s+/)[0]), `${id}: "${words[index]}" gave "${turn.line}", not the held diagnosis`);
+      else {
+        assert.equal(turn.say, "State the diagnosis.", `${id}: "${words[index]}": the agent said "${turn.say}"`);
+        assert.equal(turn.line, null, `${id}: stored "${turn.line}"`);
+      }
+    }
+  });
+}
+await boot("j");
+await check("R89: on all four cases a finished and signed note holds no alarm line; Complications is asked, \"none\" is an answer, and nothing fills it unasked", async () => {
+  for (const id of IDS) {
+    const base = { sessionId: `surgeon-r89-${id}`, caseId: id, surgeon: true, mode: "type" };
+    const opened = (await post({ ...base, action: "open" })).json;
+    assert.ok(!opened.state.lines.some((l) => l.slot === "complications"), `${id}: Complications was filled at open: ${JSON.stringify(opened.state.lines.find((l) => l.slot === "complications"))} ${JSON.stringify(opened.state.pendingQuestionSlot)}`);
+    const done = (await post({ ...base, action: "finish" })).json;
+    assert.ok(done.state.signed, `${id}: not signed`);
+    const alarms = done.state.lines.filter((l) => /\balarms?\b/i.test(l.text) || l.source === "monitor");
+    assert.equal(alarms.length, 0, `${id}: ${alarms.length} alarm lines in the signed note`);
+    assert.ok(!done.state.lines.some((l) => l.slot === "complications"), `${id}: finish filled Complications`);
+    const meta = metaOf(id);
+    const field = opened.fields.find((f) => f.id === "complications");
+    if (meta.record?.ot_note?.complications) assert.equal(field.status, "proposal", `${id}: the OT note's complications are a proposal`);
+  }
+});
+await boot("k");
+await check("R89: the question is 'Any complication?' and the reply 'none' is stored as the answer", async () => {
+  const id = "ot3-20261111-case2";
+  const { turns } = await convo(id, "surgeon-r89-ask", { complications: "none" });
+  const turn = turns.find((t) => t.slot === "complications");
+  assert.ok(turn, "Complications was never asked");
+  const before = turns[turns.indexOf(turn) - 1];
+  if (before) assert.equal(before.say, "Any complication?", `asked: ${before.say}`);
+  assert.ok(/none/i.test(turn.line ?? ""), `stored "${turn.line}"`);
 });
 stop();
 console.log(failed ? `${failed} failed` : "all passed");

@@ -224,7 +224,8 @@ export function buildCandidates(
     if (!slot) continue;
     out.push({ id: `e${event.id}`, slot, text, source: "monitor", t_rel_ms: event.t_start, cites: [event.id] });
   }
-  return out;
+  // Complications are offered only from the Hospital OT note and from a room line: monitor alarms and events never fill them.
+  return out.filter((candidate) => candidate.slot !== "complications" || candidate.source === "ot_note" || candidate.source === "heard");
 }
 
 /** Candidates that are not in the note yet, by slot, and the clinical lines that belong to no slot. */

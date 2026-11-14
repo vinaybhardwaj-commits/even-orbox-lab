@@ -135,7 +135,8 @@ export function emptyState(caseId: string, sheet: BeatSheet, seed?: NoteSeed | n
   if (bySlot(sheet) && seed && seed.sheet === sheet.id) {
     const known = new Set(sheet.slots.map((slot) => slot.id));
     for (const item of seed.items) {
-      if (!known.has(item.slot)) continue;
+      // Complications are the surgeon's words or a proposal the surgeon accepts: a seed line never fills them.
+      if (!known.has(item.slot) || item.slot === "complications") continue;
       lines.push({ slot: item.slot, text: item.text, source: item.source, t_rel_ms: item.t_rel_ms, ...(item.cite ? { cite: item.cite } : {}), ...(item.value ? { value: item.value } : {}) });
       slots[item.slot] = SEED_STATUS;
     }
