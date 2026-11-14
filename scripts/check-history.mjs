@@ -302,7 +302,10 @@ try {
 
   // ---- fix2: the mounted viewer, no sample record. R39, R42, R43 (15 questions a case, with and without a model), R44, R45, R46, R57 ------------------------
   {
-    const NONE_RE = /^Not in the record\.$/;
+    // With no model a question the record does not hold gets the reply that names no answer, never a false "Not in the record." (R78).
+    const NO_MODEL_REPLY = "No answer without the model. See the time line and the check-in list.";
+    // A real model can fail or break a rule on one question: that question then gets the same reply as with no model.
+    const NONE_RE = nomodel || !stub ? /^(?:Not in the record\.|No answer without the model\. See the time line and the check-in list\.)$/ : /^Not in the record\.$/;
     const mv = await context.newPage();
     const merrors = [];
     mv.on("pageerror", (e) => merrors.push(String(e)));
@@ -486,6 +489,69 @@ try {
         const found = checkin.indexOf(heading, at4);
         check(`R74 ${tag} "${heading}" shows under Do at this check-in, newest first`, found >= 0 && set.lines.every((line) => checkin.includes(line.replace(/\s+/g, " ").trim())), heading);
         if (found >= 0) at4 = found + heading.length;
+      }
+    }
+    // ---- fix5 R78: the reviewer's failed questions, in our own wording, on the four cases. With no model: no false "Not in the record."; kinds answer with the order lines word for word. -----------
+    {
+      const FALSE_NONE = /^Not in the record\.$/;
+      const flat = (text) => String(text).toLowerCase().replace(/\s+/g, " ").trim();
+      for (const id of ids) {
+        const pack = await (await fetch(`${base}/api/cases/${id}`)).json();
+        const rec = pack.meta.record ?? {};
+        const pac = rec.pac ?? {}, note = rec.ot_note ?? {}, course = rec.course ?? [];
+        const tag = `${id} ${nomodel ? "no model" : stub ? "stand-in" : "model"}`;
+        await mv.selectOption("#case-select", id);
+        await mv.waitForTimeout(800);
+        await mv.getByRole("button", { name: "Case history", exact: true }).click();
+        await mv.waitForSelector("[data-history-summary]", { timeout: 15000 });
+        await mv.waitForTimeout(500);
+        const sets = orderSetsOf(note, course, Infinity);
+        const kind = (re) => sets.flatMap((set) => set.lines).filter((line) => re.test(line));
+        const KINDS = [
+          ["Which antibiotic was ordered after surgery?", kind(/cef|supacef|ceftriaxone|cefuroxime|amoxi|azithro/i)],
+          ["What pain medicine is ordered?", kind(/paracetamol|combiflam|diclofenac|tramadol/i)],
+          ["Is the patient on a blood thinner now?", kind(/enoxaparin|heparin/i)],
+          ["Which anti-seizure medicine was ordered?", kind(/leviter|levetir|phenytoin/i)],
+          ["Was an antacid ordered?", kind(/pantap|pantop|pantopr|omepra/i)],
+          ["What position is ordered after surgery?", kind(/head up|position/i)],
+          ["Is the patient nil by mouth after surgery?", kind(/\bnpo\b|nil by mouth/i)],
+          ["What fluids were ordered after surgery?", kind(/fluids|\bns\b/i)],
+        ];
+        for (const [question, lines] of KINDS) {
+          if (!lines.length) continue;
+          const { raw, sources, cites } = await ask(question);
+          check(`R78 ${tag} "${question}" is not a false "Not in the record."`, !FALSE_NONE.test(raw), raw.slice(0, 80));
+          if (nomodel) check(`R78 ${tag} "${question}" gives every order line of the kind word for word`, lines.every((line) => flat(raw).includes(flat(line))), raw.slice(0, 120));
+          check(`R78 ${tag} "${question}" shows its source`, sources > 0 || cites > 0, `${sources} sources`);
+        }
+        // (d) conditions and allergies from the pre-operative progress notes when there is no PAC; (e) paraphrases of fasting and findings.
+        const noteWith = (re) => course.find((row) => row.kind === "progress_note" && re.test(row.text ?? ""));
+        const PARA = [
+          ["Does the patient have any allergies?", pac.allergies?.length ? null : noteWith(/allerg/i) ? /allerg/i : null],
+          ["What conditions does the patient have?", pac.comorbidities?.length || pac.history ? null : noteWith(/co-?morbid/i) ? /co-?morbid/i : null],
+          ["When did the patient stop eating?", pac.fasting ? new RegExp(String(pac.fasting).toLowerCase().split(/\s+/)[0].replace(/[^a-z0-9]/g, ""), "i") : noteWith(/npo|nil by mouth/i) ? /npo|nil by mouth/i : null],
+          ["What did the surgeons find?", note.findings ? new RegExp(String(note.findings).toLowerCase().split(/\s+/)[0].replace(/[^a-z0-9]/g, ""), "i") : null],
+          ["What did they find?", note.findings ? new RegExp(String(note.findings).toLowerCase().split(/\s+/)[0].replace(/[^a-z0-9]/g, ""), "i") : null],
+        ];
+        for (const [question, token] of PARA) {
+          if (!token) continue;
+          const { raw } = await ask(question);
+          check(`R78 ${tag} "${question}" is answered from the record`, token.test(raw) && !FALSE_NONE.test(raw), raw.slice(0, 100));
+        }
+        if (nomodel) {
+          const blood = await ask("What is the blood group?");
+          const bloodHeld = /blood group|blood type/i.test(JSON.stringify([rec, pack.meta]));
+          if (!bloodHeld) {
+            check(`R78 ${tag} no model: a question no field holds gets the reply that names no answer`, blood.raw === NO_MODEL_REPLY, blood.raw.slice(0, 80));
+            const heard = await mv.locator("[data-history-sources] [data-source-text*='Heard in the room']").count();
+            check(`R81 ${tag} room speech is never a row that mentions this`, heard === 0, String(heard));
+            const label = await mv.locator("[data-mention-label]").count();
+            const rows = await mv.locator("[data-history-sources] [data-source-n]").count();
+            check(`R78 ${tag} up to three rows under "Record rows that mention this", each with its source`, rows <= 3 && (rows === 0 ? label === 0 : label === 1), `${rows} rows, ${label} label`);
+          }
+          const pain = await ask("What was the lactate level?");
+          if (!/lactate/i.test(JSON.stringify([rec, pack.transcript ?? []]))) check(`R78 ${tag} no model: a thing no field holds gets the reply that names no answer`, pain.raw === NO_MODEL_REPLY, pain.raw.slice(0, 80));
+        }
       }
     }
     // R46: no old derived role file is a source: the pack's role orders and watch list never appear in an answer.

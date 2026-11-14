@@ -5,7 +5,7 @@ import { ArrowRight, MessageSquareText, Play, Search } from "lucide-react";
 import type { CasePack, Citation } from "@/lib/case-types";
 import type { RiskContext } from "@/lib/risk";
 import { buildHistory, defaultRiskContext, stampOf, TIMELINE_GROUPS, type Entry, type NowValue, type Recommendation } from "@/lib/case-history/facts";
-import { askHistory, type HistoryReply, type Post } from "@/lib/case-history/chat";
+import { askHistory, MENTION_LABEL, type HistoryReply, type Post } from "@/lib/case-history/chat";
 import { isSummaryText, sentencesOf } from "@/lib/summary-rules";
 import { PART_LABELS, partsText, validateParts, type Numbered, type SummaryParts } from "@/lib/case-history/grounding";
 import { factText, ruleParts, summaryFacts } from "@/lib/case-history/summary";
@@ -190,6 +190,7 @@ export function CaseHistorySurface({ pack, now, onOpenClip, recommendations, ris
                   )}
                   {reply.sources.length > 0 && (
                     <div className="mt-4 space-y-2" data-history-sources>
+                      {reply.mode === "nomodel" && <p className="text-[10px] font-bold uppercase tracking-wider text-zinc-500" data-mention-label>{MENTION_LABEL}</p>}
                       {reply.sources.map(({ n, entry }) => (
                         <div key={n} data-source-n={n} data-source-text={`${entry.label} ${entry.text} ${entry.detail ?? ""}`}>
                           <button onClick={() => (entry.cite ? onOpenClip(entry.cite) : setOpenSource(openSource === n ? null : n))} className="flex w-full items-start gap-3 border border-zinc-700 bg-zinc-900 px-3 py-2 text-left hover:border-sky-600">

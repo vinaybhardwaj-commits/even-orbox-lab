@@ -1,6 +1,6 @@
 import type { CaseEvent, CasePack, Citation } from "../case-types";
 import { patientWindowMs, processKind, roomClock } from "../milestones";
-import { bandWords, childWords, eblWords, headerAsa, medianWords, recordDrain, riskFor, SOURCE_NAME, type RiskContext } from "../risk";
+import { bandWords, childWords, eblWords, headerAsa, medianWords, packAge, recordDrain, riskFor, SOURCE_NAME, type RiskContext } from "../risk";
 import { wandererFor } from "../wanderer";
 import { saidBloodLoss, recordFacts } from "../note-agent/extras";
 import { englishText, speakerPrefix } from "../transcript";
@@ -32,6 +32,8 @@ export type Entry = {
   cite?: Citation;
   /** Text as written in the hospital record or in the room: shown word for word, never part of the summary. */
   verbatim?: boolean;
+  /** The order lines of an order set, one by one. */
+  lines?: string[];
   /** Our own sentence from structured fields: the only entries the summary reads. */
   own?: boolean;
 };
@@ -223,10 +225,10 @@ export function buildHistory(pack: CasePack, nowValue: NowValue, context: RiskCo
     const fields: [string, string | null | undefined][] = [["Findings", note.findings], ["Steps", note.steps], ["Specimens", note.specimens], ["Implants", note.implants], ["Complications", note.complications]];
     const heldFields = fields.filter((item): item is [string, string] => Boolean(item[1]));
     if (heldFields.length) add({ id: "ot-note", kind: "record", group: "after", label: "Hospital OT note", text: heldFields.map(([name, value]) => `${name}: ${value}`).slice(0, 3).join(". "), detail: `${heldFields.map(([name, value]) => `${name}: ${value}`).join("\n")}${who ? `\n${who}.` : ""}${note.source ? `\n${stampsIn(note.source)}.` : ""}`, sort: end + 1, at: null, verbatim: true });
-    if (note.post_op_orders.length) add({ id: "ot-orders", kind: "record", group: "after", label: "Hospital OT note, post-operative orders", text: note.post_op_orders.join("; "), detail: note.post_op_orders.join("\n"), sort: end + 3, at: null, verbatim: true });
+    if (note.post_op_orders.length) add({ id: "ot-orders", kind: "record", group: "after", label: "Hospital OT note, post-operative orders", text: note.post_op_orders.join("; "), detail: note.post_op_orders.join("\n"), sort: end + 3, at: null, verbatim: true, lines: note.post_op_orders });
   }
   const orders: OrderSet[] = orderSets(record, now).map((set) => ({ ...set, written: set.at !== null ? stamp(set.at) : null }));
-  orders.forEach((set, index) => add({ id: index === 0 ? "orders-latest" : `orders-${index + 1}`, kind: "record", group: "fields", label: `${set.source}, post-operative orders${set.written ? ` written ${set.written}` : ""}`, text: set.lines.join("; "), sort: set.at ?? end + 3, at: set.at, verbatim: true }));
+  orders.forEach((set, index) => add({ id: index === 0 ? "orders-latest" : `orders-${index + 1}`, kind: "record", group: "fields", label: `${set.source}, post-operative orders${set.written ? ` written ${set.written}` : ""}`, text: set.lines.join("; "), sort: set.at ?? end + 3, at: set.at, verbatim: true, lines: set.lines }));
 
   // ---- Every field of the hospital record is a source for the chat ---------------------------------------------------
   const PAC_LABELS: Record<string, string> = { asa: "ASA class", anaesthesia_plan: "anaesthesia plan", comorbidities: "conditions", medications: "long-term medicines", allergies: "allergies", airway: "airway", baseline: "baseline pressure, pulse, saturation and weight", fasting: "fasting", investigations: "tests before surgery", diagnosis: "diagnosis", planned_operation: "planned operation", history: "history", cardiac: "heart examination", lungs: "chest examination", examination: "examination", plan: "plan of the pre-anaesthesia check", date: "written", source: "source" };
@@ -265,6 +267,8 @@ export function buildHistory(pack: CasePack, nowValue: NowValue, context: RiskCo
   }
   // Our own sentence: the operation as the Hospital OT note names it, in sentence case. The note's own words stay in the time line.
   const operationName = record.otNote?.procedure ?? pack.meta.procedure;
+  const ageYears = packAge(pack);
+  if (ageYears !== null) add({ id: "age", kind: "record", group: "fields", label: "Patient", text: sentence(`Age ${ageYears} years`), sort: start - 2, at: null, own: true });
   if (operationName?.trim()) add({ id: "operation-name", kind: "record", group: "fields", label: "Operation", text: sentence(operationName.replace(/\s*\n+\s*/g, "; ")), sort: start - 1, at: null, own: true });
   if (pac?.anaesthesia_plan) add({ id: "anaesthesia-type", kind: "record", group: "fields", label: "Anaesthesia", text: sentence(pac.anaesthesia_plan.replace(/\s*\n+\s*/g, "; ")), sort: start - 1, at: null, own: true });
   if (record.dischargedAt !== null) add({ id: "f-discharged", kind: "record", group: "fields", label: "Discharge", text: sentence(stamp(record.dischargedAt)), sort: record.dischargedAt, at: record.dischargedAt, own: true });

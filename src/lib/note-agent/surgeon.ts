@@ -243,18 +243,30 @@ const plainUnits = (reply: string) => reply.replace(/\b(\d+(?:\.\d+)?)\s*(?:mill
  * The note line for an answer given to a question. The reply IS the answer to that field, in the surgeon's words: "none" gets the field's name,
  * "same as pre-op" copies the pre-operative diagnosis (`preop`), anything else is taken as given with its units written plainly.
  */
-export function answerText(slot: BeatSlot, reply: string, preop?: string | null): string {
+export function answerText(slot: BeatSlot, reply: string, preop?: string | null): string | null {
   if (noneAnswer(reply)) return `${slot.label ?? slot.id}: none.`;
-  if (preop && /diagnosis/i.test(`${slot.id} ${slot.label ?? ""}`) && SAME_AS_PREOP.test(reply)) return preop;
+  if (isDiagnosisSlot(slot) && SAME_AS_PREOP.test(reply)) return preop ?? null;
   return plainUnits(reply);
 }
+
+/** A slot that holds a diagnosis (pre- or post-operative). */
+export const isDiagnosisSlot = (slot: BeatSlot) => /diagnosis/i.test(`${slot.id} ${slot.label ?? ""}`);
+/** True when the reply says "same as before" and the like: a pointer to the pre-operative diagnosis, never a diagnosis in itself. */
+export const saysSame = (reply: string) => SAME_AS_PREOP.test(reply);
+/** Slots whose first plain reply is taken at once: the diagnosis and a quantity (blood loss, blood given, times, counts). */
+export const PLAIN_FIRST = /diagnosis|blood_loss|blood_given|transfusion|operation_times|counts/i;
 
 /** The pre-operative diagnosis the note holds (a line of its slot), else the PAC's. */
 export function preopDiagnosis(sheet: BeatSheet, state: NoteAgentState, facts: SurgeonFacts): string | null {
   const ids = ["pre_op_diagnosis", "indication_side", "indication_wound", "diagnosis"];
-  const line = (state.lines as NoteLineEx[]).find((item) => ids.includes(item.slot) && sheet.slots.some((slot) => slot.id === item.slot));
-  return line?.text ?? facts.pac.diagnosis ?? null;
+  const operation = norm(facts.operation ?? "");
+  // The surgeon's own answer to a diagnosis question (a line with no proposal behind it), else the PAC's. Proposals of the record in the indication slots hold the operation or the age: not a diagnosis.
+  const diagnosisLike = (item: NoteLineEx) => !item.from && !/:\s*none\.?$/i.test(item.text) && !(operation && (norm(item.text).includes(operation) || operation.includes(norm(item.text))));
+  const line = (state.lines as NoteLineEx[]).find((item) => ids.includes(item.slot) && sheet.slots.some((slot) => slot.id === item.slot) && diagnosisLike(item));
+  const own = line?.text ?? facts.pac.diagnosis ?? null;
+  return own && !saysSame(own) ? own : null;
 }
+const norm = (text: string) => text.toLowerCase().replace(/[^a-z0-9 ]+/g, " ").replace(/\s+/g, " ").trim();
 
 /**
  * Film captions that show the thing asked, offered as proposals with the film time (source "film"), so the agent does not ask as if nothing is known:

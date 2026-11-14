@@ -215,6 +215,21 @@ await check("R69: opening the Surgeon note saves nothing the other surfaces read
   const after = await (await fetch(`${url}/api/note-agent?caseId=${id}&sessionId=risk-block`)).json();
   assert.equal(after.saved, true, "a typed line is a saved line");
 });
+
+/** One typed session: every question gets `said[slot]` or a plain sentence. Returns each turn: the slot, the reply, what the agent said next, and the line stored. */
+async function convo(id, sessionId, said) {
+  const base = { sessionId, caseId: id, surgeon: true, mode: "type" };
+  let reply = (await post({ ...base, action: "open" })).json;
+  const turns = [];
+  for (let guard = 0; reply.state.pendingQuestionSlot && guard < 60; guard += 1) {
+    const slot = reply.state.pendingQuestionSlot;
+    const text = said[slot] ?? "Nothing special here";
+    const res = await post({ ...base, text });
+    turns.push({ slot, text, say: res.json.say, pending: res.json.state.pendingQuestionSlot, line: res.json.state.lines.find((l) => l.slot === slot)?.text ?? null });
+    reply = res.json;
+  }
+  return { turns, lines: reply.state.lines };
+}
 await check("R70: the reply is the answer to the field, in the surgeon's words: 'same as pre-op' copies the diagnosis, '400 millilitres' is 400 mL, a plain finding is the finding", async () => {
   const id = "ot3-20261111-case1";
   const base = { sessionId: "surgeon-r70", caseId: id, surgeon: true, mode: "type" };
@@ -272,8 +287,52 @@ await check("R70: a question is asked at most twice; the second reply is stored 
   }
   assert.ok(times <= 2);
 });
+await check("R80: the first plain reply to the post-operative diagnosis and to a quantity is taken; no question is asked twice for a reply that holds content", async () => {
+  for (const id of ["ot3-20261111-case2", "x7TDbyB4H9FOgRwUZDWl"]) {
+    const { turns } = await convo(id, `surgeon-r80-${id}`, { postop_diagnosis: "Left frontal tumour, same as the first one", blood_loss: "about 400 millilitres" });
+    for (const slot of ["postop_diagnosis", "blood_loss"]) {
+      const turn = turns.find((t) => t.slot === slot);
+      if (turn) { assert.notEqual(turn.pending, slot, `${id}: ${slot} was asked a second time`); assert.ok(turn.line, `${id}: ${slot} stored nothing`); }
+    }
+    const loss = turns.find((t) => t.slot === "blood_loss");
+    if (loss) assert.ok(/400 mL/.test(loss.line), `${id}: blood loss line "${loss.line}"`);
+  }
+});
 mute.close();
 
+// R79 on a fresh store: a saved note stays saved, so the case with no diagnosis in the record is used once, by the words check.
+await boot("g");
+await check("R79: 'same as before we started' copies the pre-operative diagnosis only when one is held, never the operation; else the agent asks once 'State the diagnosis.' and stores the words given", async () => {
+  for (const id of IDS.filter((x) => x !== "ot3-20261111-case1")) {
+    const meta = metaOf(id);
+    const held = meta.record?.pac?.diagnosis ?? null;
+    const operation = String(meta.record?.ot_note?.procedure ?? meta.procedure ?? "").toLowerCase().replace(/\s+/g, " ").trim();
+    const { turns, lines } = await convo(id, `surgeon-r79-${id}`, { postop_diagnosis: "same as before we started", pre_op_diagnosis: "none", indication_side: "none", indication_wound: "none", diagnosis: "none" });
+    for (const line of lines) assert.ok(!/\bsame as\b/i.test(line.text), `${id}: "${line.slot}" stored "${line.text}"`);
+    const turn = turns.find((t) => t.slot === "postop_diagnosis");
+    if (!turn) continue;
+    if (held) assert.ok(turn.line && turn.line.toLowerCase().includes(String(held).toLowerCase().split(/\s+/)[0]), `${id}: post-operative diagnosis is "${turn.line}", not the held diagnosis`);
+    else {
+      assert.equal(turn.say, "State the diagnosis.", `${id}: the agent said "${turn.say}"`);
+      assert.equal(turn.pending, "postop_diagnosis", `${id}: the question did not wait`);
+      assert.equal(turn.line, null, `${id}: stored "${turn.line}"`);
+    }
+    if (operation && turn.line) assert.ok(!turn.line.toLowerCase().replace(/\s+/g, " ").includes(operation), `${id}: the operation name was stored as the diagnosis`);
+  }
+});
+await check("R79: with no diagnosis held, the words given after 'State the diagnosis.' are stored", async () => {
+  const id = "ot3-20261111-case1";
+  const base = { sessionId: "surgeon-r79-words", caseId: id, surgeon: true, mode: "type" };
+  let reply = (await post({ ...base, action: "open" })).json;
+  for (let guard = 0; reply.state.pendingQuestionSlot && reply.state.pendingQuestionSlot !== "postop_diagnosis" && guard < 60; guard += 1) reply = (await post({ ...base, text: /diagnosis|indication/.test(reply.state.pendingQuestionSlot) ? "None." : "Nothing special here" })).json;
+  assert.equal(reply.state.pendingQuestionSlot, "postop_diagnosis", "the agent never asked for the post-operative diagnosis");
+  const first = (await post({ ...base, text: "Same as pre-op" })).json;
+  assert.equal(first.say, "State the diagnosis.");
+  assert.ok(!first.state.lines.some((l) => l.slot === "postop_diagnosis"), "the pointer was stored");
+  const second = (await post({ ...base, text: "Chronic sinusitis with a deviated septum" })).json;
+  assert.ok(second.state.lines.some((l) => l.slot === "postop_diagnosis" && /sinusitis/i.test(l.text)), "the words given were not stored");
+  assert.notEqual(second.state.pendingQuestionSlot, "postop_diagnosis");
+});
 stop();
 console.log(failed ? `${failed} failed` : "all passed");
 process.exit(failed ? 1 : 0);

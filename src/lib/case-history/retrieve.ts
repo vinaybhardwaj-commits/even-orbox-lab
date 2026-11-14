@@ -1,4 +1,5 @@
 import type { Entry } from "./facts";
+import { KIND_NAMES, NEEDS_ORDER_WORDS, kindsAsked, lineIsKind, type DrugKind } from "./drug-kinds";
 
 // Which entries answer a question. Two ways: the questions a covering doctor asks (INTENTS, each with the sources that belong to it), and a word match
 // over every entry (retrieve), which gives nothing when the record holds no word the question depends on.
@@ -19,8 +20,6 @@ const SYNONYM: Record<string, string[]> = {
 };
 
 const stem = (word: string) => word.replace(/(?:ing|ed|es|s)$/i, "").toLowerCase();
-/** Common clinical words: one of them alone never shows a spoken line as the answer. */
-const GENERIC = new Set(["pressure", "blood", "medicin", "medication", "result", "level", "count", "heart", "rate", "pulse", "airway", "oxygen", "fluid", "line", "drain", "tube", "pain", "score", "time", "minut", "hour", "report", "test", "check", "normal", "plan", "ward", "icu", "dose", "drug", "given", "units", "amount", "saturation", "temperature", "ventilat", "anaesthesia", "anaesthetic", "surgeon", "doctor", "nurse", "wound", "bleed", "bleeding", "loss"]);
 const PLACE = ["moved", "transfer", "ward", "bed", "icu", "recovery", "discharged"];
 
 /** The content words of a question, stemmed. */
@@ -64,12 +63,11 @@ export function retrieve(question: string, entries: Entry[], limit = 8): Entry[]
   const df = new Map(base.map((word) => [word, entries.reduce((count, _entry, index) => count + (has(index, word) ? 1 : 0), 0)]));
   const idf = new Map(base.map((word) => [word, Math.log(1 + entries.length / (1 + (df.get(word) ?? 0)))]));
   const total = base.reduce((sum, word) => sum + (idf.get(word) ?? 0), 0);
-  // A room speech line answers only when it holds the thing asked: at least two content words of the question, or one rare word that names a drug or a test.
-  const named = (word: string) => word.length >= 5 && !GENERIC.has(word) && (df.get(word) ?? 0) <= 3;
+  // A room speech line never answers through this word match: it answers only through a named route or a model citation.
   const scored = entries.map((entry, index) => {
     const hits = base.filter((word) => has(index, word));
-    return { entry, hits: hits.length, named: hits.some(named), score: hits.reduce((sum, word) => sum + (idf.get(word) ?? 0), 0) };
-  }).filter((item) => item.hits > 0 && item.score / total > 0.5 && (base.length > 2 || item.hits === base.length) && (item.entry.kind !== "speech" || item.hits >= 2 || item.named));
+    return { entry, hits: hits.length, score: hits.reduce((sum, word) => sum + (idf.get(word) ?? 0), 0) };
+  }).filter((item) => item.hits > 0 && item.score / total > 0.5 && (base.length > 2 || item.hits === base.length) && item.entry.kind !== "speech");
   const top = scored.sort((a, b) => b.score - a.score).slice(0, limit);
   // `full`: the entries that hold every word asked. When the model finds no answer in them the record still holds the field, so they are shown as written.
   return Object.assign(top.map((item) => item.entry), { full: top.filter((item) => item.hits === base.length).map((item) => item.entry) });
@@ -77,7 +75,7 @@ export function retrieve(question: string, entries: Entry[], limit = 8): Entry[]
 
 // ---- The questions a covering doctor asks ----------------------------------------------------------------------------------
 
-export type Intent = { id: string; match: RegExp; pick: (entries: Entry[]) => Entry[] };
+export type Intent = { id: string; match: RegExp; pick: (entries: Entry[]) => Entry[]; /** Where the progress notes answer when the PAC holds nothing for the field. */ notes?: RegExp };
 const ids = (entries: Entry[], list: (string | RegExp)[]) => list.flatMap((want) => entries.filter((entry) => (typeof want === "string" ? entry.id === want : want.test(entry.id))));
 const unique = (entries: Entry[]) => [...new Set(entries)];
 const WHAT_MAP = /\b(?:map|mean (?:arterial )?pressure|blood pressure|\bbp\b|pressure)\b/i;
@@ -98,10 +96,14 @@ export const INTENTS: Intent[] = [
     pick: (e) => ids(e, ["under65"]) },
   { id: "asa", match: /^(?!.*(?:apgar|\bsasa?\b)).*(?:\basa\b|physical status|anaesthetic risk class)/i,
     pick: (e) => unique(ids(e, ["f-pac-asa", "pac-main"])) },
-  { id: "fasting", match: /\bfast(?:ing|ed)?\b|\bnpo\b|\bnbm\b|nil (?:by|per) mouth|nothing by mouth|last (?:meal|ate|food|oral)|when did .{0,25}\beat\b/i,
-    pick: (e) => unique(ids(e, ["f-pac-fasting", "pac-main"])) },
+  { id: "fasting", match: /\bfast(?:ing|ed)?\b|\bnpo\b|\bnbm\b|nil (?:by|per) mouth|nothing by mouth|last (?:meal|ate|food|oral)|when did .{0,25}\beat\b|\bstop(?:ped)? (?:eating|drinking|food)\b|\bhad (?:his|her|any) (?:last )?(?:meal|food)\b/i,
+    pick: (e) => unique(ids(e, ["f-pac-fasting", "pac-main"])), notes: /\bnpo\b|\bnbm\b|nil (?:by|per) mouth|nothing by mouth|\bfasting\b/i },
   { id: "allergies", match: /allerg|reaction to (?:any )?(?:drug|medicine)/i,
-    pick: (e) => unique(ids(e, ["f-pac-allergies", "pac-medicines"])) },
+    pick: (e) => unique(ids(e, ["f-pac-allergies", "pac-medicines"])), notes: /allerg/i },
+  { id: "conditions", match: /co-?morbid\w*|\b(?:medical|past|health) (?:history|conditions?|problems?)\b|\bconditions?\b|\billnesses\b|\bdiseases\b|\bhistory of\b/i,
+    pick: (e) => unique(ids(e, ["f-pac-comorbidities", "pac-conditions", "f-pac-history"])), notes: /co-?morbid|\bk\/c\/o\b|known case|history of|\bh\/o\b|diabet|hypertens|asthma|thyroid/i },
+  { id: "age", match: /\bhow old\b|\bage\b|\byears? old\b|\byear-old\b/i,
+    pick: (e) => ids(e, ["age"]), notes: /\b\d{1,3}\s*(?:y|yr|yrs|years?|months?|mths?)\b|\bage\b/i },
   { id: "home-medicines", match: /(?:home|long.?term|regular|usual|daily|chronic|existing|current|routine|pre-?op\w*)\s+(?:medicines?|medications?|meds|drugs|tablets|treatment)|(?:medicines?|medications?|meds|tablets|drugs)\s+(?:at home|taken at home|long.?term|regularly|usually|before (?:the )?(?:surgery|admission))|\b(?:takes?|taking|taken)\b.{0,25}\b(?:medicines?|medications?|meds|tablets)\b|what (?:medicines?|medications?|meds|tablets|drugs)\b.{0,30}\b(?:take|taking|on)\b/i,
     pick: (e) => unique(ids(e, ["f-pac-medications", "pac-medicines"])) },
   { id: "airway", match: /airway|mallampati|\bmp\s*(?:class|grade|score)?\s*[1-4]\b|difficult (?:intubation|airway)|neck (?:movement|extension)|mouth opening|thyromental|dentition/i,
@@ -112,7 +114,7 @@ export const INTENTS: Intent[] = [
     pick: (e) => unique(ids(e, ["f-pac-anaesthesia_plan", "anaesthesia-type", "pac-main"])) },
   { id: "plan", match: /^(?!.*(?:post.?op|after surgery|orders?)).*\bplan\b/i,
     pick: (e) => unique(ids(e, ["f-pac-anaesthesia_plan", "f-pac-plan", "anaesthesia-type"])) },
-  { id: "findings", match: /\bfindings?\b|what (?:was|did they) (?:found|find|see)\b/i,
+  { id: "findings", match: /\bfindings?\b|what (?:was|were|did\b.{0,25}) (?:found|find|see|seen)\b|what .{0,25}\b(?:found|find)\b/i,
     pick: (e) => unique(ids(e, ["f-ot-findings"])) },
   { id: "steps", match: /\bsteps?\b|how was (?:the )?(?:surgery|operation|procedure) (?:done|performed|carried out)|\btechnique\b/i,
     pick: (e) => unique(ids(e, ["f-ot-steps"])) },
@@ -150,6 +152,45 @@ export const INTENTS: Intent[] = [
   { id: "heart", match: /\b(?:heart rate|pulse)\b|brady|tachy/i,
     pick: (e) => unique(ids(e, ["risk-hr"])) },
 ];
+
+/** The entries an intent gives: its record fields; when the record has none, the progress notes that hold the field (before surgery, when there is no PAC). */
+export function pickFor(intent: Intent, entries: Entry[]): Entry[] {
+  const chosen = intent.pick(entries);
+  if (chosen.length || !intent.notes) return chosen;
+  const notes = intent.notes;
+  return entries.filter((entry) => entry.kind === "record" && entry.label === "Progress note" && notes.test(entry.text)).slice(0, 3);
+}
+/** The intents that name a field of the record: when the field is empty, "Not in the record." is a fact. */
+const FIELD_INTENTS = new Set(["asa", "fasting", "allergies", "conditions", "age", "home-medicines", "airway", "diagnosis", "anaesthesia", "plan", "findings", "steps", "drains", "implants", "specimens", "complications", "red-cells", "baseline"]);
+export const namesField = (intent: Intent | null) => Boolean(intent && FIELD_INTENTS.has(intent.id));
+
+const ORDER_WORDS = /\b(?:after|post|ordered?|orders?|prescribed|written|plan|started|advised|instructions?|now|today|tonight)\b/i;
+const KIND_GUARD = /allerg|\b(?:home|long.?term|regular|usual)\b/i;
+const orderSetEntries = (entries: Entry[]) => { const sets = entries.filter((entry) => /^orders(?:-latest|-\d+)$/.test(entry.id) && entry.lines?.length); return sets.length ? sets : entries.filter((entry) => entry.id === "ot-orders" && entry.lines?.length); };
+/** True when the record holds any order set. */
+export const holdsOrders = (entries: Entry[]) => orderSetEntries(entries).length > 0;
+/**
+ * A question about orders by kind (antibiotic, pain medicine, blood thinner and the rest): the order lines of that kind from every order set, word for word,
+ * each under the name and time of its set. Null when the question asks for no kind. A drug that is not in the table is not classed.
+ */
+export function kindEntries(question: string, entries: Entry[]): Entry[] | null {
+  if (KIND_GUARD.test(question)) return null;
+  const asked = kindsAsked(question).filter((kind) => !NEEDS_ORDER_WORDS.includes(kind) || ORDER_WORDS.test(question));
+  if (!asked.length) return null;
+  const out: Entry[] = [];
+  for (const set of orderSetEntries(entries)) {
+    const lines = (set.lines ?? []).filter((line) => asked.some((kind: DrugKind) => lineIsKind(line, kind)));
+    if (lines.length) out.push({ ...set, id: `${set.id}-kind`, text: lines.join("; "), detail: undefined, lines });
+  }
+  return out;
+}
+export const kindWords = (question: string) => kindsAsked(question).map((kind) => KIND_NAMES[kind]);
+
+/** How many content words of the question an entry holds. */
+export function contentHits(question: string, entry: Entry): number {
+  const bag = new Set(`${entry.label} ${entry.text} ${entry.detail ?? ""}`.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean).map(stem));
+  return baseTerms(question).filter((word) => [word, ...(SYNONYM[word] ?? []).map(stem)].some((variant) => bag.has(variant) || (variant.length >= 5 && [...bag].some((held) => near(variant, held))))).length;
+}
 
 /** The intent a question asks, or null. */
 export const intentOf = (question: string): Intent | null => INTENTS.find((item) => item.match.test(question)) ?? null;

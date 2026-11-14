@@ -37,7 +37,7 @@ import {
 import { classifyReply } from "@/lib/note-agent/reply";
 import { classifierName, isAnswer as judgeAnswer, modelAnswer, modelRoute, rulesAnswer } from "@/lib/note-agent/answer";
 import { isFiller } from "@/lib/note-agent/extras";
-import { acceptProposals, answerText, fieldStates, filmCandidates, nextFieldQuestion, openingLine, preload, preopDiagnosis, recordCandidates, resolveSurgeonSheet, surgeonFacts, withOverlay, type Overlay, type SurgeonFacts } from "@/lib/note-agent/surgeon";
+import { acceptProposals, answerText, fieldStates, PLAIN_FIRST, filmCandidates, nextFieldQuestion, openingLine, preload, preopDiagnosis, recordCandidates, resolveSurgeonSheet, surgeonFacts, withOverlay, type Overlay, type SurgeonFacts } from "@/lib/note-agent/surgeon";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { NoteSeed } from "@/lib/case-types";
@@ -390,7 +390,9 @@ async function applyOnce(body: RequestBody, sessionId: string, context: Context)
   if (waitingSlot) {
     const second = (baseState.askedTimes ?? 1) >= 2;
     const noModel = modelRoute() === null && classifierName() === "rules";
-    if (kind === "dictation" && (noModel || second)) kind = "answer";
+    // The first plain reply to the diagnosis or to a quantity is the answer; a question is asked twice only when the reply holds no content.
+    const plain = PLAIN_FIRST.test(waitingSlot.id) && !isFiller(latestCommit) && /[a-z0-9]/i.test(latestCommit);
+    if (kind === "dictation" && (noModel || second || plain)) kind = "answer";
     else if (kind === "filler" && second && !isFiller(latestCommit)) kind = "answer";
   }
   if (kind === "filler") return Response.json({ state: baseState, say: surgeon && typed ? (pendingNow?.mouth.say ?? null) : null, mode: "keyword", ...surgeonView(context, baseState) });
@@ -399,8 +401,20 @@ async function applyOnce(body: RequestBody, sessionId: string, context: Context)
   // their content, or kept in Not placed when they fit nothing, and the question keeps waiting.
   const isAnswer = kind === "answer";
   const pendingSlot = machineSheet.slots.find((slot) => slot.id === baseState.pendingQuestionSlot);
+  const answered = isAnswer && surgeon && pendingSlot ? answerText(pendingSlot, latestCommit, preopDiagnosis(machineSheet, baseState, surgeon.facts)) : latestCommit;
+  // "Same as pre-op" with no pre-operative diagnosis held: ask once "State the diagnosis."; those words are never stored as a diagnosis.
+  if (isAnswer && surgeon && pendingSlot && answered === null) {
+    if ((baseState.askedTimes ?? 1) < 2) {
+      const again: NoteAgentState = { ...baseState, askedTimes: 2 };
+      if (!(await persist(again, priorText))) return null;
+      return Response.json({ state: again, say: "State the diagnosis.", mode: "keyword", ...surgeonView(context, again) });
+    }
+    const left: NoteAgentState = { ...baseState, pendingQuestionSlot: null, askedTimes: undefined, slots: { ...baseState.slots, [pendingSlot.id]: "asked" } };
+    if (!(await persist(left, priorText))) return null;
+    return Response.json({ state: left, say: null, mode: "keyword", ...surgeonView(context, left) });
+  }
   let nextState = isAnswer
-    ? answerQuestion(machineSheet, baseState, surgeon && pendingSlot ? answerText(pendingSlot, latestCommit, surgeon ? preopDiagnosis(machineSheet, baseState, surgeon.facts) : null) : latestCommit)
+    ? answerQuestion(machineSheet, baseState, answered ?? latestCommit)
     : keywordUpdate(machineSheet, baseState, latestCommit, committedText, slotQuestions);
   if (slotQuestions && !isAnswer) {
     const placed = nextState.lines.length !== baseState.lines.length || machineSheet.slots.some((slot) => nextState.slots[slot.id] !== baseState.slots[slot.id]);
