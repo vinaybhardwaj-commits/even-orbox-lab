@@ -4,7 +4,7 @@
 // A scripted typed session on each case must reach a complete note without asking for a field the record holds.
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { createServer } from "node:http";
@@ -400,6 +400,214 @@ await check("R93: a signed note shows the plain fact line \"Signed HH:MM\" with 
     assert.ok(!/Mindray|HyLED/i.test(title), "the Surgeon note title names a camera maker");
   } finally { await browser.close(); }
 });
+
+// ---- fix7: one guard for every field of the note ---------------------------------------------------------------------------------------------------
+const POINTER = ["same", "same thing", "the same", "no change", "unchanged", "as before", "ditto", "as usual", "like before"];
+const ACCEPT = ["yes", "yeah", "ok", "okay", "correct", "right", "accept", "accept that", "that one", "take it", "fine", "confirmed"];
+const FILLER = ["hmm", "uh", "um"];
+const NONE = ["no", "none", "nil", "nothing", "not used", "skip"];
+const GUARD_WORDS = new Set([...POINTER, ...ACCEPT, ...FILLER].map((w) => w.toLowerCase()));
+const NONE_WORDS = new Set(NONE);
+// Slots whose field cannot be none: operation, diagnosis, anaesthesia type, findings, steps.
+const NO_NONE_SLOT = /^(?:procedure_performed|anaesthesia|anaesthesia_airway|pre_op_diagnosis|indication_side|indication_wound|diagnosis|postop_diagnosis|findings|exploration|steps)$/;
+const plain = (text) => text.toLowerCase().replace(/[^a-z0-9' ]+/g, " ").replace(/\s+/g, " ").trim();
+/** Every question of one case answered with the one word, as typed or as voice. Returns the lines that came from the replies (source "none") and the asks. */
+async function guardSession(id, tag, word, mode, onlySlots, send = post) {
+  const post = send;
+  const base = { sessionId: `surgeon-g7-${tag}`, caseId: id, surgeon: true, mode };
+  let reply = (await post({ ...base, action: "open" })).json;
+  const asks = [];
+  for (let step = 0; reply.state.pendingQuestionSlot && step < 120; step += 1) {
+    const slot = reply.state.pendingQuestionSlot;
+    const text = !onlySlots || onlySlots.includes(slot) ? word : "Nothing special here";
+    const res = await post({ ...base, text });
+    assert.equal(res.status, 200, `${id} "${word}" ${slot}: ${JSON.stringify(res.json)}`);
+    asks.push({ slot, say: res.json.say });
+    reply = res.json;
+  }
+  return { asks, lines: reply.state.lines, pending: reply.state.pendingQuestionSlot };
+}
+function badLines(lines, word) {
+  const out = [];
+  for (const line of lines) {
+    if (line.source !== "none") continue;
+    const text = plain(line.text);
+    if (GUARD_WORDS.has(text)) out.push(`${line.slot}: "${line.text}"`);
+    else if (text === plain(word) && !NONE_WORDS.has(plain(word))) out.push(`${line.slot}: "${line.text}"`);
+    else if (NONE_WORDS.has(plain(word)) && NO_NONE_SLOT.test(line.slot) && /^(?:[a-z][a-z -]*: )?(?:none|nil|nothing|skip|not used)$/.test(text)) out.push(`${line.slot} (cannot be none): "${line.text}"`);
+    else if (NONE_WORDS.has(text)) out.push(`${line.slot}: "${line.text}"`);
+  }
+  return out;
+}
+/** Servers of their own (a note belongs to the case, so each word needs a fresh store): up to `width` at a time, each running `job(call, tag)`. */
+const extraServers = new Set();
+async function withServers(tags, width, extra, job) {
+  const out = [];
+  let next = 0;
+  const lane = async () => {
+    while (next < tags.length) {
+      const tag = tags[next++];
+      port += 1;
+      const my = port;
+      const child = spawn("npx", ["next", "start", "-p", String(my), "-H", "127.0.0.1"], { cwd: root, detached: true, stdio: "ignore", env: { ...process.env, ORBOX_PRIVATE_CASES_DIR: priv, ORBOX_NOTE_STORE_DIR: join(work, `store-m-${my}`), ORBOX_SURGEON_DEV: "1", NOTE_ANSWER_MODEL_OFF: "1", JEV_API_KEY: "", ...extra } });
+      extraServers.add(child);
+      const at = `http://127.0.0.1:${my}`;
+      try {
+        for (let i = 0; i < 120; i += 1) {
+          try { if ((await fetch(`${at}/api/cases/${IDS[0]}`)).ok) break; } catch { /* not up yet */ }
+          await new Promise((r) => setTimeout(r, 500));
+        }
+        const call = async (body) => {
+          const res = await fetch(`${at}/api/note-agent`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+          return { status: res.status, json: await res.json() };
+        };
+        out.push(...(await job(call, tag)));
+      } finally {
+        try { process.kill(-child.pid); } catch { /* gone */ }
+        extraServers.delete(child);
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: width }, lane));
+  return out;
+}
+process.on("exit", () => { for (const child of extraServers) { try { process.kill(-child.pid); } catch { /* gone */ } } });
+await boot("g1");
+await check("G-3: \"yes\" and \"accept that\" for Complications take the Hospital OT note line with its source; the question reads the line out", async () => {
+  // A note belongs to the case, so each case takes one session here: the words and the mode alternate.
+  const plan = [["yes", "type"], ["accept that", "voice"], ["yes", "voice"], ["accept that", "type"]];
+  let seen = 0;
+  for (const [at, id] of IDS.entries()) {
+    const [word, mode] = plan[at];
+    const base = { sessionId: `surgeon-g3-${id}`, caseId: id, surgeon: true, mode };
+    let reply = (await post({ ...base, action: "open" })).json;
+    for (let step = 0; reply.state.pendingQuestionSlot && reply.state.pendingQuestionSlot !== "complications" && step < 60; step += 1) reply = (await post({ ...base, text: "Nothing special here" })).json;
+    if (reply.state.pendingQuestionSlot !== "complications") continue;
+    const asked = (await post({ ...base, action: "ask" })).json.say;
+    if (!/^The Hospital OT note says: /.test(asked ?? "")) { assert.equal(asked, "Any complication?"); continue; }
+    assert.match(asked, /^The Hospital OT note says: .+ Accept it, or state the complication\.$/, `the question: ${asked}`);
+    const held = asked.replace(/^The Hospital OT note says: /, "").replace(/ Accept it, or state the complication\.$/, "");
+    const res = await post({ ...base, text: word });
+    const line = res.json.state.lines.find((l) => l.slot === "complications");
+    assert.ok(line && line.source === "ot_note" && plain(line.text).includes(plain(held).slice(0, 12)), `${id} "${word}" ${mode}: stored ${JSON.stringify(line)}`);
+    seen += 1;
+  }
+  assert.ok(seen > 0, "no case holds a Hospital OT note complication");
+});
+await boot("g1b");
+await check("G-1 G-4 G-5: every field x every pointer, acceptance, filler and none word x 4 cases x typed and voice, model off: 0 guard words stored, each empty field asked twice at most", async () => {
+  const words = [...POINTER, ...ACCEPT, ...FILLER, ...NONE];
+  const combos = ["type", "voice"].flatMap((mode) => words.map((word) => `${mode}|${word}`));
+  let sessions = 0;
+  const found = await withServers(combos, 6, {}, async (call, tag) => {
+    const [mode, word] = tag.split("|");
+    const out = [];
+    for (const id of IDS) {
+      const { asks, lines, pending } = await guardSession(id, `${mode}-${id}-${word.replace(/\W/g, "_")}`, word, mode, null, call);
+      sessions += 1;
+      for (const bad of badLines(lines, word)) out.push(`${mode} ${id} "${word}" ${bad}`);
+      if (pending) out.push(`${mode} ${id} "${word}": a question is still waiting`);
+      const perSlot = {};
+      for (const a of asks) perSlot[a.slot] = (perSlot[a.slot] ?? 0) + 1;
+      for (const [slot, count] of Object.entries(perSlot)) if (count > 2) out.push(`${mode} ${id} "${word}" ${slot} asked ${count} times`);
+      if (!asks.length) out.push(`${mode} ${id} "${word}": nothing was asked`);
+    }
+    return out;
+  });
+  assert.equal(found.length, 0, `${found.length} stored or repeated in ${sessions} sessions:\n     ${found.slice(0, 8).join("\n     ")}`);
+  console.log(`     ${sessions} sessions (${words.length} words x 4 cases x typed and voice)`);
+});
+await check("G-2: a pointer for the type of anaesthesia copies the PAC plan when one is held, else asks \"State the type of anaesthesia.\" once; same for the operation and the booking", async () => {
+  for (const id of IDS) {
+    const meta = metaOf(id);
+    const plan = meta.record?.pac?.anaesthesia_plan ?? null;
+    const { asks, lines } = await guardSession(id, `g2-${id}`, "same", "type", ["anaesthesia", "anaesthesia_airway", "procedure_performed"]);
+    const turn = asks.find((a) => a.slot === "anaesthesia" || a.slot === "anaesthesia_airway");
+    if (!turn) continue;
+    const stored = lines.find((l) => (l.slot === "anaesthesia" || l.slot === "anaesthesia_airway") && l.source === "none");
+    if (plan) assert.ok(stored && stored.text.toLowerCase().includes(String(plan).toLowerCase().slice(0, 6)), `${id}: the plan "${plan}" gave "${stored?.text}"`);
+    else {
+      assert.equal(asks.find((a) => a.slot === turn.slot).say, "State the type of anaesthesia.", `${id}: said ${turn.say}`);
+      assert.ok(!stored, `${id}: stored "${stored?.text}"`);
+    }
+  }
+});
+await check("G-5: the finish step names the fields left empty in one line", async () => {
+  await withServers(["g5"], 1, {}, async (call) => {
+    const id = IDS[0];
+    await guardSession(id, "g5", "hmm", "type", null, call);
+    const done = (await call({ sessionId: "surgeon-g7-g5", caseId: id, surgeon: true, mode: "type", action: "finish" })).json;
+    assert.ok(done.state.signed);
+    assert.match(done.emptyLine ?? "", /^Left empty: .+\.$/, `line: ${done.emptyLine}`);
+    return [];
+  });
+});
+await boot("g2");
+await check("G-1 edit: an edit that sets a sentence to a reply word is refused", async () => {
+  const id = IDS[3];
+  const base = { sessionId: "surgeon-g7-edit", caseId: id, surgeon: true, mode: "type" };
+  const opened = (await post({ ...base, action: "open" })).json;
+  const line = opened.state.lines.find((l) => l.id);
+  if (!line) return;
+  const res = await post({ ...base, action: "edit", lineId: line.id, text: "same", expectedText: line.text });
+  assert.equal(res.status, 400, JSON.stringify(res.json));
+});
+if (process.env.LLM_POOL_URL && (process.env.LLM_POOL_TOKEN || process.env.LLM_POOL_TOKEN_FILE)) {
+  await check("G-6: model on, a sample of 3 fields x 6 words x 4 cases: 0 guard words stored", async () => {
+    const words = ["same", "as usual", "yes", "okay", "hmm", "none"];
+    const slots = ["anaesthesia", "complications", "postop_diagnosis"];
+    const found = await withServers(words, 3, { NOTE_ANSWER_MODEL_OFF: "", NOTE_ANSWER_CLASSIFIER: "rules" }, async (call, word) => {
+      const out = [];
+      for (const id of IDS) {
+        const { lines } = await guardSession(id, `model-${id}-${word.replace(/\W/g, "_")}`, word, "type", slots, call);
+        for (const bad of badLines(lines, word)) out.push(`${id} "${word}" ${bad}`);
+      }
+      return out;
+    });
+    assert.equal(found.length, 0, `${found.length} stored:\n     ${found.slice(0, 8).join("\n     ")}`);
+  });
+} else console.log("skip G-6 (no LLM_POOL_URL and token file in the environment)");
+
+// ---- X1: an aborted request leaves no uncaught exception in the server output ------------------------------------------------------------------------
+await check("X1: 40 media requests closed after the first bytes (whole file and range) leave no uncaught exception in the server output", async () => {
+  const log = join(work, "x1.log");
+  const { openSync } = await import("node:fs");
+  const fd = openSync(log, "w");
+  port += 1;
+  const at = `http://127.0.0.1:${port}`;
+  const child = spawn("npx", ["next", "start", "-p", String(port), "-H", "127.0.0.1"], { cwd: root, detached: true, stdio: ["ignore", fd, fd], env: { ...process.env, ORBOX_PRIVATE_CASES_DIR: priv, ORBOX_NOTE_STORE_DIR: join(work, "store-x1"), JEV_API_KEY: "" } });
+  try {
+    for (let i = 0; i < 120; i += 1) {
+      try { if ((await fetch(`${at}/api/cases/${IDS[1]}`)).ok) break; } catch { /* not up yet */ }
+      await new Promise((r) => setTimeout(r, 500));
+    }
+    const files = readdirSync(join(casesDir, IDS[1], "media/field")).filter((name) => name.endsWith(".mp4"));
+    assert.ok(files.length > 0, "no field clip to stream");
+    let got = 0;
+    for (let n = 0; n < 40; n += 1) {
+      const controller = new AbortController();
+      const res = await fetch(`${at}/api/cases/${IDS[1]}/media/field/${files[n % files.length]}`, { signal: controller.signal, headers: n % 2 ? { range: `bytes=${n * 1000}-` } : {} });
+      assert.ok(res.status === 200 || res.status === 206, `status ${res.status}`);
+      const reader = res.body.getReader();
+      const first = await reader.read();
+      if (first.value?.length) got += 1;
+      // The client closes while the server still has the file to send.
+      controller.abort();
+      await reader.read().catch(() => undefined);
+    }
+    assert.equal(got, 40, "a request got no bytes");
+    await new Promise((r) => setTimeout(r, 1500));
+    // The full file still streams after the aborts.
+    const whole = await fetch(`${at}/api/cases/${IDS[1]}/media/field/${files[0]}`);
+    assert.equal((await whole.arrayBuffer()).byteLength, Number(whole.headers.get("content-length")), "the whole file is not complete");
+  } finally {
+    try { process.kill(-child.pid); } catch { /* gone */ }
+  }
+  await new Promise((r) => setTimeout(r, 500));
+  const output = readFileSync(log, "utf8");
+  assert.ok(!/uncaughtException|Invalid state|already closed|unhandledRejection/i.test(output), `server output: ${output.split("\n").filter((l) => /uncaught|Invalid state|closed|unhandled/i.test(l)).slice(0, 3).join(" | ")}`);
+});
+
 stop();
 console.log(failed ? `${failed} failed` : "all passed");
 process.exit(failed ? 1 : 0);

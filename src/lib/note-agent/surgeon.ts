@@ -225,7 +225,7 @@ export function nextFieldQuestion(sheet: BeatSheet, state: NoteAgentState, candi
     // Complications are asked even with a proposal waiting: the surgeon answers or accepts it.
     if ((field.status !== "open" && !(field.id === "complications" && field.status === "proposal")) || !field.slot) continue;
     const slot = sheet.slots.find((item) => item.id === field.slot);
-    if (slot?.mouth.say && !sheet.policy.never_mouth.includes(slot.id) && state.slots[slot.id] !== "asked") return slot;
+    if (slot?.mouth.say && !sheet.policy.never_mouth.includes(slot.id) && state.slots[slot.id] !== "asked" && state.slots[slot.id] !== "left") return slot;
   }
   return null;
 }
@@ -304,3 +304,123 @@ export function acceptProposals(sheet: BeatSheet, state: NoteAgentState, candida
   }
   return next.length === lines.length ? state : relaid(sheet, { ...state, lines: next, slots });
 }
+
+// ---- One guard for every field: reply words are never a field's text ---------------------------------------------
+
+/** What a reply is, by its words alone: a pointer ("same"), an acceptance ("yes"), a none word, bare filler, or content. */
+export type ReplyClass = "pointer" | "accept" | "none" | "empty" | "content";
+
+const POINTER_PHRASES = ["it's the same", "that's the same", "same as before", "same as usual", "same as above", "same thing", "same one", "the same", "same", "no change", "unchanged", "as before", "as usual", "as above", "like before", "just as before", "ditto"];
+const ACCEPT_PHRASES = ["that's right", "that's correct", "that is right", "that is correct", "accept that", "accept it", "that one", "take it", "yes please", "accept", "yes", "yeah", "yep", "yup", "ok", "okay", "correct", "right", "fine", "confirmed", "sure", "alright"];
+const EMPTY_WORDS = ["hmm", "hm", "hmmm", "um", "umm", "uh", "er", "erm", "ah", "oh", "well", "so", "then", "please", "just", "and", "thanks", "thank you"];
+const NONE_BARE = /^(?:no|nope|none|nil|nothing|nobody|no one|not any|not used|not applicable|n\/a|skip|skip it|nahi|nahin)(?:\s+(?:given|used|sent|left|done|applicable|at all))?$/;
+const wordsOf = (reply: string) => reply.toLowerCase().replace(/[’]/g, "'").replace(/[^a-z0-9'/\s]/g, " ").replace(/\s+/g, " ").trim();
+
+/** Takes the longest phrase from the list at the front of the words; null when none fits. */
+function consume(words: string, list: string[]): string | null {
+  for (const phrase of list) if (words === phrase || words.startsWith(`${phrase} `)) return phrase;
+  return null;
+}
+
+export function replyClass(reply: string): ReplyClass {
+  let rest = wordsOf(reply);
+  if (!rest) return "empty";
+  if (NONE_BARE.test(rest)) return "none";
+  if (SAME_BARE.test(reply) || SAME_AS_PREOP_LONG.test(reply)) return "pointer";
+  const found = { pointer: false, accept: false, empty: false };
+  const sorted = (list: string[]) => [...list].sort((a, b) => b.length - a.length);
+  const pointers = sorted(POINTER_PHRASES);
+  const accepts = sorted(ACCEPT_PHRASES);
+  const empties = sorted(EMPTY_WORDS);
+  while (rest) {
+    const p = consume(rest, pointers);
+    const a = p ? null : consume(rest, accepts);
+    const e = p || a ? null : consume(rest, empties);
+    const hit = p ?? a ?? e;
+    if (!hit) return "content";
+    if (p) found.pointer = true;
+    else if (a) found.accept = true;
+    else found.empty = true;
+    rest = rest.slice(hit.length).trim();
+  }
+  return found.pointer ? "pointer" : found.accept ? "accept" : "empty";
+}
+
+/** The field a slot holds (the first field that asks or covers it). */
+export function fieldOfSlot(slotId: string): Field | undefined {
+  return FIELDS.find((field) => field.ask.includes(slotId)) ?? FIELDS.find((field) => field.cover.some((cover) => cover.slot === slotId));
+}
+
+/** Fields where "none" is not an answer: asked again with "State the ...". */
+const CANNOT_BE_NONE = new Set(["operation", "preop", "postop_dx", "anaesthesia", "findings", "steps", "surgeon", "anaesthetist", "times"]);
+/** Fields where "none" is an answer and is stored as "None". */
+const CAN_BE_NONE = new Set(["complications", "implants", "drains", "specimens", "blood_given", "assistant", "blood_loss", "postop_orders"]);
+
+/** "State the diagnosis." / "State the type of anaesthesia.": the field's name in the order. */
+export function stateLine(slot: BeatSlot): string {
+  const field = fieldOfSlot(slot.id);
+  if (field?.id === "preop" || field?.id === "postop_dx") return "State the diagnosis.";
+  const name = (field?.label ?? slot.label ?? slot.id).replace(/^./, (c) => c.toLowerCase());
+  return `State the ${name}.`;
+}
+
+/** The question read out when the Hospital OT note holds a complication line: the surgeon accepts it or states one. */
+export function complicationsQuestion(proposal: string): string {
+  return `The Hospital OT note says: ${proposal.trim().replace(/\s+/g, " ")} Accept it, or state the complication.`;
+}
+export const COMPLICATIONS_READOUT = /^The Hospital OT note says: .{1,600} Accept it, or state the complication\.$/;
+
+export type Guard =
+  | { act: "pass" }
+  /** Store this text as the field's answer. */
+  | { act: "store"; text: string }
+  /** Take the first open proposal for the slot, with its source. */
+  | { act: "accept" }
+  /** Ask once "State the <field>."; the second reply of this kind leaves the field empty. */
+  | { act: "ask"; say: string };
+
+/**
+ * The one guard. A reply made only of pointer, acceptance or filler words is never a field's text, typed or voice, with or without a model:
+ * a pointer copies the held twin, an acceptance takes the first proposal, anything else is asked for once and then left empty.
+ * "No", "none", "nil", "nothing", "not used", "skip" are answers where the field can be none.
+ */
+export function guardReply(slot: BeatSlot, reply: string, held: { twin: string | null; proposal: boolean }): Guard {
+  const cls = replyClass(reply);
+  if (cls === "content") return { act: "pass" };
+  const field = fieldOfSlot(slot.id);
+  const ask: Guard = { act: "ask", say: stateLine(slot) };
+  if (cls === "none") {
+    if (field && CANNOT_BE_NONE.has(field.id)) return ask;
+    if (field && CAN_BE_NONE.has(field.id)) return { act: "store", text: `${slot.label ?? field.label}: none.` };
+    if (field?.id === "counts") return { act: "store", text: "Counts not correct." };
+    return { act: "pass" };
+  }
+  if (cls === "pointer") return held.twin ? { act: "store", text: held.twin } : ask;
+  if (cls === "accept") {
+    if (held.proposal) return { act: "accept" };
+    // "Counts correct?" answered "yes" or "correct" is the answer, written as a sentence.
+    if (field?.id === "counts") return { act: "store", text: "Counts correct." };
+    return ask;
+  }
+  return ask;
+}
+
+/** The held twin of a field for a pointer reply: the post-operative diagnosis copies the pre-operative one, the anaesthesia type the PAC plan, the operation the booked one. */
+export function twinOf(sheet: BeatSheet, state: NoteAgentState, facts: SurgeonFacts, slotId: string): string | null {
+  const field = fieldOfSlot(slotId);
+  if (field?.id === "postop_dx") return preopDiagnosis(sheet, state, facts);
+  if (field?.id === "anaesthesia") return facts.pac.anaesthesia_plan && replyClass(facts.pac.anaesthesia_plan) === "content" ? sentence(upper(facts.pac.anaesthesia_plan)) : null;
+  if (field?.id === "operation") return facts.booking && replyClass(facts.booking) === "content" ? sentence(upper(facts.booking)) : null;
+  return null;
+}
+
+/** Takes the first open proposal of one slot into the note, with its source. */
+export function acceptOne(sheet: BeatSheet, state: NoteAgentState, candidates: Candidate[], slotId: string): NoteAgentState {
+  const first = openProposals(candidates, state).bySlot[slotId]?.[0];
+  if (!first) return state;
+  const next: NoteLineEx[] = [...(state.lines as NoteLineEx[]), { slot: slotId, text: first.text, source: first.source, t_rel_ms: first.t_rel_ms, ...(first.cite ? { cite: first.cite } : {}), ...(first.value ? { value: first.value } : {}), cites: first.cites, from: first.id }];
+  return relaid(sheet, { ...state, lines: next, slots: { ...state.slots, [slotId]: "heard" }, pendingQuestionSlot: null, askedTimes: undefined });
+}
+
+/** True when a sentence a field holds is nothing but reply words (a pointer, an acceptance or filler). */
+export const isGuardWordText = (text: string) => replyClass(text) !== "content" && replyClass(text) !== "none";

@@ -4,7 +4,8 @@ import openFacialSheet from "../../lib/note-agent/open-facial-repair-beat-sheet.
 import genericSheet from "../../lib/note-agent/generic-operative-note-sheet.json";
 import type { CaseManifest, NoteSeed, NoteSeedSource } from "./case-types";
 
-export type SlotStatus = "empty" | "asked" | "heard" | "affirmed" | "denied";
+/** "left": the surgeon was asked twice and gave no content; the field stays empty and is not asked again. */
+export type SlotStatus = "empty" | "asked" | "heard" | "affirmed" | "denied" | "left";
 
 /** One sentence of a note that is laid out slot by slot. */
 export type NoteLine = {

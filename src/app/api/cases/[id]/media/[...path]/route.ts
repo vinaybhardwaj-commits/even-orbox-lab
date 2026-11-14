@@ -1,7 +1,6 @@
 import { createReadStream } from "node:fs";
 import { realpath, stat } from "node:fs/promises";
 import { join, sep } from "node:path";
-import { Readable } from "node:stream";
 import { privateCaseBase } from "@/lib/read-case";
 
 export const runtime = "nodejs";
@@ -11,6 +10,43 @@ const TYPES: Record<string, string> = {
   ".m4v": "video/mp4",
   ".webm": "video/webm",
 };
+
+/**
+ * The file as a web stream. A client that closes the request (a video seek, a closed tab) cancels the stream: the read is stopped and a late
+ * chunk, end or error is dropped. Readable.toWeb writes into a controller that is already closed, which ends the server with an uncaught exception.
+ */
+function fileBody(file: string, range?: { start: number; end: number }): ReadableStream<Uint8Array> {
+  const source = createReadStream(file, range);
+  let done = false;
+  return new ReadableStream<Uint8Array>({
+    start(controller) {
+      const finish = (action: () => void) => {
+        if (done) return;
+        done = true;
+        try { action(); } catch { /* the client is gone */ }
+      };
+      source.on("data", (chunk: string | Buffer) => {
+        if (done) return;
+        try {
+          controller.enqueue(new Uint8Array(typeof chunk === "string" ? Buffer.from(chunk) : chunk));
+          if ((controller.desiredSize ?? 1) <= 0) source.pause();
+        } catch {
+          finish(() => undefined);
+          source.destroy();
+        }
+      });
+      source.on("end", () => finish(() => controller.close()));
+      source.on("error", (error) => finish(() => controller.error(error)));
+    },
+    pull() {
+      if (!done) source.resume();
+    },
+    cancel() {
+      done = true;
+      source.destroy();
+    },
+  });
+}
 
 function notFound() {
   return new Response("Not found", { status: 404, headers: { "Cache-Control": "no-store" } });
@@ -70,12 +106,12 @@ export async function GET(
     if (start >= size || start > end) {
       return new Response(null, { status: 416, headers: { ...headers, "Content-Range": `bytes */${size}` } });
     }
-    return new Response(Readable.toWeb(createReadStream(file, { start, end })) as ReadableStream, {
+    return new Response(fileBody(file, { start, end }), {
       status: 206,
       headers: { ...headers, "Content-Range": `bytes ${start}-${end}/${size}`, "Content-Length": String(end - start + 1) },
     });
   }
-  return new Response(Readable.toWeb(createReadStream(file)) as ReadableStream, {
+  return new Response(fileBody(file), {
     headers: { ...headers, "Content-Length": String(size) },
   });
 }

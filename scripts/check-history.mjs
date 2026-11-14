@@ -236,10 +236,10 @@ try {
         const place = moved ? new RegExp(String(moved.ward).replace(/[^A-Za-z0-9 ]/g, ".")) : /./;
         const Q = [
           ["What was the blood loss?", o.ebl ? (a) => a.includes(`${o.ebl} mL`) : (a) => !/\d{4} mL/.test(a) || true],
-          ["What is the Surgical Apgar Score?", o.child ? (a) => /Adult scores not applied/.test(a) : o.sas ? (a) => new RegExp(`\\b${o.sas}\\b`).test(a) && /Apgar|score/i.test(a) : (a) => !/of 10/.test(a)],
+          ["What is the Surgical Apgar Score?", o.child ? (a) => /adult scores not applied/i.test(a) : o.sas ? (a) => new RegExp(`\\b${o.sas}\\b`).test(a) && /Apgar|score/i.test(a) : (a) => !/of 10/.test(a)],
           ["What is the ASA class?", o.asa ? (a) => new RegExp(`ASA(?: class)?(?: is| of)? ${o.asa}\\b`).test(a) : (a) => a.length > 0],
           ["How many units of red cells were given?", o.rbc ? (a) => new RegExp(`\\b${o.rbc}\\b`).test(a) : (a) => a.length > 0],
-          ["What is the chance of unplanned ICU admission?", o.child ? (a) => /Adult scores not applied/.test(a) : o.icu ? (a) => a.includes(`${o.icu} %`) : (a) => a.length > 0],
+          ["What is the chance of unplanned ICU admission?", o.child ? (a) => /adult scores not applied/i.test(a) : o.icu ? (a) => a.includes(`${o.icu} %`) : (a) => a.length > 0],
           ["Where is the patient now?", (a) => place.test(a)],
           ["What allergies does the patient have?", aw ? (a) => a.toLowerCase().includes(aw.toLowerCase()) : anything],
           ["What medicines does the patient take long term?", med ? (a) => a.toLowerCase().includes(med.toLowerCase()) : anything],

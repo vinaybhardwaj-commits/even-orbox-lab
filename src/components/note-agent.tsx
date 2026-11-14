@@ -490,9 +490,10 @@ function Agent({ pack, sheet, noteCase, onSigned, onSeek, surgeon }: Props & { s
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ ...exRef.current, action: surgeon ? "finish" : "sign", sessionId: sessionIdRef.current, caseId, currentState: stateRef.current }),
       });
-      const data = await response.json() as { state?: NoteAgentState; error?: string };
+      const data = await response.json() as { state?: NoteAgentState; error?: string; emptyLine?: string };
       if (!response.ok || !data.state) throw new Error(data.error ?? "The note could not be signed.");
       stopListening();
+      if (surgeon && data.emptyLine) say(data.emptyLine);
       queueRef.current = [];
       stateRef.current = data.state;
       setState(data.state);
@@ -571,14 +572,14 @@ function Agent({ pack, sheet, noteCase, onSigned, onSeek, surgeon }: Props & { s
                 key={slot.id}
                 title={`${SLOT_LABELS[slot.id] ?? slotLabel(slot)}: ${status}`}
                 className={`inline-flex min-h-8 items-center gap-1 rounded-full border px-2.5 py-1.5 text-[11px] font-semibold ${
-                  status === "empty"
+                  status === "empty" || status === "left"
                     ? "border-zinc-200 bg-zinc-50 text-zinc-400"
                     : status === "denied"
                       ? "border-amber-300 bg-amber-50 text-amber-800"
                       : "border-emerald-300 bg-emerald-50 text-emerald-800"
                 }`}
               >
-                {status !== "empty" ? <Check className="size-3" /> : null}
+                {status !== "empty" && status !== "left" ? <Check className="size-3" /> : null}
                 {SLOT_LABELS[slot.id] ?? slotLabel(slot)}
               </span>
             );

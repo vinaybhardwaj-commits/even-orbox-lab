@@ -11,6 +11,7 @@ import {
   layoutDraft,
   unresolvedConflicts,
   type BeatSheet,
+  type BeatSlot,
   type NoteAgentState,
   type SlotStatus,
 } from "@/lib/note-agent";
@@ -36,8 +37,8 @@ import {
 } from "@/lib/note-agent/extras";
 import { classifyReply } from "@/lib/note-agent/reply";
 import { classifierName, isAnswer as judgeAnswer, modelAnswer, modelRoute, rulesAnswer } from "@/lib/note-agent/answer";
-import { isFiller } from "@/lib/note-agent/extras";
-import { acceptProposals, answerText, fieldStates, PLAIN_FIRST, filmCandidates, nextFieldQuestion, openingLine, preload, preopDiagnosis, recordCandidates, resolveSurgeonSheet, surgeonFacts, withOverlay, type Overlay, type SurgeonFacts } from "@/lib/note-agent/surgeon";
+import { isFiller, openProposals } from "@/lib/note-agent/extras";
+import { acceptOne, acceptProposals, answerText, complicationsQuestion, guardReply, isGuardWordText, twinOf, fieldStates, PLAIN_FIRST, filmCandidates, nextFieldQuestion, openingLine, preload, preopDiagnosis, recordCandidates, resolveSurgeonSheet, surgeonFacts, withOverlay, type Overlay, type SurgeonFacts } from "@/lib/note-agent/surgeon";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { NoteSeed } from "@/lib/case-types";
@@ -48,7 +49,7 @@ import { asksOf, splitView, viewFor } from "@/lib/note-agent/session";
 export const runtime = "nodejs";
 
 const LAP_AGE = 73;
-const VALID_STATUSES = new Set<SlotStatus>(["empty", "asked", "heard", "affirmed", "denied"]);
+const VALID_STATUSES = new Set<SlotStatus>(["empty", "asked", "heard", "affirmed", "denied", "left"]);
 
 const MAX_TEXT = 4000;
 const MAX_SESSION_ID = 100;
@@ -290,6 +291,16 @@ async function applyOnce(body: RequestBody, sessionId: string, context: Context)
   /** The next question of the field list (surgeon mode) or of the sheet's own rules. */
   const upNext = (state: NoteAgentState) => (surgeon ? nextFieldQuestion(machineSheet, state, withUnplaced(context.candidates, state), surgeon.facts) : nextQuestion(machineSheet, state, withUnplaced(context.candidates, state)));
 
+  /** The words of a question. Complications with a Hospital OT note line waiting: the line is read out, to accept or to answer. */
+  const questionLine = (slot: BeatSlot | null | undefined, state: NoteAgentState): string | null => {
+    if (!slot?.mouth.say) return null;
+    if (surgeon && slot.id === "complications") {
+      const first = openProposals(withUnplaced(context.candidates, state), state).bySlot[slot.id]?.find((item) => item.source === "ot_note");
+      if (first) return complicationsQuestion(first.text);
+    }
+    return slot.mouth.say;
+  };
+
   if (body.action === "open") {
     if (!surgeon) return bad("open is for the surgeon note");
     // The record goes in the note first; then the first question. A question already waiting is repeated, not counted again.
@@ -298,7 +309,7 @@ async function applyOnce(body: RequestBody, sessionId: string, context: Context)
     const question = waiting ?? upNext(opened);
     if (question && question !== waiting) opened = markAsked(opened, question);
     if (opened !== baseState && !(await persist(opened, priorText))) return null;
-    return Response.json({ state: opened, say: question?.mouth.say ?? null, mode: "keyword", ...surgeonView(context, opened) });
+    return Response.json({ state: opened, say: questionLine(question, opened), mode: "keyword", ...surgeonView(context, opened) });
   }
 
   if (body.action === "pick") {
@@ -331,7 +342,9 @@ async function applyOnce(body: RequestBody, sessionId: string, context: Context)
       compiledVisualList: compileVisualList(machineSheet, closing, priorText),
     };
     if (!(await persist(signed, priorText))) return null;
-    return Response.json({ state: signed, say: null, mode: "signed", ...surgeonView(context, signed) });
+    // The finish step names the fields left empty, in one line.
+    const empty = surgeon && body.action === "finish" ? fieldStates(machineSheet, signed, withUnplaced(context.candidates, signed), surgeon.facts).filter((field) => field.status !== "note").map((field) => field.label) : [];
+    return Response.json({ state: signed, say: null, mode: "signed", ...(empty.length ? { empty, emptyLine: `Left empty: ${empty.join(", ")}.` } : {}), ...surgeonView(context, signed) });
   }
 
   const slotQuestions = bySlot(machineSheet) && machineSheet.id !== LAP_SHEET_ID;
@@ -344,6 +357,8 @@ async function applyOnce(body: RequestBody, sessionId: string, context: Context)
         if (!candidate) return bad("That sentence is not in this record");
         edited = insertCandidate(machineSheet, baseState, candidate, body.slot ?? null);
       } else if (body.action === "edit") {
+        // Reply words (same, yes, hmm) are never a sentence of the note.
+        if (surgeon && isGuardWordText(body.text ?? "")) return bad("State the words of the sentence");
         edited = editLine(machineSheet, baseState, body.lineId ?? "", body.text ?? "", body.expectedText ?? "");
       } else {
         edited = removeLine(machineSheet, baseState, body.lineId ?? "");
@@ -368,18 +383,41 @@ async function applyOnce(body: RequestBody, sessionId: string, context: Context)
     // The button opens with the first question the record cannot answer. A question already waiting is repeated, not counted again.
     if (!slotQuestions) return Response.json({ state: baseState, say: null, mode: "keyword" });
     const waiting = baseState.pendingQuestionSlot ? machineSheet.slots.find((slot) => slot.id === baseState.pendingQuestionSlot) : null;
-    if (waiting?.mouth.say) return Response.json({ state: baseState, say: waiting.mouth.say, mode: "keyword" });
+    if (waiting?.mouth.say) return Response.json({ state: baseState, say: questionLine(waiting, baseState), mode: "keyword" });
     const question = upNext(baseState);
     if (!question?.mouth.say) return Response.json({ state: baseState, say: null, mode: "keyword", ...surgeonView(context, baseState) });
     const asked = markAsked(baseState, question);
     if (!(await persist(asked, priorText))) return null;
-    return Response.json({ state: asked, say: question.mouth.say, mode: "keyword" });
+    return Response.json({ state: asked, say: questionLine(question, asked), mode: "keyword" });
   }
 
   const latestCommit = body.text?.trim();
   if (!latestCommit) return bad("A committed speech segment is required");
   // The cap is per session (per person), not per case.
   if (mine.commits >= MAX_COMMITS) return bad("Too many lines in this session", 413);
+  // The one guard: a reply made only of pointer, acceptance or filler words is never a field's text (surgeon note, typed or voice, model on or off).
+  const guarded = surgeon && baseState.pendingQuestionSlot ? machineSheet.slots.find((item) => item.id === baseState.pendingQuestionSlot) : null;
+  if (surgeon && guarded) {
+    const candidates = withUnplaced(context.candidates, baseState);
+    const proposal = (openProposals(candidates, baseState).bySlot[guarded.id] ?? []).length > 0;
+    const guard = guardReply(guarded, latestCommit, { twin: twinOf(machineSheet, baseState, surgeon.facts, guarded.id), proposal });
+    if (guard.act === "ask" && (baseState.askedTimes ?? 1) < 2) {
+      const again: NoteAgentState = { ...baseState, askedTimes: 2 };
+      if (!(await persist(again, priorText))) return null;
+      return Response.json({ state: again, say: guard.say, mode: "keyword", ...surgeonView(context, again) });
+    }
+    if (guard.act !== "pass") {
+      // The answer goes in, or the field is left empty after the second reply with no content; then the next question.
+      let done: NoteAgentState;
+      if (guard.act === "store") done = answerQuestion(machineSheet, baseState, guard.text);
+      else if (guard.act === "accept") done = acceptOne(machineSheet, baseState, candidates, guarded.id);
+      else done = { ...baseState, pendingQuestionSlot: null, askedTimes: undefined, slots: { ...baseState.slots, [guarded.id]: "left" } };
+      const following = nextFieldQuestion(machineSheet, done, withUnplaced(context.candidates, done), surgeon.facts);
+      if (following) done = markAsked(done, following);
+      if (!(await persist(done, priorText, 1))) return null;
+      return Response.json({ state: done, say: questionLine(following, done), mode: "keyword", ...surgeonView(context, done) });
+    }
+  }
   // Filler ("okay", "one second") is nothing for a note: dropped, and a waiting question keeps waiting.
   const pendingNow = machineSheet.slots.find((slot) => slot.id === baseState.pendingQuestionSlot);
   // With a model, the model reads the reply; without one the rules do.
@@ -410,7 +448,7 @@ async function applyOnce(body: RequestBody, sessionId: string, context: Context)
       if (!(await persist(again, priorText))) return null;
       return Response.json({ state: again, say: "State the diagnosis.", mode: "keyword", ...surgeonView(context, again) });
     }
-    const left: NoteAgentState = { ...baseState, pendingQuestionSlot: null, askedTimes: undefined, slots: { ...baseState.slots, [pendingSlot.id]: "asked" } };
+    const left: NoteAgentState = { ...baseState, pendingQuestionSlot: null, askedTimes: undefined, slots: { ...baseState.slots, [pendingSlot.id]: "left" } };
     if (!(await persist(left, priorText))) return null;
     return Response.json({ state: left, say: null, mode: "keyword", ...surgeonView(context, left) });
   }
@@ -495,8 +533,8 @@ async function applyOnce(body: RequestBody, sessionId: string, context: Context)
   const selectedGap = machineSheet.slots.find((slot) => slot.id === selectedGapId) ?? null;
   // Typed chat: a reply that was not the answer gets the waiting question again, so the chat always has a next line.
   // A reply that was not the answer gets the waiting question once more (typed chat and voice); the second reply is stored as given.
-  const again = !selectedGap && surgeon && nextState.pendingQuestionSlot ? (machineSheet.slots.find((slot) => slot.id === nextState.pendingQuestionSlot)?.mouth.say ?? null) : null;
-  const say = selectedGap?.mouth.say ?? again;
+  const again = !selectedGap && surgeon && nextState.pendingQuestionSlot ? questionLine(machineSheet.slots.find((slot) => slot.id === nextState.pendingQuestionSlot), nextState) : null;
+  const say = questionLine(selectedGap, nextState) ?? again;
   if (again) nextState = { ...nextState, askedTimes: Math.max(2, (nextState.askedTimes ?? 1) + 1) };
   if (say && selectedGap && nextState.questionsAsked < machineSheet.policy.max_gap_questions_per_session) {
     nextState = {
