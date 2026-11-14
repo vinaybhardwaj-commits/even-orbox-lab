@@ -1,7 +1,7 @@
 import type { CasePack } from "@/lib/case-types";
 import { childAge, icuPlanned, riskFor, type RiskContext } from "@/lib/risk";
 import { THRESHOLD, wandererFor } from "@/lib/wanderer";
-import { inputsAt, minutesUnder65, momentOf, packAsOf, riskContextAt } from "./asof";
+import { inputsAt, minutesUnder65Exact, momentOf, packAsOf, riskContextAt } from "./asof";
 
 // Recommendation lines of the Watch zone. Seeded from .bc/triggers-draft.json. V ratified T1 to T4 on 13 Nov 2026.
 // An entry with ratified: false never shows, except on the /dev route with ?draft=1.
@@ -58,11 +58,12 @@ export const TRIGGERS: Trigger[] = [
     // MAP under 65 for N minutes or more in total, N = MAP_UNDER_65_MINUTES.
     when: (pack, now) => {
       const view = packAsOf(pack, now);
-      const min = minutesUnder65(view, momentOf(pack, now));
+      // The measured minutes are compared as they are; the screen rounds them.
+      const min = minutesUnder65Exact(view, momentOf(pack, now));
       return min !== null && min >= MAP_UNDER_65_MINUTES ? { min } : null;
     },
-    line: (data) => `MAP was under 65 for ${data.min} minutes. Check urine output and creatinine.`,
-    basis: (data) => `${data.min} minutes of measured MAP under 65 mmHg`,
+    line: (data) => `MAP was under 65 for ${Math.round(data.min)} minutes. Check urine output and creatinine.`,
+    basis: (data) => `${Math.round(data.min)} minutes of measured MAP under 65 mmHg`,
   }),
   entry<{ ebl: number }>({
     id: "T4",

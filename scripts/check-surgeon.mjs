@@ -7,12 +7,13 @@ import { spawn } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
+import { createServer } from "node:http";
 import { launch } from "./ui-text.mjs";
 
 const root = process.cwd();
 const port = Number(process.env.PORT ?? 43512);
 const url = `http://127.0.0.1:${port}`;
-const casesDir = process.env.SURGEON_CASES ?? join(homedir(), "eta-data/orbox-staging/demo-scores/cases");
+const casesDir = process.env.SURGEON_CASES ?? join(homedir(), "eta-data/orbox-staging/demo-three/cases");
 const IDS = ["x7TDbyB4H9FOgRwUZDWl", "open-maxfac-hyled", "ot3-20261111-case1", "ot3-20261111-case2"];
 const work = mkdtempSync(join(tmpdir(), "orbox-surgeon-"));
 const priv = join(work, "private");
@@ -26,11 +27,11 @@ let server = null;
 let failed = 0;
 const killServer = () => { if (server) { try { process.kill(-server.pid); } catch { /* gone */ } server = null; } };
 /** A fresh server with an empty note store: a saved note stays saved, so each phase starts its own. */
-async function boot(tag) {
+async function boot(tag, extra = {}) {
   killServer();
   server = spawn("npx", ["next", "start", "-p", String(port), "-H", "127.0.0.1"], {
     cwd: root, detached: true, stdio: "ignore",
-    env: { ...process.env, ORBOX_PRIVATE_CASES_DIR: priv, ORBOX_NOTE_STORE_DIR: join(work, `store-${tag}`), ORBOX_SURGEON_DEV: "1", NOTE_ANSWER_MODEL_OFF: "1", JEV_API_KEY: "" },
+    env: { ...process.env, ORBOX_PRIVATE_CASES_DIR: priv, ORBOX_NOTE_STORE_DIR: join(work, `store-${tag}`), ORBOX_SURGEON_DEV: "1", NOTE_ANSWER_MODEL_OFF: "1", JEV_API_KEY: "", ...extra },
   });
   await new Promise((r) => setTimeout(r, 1500));
   for (let i = 0; i < 120; i += 1) {
@@ -201,6 +202,77 @@ await check("browser: /dev/surgeon-note shows the first line, types an answer, s
     }
   } finally { await browser.close(); }
 });
+
+// ---- fix4: R69 opening saves nothing, R70 the reply is the answer, asked at most twice, film proposals --------------------------------------------------------
+await boot("e");
+await check("R69: opening the Surgeon note saves nothing the other surfaces read; a typed line does", async () => {
+  const id = "ot3-20261111-case2";
+  const base = { sessionId: "surgeon-r69", caseId: id, surgeon: true, mode: "type" };
+  await post({ ...base, action: "open" });
+  const plain = await (await fetch(`${url}/api/note-agent?caseId=${id}&sessionId=risk-block`)).json();
+  assert.equal(plain.saved, false, "opening saved a note");
+  await post({ ...base, text: "Blood loss 300 mL." });
+  const after = await (await fetch(`${url}/api/note-agent?caseId=${id}&sessionId=risk-block`)).json();
+  assert.equal(after.saved, true, "a typed line is a saved line");
+});
+await check("R70: the reply is the answer to the field, in the surgeon's words: 'same as pre-op' copies the diagnosis, '400 millilitres' is 400 mL, a plain finding is the finding", async () => {
+  const id = "ot3-20261111-case1";
+  const base = { sessionId: "surgeon-r70", caseId: id, surgeon: true, mode: "type" };
+  let reply = (await post({ ...base, action: "open" })).json;
+  const said = { postop_diagnosis: "same as pre-op", blood_loss: "about 400 millilitres", findings: "A small polyp on the left side", steps: "Cut it out and closed", anaesthesia: "GA with a tube" };
+  const seen = [];
+  for (let guard = 0; reply.state.pendingQuestionSlot && guard < 40; guard += 1) {
+    const slot = reply.state.pendingQuestionSlot;
+    seen.push(slot);
+    const text = said[slot] ?? "Nothing special here";
+    const res = await post({ ...base, text });
+    assert.equal(res.status, 200);
+    assert.notEqual(res.json.state.pendingQuestionSlot, slot, `${slot}: the reply "${text}" was not taken as the answer`);
+    const line = res.json.state.lines.find((l) => l.slot === slot);
+    assert.ok(line, `${slot}: no line`);
+    if (slot === "blood_loss") assert.ok(/400 mL/.test(line.text), `blood loss line: ${line.text}`);
+    if (slot === "postop_diagnosis") assert.ok(!/same as/i.test(line.text) && line.text.length > 4, `post-operative diagnosis line: ${line.text}`);
+    if (slot === "findings") assert.ok(/polyp/i.test(line.text), `findings line: ${line.text}`);
+    reply = res.json;
+  }
+  assert.ok(seen.length > 0, "the agent asked nothing on a case with gaps");
+  assert.ok(Object.keys(said).filter((slot) => seen.includes(slot)).length >= 2, `too few of the planned plain replies were used (asked: ${seen.join(",")})`);
+});
+await check("R70: where the film shows the thing asked (a plate with screws) it is a proposal with its film time; the agent does not ask for it", async () => {
+  const id = "open-maxfac-hyled";
+  const opened = (await post({ sessionId: "surgeon-r70-film", caseId: id, surgeon: true, mode: "type", action: "open" })).json;
+  const field = opened.fields.find((f) => f.id === "implants");
+  assert.ok(field, "no implants field");
+  assert.equal(field.status, "proposal", `implants field is ${field.status}`);
+  const asked = [];
+  let reply = opened;
+  for (let guard = 0; reply.state.pendingQuestionSlot && guard < 40; guard += 1) { asked.push(reply.state.pendingQuestionSlot); reply = (await post({ sessionId: "surgeon-r70-film", caseId: id, surgeon: true, mode: "type", text: "Nothing special here" })).json; }
+  assert.ok(!asked.some((slot) => /implant/i.test(slot)), `the agent asked about implants: ${asked}`);
+});
+
+// A model route that cannot read: replies are judged by the rules, a reply that is not an answer is asked once more, the second reply is stored as given.
+const mute = createServer((req, res) => { req.resume(); req.on("end", () => { res.statusCode = 503; res.end("{}"); }); });
+await new Promise((resolve) => mute.listen(0, "127.0.0.1", resolve));
+await boot("f", { NOTE_ANSWER_MODEL_OFF: "", LLM_POOL_URL: `http://127.0.0.1:${mute.address().port}/v1`, LLM_POOL_TOKEN: "x", NOTE_ANSWER_CLASSIFIER: "rules" });
+await check("R70: a question is asked at most twice; the second reply is stored as given and the agent moves on", async () => {
+  const id = "ot3-20261111-case1";
+  const base = { sessionId: "surgeon-r70-twice", caseId: id, surgeon: true, mode: "type" };
+  const opened = (await post({ ...base, action: "open" })).json;
+  const slot = opened.state.pendingQuestionSlot;
+  assert.ok(slot, "no first question");
+  const vague = "hmm it was the usual sort of thing here I think";
+  const first = (await post({ ...base, text: vague })).json;
+  let times = 1;
+  if (first.state.pendingQuestionSlot === slot) {
+    times += 1;
+    assert.equal(first.say, opened.say, "the second asking is the same question");
+    const second = (await post({ ...base, text: vague })).json;
+    assert.notEqual(second.state.pendingQuestionSlot, slot, "the question was asked a third time");
+    assert.ok(second.state.lines.some((l) => l.slot === slot && l.text.toLowerCase().includes("usual sort")), "the second reply is not stored as given");
+  }
+  assert.ok(times <= 2);
+});
+mute.close();
 
 stop();
 console.log(failed ? `${failed} failed` : "all passed");

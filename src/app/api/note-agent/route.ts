@@ -35,7 +35,9 @@ import {
   type NoteLineEx,
 } from "@/lib/note-agent/extras";
 import { classifyReply } from "@/lib/note-agent/reply";
-import { acceptProposals, answerText, fieldStates, nextFieldQuestion, openingLine, preload, recordCandidates, resolveSurgeonSheet, surgeonFacts, withOverlay, type Overlay, type SurgeonFacts } from "@/lib/note-agent/surgeon";
+import { classifierName, isAnswer as judgeAnswer, modelAnswer, modelRoute, rulesAnswer } from "@/lib/note-agent/answer";
+import { isFiller } from "@/lib/note-agent/extras";
+import { acceptProposals, answerText, fieldStates, filmCandidates, nextFieldQuestion, openingLine, preload, preopDiagnosis, recordCandidates, resolveSurgeonSheet, surgeonFacts, withOverlay, type Overlay, type SurgeonFacts } from "@/lib/note-agent/surgeon";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { NoteSeed } from "@/lib/case-types";
@@ -121,7 +123,8 @@ async function contextFor(caseId: string | null | undefined, surgeon = false, ov
     const records = recordCandidates(resolved.sheet, facts);
     // The record's sentences replace the two summary proposals the plain sheet makes from the same facts.
     const base = (await candidatesFor(caseId, resolved.sheet, found.seed, found.manifest)).filter((candidate) => candidate.id !== "mprocedure" && candidate.id !== "mteam");
-    return { sheet: resolved.sheet, noteCase: resolved.noteCase, storeKey: resolved.storeKey, simulated: resolved.simulated, seed: found.seed, candidates: [...base, ...records], surgeon: { facts, records } };
+    const film = filmCandidates(resolved.sheet, pack?.captions?.cues);
+    return { sheet: resolved.sheet, noteCase: resolved.noteCase, storeKey: resolved.storeKey, simulated: resolved.simulated, seed: found.seed, candidates: [...base, ...records, ...film], surgeon: { facts, records } };
   }
   return { sheet: resolved.sheet, noteCase: resolved.noteCase, storeKey: resolved.storeKey, simulated: resolved.simulated, seed: found.seed, candidates: await candidatesFor(caseId, resolved.sheet, found.seed, found.manifest) };
 }
@@ -212,7 +215,8 @@ export async function GET(request: Request) {
     state: view,
     ...surgeonView(context, view),
     // True when a note was saved for this case; false when the state is the start of a new one (the risk block reads only a saved note).
-    saved: Boolean(stored),
+    // Opening the note writes the record's lines into it; that is not a saved note. Saved means the surgeon signed, answered or typed a line.
+    saved: Boolean(stored) && (stored!.state.signed || stored!.touched === true || (stored!.commits ?? 0) > 0),
     speech: {
       realtime: Boolean(process.env.ELEVENLABS_API_KEY),
       tts: Boolean(process.env.ELEVENLABS_API_KEY),
@@ -272,9 +276,9 @@ async function applyOnce(body: RequestBody, sessionId: string, context: Context)
   const baseState = stored ? viewFor(stored.state, mine) : safeClientState(context, body.currentState);
   const priorText = stored?.committedText ?? "";
   /** Writes this session's view as the note (false: the note moved on, nothing written). */
-  const persist = (view: NoteAgentState, committedText: string, committed = 0) => {
+  const persist = (view: NoteAgentState, committedText: string, committed = 0, touches = committed > 0) => {
     const { state, asks } = splitView(view, stored, sessionId, committed);
-    return saveSession(key, { state, committedText, commits: (stored?.commits ?? 0) + committed, asks }, expected, durable);
+    return saveSession(key, { state, committedText, commits: (stored?.commits ?? 0) + committed, asks, ...(stored?.touched || touches || view.signed ? { touched: true } : {}) }, expected, durable);
   };
 
   // A signed note is closed: nothing changes.
@@ -309,7 +313,7 @@ async function applyOnce(body: RequestBody, sessionId: string, context: Context)
     if (!option || baseState.signed || typeof body.slot !== "string") return Response.json({ error: "That value cannot be picked" }, { status: 400 });
     const picked: NoteAgentState = { ...baseState, picks: { ...baseState.picks, [body.slot]: option.index } };
     picked.draftNote = layoutDraft(machineSheet, picked);
-    if (!(await persist(picked, priorText))) return null;
+    if (!(await persist(picked, priorText, 0, true))) return null;
     return Response.json({ state: picked, say: null, mode: "keyword" });
   }
 
@@ -343,7 +347,7 @@ async function applyOnce(body: RequestBody, sessionId: string, context: Context)
       } else {
         edited = removeLine(machineSheet, baseState, body.lineId ?? "");
       }
-      if (!(await persist(edited, priorText))) return null;
+      if (!(await persist(edited, priorText, 0, true))) return null;
       return Response.json({ state: edited, say: null, mode: "keyword" });
     } catch (error) {
       if (error instanceof NoteStaleError) return bad(error.message, 409);
@@ -377,7 +381,18 @@ async function applyOnce(body: RequestBody, sessionId: string, context: Context)
   if (mine.commits >= MAX_COMMITS) return bad("Too many lines in this session", 413);
   // Filler ("okay", "one second") is nothing for a note: dropped, and a waiting question keeps waiting.
   const pendingNow = machineSheet.slots.find((slot) => slot.id === baseState.pendingQuestionSlot);
-  const kind = slotQuestions ? await classifyReply(machineSheet, baseState, latestCommit) : "dictation";
+  // With a model, the model reads the reply; without one the rules do.
+  const judge: typeof judgeAnswer = classifierName() === "rules" && modelRoute() !== null ? async (...args) => { try { return await modelAnswer(...args); } catch { return rulesAnswer(...args); } } : judgeAnswer;
+  let kind = slotQuestions ? await classifyReply(machineSheet, baseState, latestCommit, judge) : "dictation";
+  // The surgeon's reply to the question just asked IS the answer to that field, whatever its wording. A question is asked at most twice: the second reply is
+  // stored as given and the agent moves on. Without a model every reply that says something is taken as the field's text at once.
+  const waitingSlot = surgeon && baseState.pendingQuestionSlot ? machineSheet.slots.find((item) => item.id === baseState.pendingQuestionSlot) : null;
+  if (waitingSlot) {
+    const second = (baseState.askedTimes ?? 1) >= 2;
+    const noModel = modelRoute() === null && classifierName() === "rules";
+    if (kind === "dictation" && (noModel || second)) kind = "answer";
+    else if (kind === "filler" && second && !isFiller(latestCommit)) kind = "answer";
+  }
   if (kind === "filler") return Response.json({ state: baseState, say: surgeon && typed ? (pendingNow?.mouth.say ?? null) : null, mode: "keyword", ...surgeonView(context, baseState) });
   const committedText = [priorText, latestCommit].filter(Boolean).join(" ");
   // On a slot sheet the words said after a question are filed under it only when they are an answer; any other words are placed by
@@ -385,7 +400,7 @@ async function applyOnce(body: RequestBody, sessionId: string, context: Context)
   const isAnswer = kind === "answer";
   const pendingSlot = machineSheet.slots.find((slot) => slot.id === baseState.pendingQuestionSlot);
   let nextState = isAnswer
-    ? answerQuestion(machineSheet, baseState, surgeon && pendingSlot ? answerText(pendingSlot, latestCommit) : latestCommit)
+    ? answerQuestion(machineSheet, baseState, surgeon && pendingSlot ? answerText(pendingSlot, latestCommit, surgeon ? preopDiagnosis(machineSheet, baseState, surgeon.facts) : null) : latestCommit)
     : keywordUpdate(machineSheet, baseState, latestCommit, committedText, slotQuestions);
   if (slotQuestions && !isAnswer) {
     const placed = nextState.lines.length !== baseState.lines.length || machineSheet.slots.some((slot) => nextState.slots[slot.id] !== baseState.slots[slot.id]);
@@ -464,7 +479,10 @@ async function applyOnce(body: RequestBody, sessionId: string, context: Context)
 
   const selectedGap = machineSheet.slots.find((slot) => slot.id === selectedGapId) ?? null;
   // Typed chat: a reply that was not the answer gets the waiting question again, so the chat always has a next line.
-  const say = selectedGap?.mouth.say ?? (surgeon && typed && nextState.pendingQuestionSlot ? (machineSheet.slots.find((slot) => slot.id === nextState.pendingQuestionSlot)?.mouth.say ?? null) : null);
+  // A reply that was not the answer gets the waiting question once more (typed chat and voice); the second reply is stored as given.
+  const again = !selectedGap && surgeon && nextState.pendingQuestionSlot ? (machineSheet.slots.find((slot) => slot.id === nextState.pendingQuestionSlot)?.mouth.say ?? null) : null;
+  const say = selectedGap?.mouth.say ?? again;
+  if (again) nextState = { ...nextState, askedTimes: Math.max(2, (nextState.askedTimes ?? 1) + 1) };
   if (say && selectedGap && nextState.questionsAsked < machineSheet.policy.max_gap_questions_per_session) {
     nextState = {
       ...nextState,

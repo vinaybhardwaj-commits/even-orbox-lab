@@ -33,6 +33,8 @@ const SAVED_NOTE = { state: { lines: [{ slot: "blood_loss", text: "Blood loss 18
 await context.route(/\/api\/note-agent\?/, (route) => route.fulfill({ json: SAVED_NOTE }));
 const page = await context.newPage();
 const perrors = [];
+const summaryBodies = [];
+page.on("request", (request) => { if (request.url().endsWith("/api/handover/summary") && request.method() === "POST") summaryBodies.push(request.postData() ?? ""); });
 page.on("pageerror", (e) => perrors.push(String(e)));
 await page.goto(base, { waitUntil: "networkidle" });
 
@@ -207,8 +209,19 @@ for (const id of cases) {
         const hadBreath = rowsTo.some((row) => row.etco2 != null && row.etco2 >= 10);
         const z3 = norm(zones.Z3);
         if (off && hadBreath) {
-          if (!/Off the ventilator since \d\d:\d\d/.test(z3)) fail(where, "F3 Z3 does not say the patient is off the ventilator");
-          if (!/Last on the ventilator at \d\d:\d\d/.test(z3)) fail(where, "F3 Z3 gives no time for the last values");
+          if (!/Off the ventilator since \d\d:\d\d\./.test(z3)) fail(where, "F3 Z3 does not say the patient is off the ventilator");
+          // R62: the last values come from the last minute in a machine mode (not Manual, not Standby), with that time.
+          const machine = [...rowsTo].reverse().find((row) => row.vent_mode && row.vent_mode !== "Manual" && row.vent_mode !== "Standby" && row.vent_state?.toLowerCase() !== "standby");
+          if (machine) {
+            const at = stampOf(t0, machine.t).slice(-5);
+            if (!z3.includes(`Last machine ventilation ${at}`)) fail(where, `R62 Z3 does not read "Last machine ventilation ${at}" (${z3.slice(0, 120)})`);
+            if (!new RegExp(`Mode ${machine.vent_mode.replace(/[+]/g, "\\+")}\\b`).test(z3)) fail(where, `R62 the last values are not in the mode of the last machine minute (${machine.vent_mode})`);
+            if (/Mode Manual\b/.test(z3)) fail(where, "R62 the last values come from Manual (the bag)");
+            const minute = rowsTo.filter((row) => row.t <= machine.t && row.t > machine.t - 60000 && row.vent_mode && row.vent_mode !== "Manual" && row.vent_mode !== "Standby");
+            const lastPpeak = [...minute].reverse().find((row) => row.ppeak)?.ppeak;
+            const shownPpeak = /Ppeak (\d+(?:\.\d+)?)/.exec(z3)?.[1];
+            if (lastPpeak !== undefined && shownPpeak !== undefined && Number(shownPpeak) !== lastPpeak) fail(where, `R62 Ppeak shows ${shownPpeak}, the last machine minute gives ${lastPpeak}`);
+          } else if (/Last machine ventilation/.test(z3)) fail(where, "R62 Z3 gives last machine values for a case that never ran in a machine mode");
           const tiles = await page.evaluate(() => [...document.querySelectorAll("[data-z3] [data-tile]")].map((el) => [el.getAttribute("data-tile"), el.closest("[data-off-ventilator]") !== null, el.textContent]));
           for (const [name, inside] of tiles) if (!inside) fail(where, `F3 ${name} shows as a value now`);
           const value = Number(/EtCO₂ (\d+)/.exec(tiles.map((x) => x[2]).join(" "))?.[1] ?? NaN);
@@ -267,24 +280,32 @@ for (const id of cases) {
         for (const [name, t] of [["Z1", z1], ["Z8", z8]]) if (!t.includes(norm(lastMove.ward)) || (lastMove.bed && !t.includes(norm(lastMove.bed)))) fail(where, `F4 ${name} does not show the present ward and bed (${lastMove.ward})`);
         for (const move of moves.slice(0, -1)) if (!full.some((t) => t.includes(norm(move.ward)))) fail(where, `F4 the stay in ${move.ward} is not a course row`);
       }
-      if (!/\d{1,2} [A-Z][a-z]{2} \d{4} \d\d:\d\d/.test(z1)) fail(where, "F4 the header does not show the date and time of now");
+      if (!/\d{1,2} [A-Z][a-z]{2} \d\d:\d\d/.test(z1) || /\d{1,2} [A-Z][a-z]{2} \d{4}/.test(z1)) fail(where, "F4 the header does not show the date and time of now as 11 Nov 12:08");
     }
   }
 
-  // R47: FiO2 marks. Each needs both values held for 60 s and a step of 5 points or more; drift gets none.
+  // R64: FiO2 marks are changes between plateaus. A plateau is a value held within 2 points for 60 s; two successive plateaus that differ by 5 points or more
+  // are a change, marked where the new plateau starts, however long the fall took. A short blip is no plateau.
   {
     await open(id, "Case end");
     const markTexts = await page.evaluate(() => [...document.querySelectorAll("[data-z3] [data-changes] li")].map((el) => el.textContent));
-    for (const mark of markTexts) for (const [, from, to] of mark.matchAll(/FiO₂ (\d+) to (\d+) %/g)) if (Math.abs(Number(to) - Number(from)) < 5) fail(`${id} R47`, `a FiO₂ mark of ${from} to ${to} is drift`);
-    // Independent check from the raw rows: every mark's from-value was held for 60 s before it.
-    const frames = pack.physio.filter((row) => row.vent_mode && row.vent_mode !== "Manual" && row.vent_state?.toLowerCase() !== "standby" && row.fio2 != null && row.t <= left);
-    const groups = [];
-    for (const row of frames) { const g = groups.at(-1); if (g && g.v === row.fio2) g.end = row.t; else groups.push({ v: row.fio2, start: row.t, end: row.t }); }
+    const frames = pack.physio.filter((row) => row.fio2 != null && row.vent_mode !== "Standby" && row.vent_state?.toLowerCase() !== "standby" && row.t <= left);
     const gap = Math.max(1000, Math.min(...frames.slice(1).map((row, i) => row.t - frames[i].t).filter((d) => d > 0), 10000));
-    const held = groups.filter((g) => g.end - g.start + gap >= 60000);
-    const wanted = held.flatMap((g, i) => (i > 0 && Math.abs(g.v - held[i - 1].v) >= 5 ? [`${Math.round(held[i - 1].v)} to ${Math.round(g.v)}`] : []));
-    const shown = [...markTexts].reverse().flatMap((mark) => [...mark.matchAll(/FiO₂ (\d+) to (\d+) %/g)].map((m) => `${m[1]} to ${m[2]}`));
-    if (wanted.length !== shown.length || wanted.some((w, i) => w !== shown[i])) fail(`${id} R47`, `FiO₂ marks ${JSON.stringify(shown)} but the raw rows give ${JSON.stringify(wanted)}`);
+    const plateaus = [];
+    for (let i = 0; i < frames.length;) {
+      let j = i; let lo = frames[i].fio2; let hi = lo;
+      while (j + 1 < frames.length && Math.max(hi, frames[j + 1].fio2) - Math.min(lo, frames[j + 1].fio2) <= 2) { j += 1; lo = Math.min(lo, frames[j].fio2); hi = Math.max(hi, frames[j].fio2); }
+      if (frames[j].t - frames[i].t + gap >= 60000) { const v = frames.slice(i, j + 1).map((row) => row.fio2).sort((x, y) => x - y); plateaus.push({ t: frames[i].t, v: v.length % 2 ? v[(v.length - 1) / 2] : (v[v.length / 2 - 1] + v[v.length / 2]) / 2 }); }
+      i = j + 1;
+    }
+    const wanted = plateaus.flatMap((pl, i) => (i > 0 && Math.abs(pl.v - plateaus[i - 1].v) >= 5 ? [`${stampOf(t0, pl.t).slice(-5)} ${Math.round(plateaus[i - 1].v)} to ${Math.round(pl.v)}`] : []));
+    const shown = [...markTexts].reverse().flatMap((mark) => [...mark.matchAll(/FiO₂ (\d+) to (\d+) %/g)].map((m) => `${/(\d\d:\d\d)/.exec(mark)?.[1]} ${m[1]} to ${m[2]}`));
+    if (wanted.length !== shown.length || wanted.some((w, i) => w !== shown[i])) fail(`${id} R64`, `FiO₂ marks ${JSON.stringify(shown)} but the plateaus of the raw rows give ${JSON.stringify(wanted)}`);
+    if (id.endsWith("case2")) {
+      // The cut from 95 % near 18:07 is marked; the 70 s blip near 18:52 is not.
+      if (!shown.some((mark) => /^18:(?:0[5-9]|1[0-2]) 9[3-6] to \d+$/.test(mark))) fail(`${id} R64`, `no FiO₂ mark for the cut from 95 % near 18:07 (${JSON.stringify(shown)})`);
+      if (shown.some((mark) => /^18:5\d /.test(mark))) fail(`${id} R64`, `a FiO₂ mark near 18:52 (${JSON.stringify(shown)})`);
+    }
   }
 
   // R49: the central line shows from the first CVP reading, not before.
@@ -345,6 +366,161 @@ for (const id of cases) {
     if (words.length) fail(where, "a summary sentence is over 20 words");
   }
   if (!seen) console.log(`F2 skipped for ${id}: no model text came back`);
+}
+
+
+// ---- fix4 ------------------------------------------------------------------------------------------------------------------------------------------
+const inRange = (v, lo, hi) => v != null && v >= lo && v <= hi;
+/** Exact minutes of measured MAP under 65 up to `until` (case ms), as the rule of the Handover reads it, with the pack's bounds. */
+function exactUnder65(pack, on, until) {
+  const rows = pack.physio.filter((row) => row.t >= on && row.t <= until);
+  const art = rows.flatMap((row) => (inRange(row.sys, 40, 260) && inRange(row.dia, 15, 140) && row.dia < row.sys && (row.abp_map == null || inRange(row.abp_map, 25, 170)) ? [{ t: row.t, v: row.abp_map ?? Math.round((row.sys + 2 * row.dia) / 3) }] : []));
+  const firstArt = art[0]?.t ?? Infinity;
+  const cuff = rows.flatMap((row) => (row.t < firstArt && inRange(row.nibp_sys, 50, 260) && inRange(row.nibp_dia, 20, 160) && row.nibp_dia < row.nibp_sys ? [{ t: row.t, v: row.nibp_map ?? Math.round((row.nibp_sys + 2 * row.nibp_dia) / 3) }] : []));
+  if (!art.length && !cuff.length) return null;
+  let ms = 0;
+  cuff.forEach((r, i) => { if (r.v < 65) ms += Math.min(300000, Math.max(0, (cuff[i + 1]?.t ?? Math.min(firstArt, until)) - r.t)); });
+  art.forEach((r, i) => { if (r.v < 65 && art[i + 1]) ms += Math.min(300000, art[i + 1].t - r.t); });
+  return ms / 60000;
+}
+
+// R63: T3 compares the measured minutes as they are (10 or more), not rounded. The FESS pack read as an adult (age 40) on a second viewer: a moment with 9.6 to 9.9
+// measured minutes shows no T3 line; a moment with 10.1 or more shows it.
+if (cases.includes("ot3-20261111-case1")) {
+  const { spawn } = await import("node:child_process");
+  const { mkdtempSync, symlinkSync, readdirSync, readFileSync, writeFileSync, mkdirSync: mk, rmSync } = await import("node:fs");
+  const { createServer } = await import("node:net");
+  const { tmpdir, homedir } = await import("node:os");
+  const casesDir = process.env.HANDOVER_CASES_DIR ?? join(homedir(), "eta-data/orbox-staging/demo-three/cases");
+  const id = "ot3-20261111-case1";
+  const work = mkdtempSync(join(tmpdir(), "orbox-age40-"));
+  mk(join(work, id));
+  for (const name of readdirSync(join(casesDir, id))) if (name !== "meta.json") symlinkSync(join(casesDir, id, name), join(work, id, name));
+  const meta = JSON.parse(readFileSync(join(casesDir, id, "meta.json"), "utf8"));
+  meta.record = { ...(meta.record ?? {}), age_years: 40 };
+  writeFileSync(join(work, id, "meta.json"), JSON.stringify(meta));
+  const port = await new Promise((resolve) => { const srv = createServer(); srv.listen(0, "127.0.0.1", () => { const p = srv.address().port; srv.close(() => resolve(p)); }); });
+  const server = spawn("npx", ["next", "start", "-p", String(port), "-H", "127.0.0.1"], { cwd: process.cwd(), env: { ...process.env, ORBOX_PRIVATE_CASES_DIR: work, LLM_POOL_URL: "", LLM_POOL_TOKEN: "", LLM_POOL_TOKEN_FILE: "" }, stdio: "ignore", detached: true });
+  const url = `http://127.0.0.1:${port}`;
+  try {
+    for (let i = 0; i < 60; i += 1) { try { if ((await fetch(`${url}/api/cases/${id}`)).ok) break; } catch { /* starting */ } await new Promise((r) => setTimeout(r, 500)); }
+    const pack = await (await fetch(`${url}/api/cases/${id}`)).json();
+    const left = pack.milestones.find((m) => m.kind === "table_empty")?.t_rel_ms ?? pack.physio.at(-1).t;
+    const on = pack.milestones.find((m) => m.kind === "patient_on_table")?.t_rel_ms ?? 0;
+    let under = null; let over = null;
+    for (let t = on + 60000; t <= left; t += 2000) {
+      const m = exactUnder65(pack, on, t);
+      if (m === null) continue;
+      if (!under && m >= 9.6 && m <= 9.9) under = t;
+      if (!over && m >= 10.1) over = t;
+    }
+    if (under === null || over === null) fail("R63", `the age-40 FESS pack has no moment with ${under === null ? "9.6 to 9.9" : "10.1 or more"} measured minutes under 65`);
+    const second = await context.newPage();
+    await second.goto(url, { waitUntil: "networkidle" });
+    await second.selectOption("#case-select", id);
+    await second.waitForSelector(`[data-handover][data-case="${id}"]`, { timeout: 20000 });
+    await second.getByRole("button", { name: "In theatre", exact: true }).click();
+    for (const [moment, expected] of [[under, false], [over, true]]) {
+      if (moment === null) continue;
+      await second.locator("[data-handover-playhead]").fill(String(Math.round(moment / 1000) * 1000));
+      await second.waitForTimeout(500);
+      const shown = await second.locator("[data-trigger=T3]").count();
+      if ((shown > 0) !== expected) fail("R63", `at ${(moment / 60000).toFixed(2)} min (${exactUnder65(pack, on, moment).toFixed(2)} measured minutes under 65) the T3 line is ${shown > 0 ? "shown" : "absent"}`);
+    }
+    await second.close();
+  } finally { try { process.kill(-server.pid); } catch { /* gone */ } rmSync(work, { recursive: true, force: true }); }
+}
+
+// R74: Z8 after theatre shows the Hospital OT note's orders and every later order entry or progress note that starts "POSTOPERATIVE ORDER", each under the time it was written, newest first, word for word.
+for (const id of cases) {
+  const pack = await (await page.request.get(`${base}/api/cases/${id}`)).json();
+  const t0 = pack.manifest.clock.t0;
+  const rec = pack.meta.record ?? {};
+  const note = rec.ot_note ?? {};
+  await open(id, "After theatre");
+  const now = await nowOf();
+  const abs = Date.parse(t0) + now;
+  const noteAt = Date.parse(/\d{4}-\d\d-\d\dT[\d:.]+(?:Z|[+-]\d\d:?\d\d)?/.exec(note.source ?? "")?.[0] ?? note.to ?? "");
+  const sets = [];
+  if (note.post_op_orders?.length && (!Number.isFinite(noteAt) || noteAt <= abs)) sets.push({ at: Number.isFinite(noteAt) ? noteAt : -Infinity, lines: note.post_op_orders });
+  const byTime = new Map();
+  for (const row of rec.course ?? []) {
+    const ms = Date.parse(row.at);
+    const isOrder = row.kind === "order" || (row.kind === "progress_note" && /^\s*post-?\s?operative orders?\b/i.test(row.text ?? ""));
+    if (!isOrder || ms > abs || (Number.isFinite(noteAt) && ms < noteAt) || !row.text) continue;
+    byTime.set(ms, [...(byTime.get(ms) ?? []), row.text.trim()]);
+  }
+  for (const [at, lines] of byTime) sets.push({ at, lines });
+  sets.sort((a, b) => b.at - a.at);
+  const z8 = norm(await page.locator("[data-zone=Z8]").innerText());
+  let from = 0;
+  for (const set of sets) {
+    const heading = set.at === -Infinity ? "Orders" : `Orders written ${stampOf(t0, set.at - Date.parse(t0))}`;
+    const index = z8.indexOf(heading, from);
+    if (index < 0) { fail(`${id} R74`, `Z8 has no "${heading}" in newest-first order`); continue; }
+    from = index + heading.length;
+    for (const line of set.lines) if (!z8.includes(norm(line))) fail(`${id} R74`, `Z8 does not show an order line word for word under ${heading}: "${norm(line).slice(0, 50)}"`);
+  }
+  if (!sets.length && /Orders written/.test(z8)) fail(`${id} R74`, "Z8 shows orders the record does not hold");
+}
+
+// R60 R61 R65 R68: the summary. Words only, one to six sentences, clock times as text, no figure the zones do not show, no zero, full names, short sentences, one time format.
+const summaryCases = process.env.HANDOVER_SUMMARY_CASES ? process.env.HANDOVER_SUMMARY_CASES.split(",") : cases;
+let summariesSeen = 0;
+for (const id of summaryCases) {
+  for (const moment of [{ stop: "In theatre", min: 30 }, { stop: "Case end" }, { stop: "After theatre" }]) {
+    const where = `${id} ${moment.stop}${moment.min ? ` ${moment.min} min` : ""} summary`;
+    summaryBodies.length = 0;
+    await open(id, moment.stop, moment.min);
+    const got = await page.waitForSelector("[data-summary]", { timeout: 45000 }).then(() => true).catch(() => false);
+    const zones = await zoneTexts();
+    const bodies = summaryBodies.map((text) => { try { return JSON.parse(text); } catch { return null; } }).filter(Boolean);
+    // R61: the facts sent hold no millisecond time; every time is clock text.
+    for (const body of bodies) {
+      const nums = [...JSON.stringify(body.facts).matchAll(/(?<![\d.:])\d{6,}(?![\d:])/g)].map((m) => m[0]);
+      if (nums.length) fail(where, `R61 the facts sent to the model hold a number of ${nums[0].length} digits (milliseconds)`);
+      if (/"t":/.test(JSON.stringify(body.facts))) fail(where, "R61 the facts sent to the model hold a time key t (case milliseconds)");
+      if (/"[a-z_]*":0[,}]/.test(JSON.stringify(body.facts))) fail(where, "R65 the facts sent to the model hold a zero");
+      if (/\d{4}-\d\d-\d\d/.test(JSON.stringify(body.facts))) fail(where, "R61 the facts sent to the model hold an ISO stamp");
+    }
+    if (!got) { console.log(`summary skipped for ${where}: no model text came back`); continue; }
+    summariesSeen += 1;
+    const summary = norm(await page.locator("[data-summary]").innerText());
+    if (/[{}\[\]]|\bnull\b|"answer"/.test(summary)) fail(where, `R60 the summary shows code: ${summary.slice(0, 60)}`);
+    const sentences = summary.split(/(?<=[.!?])\s+/).filter(Boolean);
+    if (sentences.length < 1 || sentences.length > 6) fail(where, `R60 the summary has ${sentences.length} sentences`);
+    for (const sentence of sentences) {
+      if (sentence.split(/\s+/).length > 20) fail(where, `R68 a summary sentence is over 20 words: "${sentence.slice(0, 50)}"`);
+      if (/\b(?:was|were|been)\s+(?:\w+ly\s+)?(?:done|given|performed|placed|started|stopped|taken|made)\b/i.test(sentence)) fail(where, `R68 a summary sentence is passive: "${sentence.slice(0, 50)}"`);
+      if (/(?<![\w])(?<!ventilator |heart |respiratory )rate\b/i.test(sentence)) fail(where, `R75 "rate" is not in full: "${sentence.slice(0, 50)}"`);
+      if (/lowest MAP(?! \(5-minute median\))/i.test(sentence)) fail(where, `R68 "Lowest MAP" without "(5-minute median)": "${sentence.slice(0, 50)}"`);
+      if (/Apgar|\bSAS\b/i.test(sentence) && /\bICU\b/.test(sentence)) fail(where, `R68 the ICU chance is tied to the score: "${sentence.slice(0, 50)}"`);
+      if (/\d{1,2}:\d\d:\d\d|\d{4}-\d\d-\d\d/.test(sentence)) fail(where, `R68 a time with seconds or an ISO stamp: "${sentence.slice(0, 50)}"`);
+    }
+    // R65: every figure of the summary is a figure the zones show; never a zero.
+    const shown = new Set([...Object.entries(zones).filter(([zone]) => zone !== "summary").map(([, text]) => text).join(" ").replace(/\b(\d{1,2}):(\d\d)\b/g, " $1:$2 ").matchAll(/\d{1,2}:\d\d|\d+(?:\.\d+)?/g)].map((m) => m[0].replace(/^0+(?=\d)/, "")));
+    for (const token of summary.replace(/\(5-minute median\)/g, "").matchAll(/\d{1,2}:\d\d|\d+(?:[.,]\d+)*/g)) {
+      const value = token[0].replace(/,/g, "").replace(/^0+(?=\d)/, "");
+      if (value === "0") fail(where, "R65 the summary states a zero");
+      else if (!shown.has(value) && !/^\d{1,2}:\d\d$/.test(value)) fail(where, `R65 the summary states ${value}, which no zone shows`);
+      else if (/^\d{1,2}:\d\d$/.test(value) && !shown.has(value)) fail(where, `R65 the summary states ${value}, which no zone shows`);
+    }
+  }
+}
+// R60: the default store holds only summaries written by this code and these rules, in words.
+{
+  const { readdirSync, readFileSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const dir = process.env.HANDOVER_STORE ?? join(tmpdir(), "orbox-handover-store-three-fix4-r4");
+  let files = [];
+  try { files = readdirSync(dir).filter((name) => name.endsWith(".json")); } catch { /* fresh store: nothing yet */ }
+  for (const name of files) {
+    const held = JSON.parse(readFileSync(join(dir, name), "utf8"));
+    const ok = held.code === "three-fix4" && held.rules === 4 && Array.isArray(held.sentences) && held.sentences.length >= 1 && held.sentences.length <= 6 && held.sentences.every((line) => typeof line === "string" && /[A-Za-z]/.test(line) && !/[{}\[\]]|\bnull\b|"answer"/.test(line)) && held.sentences.join(" ").split(/\s+/).length >= 3;
+    if (!ok) fail("R60 store", `${name} holds no version or a summary that is not words`);
+  }
+  if (summariesSeen > 0 && files.length === 0 && !process.env.HANDOVER_STORE_FRESH) fail("R60 store", `no summary was stored in ${dir}`);
+  console.log(`R60: ${files.length} stored summaries checked in ${dir}`);
 }
 
 if (perrors.length) failures.push(`page errors: ${perrors.slice(0, 3).join(" | ")}`);

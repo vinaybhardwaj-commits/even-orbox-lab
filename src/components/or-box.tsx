@@ -537,21 +537,14 @@ type Lane = {
 const LANE_BY_KIND: Record<string, { label: string; color: string; hatched?: boolean }> = {
   field: { label: "FIELD", color: "bg-cyan-300" },
   documentation: { label: "DOCUMENTATION", color: "bg-sky-300" },
-  device: { label: "DEVICE", color: "bg-rose-300" },
   physio: { label: "VITALS EVENT", color: "bg-red-300" },
-  process: { label: "PROCESS", color: "bg-emerald-300" },
   phase: { label: "PHASE", color: "bg-zinc-300" },
-  obstructed: { label: "FIELD VIEW", color: "bg-amber-300", hatched: true },
-  gap: { label: "NOT RECORDED", color: "bg-zinc-500", hatched: true },
-  capture_gap: { label: "NOT RECORDED", color: "bg-zinc-500", hatched: true },
 };
-// Roof-camera signals are not shown in clinical views.
-const HIDDEN_KINDS = new Set(["door", "swap"]);
+// The time line shows clinical lanes only: roof-camera signals, the capture and the device records are not lanes.
+const HIDDEN_KINDS = new Set(["door", "swap", "process", "device", "gap", "capture_gap", "obstructed"]);
 const NONE_LANES: { label: string; kinds: string[]; color: string; hatched?: boolean }[] = [
   { label: "ALARMS", kinds: ["device"], color: "bg-rose-300" },
   { label: "SPEECH", kinds: [], color: "bg-emerald-300" },
-  { label: "PROCESS", kinds: ["process"], color: "bg-sky-300" },
-  { label: "CAPTURE GAPS", kinds: ["gap", "capture_gap"], color: "bg-zinc-500", hatched: true },
 ];
 
 function speechItems(pack: CasePack) {
@@ -566,30 +559,12 @@ function speechItems(pack: CasePack) {
 
 const milestoneItems = (pack: CasePack) => pack.milestones.map((item) => ({ id: item.id, t_start: item.t_rel_ms, t_end: item.t_rel_ms, label: item.label }));
 
-/** Room-clock milestones ride on the PROCESS lane, which is created when only milestones fill it. */
+/** Room-clock milestones (patient on the table, table empty) ride on their own lane. */
 function buildLanes(pack: CasePack): Lane[] {
   const lanes = buildEventLanes(pack);
-  addDeviceLane(pack, lanes);
   const marks = milestoneItems(pack);
   if (!marks.length) return lanes;
-  const process = lanes.find((lane) => lane.label === "PROCESS");
-  if (process) {
-    process.items = [...process.items, ...marks].sort((a, b) => a.t_start - b.t_start);
-    return lanes;
-  }
-  return [...lanes, { label: "PROCESS", color: "bg-emerald-300", items: marks }];
-}
-
-/** Technical notices (lead off, sensor off) and device state changes on one dim DEVICE lane. */
-function addDeviceLane(pack: CasePack, lanes: Lane[]) {
-  const items = [
-    ...(pack.inops ?? []).map((item) => ({ id: item.id, t_start: item.t_start, t_end: item.t_end, label: item.label, title: [stampAt(pack.manifest.clock.t0, item.t_start), item.label, item.code ? `code ${item.code}` : ""].filter(Boolean).join(" · ") })),
-    ...(pack.deviceStates ?? []).map((item) => ({ id: item.id, t_start: item.t, t_end: item.t, label: item.label })),
-  ].sort((a, b) => a.t_start - b.t_start);
-  if (!items.length) return;
-  const existing = lanes.find((lane) => lane.label === "DEVICE");
-  if (existing) existing.items = [...existing.items, ...items].sort((a, b) => a.t_start - b.t_start);
-  else lanes.push({ label: "DEVICE", color: "bg-zinc-400", dim: true, items });
+  return [...lanes, { label: "THEATRE", color: "bg-emerald-300", items: marks }];
 }
 
 function buildEventLanes(full: CasePack): Lane[] {
@@ -824,7 +799,7 @@ function BlendedTimeline({ pack, playhead, onSeek, tall = false, speechView }: {
       </div>
       {(lines.length > 0 || pack.video.kind === "none") && <div className="flex min-h-9 min-w-0 items-center gap-2 overflow-hidden border-t border-zinc-800 px-3 py-2" data-now-strip>
         <Mic2 className={`size-3 ${activeTranscript ? "text-emerald-300" : "text-zinc-700"}`} />
-        <span className="font-mono text-[8px] font-bold uppercase tracking-widest text-zinc-600">Even Scribe</span>
+        <span className="font-mono text-[8px] font-bold uppercase tracking-widest text-zinc-600">In the room</span>
         {activeTranscript ? <p className="min-w-0 flex-1 truncate text-[10px] text-zinc-300"><span className="mr-2 font-mono font-bold text-emerald-300">{speakerLabel(activeTranscript.role) ? `${speakerLabel(activeTranscript.role)} NOW` : "NOW"}</span>{englishText(activeTranscript)}</p> : <p className="text-[10px] text-zinc-700">{clinicalOnly ? "No clinical speech at this minute" : "No speaker at this minute"}</p>}
       </div>}
     </div>
@@ -834,7 +809,7 @@ function BlendedTimeline({ pack, playhead, onSeek, tall = false, speechView }: {
 /** Diarizer flags sit behind a small dot with a title. Never flag words or raw flag text. */
 function Flags({ flags }: { flags?: string[] }) {
   if (!flags?.length) return null;
-  return <span className="ml-2 inline-block size-1.5 rounded-full bg-zinc-600 align-middle" title="Capture note" data-flag="hidden" />;
+  return <span className="ml-2 inline-block size-1.5 rounded-full bg-zinc-600 align-middle" title="Note" data-flag="hidden" />;
 }
 
 type SpeechView = "clinical" | "all";

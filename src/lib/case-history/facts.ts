@@ -7,6 +7,8 @@ import { englishText, speakerPrefix } from "../transcript";
 import { cleanRows } from "../vitals";
 import { caseEndMs, caseStartMs, recordV2, type CourseRow as CourseEntry } from "../record-v2";
 import { calm, nameCase } from "./calm";
+import { orderSets } from "../order-sets";
+import { minutesUnder65, momentOf } from "../handover/asof";
 
 /** Where an entry comes from: a record entry opens in place, a theatre moment opens the film, a spoken line is a theatre moment too. */
 export type EntryKind = "record" | "theatre" | "speech";
@@ -35,7 +37,7 @@ export type Entry = {
 };
 
 export type Todo = { text: string; kind: "result" | "recommendation" };
-/** The latest set of post-operative orders, with the time it was written (epoch ms, null when the record gives none). */
+/** One set of post-operative orders with the time it was written, as the screen words it ("11 Nov 21:51"; null when the record gives none). */
 export type OrderSet = { at: number | null; written: string | null; lines: string[]; source: string };
 
 export type History = {
@@ -43,11 +45,14 @@ export type History = {
   entries: Entry[];
   timeline: Entry[];
   todo: Todo[];
-  orders: OrderSet | null;
+  /** Every post-operative order set of the record, newest first. */
+  orders: OrderSet[];
   /** True when the case and its record cover more than one calendar day: every time then carries its day. */
   multiDay: boolean;
   /** Absolute epoch ms of "now". */
   now: number;
+  /** Absolute epoch ms of the end of the theatre record. */
+  end: number;
 };
 
 export type Recommendation = string | { text: string };
@@ -62,6 +67,8 @@ export function defaultRiskContext(pack: CasePack): RiskContext {
   return { spoken: saidBloodLoss(pack.manifest, pack.noteSeed, pack.transcript, pack.events, recordFacts(pack.manifest, pack.meta))?.value ?? null };
 }
 
+/** An ISO time inside a text. */
+export const ISO_STAMP = /\d{4}-\d\d-\d\dT\d\d:\d\d(?::\d\d(?:\.\d+)?)?(?:Z|[+-]\d\d:?\d\d)?/g;
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
 const zoneOffset = (t0: string) => {
@@ -70,10 +77,12 @@ const zoneOffset = (t0: string) => {
 };
 
 /** A time on the room clock. The day ("12 Nov") is added when `always` is set, or when it is not the day of the case. */
-export function stampOf(pack: Pick<CasePack, "manifest">, abs: number, seconds = false, always = false): string {
+export function stampOf(pack: Pick<CasePack, "manifest">, abs: number, _seconds = false, always = false): string {
+  void _seconds; // never seconds
   const t0 = pack.manifest.clock.t0;
   const start = Date.parse(t0);
-  const clock = roomClock(pack, abs - start, seconds);
+  // One format on every surface: "11 Nov 12:08", or "12:08" inside one day. Never seconds.
+  const clock = roomClock(pack, abs - start, false);
   if (!clock || !Number.isFinite(start)) return "";
   const offset = zoneOffset(t0);
   const day = (ms: number) => { const d = new Date(ms + offset); return `${d.getUTCFullYear()}-${d.getUTCMonth()}-${d.getUTCDate()}`; };
@@ -120,26 +129,6 @@ function pendingResults(rows: CourseEntry[], now: number): CourseEntry[] {
   return upTo.filter((row) => (row.kind === "lab" || row.kind === "imaging") && !held(row.value) && !upTo.some((other) => other.ms > row.ms && other.kind === row.kind && (other.name ?? other.text) === (row.name ?? row.text) && held(other.value)));
 }
 
-/** The latest set of post-operative orders: the Hospital OT note's, or the course orders written at one time, whichever was written last. */
-function latestOrders(note: { post_op_orders: string[]; source?: string | null; to?: string | null } | null | undefined, course: CourseEntry[], now: number, stamp: (abs: number) => string): OrderSet | null {
-  const sets: { at: number | null; lines: string[]; source: string }[] = [];
-  if (note?.post_op_orders.length) {
-    const iso = /\d{4}-\d\d-\d\dT[\d:.]+(?:Z|[+-]\d\d:?\d\d)?/.exec(note.source ?? "")?.[0];
-    const at = Date.parse(iso ?? note.to ?? "");
-    sets.push({ at: Number.isFinite(at) ? at : null, lines: note.post_op_orders, source: "Hospital OT note" });
-  }
-  const byTime = new Map<number, string[]>();
-  for (const row of course) if (row.kind === "order" && row.ms <= now) byTime.set(row.ms, [...(byTime.get(row.ms) ?? []), row.text]);
-  for (const [at, lines] of byTime) sets.push({ at, lines, source: "Order" });
-  // No order set anywhere: a progress note that starts "POSTOPERATIVE ORDER" is the orders, shown word for word.
-  if (!sets.length) {
-    const noteRow = [...course].reverse().find((row) => row.kind === "progress_note" && row.ms <= now && /^\s*post-?\s?operative orders?/i.test(row.text));
-    if (noteRow) sets.push({ at: noteRow.ms, lines: [noteRow.text], source: "Progress note" });
-  }
-  const latest = [...sets].sort((a, b) => (b.at ?? -Infinity) - (a.at ?? -Infinity))[0];
-  return latest ? { at: latest.at, written: latest.at !== null ? stamp(latest.at) : null, lines: latest.lines, source: latest.source } : null;
-}
-
 /** Build everything the surface shows and the chat reads. Figures come from risk.ts and wanderer.ts; the record gives the rest. Reads record v2 only. */
 export function buildHistory(pack: CasePack, nowValue: NowValue, context: RiskContext = defaultRiskContext(pack), recommendations: Recommendation[] = []): History {
   const now = toMs(nowValue);
@@ -151,6 +140,8 @@ export function buildHistory(pack: CasePack, nowValue: NowValue, context: RiskCo
   const lastKnown = Math.max(end, now, ...record.course.map((row) => row.ms), record.dischargedAt ?? 0);
   const multiDay = dayOf(lastKnown) !== dayOf(start);
   const stamp = (abs: number, seconds = false) => stampOf(pack, abs, seconds, multiDay);
+  // A time written in the record as an ISO stamp shows as "11 Nov 12:08": no seconds, no zone.
+  const stampsIn = (text: string) => text.replace(ISO_STAMP, (iso) => { const ms = Date.parse(iso); return Number.isFinite(ms) ? stamp(ms) : iso; });
   const entries: Entry[] = [];
   const add = (entry: Omit<Entry, "id"> & { id?: string }) => { entries.push({ ...entry, id: entry.id ?? `e${entries.length + 1}` }); };
   const risk = riskFor(pack, context);
@@ -165,19 +156,23 @@ export function buildHistory(pack: CasePack, nowValue: NowValue, context: RiskCo
   const pacWho = pac?.source ? ` ${pac.source}.` : "";
   if (asa || pac?.anaesthesia_plan || pac?.fasting) {
     const parts = [asa ? `${asa.text}${asa.source ? ` (${SOURCE_NAME[asa.source]})` : ""}` : "", pac?.anaesthesia_plan ? `Plan: ${pac.anaesthesia_plan}` : "", pac?.fasting ? `Fasting: ${pac.fasting}` : ""].filter(Boolean);
-    add({ kind: "record", group: "before", label: "PAC", text: parts.join(". "), detail: `${parts.join(". ")}.${pacWho}`, sort: pacSort, at: pacTime, verbatim: true });
+    add({ id: "pac-main", kind: "record", group: "before", label: "PAC", text: parts.join(". "), detail: `${parts.join(". ")}.${pacWho}`, sort: pacSort, at: pacTime, verbatim: true });
   }
-  if (pac && (pac.comorbidities.length || pac.medications.length || pac.allergies.length)) {
-    const parts = [pac.comorbidities.length ? `Conditions: ${sayList(pac.comorbidities)}` : "", pac.medications.length ? `Long-term medicines: ${sayList(pac.medications)}` : "", pac.allergies.length ? `Allergies: ${sayList(pac.allergies)}` : ""].filter(Boolean);
-    add({ kind: "record", group: "before", label: "PAC history", text: parts.join(". "), detail: `${parts.join(". ")}.${pacWho}`, sort: pacSort + 1, at: pacTime, verbatim: true });
+  if (pac?.comorbidities.length) {
+    const text = `Conditions: ${sayList(pac.comorbidities)}`;
+    add({ id: "pac-conditions", kind: "record", group: "before", label: "PAC conditions", text, detail: `${text}.${pacWho}`, sort: pacSort + 1, at: pacTime, verbatim: true });
+  }
+  if (pac && (pac.medications.length || pac.allergies.length)) {
+    const parts = [pac.medications.length ? `Long-term medicines: ${sayList(pac.medications)}` : "", pac.allergies.length ? `Allergies: ${sayList(pac.allergies)}` : ""].filter(Boolean);
+    add({ id: "pac-medicines", kind: "record", group: "before", label: "PAC medicines and allergies", text: parts.join(". "), detail: `${parts.join(". ")}.${pacWho}`, sort: pacSort + 1, at: pacTime, verbatim: true });
   }
   if (pac && (pac.airway || pac.baseline)) {
     const base = pac.baseline;
     const baseline = base ? [base.sbp !== undefined && base.dbp !== undefined ? `pressure ${base.sbp}/${base.dbp} mmHg` : "", base.hr !== undefined ? `pulse ${base.hr} per minute` : "", base.spo2 !== undefined ? `SpO2 ${base.spo2} %` : "", base.weight_kg !== undefined ? `weight ${base.weight_kg} kg` : ""].filter(Boolean) : [];
     const parts = [pac.airway ? `Airway: ${pac.airway}` : "", baseline.length ? `Baseline ${sayList(baseline)}` : ""].filter(Boolean);
-    add({ kind: "record", group: "before", label: "PAC airway and baseline", text: parts.join(". "), detail: `${parts.join(". ")}.${pacWho}`, sort: pacSort + 2, at: pacTime, verbatim: true });
+    add({ id: "pac-airway", kind: "record", group: "before", label: "PAC airway and baseline", text: parts.join(". "), detail: `${parts.join(". ")}.${pacWho}`, sort: pacSort + 2, at: pacTime, verbatim: true });
   }
-  if (pac?.investigations.length) add({ kind: "record", group: "before", label: "PAC tests", text: `Tests before surgery: ${sayList(pac.investigations)}`, detail: `Tests before surgery: ${sayList(pac.investigations)}.${pacWho}`, sort: pacSort + 3, at: pacTime, verbatim: true });
+  if (pac?.investigations.length) add({ id: "pac-tests", kind: "record", group: "before", label: "PAC tests", text: `Tests before surgery: ${sayList(pac.investigations)}`, detail: `Tests before surgery: ${sayList(pac.investigations)}.${pacWho}`, sort: pacSort + 3, at: pacTime, verbatim: true });
 
   // ---- Course rows land in the group their time falls in ------------------------------------------------------------
   record.course.filter((row) => row.ms <= now).forEach((row, index) => {
@@ -227,11 +222,11 @@ export function buildHistory(pack: CasePack, nowValue: NowValue, context: RiskCo
     const who = [note.surgeon ? `Surgeon ${nameCase(note.surgeon)}` : "", note.anaesthetist ? `anaesthetist ${nameCase(note.anaesthetist)}` : ""].filter(Boolean).join(", ");
     const fields: [string, string | null | undefined][] = [["Findings", note.findings], ["Steps", note.steps], ["Specimens", note.specimens], ["Implants", note.implants], ["Complications", note.complications]];
     const heldFields = fields.filter((item): item is [string, string] => Boolean(item[1]));
-    if (heldFields.length) add({ id: "ot-note", kind: "record", group: "after", label: "Hospital OT note", text: heldFields.map(([name, value]) => `${name}: ${value}`).slice(0, 3).join(". "), detail: `${heldFields.map(([name, value]) => `${name}: ${value}`).join("\n")}${who ? `\n${who}.` : ""}${note.source ? `\n${note.source}.` : ""}`, sort: end + 1, at: null, verbatim: true });
+    if (heldFields.length) add({ id: "ot-note", kind: "record", group: "after", label: "Hospital OT note", text: heldFields.map(([name, value]) => `${name}: ${value}`).slice(0, 3).join(". "), detail: `${heldFields.map(([name, value]) => `${name}: ${value}`).join("\n")}${who ? `\n${who}.` : ""}${note.source ? `\n${stampsIn(note.source)}.` : ""}`, sort: end + 1, at: null, verbatim: true });
     if (note.post_op_orders.length) add({ id: "ot-orders", kind: "record", group: "after", label: "Hospital OT note, post-operative orders", text: note.post_op_orders.join("; "), detail: note.post_op_orders.join("\n"), sort: end + 3, at: null, verbatim: true });
   }
-  const orders = latestOrders(note, record.course, now, (abs) => stamp(abs));
-  if (orders) add({ id: "orders-latest", kind: "record", group: "fields", label: `${orders.source}, latest post-operative orders${orders.written ? ` written ${orders.written}` : ""}`, text: orders.lines.join("; "), sort: orders.at ?? end + 3, at: orders.at, verbatim: true });
+  const orders: OrderSet[] = orderSets(record, now).map((set) => ({ ...set, written: set.at !== null ? stamp(set.at) : null }));
+  orders.forEach((set, index) => add({ id: index === 0 ? "orders-latest" : `orders-${index + 1}`, kind: "record", group: "fields", label: `${set.source}, post-operative orders${set.written ? ` written ${set.written}` : ""}`, text: set.lines.join("; "), sort: set.at ?? end + 3, at: set.at, verbatim: true }));
 
   // ---- Every field of the hospital record is a source for the chat ---------------------------------------------------
   const PAC_LABELS: Record<string, string> = { asa: "ASA class", anaesthesia_plan: "anaesthesia plan", comorbidities: "conditions", medications: "long-term medicines", allergies: "allergies", airway: "airway", baseline: "baseline pressure, pulse, saturation and weight", fasting: "fasting", investigations: "tests before surgery", diagnosis: "diagnosis", planned_operation: "planned operation", history: "history", cardiac: "heart examination", lungs: "chest examination", examination: "examination", plan: "plan of the pre-anaesthesia check", date: "written", source: "source" };
@@ -249,7 +244,7 @@ export function buildHistory(pack: CasePack, nowValue: NowValue, context: RiskCo
     }
     if (DATES.has(key)) { const ms = Date.parse(String(value)); return Number.isFinite(ms) ? stamp(ms) : String(value); }
     if (PEOPLE.has(key)) return nameCase(String(value));
-    return String(value);
+    return stampsIn(String(value));
   };
   const addFields = (section: "pac" | "ot", data: Record<string, unknown> | null, labels: Record<string, string>, names: string, sort: number, at: number | null) => {
     if (!data) return;
@@ -285,7 +280,10 @@ export function buildHistory(pack: CasePack, nowValue: NowValue, context: RiskCo
   if (risk.childAge === null && risk.msas !== null && risk.inputs.minutes !== null) ownRisk({ id: "risk-msas", label: "Surgical Apgar Score, time-adjusted", text: sentence(`${risk.msas} of 10 over ${risk.inputs.minutes} minutes on the table`), sort: end, at: null });
   if (risk.childAge === null && risk.band && bandWords(risk.band)) ownRisk({ id: "risk-band", label: "Risk of complication", text: sentence(bandWords(risk.band)), sort: end, at: null });
   if (wanderer && !wanderer.ageMissing && risk.childAge === null) ownRisk({ id: "risk-icu", label: "Calculated chance of unplanned ICU admission", text: sentence(wanderer.percent), sort: end, at: null });
-  if (risk.icuPlanned) ownRisk({ id: "risk-icu-planned", label: "ICU admission", text: "ICU admission was planned before surgery.", sort: end, at: null });
+  if (risk.icuPlanned) ownRisk({ id: "risk-icu-planned", label: "ICU admission", text: "The team planned ICU admission before surgery.", sort: end, at: null });
+  // Minutes of measured time with the mean pressure under 65: the figure Handover shows (Z4), kept as a source for the chat.
+  const under = minutesUnder65(pack, momentOf(pack, Number.MAX_SAFE_INTEGER));
+  if (under !== null) add({ id: "under65", kind: "record", group: "risk", label: "Minutes with MAP under 65", text: under > 0 ? sentence(`${under} minutes of measured MAP under 65 mmHg`) : "No measured minutes with MAP under 65 mmHg.", sort: end, at: null, own: under > 0 });
   const minutes = patientWindowMs(pack);
   if (minutes !== null) add({ id: "time-table", kind: "record", group: "risk", label: "Time on the table", text: sentence(`${Math.round(minutes / 60000)} minutes`), sort: end, at: null, own: true });
 
@@ -326,7 +324,7 @@ export function buildHistory(pack: CasePack, nowValue: NowValue, context: RiskCo
   todo.forEach((item, index) => add({ id: `todo-${index + 1}`, kind: "record", group: "now", label: "To do", text: item.text, sort: now, at: null, own: true }));
 
   const timeline = entries.filter((entry) => entry.group === "before" || entry.group === "theatre" || entry.group === "after").sort((a, b) => a.sort - b.sort);
-  return { entries, timeline, todo, orders: open ? orders : null, multiDay, now };
+  return { entries, timeline, todo, orders: open ? orders : [], multiDay, now, end };
 }
 
 /** The groups of the timeline in the order they are shown. */

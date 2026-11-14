@@ -6,7 +6,8 @@ import type { CasePack, Citation } from "@/lib/case-types";
 import type { RiskContext } from "@/lib/risk";
 import { buildHistory, defaultRiskContext, stampOf, TIMELINE_GROUPS, type Entry, type NowValue, type Recommendation } from "@/lib/case-history/facts";
 import { askHistory, type HistoryReply, type Post } from "@/lib/case-history/chat";
-import { PART_LABELS, validateParts, type Numbered, type SummaryParts } from "@/lib/case-history/grounding";
+import { isSummaryText, sentencesOf } from "@/lib/summary-rules";
+import { PART_LABELS, partsText, validateParts, type Numbered, type SummaryParts } from "@/lib/case-history/grounding";
 import { factText, ruleParts, summaryFacts } from "@/lib/case-history/summary";
 
 /** What a covering doctor asks first. */
@@ -78,7 +79,9 @@ export function CaseHistorySurface({ pack, now, onOpenClip, recommendations, ris
     return () => { live = false; };
   }, [factKey, factList]);
   const byRule = useMemo(() => ruleParts(history.entries), [history]);
-  const parts = modelParts ?? byRule;
+  // A summary shows only when it is one to six sentences of words: never a code, null or an empty answer.
+  const candidate = modelParts ?? byRule;
+  const parts: SummaryParts = isSummaryText(sentencesOf(partsText(candidate))) ? candidate : {};
 
   // ---- Timeline ---------------------------------------------------------------------------------------------------
   const [open, setOpen] = useState<string | null>(null);
@@ -119,15 +122,15 @@ export function CaseHistorySurface({ pack, now, onOpenClip, recommendations, ris
         <div className="mt-2 space-y-1.5 text-sm leading-6 text-zinc-900" {...(modelParts ? { "data-summary-model": "" } : { "data-summary-facts": "" })}>
           {PART_LABELS.map(({ key, label }) => parts[key] ? <p key={key} data-summary-part={key}><span className="font-semibold">{label}</span> <span data-part-text>{parts[key]}</span></p> : null)}
         </div>
-        {(history.orders || history.todo.length > 0) && (
+        {(history.orders.length > 0 || history.todo.length > 0) && (
           <div className="mt-3 border-t border-zinc-200 pt-3" data-history-todo>
             <h2 className="font-mono text-[10px] font-bold uppercase tracking-[0.16em] text-zinc-500">Do at this check-in</h2>
-            {history.orders && (
-              <div className="mt-1.5" data-history-orders>
-                <p className="text-sm font-semibold leading-6">{history.orders.written ? `Orders written ${history.orders.written}` : "Orders"} <span className="font-normal text-zinc-500">({history.orders.source})</span></p>
-                <ul className="list-disc space-y-0.5 pl-5 text-sm leading-6" data-orders-block>{history.orders.lines.map((line, index) => <li key={`${index}-${line}`} className="break-words">{line}</li>)}</ul>
+            {history.orders.map((set, index) => (
+              <div key={`${set.at ?? "none"}-${index}`} className="mt-1.5" data-history-orders>
+                <p className="text-sm font-semibold leading-6">{set.written ? `Orders written ${set.written}` : "Orders"} <span className="font-normal text-zinc-500">({set.source})</span></p>
+                <ul className="list-disc space-y-0.5 pl-5 text-sm leading-6" data-orders-block>{set.lines.map((line, i) => <li key={`${i}-${line}`} className="whitespace-pre-line break-words">{line}</li>)}</ul>
               </div>
-            )}
+            ))}
             {history.todo.length > 0 && <ul className="mt-1.5 list-disc space-y-1 pl-5 text-sm leading-6">{history.todo.map((item, index) => <li key={`${index}-${item.text}`}>{item.text}</li>)}</ul>}
           </div>
         )}
@@ -161,7 +164,7 @@ export function CaseHistorySurface({ pack, now, onOpenClip, recommendations, ris
       <section className="flex min-h-[420px] min-w-0 flex-col self-start border border-zinc-700 bg-[#111416] text-zinc-100 lg:sticky lg:top-3" data-history-chat>
         <div className="flex items-center gap-2 border-b border-zinc-700 px-4 py-3"><MessageSquareText className="size-4 text-emerald-300" /><p className="text-sm font-semibold">Ask the case record</p></div>
         <form onSubmit={(event) => { event.preventDefault(); void ask(question); }} className="flex gap-2 border-b border-zinc-700 p-3">
-          <input value={question} onChange={(event) => setQuestion(event.target.value)} placeholder="Ask the case record…" aria-label="Question" className="h-9 min-w-0 flex-1 rounded-sm border border-zinc-700 bg-zinc-900 px-3 text-xs text-white placeholder:text-zinc-600" />
+          <input value={question} onChange={(event) => setQuestion(event.target.value)} placeholder="Ask the case record" aria-label="Question" className="h-9 min-w-0 flex-1 rounded-sm border border-zinc-700 bg-zinc-900 px-3 text-xs text-white placeholder:text-zinc-600" />
           <button type="submit" aria-label="Ask case record" className="grid size-9 shrink-0 place-items-center rounded-sm bg-zinc-100 text-zinc-950 hover:bg-white"><Search className="size-4" /></button>
         </form>
         <div className="flex-1 p-4">

@@ -31,7 +31,7 @@ export function calm(text: string): string {
 /** True when a text still holds a word of four or more capitals that is not a short form. */
 export const hasShouting = (text: string) => (text.match(/\b[A-Z]{4,}\b/g) ?? []).some((word) => !KEEP.has(word));
 
-/** A person's name typed in capitals: "DR.NAVEEN KUMAR AG" becomes "Dr. Naveen Kumar AG". Names in mixed case stay as written. */
+/** A person's name typed in capitals: "DR.ANIL SHARMA KS" becomes "Dr. Anil Sharma KS". Names in mixed case stay as written. */
 export function nameCase(name: string): string {
   if (/[a-z]/.test(name)) return name;
   return name.replace(/\bdr\.?\s*/i, "Dr. ").split(/\s+/).filter(Boolean).map((word) => (/^dr\.$/i.test(word) ? "Dr." : word.length <= 2 ? word.toUpperCase() : word.charAt(0).toUpperCase() + word.slice(1).toLowerCase())).join(" ");

@@ -20,12 +20,12 @@ export const summaryFacts = (entries: Entry[]): Entry[] => {
 
 /**
  * The same three parts, built by rule from the own facts when the model is not reachable or its text broke a rule.
- * Each sentence is one fact in sentence case: nothing is added, nothing is taken from the written record.
+ * Each sentence is one fact in sentence case: nothing is added, nothing is taken from the written record. At most six sentences in all (3, 2, 1).
  */
 export function ruleParts(entries: Entry[]): SummaryParts {
   const pick = (ids: string[], limit: number) => ids.flatMap((id) => entries.filter((entry) => entry.own && entry.id === id)).slice(0, limit).map(factText);
   const done = pick(DONE, 3).join(" ");
-  const mattered = pick(MATTERED, 5).join(" ");
-  const now = pick(NOW, 3).join(" ");
+  const mattered = pick(MATTERED, 2).join(" ");
+  const now = pick(NOW, 1).join(" ");
   return { ...(done ? { done } : {}), ...(mattered ? { mattered } : {}), ...(now ? { now } : {}) };
 }

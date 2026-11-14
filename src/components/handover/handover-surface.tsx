@@ -7,6 +7,7 @@ import { roomClock } from "@/lib/milestones";
 import { tracePath } from "@/lib/physio";
 import { handoverFacts, LOWEST_HR, LOWEST_MAP, type HandoverFacts } from "@/lib/handover/facts";
 import type { LiveExtras } from "@/lib/handover/feed";
+import { isSummaryText } from "@/lib/summary-rules";
 
 /**
  * Handover surface, zones Z1 to Z8, one screen at 1180 x 820 with no scrolling.
@@ -51,7 +52,7 @@ export function HandoverSurface({ pack, now, onSeek, extras = null, showDraft = 
   return (
     <div data-handover data-case={caseId} data-now={Math.round(now)} className="box-border flex h-full min-h-0 w-full min-w-[1180px] flex-col gap-1.5 overflow-hidden bg-zinc-100 p-2 text-zinc-900">
       <Z1 facts={facts} controls={controls} />
-      <Summary facts={facts} />
+      <Summary facts={facts} clock={clock} />
       {after && facts.z3 && <Z3Strip facts={facts} />}
       <div className="grid min-h-0 flex-1 grid-cols-12 grid-rows-[minmax(0,1.9fr)_minmax(0,1fr)_minmax(0,1.5fr)] gap-1.5">
         <Zone id="Z2" title="Before surgery, from the PAC" span="col-span-5"><Z2 facts={facts} /></Zone>
@@ -63,7 +64,7 @@ export function HandoverSurface({ pack, now, onSeek, extras = null, showDraft = 
         <Zone id="Z8" title="Plan and open items" span="col-span-5">
           <Z8 facts={facts} lines={lines} />
           {!closed && (
-            <form className="mt-1 flex gap-1" onSubmit={(event) => { event.preventDefault(); const value = draftLine.trim(); if (value) { setLines((held) => [...held, value]); setDraftLine(""); } }}>
+            <form data-item className="mt-1 flex gap-1" onSubmit={(event) => { event.preventDefault(); const value = draftLine.trim(); if (value) { setLines((held) => [...held, value]); setDraftLine(""); } }}>
               <input value={draftLine} onChange={(event) => setDraftLine(event.target.value)} aria-label="Add a line" className="min-w-0 flex-1 border border-zinc-300 px-1.5 py-0.5 text-[11px]" />
               <button type="submit" className="border border-zinc-400 px-2 text-[11px]">Add</button>
             </form>
@@ -141,8 +142,22 @@ function Z1({ facts, controls }: { facts: HandoverFacts; controls?: ReactNode })
 
 // ---- Role summary under Z1 -----------------------------------------------------------------------------------------
 
-/** The facts the model reads: no name, no series, no text written in the record. */
-function modelFacts(facts: HandoverFacts) {
+/** Every time of the facts as clock text ("19:22"): a field `t` (case ms) becomes `at`. The model never sees milliseconds. */
+function withClock<T>(value: T, clock: (t: number) => string): T {
+  if (Array.isArray(value)) return value.map((item) => withClock(item, clock)) as T;
+  if (value && typeof value === "object") {
+    // A zero or an empty value is no fact the zones show: it is left out, so the model never writes "0 minutes".
+    return Object.fromEntries(Object.entries(value as Record<string, unknown>).flatMap(([key, item]) => (item === 0 || item === null || item === undefined ? [] : key === "t" && typeof item === "number" ? [["at", clock(item)]] : [[key, withClock(item, clock)]]))) as T;
+  }
+  return value;
+}
+
+/** The facts the model reads: no name, no series, no text written in the record, times as clock text. */
+function modelFacts(facts: HandoverFacts, clock: (t: number) => string) {
+  return withClock(modelFactsRaw(facts), clock);
+}
+
+function modelFactsRaw(facts: HandoverFacts) {
   const { z1, z2, z3, z4, z5, z7, z8 } = facts;
   if (facts.course.length > 0) {
     // After theatre: where the patient is, what the record says since, then blood loss, red cells given and the lowest MAP. No ventilator values.
@@ -158,17 +173,17 @@ function modelFacts(facts: HandoverFacts) {
   return {
     stage: z1.stage, now_at: z1.nowAt, operation: z1.operation, age_years: z1.age, sex: z1.sex, minutes_on_table: z1.minutes, now_in: z1.where,
     before_surgery: { asa: z2.asa, baseline: z2.baseline },
-    ventilation: z3?.off ? { off_the_ventilator_since: z3.off.sinceClock, last_while_ventilated_at: z3.off.lastClock, last_values: z3.off.tiles } : z3?.tiles, ventilation_changes: z3?.marks.slice(-6),
+    ventilation: z3?.off ? { off_the_ventilator_since: z3.off.sinceClock, last_machine_ventilation_at: z3.off.lastClock, last_values: z3.off.tiles } : z3?.tiles, ventilation_changes: z3?.marks.slice(-6),
     circulation: z4 && { lowest_map_5_minute_median: z4.lowestMap, lowest_heart_rate_5_minute_median: z4.lowestHr, minutes_map_under_65: z4.minutesUnder65, lines: z4.lines },
     given_and_lost: { drugs: z5.drugs, fluids: z5.fluids, red_cells_given: z5.blood, blood_loss: z5.bloodLoss, urine: z5.urine, labs: z5.labs },
     watch: { parts: z7.parts, scores: z7.scores, lines: z7.lines.map((item) => item.line) }, plan: { destination: z8.destination },
   };
 }
 
-function Summary({ facts }: { facts: HandoverFacts }) {
+function Summary({ facts, clock }: { facts: HandoverFacts; clock: (t: number) => string }) {
   const [reader, setReader] = useState<"anaesthetist" | "intensivist">("anaesthetist");
   const [got, setGot] = useState<{ key: string; sentences: string[] } | null>(null);
-  const payload = useMemo(() => modelFacts(facts), [facts]);
+  const payload = useMemo(() => modelFacts(facts, clock), [facts]); // eslint-disable-line react-hooks/exhaustive-deps
   const hold = JSON.stringify(payload);
   // Held by the facts themselves: a summary is shown only for the facts the zones show now.
   const key = `${facts.caseId}.${reader}.${hold}`;
@@ -180,7 +195,9 @@ function Summary({ facts }: { facts: HandoverFacts }) {
       .catch(() => undefined);
     return () => controller.abort();
   }, [key, hold, facts.caseId, reader]);
-  const sentences = got?.key === key ? got.sentences : [];
+  const held = got?.key === key ? got.sentences : [];
+  // Words only: one to six sentences. Never a code, null or an empty answer.
+  const sentences = isSummaryText(held) ? held : [];
   if (!sentences.length) return null;
   return (
     <section data-zone="summary" className="shrink-0 border border-zinc-300 bg-white px-3 py-1 text-[11px] leading-snug">
@@ -254,20 +271,19 @@ function Z3({ facts, clock, onSeek }: { facts: HandoverFacts; clock: (t: number)
   );
 }
 
-/** The patient is off the machine: since when, and the last values measured while ventilated, with their time. */
+/** The patient is off the machine: since when, and the last minute of machine ventilation with its mode and values. */
 function OffLine({ off, compact = false }: { off: NonNullable<NonNullable<HandoverFacts["z3"]>["off"]>; compact?: boolean }) {
   const tiles = off.tiles.map((tile) => <span key={tile.label} data-item data-tile={tile.label}><span className="text-zinc-500">{tile.label}</span> <span className="font-semibold">{tile.value}</span></span>);
+  const last = tiles.length > 0 ? <span className="text-zinc-500">Last machine ventilation {off.lastClock},</span> : null;
   if (compact) {
     return (
-      <p data-off-ventilator className="flex min-w-0 flex-wrap gap-x-3 gap-y-0"><span className="font-semibold">Off the ventilator since {off.sinceClock}</span>
-        {tiles.length > 0 && <span className="text-zinc-500">Last on the ventilator at {off.lastClock}</span>}{tiles}
-      </p>
+      <p data-off-ventilator className="flex min-w-0 flex-wrap gap-x-3 gap-y-0"><span className="font-semibold">Off the ventilator since {off.sinceClock}.</span>{last}{tiles}</p>
     );
   }
   return (
     <div data-off-ventilator className="min-w-0">
-      <p className="font-semibold">Off the ventilator since {off.sinceClock}</p>
-      {tiles.length > 0 && <p className="flex flex-wrap gap-x-3 gap-y-0.5 text-[11px]"><span className="text-zinc-500">Last on the ventilator at {off.lastClock}</span>{tiles}</p>}
+      <p className="font-semibold">Off the ventilator since {off.sinceClock}.</p>
+      {tiles.length > 0 && <p className="flex flex-wrap gap-x-3 gap-y-0.5 text-[11px]">{last}{tiles}</p>}
     </div>
   );
 }
@@ -421,8 +437,12 @@ function Z8({ facts, lines }: { facts: HandoverFacts; lines: string[] }) {
     <div data-z8>
       {z8.destination && <WrapRow label={z8.destinationLabel} id="destination">{z8.destination}</WrapRow>}
       {z8.pending.length > 0 && <WrapRow label="Pending" id="pending">{z8.pending.join("; ")}</WrapRow>}
-      {z8.analgesia.length > 0 && <WrapRow label="Analgesia" id="analgesia">{z8.analgesia.join("; ")}</WrapRow>}
-      {z8.orders.length > 0 && <WrapRow label="Orders (Hospital OT note)" id="orders">{z8.orders.join("; ")}</WrapRow>}
+      {z8.orders.map((set, index) => (
+        <div key={`${set.at ?? "none"}-${index}`} data-item data-orders data-order-source={set.source} className="mt-0.5 border-t border-zinc-100 pt-0.5 first:mt-0">
+          <p className="font-semibold">{set.written ? `Orders written ${set.written}` : "Orders"} <span className="font-normal text-zinc-500">({set.source})</span></p>
+          {set.lines.map((line, i) => <p key={`${i}-${line}`} className="whitespace-pre-line break-words">{line}</p>)}
+        </div>
+      ))}
       {lines.map((line, i) => <p key={`${line}-${i}`} data-item data-own-line className="break-words font-medium">{line}</p>)}
     </div>
   );

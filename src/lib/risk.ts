@@ -350,9 +350,10 @@ export function savedEbl(saved: SavedNote | undefined): { ml: number; text: stri
  * line saved in the note with a parsed quantity counts as the note whatever proposal it came from (the surgeon saved it), then meta.record.
  * A saved line with no parsed quantity never becomes a value.
  */
-export function noteEbl(pack: Pick<CasePack, "meta">, saved: SavedNote | undefined): { ml: number; source: "surgeon_note" | "ot_note" | "pac" } | null {
+export function noteEbl(pack: Pick<CasePack, "meta">, saved: SavedNote | undefined): { ml: number; source: "surgeon_note" | "ot_note" | "pac" | "heard" } | null {
   const fromSaved = savedEbl(saved);
-  if (fromSaved) return { ml: fromSaved.ml, source: "surgeon_note" };
+  // Only a line the surgeon said, typed or saved is the Surgeon note. A line that came from the record keeps the record's name, a spoken figure is heard in the room.
+  if (fromSaved) return { ml: fromSaved.ml, source: fromSaved.lineSource === "ot_note" ? "ot_note" : fromSaved.lineSource === "heard" ? "heard" : "surgeon_note" };
   const fromRecord = recordEbl(pack);
   return fromRecord ? { ml: fromRecord.ml, source: fromRecord.source } : null;
 }

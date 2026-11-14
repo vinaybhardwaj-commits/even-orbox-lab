@@ -30,6 +30,8 @@ export type NoteAgentState = {
   compiledVisualList: string[];
   questionsAsked: number;
   pendingQuestionSlot: string | null;
+  /** How many times the waiting question has been asked (1, then 2 at most). */
+  askedTimes?: number;
   /** Next number for a sentence id. Never goes down, so a removed sentence's id is not reused. */
   nextLineId?: number;
   /** Dictated words that fit no section and are not an answer: kept apart (the Not placed list) until the surgeon sends them to a section. */

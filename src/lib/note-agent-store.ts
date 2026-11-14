@@ -5,7 +5,7 @@ import { join } from "node:path";
 import type { NoteAgentState } from "@/lib/note-agent";
 
 /** What one person (one session id) has asked and said on a note. The conversation belongs to the person, the note to the case. */
-export type SessionAsks = { pending: string | null; asked: number; commits: number };
+export type SessionAsks = { pending: string | null; asked: number; commits: number; /** Times the waiting question has been asked. */ again?: number };
 
 export type StoredSession = {
   state: NoteAgentState;
@@ -14,6 +14,8 @@ export type StoredSession = {
   commits: number;
   /** Per session id: the waiting question, the questions asked and the lines committed. */
   asks?: Record<string, SessionAsks>;
+  /** True once the surgeon has said, typed, edited, inserted, picked or signed a line. Opening the note does not set it. */
+  touched?: boolean;
   /** Counts every write. A write is accepted only against the version it was read at. */
   version?: number;
 };
@@ -211,7 +213,7 @@ export async function loadSession(key: string, durable = true): Promise<StoredSe
   `;
   const row = rows[0];
   if (!row) return null;
-  const extra = (row.extra ?? {}) as { lines?: unknown; picks?: unknown; commits?: unknown; nextLineId?: unknown; asks?: unknown; unplaced?: unknown };
+  const extra = (row.extra ?? {}) as { lines?: unknown; picks?: unknown; commits?: unknown; nextLineId?: unknown; asks?: unknown; unplaced?: unknown; touched?: unknown };
   return {
     state: {
       caseId: String(row.case_id),
@@ -229,6 +231,7 @@ export async function loadSession(key: string, durable = true): Promise<StoredSe
     },
     committedText: String(row.committed_text),
     commits: Number.isFinite(Number(extra.commits)) ? Number(extra.commits) : 0,
+    ...(extra.touched === true ? { touched: true } : {}),
     ...(extra.asks && typeof extra.asks === "object" ? { asks: extra.asks as Record<string, SessionAsks> } : {}),
     version: Number(row.version) || 0,
   };
@@ -255,7 +258,7 @@ export async function saveSession(key: string, session: StoredSession, expected:
   }
   await ensureTable();
   const { state } = next;
-  const extra = JSON.stringify({ lines: state.lines, picks: state.picks, commits: next.commits, nextLineId: state.nextLineId, asks: next.asks ?? {}, unplaced: state.unplaced ?? [] });
+  const extra = JSON.stringify({ lines: state.lines, picks: state.picks, commits: next.commits, touched: next.touched === true, nextLineId: state.nextLineId, asks: next.asks ?? {}, unplaced: state.unplaced ?? [] });
   const version = next.version as number;
   if (expected == null) {
     const rows = await sql`

@@ -412,7 +412,7 @@ await check("F10 + text_en: flags only as a dot; English main line with original
   for (const raw of ["roof_empty", "low_conf_vad", "run_collapsed", "roof empty"]) assert.ok(!text.includes(raw), raw);
   assert.ok(!/low confidence|loop/i.test(text), "no flag words");
   assert.equal(await pane.locator('[data-flag="hidden"]').count(), 2, "one dot per flagged line");
-  assert.equal(await pane.locator('[data-flag="hidden"]').first().getAttribute("title"), "Capture note");
+  assert.equal(await pane.locator('[data-flag="hidden"]').first().getAttribute("title"), "Note");
   const first = pane.locator("[data-line=a1]");
   assert.ok(/^(\d\d:\d\d:\d\d|T\+0:00)/.test(await first.innerText()) && (await first.innerText()).includes("hello wound"));
   assert.equal(await first.locator("[data-original]").innerText(), "नमस्ते घाव");
@@ -521,7 +521,7 @@ await check("A speech lane draws clinical lines brighter in both views; the Scri
   await page.locator('input[aria-label="Case time"]').first().fill("62000");
   await page.waitForTimeout(150);
   await page.locator('[data-speech-control] [data-view="clinical"]').click();
-  const scribe = async () => (await page.locator("text=Even Scribe").first().locator("..").innerText()).replace(/\s+/g, " ");
+  const scribe = async () => (await page.locator("text=In the room").first().locator("..").innerText()).replace(/\s+/g, " ");
   assert.ok((await scribe()).includes("counts are correct") && !(await scribe()).includes("static"), `clinical: ${await scribe()}`);
   await page.locator('[data-speech-control] [data-view="all"]').click();
   assert.ok((await scribe()).includes("static"), `all: ${await scribe()}`);
@@ -642,7 +642,7 @@ await check("M4 Case history reads after theatre: summary or facts, the chat, an
     await openSurface(item.id, "Case history");
     const text = await page.locator("[data-case-history]").innerText();
     assert.ok(!surfaceWide.test(text.replace(/\bMay\b/g, "")), `${item.id}: ${text.match(surfaceWide)?.[0]}`);
-    assert.equal(await page.getByPlaceholder("Ask the case record…").count(), 1);
+    assert.equal(await page.getByPlaceholder("Ask the case record").count(), 1);
     await openSurface(item.id, "Surgeon note");
     assert.equal(await page.locator("[data-surgeon-note]").count(), 1, `${item.id}: surgeon note`);
   }
@@ -744,7 +744,7 @@ await check("B no flag words on transcript lines; capture-note dot stays; hedge 
   await page.waitForTimeout(300);
   const pane = page.locator("[data-transcript-pane]");
   assert.ok(!/low confidence|loop/i.test(await pane.innerText()));
-  assert.ok(await pane.locator('[title="Capture note"]').count() >= 1);
+  assert.ok(await pane.locator('[title="Note"]').count() >= 1);
   for (const role of ROLE_NAMES) {
     await page.getByRole("button", { name: role, exact: true }).click();
     await page.waitForTimeout(250);
@@ -854,13 +854,13 @@ await check("3c traces are scaled to the data, not clamped; EtCO2 trace and alar
   await load("track-a");
   assert.equal(await player().locator('[data-trace="etco2"]').count(), 1, "track-a carries EtCO2 values");
 });
-await check("4 milestones: PROCESS marks with labels", async () => {
+await check("4 milestones: marks with labels on the THEATRE lane", async () => {
   await load(FIX);
   await page.getByRole("button", { name: "Case history", exact: true }).click();
   await page.waitForTimeout(300);
-  const marks = page.locator("[data-lane=PROCESS] button");
+  const marks = page.locator("[data-lane=THEATRE] button");
   const titles = await marks.evaluateAll((els) => els.map((el) => el.title));
-  for (const label of ["Patient on the table.", "Draped.", "Table empty."]) assert.ok(titles.some((t) => t.includes(label)), `PROCESS mark: ${label}`);
+  for (const label of ["Patient on the table.", "Draped.", "Table empty."]) assert.ok(titles.some((t) => t.includes(label)), `THEATRE mark: ${label}`);
 
 });
 if (haveOpen) await check("open media: every field clip URL answers 200", async () => {
@@ -998,7 +998,7 @@ await check("5 interim milestones.json (object shape) loads: no milestones, no e
   await load("interim-milestones");
   await page.getByRole("button", { name: "Surgeon note", exact: true }).click();
   await page.waitForTimeout(400);
-  assert.equal(await page.locator("[data-lane=PROCESS] button").count(), 0);
+  assert.equal(await page.locator("[data-lane=THEATRE] button").count(), 0);
   assert.ok(!/Patient on the table|Table empty/.test(await page.locator("main").innerText()));
 });
 
@@ -1063,7 +1063,7 @@ await check("R3-5 milestones are drawn once: a process event of the same kind wi
   const total = (await (await fetch(`${url}/api/cases/${FIX}`)).json()).milestones.length;
   await page.getByRole("button", { name: "Case history", exact: true }).click();
   await page.waitForTimeout(300);
-  assert.equal(await page.locator("[data-lane=PROCESS] button").count(), total, "PROCESS marks = milestones");
+  assert.equal(await page.locator("[data-lane=THEATRE] button").count(), total, "THEATRE marks = milestones");
   await unmock(FIX);
 });
 await check("R3-13 note header reads OT note: no 'agent', no 'live collector'", async () => {
@@ -1374,21 +1374,14 @@ await check("VU6 alarm labels that carry a numeric code read 'NIBP … alarm'; t
     for (const [, shown] of [...items, ...rows]) assert.ok(!/\(\d{3,}\)|\b\d{5,}\b/.test(shown ?? ""), `${id}: shown text "${shown}"`);
   }
 });
-await check("VU7 DEVICE lane: technical notices and device state changes, dimmer, apart from ALARMS", async () => {
+await check("VU7 R71 the time line shows clinical lanes only: no DEVICE, PROCESS, CAPTURE GAPS or NOT RECORDED lane, and ALARMS holds alarms only", async () => {
   for (const id of VENT_IDS) {
-    const api = apis[id];
     await load(id);
-    const device = page.locator("[data-lane=DEVICE]");
-    assert.equal(await device.count(), 1, `${id}: DEVICE lane`);
-    assert.ok(/opacity-70/.test(await device.getAttribute("class")), "dimmer");
-    const titles = await device.locator("button").evaluateAll((els) => els.map((el) => el.getAttribute("aria-label")));
-    assert.equal(titles.length, api.inops.length + api.deviceStates.length, `${id}: one mark per notice and state change`);
-    for (const state of api.deviceStates) assert.ok(titles.some((t) => t.includes(state.label)), `${id}: ${state.label}`);
-    assert.ok(titles.some((t) => /(Monitor|Ventilator) in use/.test(t)), `${id}: ${titles.slice(0, 3)}`);
-    assert.ok(titles.some((t) => /lead off|sensor off|no pulse|disconnected/i.test(t)), "a technical notice");
+    for (const lane of ["DEVICE", "PROCESS", "CAPTURE GAPS", "NOT RECORDED", "FIELD VIEW"]) assert.equal(await page.locator(`[data-lane="${lane}"]`).count(), 0, `${id}: ${lane} lane`);
+    const labels = await page.locator("[data-lane]").evaluateAll((els) => els.map((el) => el.getAttribute("data-lane")));
+    assert.ok(labels.every((label) => !/capture|device|process|scribe|pipeline/i.test(label ?? "")), `${id}: ${labels.join(", ")}`);
     const alarmLabels = await page.locator("[data-lane=ALARMS] button").evaluateAll((els) => els.map((el) => el.getAttribute("aria-label")));
     assert.ok(alarmLabels.every((t) => !/lead off|sensor off|Monitor in use|Monitor off|Ventilator in use/i.test(t)), `${id}: ALARMS holds alarms only`);
-    // the alarm episodes are not drawn a second time as events
     assert.equal(await page.locator("[data-lane='VITALS EVENT']").count(), 0, `${id}: no second alarm lane`);
   }
 });
@@ -1404,7 +1397,7 @@ await check("VU10 no transcript: a film pack without speech shows no transcript 
       assert.equal(await page.locator("[data-transcript-pane]").count(), 0, `${id}/${role}: no transcript pane`);
       assert.equal(await page.locator("[data-now-strip]").count(), 0, `${id}/${role}: no NOW strip`);
       const playerText = await player().innerText();
-      assert.ok(!/transcript\s*·\s*not in this pack|Even Scribe|NOW\b/i.test(playerText), `${id}/${role}: ${playerText.match(/transcript.{0,30}|Even Scribe|NOW/i)?.[0]}`);
+      assert.ok(!/transcript\s*·\s*not in this pack|In the room|NOW\b/i.test(playerText), `${id}/${role}: ${playerText.match(/transcript.{0,30}|In the room|NOW/i)?.[0]}`);
     }
   }
   const speech = realPacks.map((item) => item.id).filter((id) => apis[id].transcript?.length);

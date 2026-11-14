@@ -1,5 +1,6 @@
 import type { Entry } from "./facts";
 import { hasShouting } from "./calm";
+import { nameFigures, sentenceFault, shorten, sentencesOf, numbersOf as ruleNumbers } from "../summary-rules";
 
 // Pure rules for model text: what a source holds, what counts as a figure, what is shown. Used by the route and by the check script.
 
@@ -82,17 +83,37 @@ export function parseParts(raw: string): SummaryParts {
 
 export const partsText = (parts: SummaryParts) => PART_LABELS.flatMap(({ key }) => (parts[key] ? [parts[key] as string] : [])).join(" ");
 
-/** The summary: at most six sentences in all, no banned word, no word in capitals, every figure one of the facts. */
+/**
+ * The summary: one to six sentences of words, no banned word, no word in capitals, every figure one of the facts, no zero, each sentence short and active.
+ * A long sentence is split or dropped; the own names of the lowest figures are written in full.
+ */
 export function validateParts(parts: SummaryParts, facts: Numbered[]): { ok: true; parts: SummaryParts; text: string } | { ok: false; reason: string } {
-  const text = partsText(parts);
-  if (!text) return { ok: false, reason: "empty" };
-  if (sentenceCount(text) > 6) return { ok: false, reason: "more than six sentences" };
+  if (!partsText(parts)) return { ok: false, reason: "empty" };
+  const all = facts.map((fact) => fact.text).join(" ");
+  const allowed = new Set([...ruleNumbers(all), ...figures(all)]);
+  const out: SummaryParts = {};
+  let count = 0;
+  for (const { key } of PART_LABELS) {
+    const raw = parts[key];
+    if (!raw) continue;
+    if (/^[{[]/.test(raw.trim()) || /"(?:answer|sources)"/.test(raw)) return { ok: false, reason: "code" };
+    const kept = sentencesOf(raw).flatMap(shorten).map(nameFigures).filter((sentence) => {
+      const fault = sentenceFault(sentence, allowed);
+      if (fault && process.env.HISTORY_DEBUG === "1") console.error("history sentence dropped:", fault, sentence);
+      return fault === null;
+    });
+    if (!kept.length) continue;
+    count += kept.length;
+    out[key] = kept.join(" ");
+  }
+  const text = partsText(out);
+  if (!text) return { ok: false, reason: "no sentence passed" };
+  if (count > 6) return { ok: false, reason: "more than six sentences" };
   if (bannedWords(text).length) return { ok: false, reason: "banned word" };
   if (hasShouting(text)) return { ok: false, reason: "capitals" };
-  const all = facts.map((fact) => fact.text).join(" ");
   const loose = figures(text).filter((token) => !holds(all, token));
   if (loose.length) return { ok: false, reason: `figure not in the facts: ${loose[0]}` };
-  return { ok: true, parts, text };
+  return { ok: true, parts: out, text };
 }
 
 /** Raw model text to a checked summary. */
@@ -106,7 +127,13 @@ export const ANSWER_SYSTEM = [
   "You answer one question from a doctor who was not in theatre, using only the numbered sources given.",
   "Write at most three short sentences. Short common words. Active voice. State the fact with its number, unit and time.",
   "Never use: may, might, possibly, consider, appears, suggests. No labels, no advice that is not in a source.",
+  "The sources are the whole hospital record, each labelled with its field. Read all of them: the answer is in the field the question names, whatever words the doctor uses (ASA grade, home medicines, fasting, NPO, airway, Mallampati, findings, implants, orders, ICU time, minutes under 65).",
+  "A medicine or test name in the question may be spelled a little differently from the source: treat names that differ by one or two letters as the same name and write it as the source spells it.",
+  "A question about the time after surgery is never answered with a value written before surgery. Write every time as 11 Nov 12:08, or 12:08 inside one day, never with seconds and never as an ISO stamp.",
+  "Write Ventilator rate and Heart rate in full. Write the chance of unplanned ICU admission as its own fact, never tied to the Surgical Apgar Score. Write the lowest pressure as Lowest MAP (5-minute median).",
   "Every figure you write must be written exactly as in a source you cite. Write names of medicines, people, wards and tests exactly as the source spells them. Write in sentence case.",
+  "Write a medicine or test as the source writes it, letter for letter, even when it looks misspelled or spaced oddly.",
+  "If no source states the thing asked, reply with the null answer. Do not answer with a related fact in its place.",
   "Put the source number in square brackets after the statement, like [2].",
   'Reply with strict JSON only: {"answer": "text with [n] marks", "sources": [n, ...]}.',
   'If no source supports an answer, reply {"answer": null, "sources": []}.',
@@ -117,7 +144,8 @@ export const SUMMARY_SYSTEM = [
   "Write three lines, in this order, each starting with its label and a colon:",
   "Done: what was done (the operation as named in the facts, the anaesthesia, how long it took). Mattered: what happened that matters (blood lost and given, pressure, complications, the risk figures). Now: where the patient is now (always say it when a fact gives the place) and the last results.",
   "Use only the numbered facts. At most six sentences in all, at most two per line. Every figure must be one of the facts, written as it is there.",
-  "Write in sentence case, never in capitals. Short common words. Active voice. One fact per sentence, at most 20 words.",
+  "Write in sentence case, never in capitals. Short common words. Active voice: the doer is the subject, never \"was done\". One fact per sentence, at most 20 words. Never write zero or a figure the facts do not hold.",
+  "Write the lowest pressure as Lowest MAP (5-minute median) and the lowest rate as Lowest heart rate (5-minute median). Write Ventilator rate and Heart rate in full, never rate alone. State the chance of unplanned ICU admission in its own sentence, never tied to the Surgical Apgar Score. Write times as 11 Nov 12:08, or 12:08 inside one day, no seconds.",
   "Never use: may, might, possibly, consider, appears, suggests. No headings, no lists, no other labels. Plain text only.",
   "Leave a line out when the facts hold nothing for it.",
 ].join("\n");

@@ -7,6 +7,7 @@ import { afterLine, bandWords, eblWords, headerAsa, icuPlanned, medianWords, pac
 import { centralLineStated, givenBlood, givenDrug, labsSent, statementUnits, wandererFor, type Wanderer } from "@/lib/wanderer";
 import { recordV2, type RecordCourseEntry } from "../record-v2";
 import { courseOf, dischargedMs } from "./record";
+import { orderSets } from "../order-sets";
 import { inputsAt, mapSeries, minutesUnder65, momentOf, packAsOf, riskContextAt, type Moment } from "./asof";
 import { firedTriggers } from "./triggers";
 import type { LiveExtras } from "./feed";
@@ -36,7 +37,7 @@ export type HandoverFacts = {
   z5: { drugs: { text: string; t: number | null }[]; fluids: string[]; blood: string | null; bloodLoss: string | null; urine: string | null; labs: { t: number | null } | null };
   z6: { t: number; text: string }[];
   z7: { ended: boolean; parts: { label: string; value: string; t?: number }[]; scores: Z7Scores | null; lines: { id: string; line: string; basis: string }[] };
-  z8: { destination: string | null; destinationLabel: string; pending: string[]; analgesia: string[]; orders: string[] };
+  z8: { destination: string | null; destinationLabel: string; pending: string[]; /** Every post-operative order set of the record, newest first, each under the time it was written. */ orders: { at: number | null; written: string | null; source: string; lines: string[] }[] };
   course: CourseLine[];
 };
 
@@ -45,15 +46,45 @@ export type OffVentilator = { since: number; sinceClock: string; lastAt: number;
 /** One course entry on the course zone: date and time, kind, the whole text. */
 export type CourseLine = { t: number; at: string; kind: string; by: string | null; text: string };
 
-const ANALGESIA = /analges|paracetamol|acetaminophen|tramadol|fentanyl|morphine|diclofenac|ketorolac|ibuprofen|nsaid|opioid|\bpca\b|nerve block|epidural|pain/i;
 /** `step`: the smallest difference that is a change of the set value (readings of FiO₂ and volume drift by less). */
 const SET_KEYS = [
   { key: "vent_rate", label: "Ventilator rate", unit: "/min", step: 1 },
   { key: "peep", label: "PEEP", unit: "cmH₂O", step: 1 },
-  { key: "fio2", label: "FiO₂", unit: "%", step: 5 },
   { key: "vt_insp", label: "Vt", unit: "mL", step: 20 },
 ] as const;
 export const SET_CHANGE_MIN_MS = 60000;
+/** FiO₂: a plateau is a value held within this many points for 60 s; two successive plateaus that differ by the step or more are a change. */
+export const FIO2_BAND = 2;
+export const FIO2_STEP = 5;
+
+const middle = (values: number[]) => { const sorted = [...values].sort((a, b) => a - b); const n = sorted.length; return n % 2 ? sorted[(n - 1) / 2] : (sorted[n / 2 - 1] + sorted[n / 2]) / 2; };
+
+/**
+ * Changes of the inspired oxygen between plateaus. A plateau is a run of readings within 2 points of each other that lasts 60 s.
+ * A fall or a rise that takes minutes is one change, marked where the new plateau starts. A short blip is no plateau, and a slow drift
+ * moves less than 5 points from one plateau to the next, so it gets no mark. The gas monitor reads in every mode but Standby.
+ */
+export function fio2Changes(physio: PhysioSample[]): Mark[] {
+  const rows = physio.filter((row) => row.fio2 != null && row.vent_mode !== "Standby" && row.vent_state?.toLowerCase() !== "standby") as (PhysioSample & { fio2: number })[];
+  if (!rows.length) return [];
+  const gaps = rows.slice(1).map((row, i) => row.t - rows[i].t).filter((gap) => gap > 0);
+  const spacing = Math.max(1000, Math.min(...gaps, 10000));
+  const plateaus: { start: number; value: number }[] = [];
+  for (let i = 0; i < rows.length;) {
+    let lo = rows[i].fio2;
+    let hi = lo;
+    let j = i + 1;
+    while (j < rows.length && Math.max(hi, rows[j].fio2) - Math.min(lo, rows[j].fio2) <= FIO2_BAND) { hi = Math.max(hi, rows[j].fio2); lo = Math.min(lo, rows[j].fio2); j += 1; }
+    if (rows[j - 1].t - rows[i].t + spacing >= SET_CHANGE_MIN_MS) plateaus.push({ start: rows[i].t, value: middle(rows.slice(i, j).map((row) => row.fio2)) });
+    i = j;
+  }
+  const marks: Mark[] = [];
+  plateaus.forEach((plateau, i) => {
+    const before = plateaus[i - 1];
+    if (before && Math.abs(plateau.value - before.value) >= FIO2_STEP) marks.push({ t: plateau.start, label: `FiO₂ ${Math.round(before.value)} to ${Math.round(plateau.value)} %` });
+  });
+  return marks;
+}
 const MERGE_MS = 30000;
 
 /**
@@ -89,6 +120,7 @@ export function ventMarks(physio: PhysioSample[]): Mark[] {
   const raw: Mark[] = [
     ...runs.slice(1).map((run, i) => ({ t: run.t_start, label: `${runs[i].mode} to ${run.mode}` })),
     ...setChanges(physio),
+    ...fio2Changes(physio),
   ].sort((a, b) => a.t - b.t);
   const merged: Mark[] = [];
   for (const mark of raw) {
@@ -135,6 +167,11 @@ export function stampOf(pack: Pick<CasePack, "manifest">, t: number, year = fals
   return `${at.getUTCDate()} ${MONTHS[at.getUTCMonth()]}${year ? ` ${at.getUTCFullYear()}` : ""} ${time}`;
 }
 
+/** A frame of the ventilator running in a machine mode: not Manual (the bag), not Standby. */
+export const isMachineRow = (row: PhysioSample) => Boolean(row.vent_mode) && row.vent_mode !== "Manual" && row.vent_mode !== "Standby" && row.vent_state?.toLowerCase() !== "standby";
+/** The last values while ventilated are read from this much time before the last machine frame. */
+export const LAST_MACHINE_MS = 60000;
+
 /** A breath is measured when the EtCO₂ reads 10 mmHg or more. */
 export const BREATH_MMHG = 10;
 /** No breath measured for this long (or the machine in Standby) is "off the ventilator". */
@@ -180,7 +217,7 @@ export function handoverFacts(pack: CasePack, now: number, context: FactsContext
     discharge: discharged !== null && now > discharged ? clock(discharged) : null,
     where: moment.after ? whereNow || null : null,
     whereSince: moment.after && lastMove ? stampOf(pack, lastMove.t) : null,
-    nowAt: stampOf(pack, now, true),
+    nowAt: stampOf(pack, now),
   };
 
   // Z2
@@ -188,7 +225,7 @@ export function handoverFacts(pack: CasePack, now: number, context: FactsContext
   const rolePac = pack.role?.pac;
   const asaTile = headerAsa(view);
   const base = pac?.baseline;
-  const baseline = base ? [base.sbp != null && base.dbp != null ? `BP ${base.sbp}/${base.dbp}` : "", base.hr != null ? `HR ${base.hr}` : "", base.spo2 != null ? `SpO₂ ${base.spo2}%` : "", base.weight_kg != null ? `${base.weight_kg} kg` : ""].filter(Boolean).join(", ") : "";
+  const baseline = base ? [base.sbp != null && base.dbp != null ? `Blood pressure ${base.sbp}/${base.dbp}` : "", base.hr != null ? `Heart rate ${base.hr}` : "", base.spo2 != null ? `SpO₂ ${base.spo2}%` : "", base.weight_kg != null ? `${base.weight_kg} kg` : ""].filter(Boolean).join(", ") : "";
   const keep = (value: string | null | undefined) => (value && !NONE_WORDS.test(value.trim()) ? value.trim() : null);
   const z2: HandoverFacts["z2"] = {
     asa: asaTile?.text ?? keep(text(pac?.asa) ? `ASA ${text(pac?.asa)}` : text(rolePac?.asa)),
@@ -238,10 +275,12 @@ export function handoverFacts(pack: CasePack, now: number, context: FactsContext
     const isOff = standby || (recent.length > 0 && !recent.some((row) => row.etco2 != null && row.etco2 >= BREATH_MMHG));
     let off: OffVentilator | null = null;
     if (isOff && lastBreath) {
-      const upTo = theatre.filter((row) => row.t <= lastBreath.t);
       const next = theatre.find((row) => row.t > lastBreath.t);
       const since = next ? next.t : moment.until;
-      off = { since, sinceClock: clock(since), lastAt: lastBreath.t, lastClock: clock(lastBreath.t), tiles: tilesAt(upTo, lastBreath.t, false, modeAt(upTo, lastBreath.t)) };
+      // The last values come from the last minute the machine ventilated (a machine mode, not Manual, not Standby), with that time.
+      const machine = [...theatre].reverse().find((row) => row.t <= moment.until && isMachineRow(row));
+      const window = machine ? theatre.filter((row) => row.t <= machine.t && row.t > machine.t - LAST_MACHINE_MS && isMachineRow(row)) : [];
+      off = { since, sinceClock: clock(since), lastAt: machine?.t ?? lastBreath.t, lastClock: clock(machine?.t ?? lastBreath.t), tiles: machine ? tilesAt(window, machine.t, true, machine.vent_mode ?? null) : [] };
     }
     const tiles = off ? [] : tilesAt(theatre, moment.until, moment.ended, mode);
     if (!off && agent?.name) tiles.push({ label: "Agent", value: agent.name });
@@ -333,14 +372,14 @@ export function handoverFacts(pack: CasePack, now: number, context: FactsContext
   // Z8
   const course = courseNow;
   const destination = whereNow || (icuPlanned(pack) ? "ICU, planned before surgery" : null);
-  const orders = moment.ended ? list(record.otNote?.post_op_orders) : [];
+  const startMs = Date.parse(pack.manifest.clock.t0);
+  const orders = moment.ended ? orderSets(record, startMs + now).map((set) => ({ ...set, written: set.at !== null ? stampOf(pack, set.at - startMs) : null })) : [];
   const pending = course.filter((entry) => (entry.kind === "lab" || entry.kind === "imaging") && (entry.value === null || entry.value === undefined || entry.value === "")).map((entry) => `${text(entry.name || entry.text)} (${clock(entry.t)})`);
   const z8: HandoverFacts["z8"] = {
     destination: destination || null,
     destinationLabel: whereNow && moment.after ? "Now in" : "Destination",
     pending,
-    analgesia: orders.filter((order) => ANALGESIA.test(order)),
-    orders: orders.filter((order) => !ANALGESIA.test(order)),
+    orders,
   };
 
   // The course after theatre, newest first, the whole text of each entry.

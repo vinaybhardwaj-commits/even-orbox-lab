@@ -95,7 +95,7 @@ export function mapSeries(physio: PhysioSample[]): { t: number; v: number; kind:
  * reading, at most 5 minutes. Cuff readings before the first arterial reading count as cuff; from the first arterial reading on, the arterial line is the source.
  * Null when no pressure was read.
  */
-export function minutesUnder65(pack: CasePack, moment: Moment): number | null {
+export function minutesUnder65Exact(pack: CasePack, moment: Moment): number | null {
   const from = moment.on ?? pack.physio[0]?.t ?? 0;
   const rows = cleanRows(pack.physio.filter((row) => row.t >= from && row.t <= moment.until));
   const mapOf = (value: { map?: number | null; sys: number; dia: number }) => value.map ?? Math.round((value.sys + 2 * value.dia) / 3);
@@ -113,7 +113,13 @@ export function minutesUnder65(pack: CasePack, moment: Moment): number | null {
     const next = arterial[i + 1];
     if (reading.v < MAP_LIMIT && next) ms += Math.min(ARTERIAL_GAP_MS, next.t - reading.t);
   });
-  return Math.round(ms / 60000);
+  return ms / 60000;
+}
+
+/** The same minutes, rounded for the screen. Comparisons use `minutesUnder65Exact`. */
+export function minutesUnder65(pack: CasePack, moment: Moment): number | null {
+  const exact = minutesUnder65Exact(pack, moment);
+  return exact === null ? null : Math.round(exact);
 }
 
 /**

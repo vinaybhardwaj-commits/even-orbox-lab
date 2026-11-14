@@ -392,7 +392,7 @@ export function answerQuestion(sheet: BeatSheet, state: NoteAgentState, text: st
   if (!slot || !clean) throw new NoteEditError("No question is waiting");
   const line: NoteLineEx = { slot, text: clean.slice(0, MAX_LINE), source: "none", t_rel_ms: null };
   const next = relayout(sheet, state, [...lineOf(state), line], { ...state.picks });
-  return { ...next, pendingQuestionSlot: null, slots: { ...next.slots, [slot]: "heard" } };
+  return { ...next, pendingQuestionSlot: null, askedTimes: undefined, slots: { ...next.slots, [slot]: "heard" } };
 }
 
 /** The waiting question is withdrawn (Stop): the slot is open again and the question is not counted. */
@@ -429,7 +429,7 @@ export function nextQuestion(sheet: BeatSheet, state: NoteAgentState, candidates
 
 /** Mark the slot as asked and count the question. */
 export function markAsked(state: NoteAgentState, slot: BeatSlot): NoteAgentState {
-  return { ...state, questionsAsked: state.questionsAsked + 1, pendingQuestionSlot: slot.id, slots: { ...state.slots, [slot.id]: "asked" } };
+  return { ...state, questionsAsked: state.questionsAsked + 1, pendingQuestionSlot: slot.id, askedTimes: 1, slots: { ...state.slots, [slot.id]: "asked" } };
 }
 
 // ---- The header's EBL ---------------------------------------------------------------------------------------------

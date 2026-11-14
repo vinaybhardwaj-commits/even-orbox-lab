@@ -233,9 +233,46 @@ export function noneAnswer(reply: string): boolean {
   return /^\s*(?:no|none|nil|nothing|nobody|no one|not any|not applicable|n\/a|nahi|nahin)\b[\s.!,]*(?:given|used|sent|left|done|applicable)?[\s.!]*$/i.test(reply);
 }
 
-/** The note line for an answer given to a question: "none" gets the field's name, anything else is the surgeon's own words. */
-export function answerText(slot: BeatSlot, reply: string): string {
-  return noneAnswer(reply) ? `${slot.label ?? slot.id}: none.` : reply;
+/** The words that say "the same as the pre-operative diagnosis". */
+const SAME_AS_PREOP = /^\s*(?:(?:it(?:'s| is)?|this is|that(?:'s| is)?)\s+)?(?:the\s+)?same(?:\s+(?:as|like))?\s+(?:the\s+)?(?:pre[- ]?op(?:erative)?|before|above|earlier|what i said|that|it)\b[\s\w-]*[.!]?\s*$/i;
+
+/** Plain units: "400 millilitres" is "400 mL". */
+const plainUnits = (reply: string) => reply.replace(/\b(\d+(?:\.\d+)?)\s*(?:millilit(?:re|er)s?|mls?|cc|ccs)\b/gi, "$1 mL");
+
+/**
+ * The note line for an answer given to a question. The reply IS the answer to that field, in the surgeon's words: "none" gets the field's name,
+ * "same as pre-op" copies the pre-operative diagnosis (`preop`), anything else is taken as given with its units written plainly.
+ */
+export function answerText(slot: BeatSlot, reply: string, preop?: string | null): string {
+  if (noneAnswer(reply)) return `${slot.label ?? slot.id}: none.`;
+  if (preop && /diagnosis/i.test(`${slot.id} ${slot.label ?? ""}`) && SAME_AS_PREOP.test(reply)) return preop;
+  return plainUnits(reply);
+}
+
+/** The pre-operative diagnosis the note holds (a line of its slot), else the PAC's. */
+export function preopDiagnosis(sheet: BeatSheet, state: NoteAgentState, facts: SurgeonFacts): string | null {
+  const ids = ["pre_op_diagnosis", "indication_side", "indication_wound", "diagnosis"];
+  const line = (state.lines as NoteLineEx[]).find((item) => ids.includes(item.slot) && sheet.slots.some((slot) => slot.id === item.slot));
+  return line?.text ?? facts.pac.diagnosis ?? null;
+}
+
+/**
+ * Film captions that show the thing asked, offered as proposals with the film time (source "film"), so the agent does not ask as if nothing is known:
+ * a plate with screws for implants, a drain for drains.
+ */
+export function filmCandidates(sheet: BeatSheet, cues: { t_start: number; text: string }[] | null | undefined): Candidate[] {
+  const out: Candidate[] = [];
+  const kinds: { id: string; ask: string[]; match: RegExp; say: (seen: string) => string }[] = [
+    { id: "implants", ask: ["implants", "implant"], match: /\b(?:plate|screws?|implant|mesh|prosthesis|nail|rod)\b/i, say: (seen) => (/plate/i.test(seen) && /screw/i.test(seen) ? "Metal plate with screws." : /plate/i.test(seen) ? "Metal plate." : /screw/i.test(seen) ? "Screws." : /mesh/i.test(seen) ? "Mesh." : "Implant seen on the film.") },
+    { id: "drains", ask: ["drains", "drain", "packing_drain"], match: /\bdrain\b/i, say: () => "Drain seen on the film." },
+  ];
+  for (const kind of kinds) {
+    const slot = slotOf(sheet, kind.ask);
+    const hits = (cues ?? []).filter((cue) => kind.match.test(cue.text)).sort((a, b) => a.t_start - b.t_start);
+    if (!slot || !hits.length) continue;
+    out.push({ id: `film-${kind.id}`, slot, text: kind.say(hits.map((cue) => cue.text).join(" ")), source: "film", t_rel_ms: hits[0].t_start, cites: [] });
+  }
+  return out;
 }
 
 /** Every proposal for a slot with no sentence yet goes in the note (the first one per slot): the end of the session. */

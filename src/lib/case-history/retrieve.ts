@@ -4,7 +4,7 @@ import type { Entry } from "./facts";
 // over every entry (retrieve), which gives nothing when the record holds no word the question depends on.
 
 /** Words every question has: they decide nothing. */
-const STOP = new Set(["the", "and", "for", "are", "was", "were", "what", "when", "where", "which", "who", "whom", "how", "why", "did", "does", "has", "have", "had", "with", "this", "that", "from", "about", "any", "there", "their", "his", "her", "him", "she", "they", "them", "been", "being", "than", "then", "into", "out", "its", "not", "can", "could", "would", "should", "now", "still", "again", "also", "after", "before", "tell", "give", "please", "take", "taken", "long", "term", "much", "many", "done", "is", "of", "to", "do", "get", "got", "ever", "during", "while", "just", "only", "some", "other", "very", "you", "your", "his", "our", "yet", "own", "one", "two"]);
+const STOP = new Set(["the", "and", "for", "are", "was", "were", "what", "when", "where", "which", "who", "whom", "how", "why", "did", "does", "has", "have", "had", "with", "this", "that", "from", "about", "any", "there", "their", "his", "her", "him", "she", "they", "them", "been", "being", "than", "then", "into", "out", "its", "not", "can", "could", "would", "should", "now", "still", "again", "also", "after", "before", "tell", "give", "please", "take", "taken", "long", "term", "much", "many", "done", "is", "of", "to", "do", "get", "got", "ever", "during", "while", "just", "only", "some", "other", "very", "you", "your", "his", "our", "yet", "own", "one", "two", "on", "in", "at", "by", "or", "if", "it", "be", "an", "as", "no", "so", "up", "me", "my", "we", "am", "ok"]);
 /** Words that name the setting, not the thing asked: they match when they can and never count against an entry. */
 const WEAK = new Set(["patient", "patients", "case", "record", "surgery", "surgical", "operation", "operative", "procedure", "theatre", "hospital", "doctor", "wrote", "write", "written", "note", "notes", "ot", "post", "pre", "know", "known", "assessment", "details", "information", "given", "measured", "used", "recorded", "reported", "documented", "noted"]);
 const SYNONYM: Record<string, string[]> = {
@@ -19,6 +19,8 @@ const SYNONYM: Record<string, string[]> = {
 };
 
 const stem = (word: string) => word.replace(/(?:ing|ed|es|s)$/i, "").toLowerCase();
+/** Common clinical words: one of them alone never shows a spoken line as the answer. */
+const GENERIC = new Set(["pressure", "blood", "medicin", "medication", "result", "level", "count", "heart", "rate", "pulse", "airway", "oxygen", "fluid", "line", "drain", "tube", "pain", "score", "time", "minut", "hour", "report", "test", "check", "normal", "plan", "ward", "icu", "dose", "drug", "given", "units", "amount", "saturation", "temperature", "ventilat", "anaesthesia", "anaesthetic", "surgeon", "doctor", "nurse", "wound", "bleed", "bleeding", "loss"]);
 const PLACE = ["moved", "transfer", "ward", "bed", "icu", "recovery", "discharged"];
 
 /** The content words of a question, stemmed. */
@@ -35,8 +37,10 @@ export function terms(question: string): string[] {
 }
 
 const near = (a: string, b: string) => {
-  const limit = a.length >= 9 ? 2 : a.length >= 5 ? 1 : 0;
-  if (!limit || Math.abs(a.length - b.length) > limit) return false;
+  // A medicine name may be spelled a little differently: two letters on a word of six or more, one on five.
+  const limit = a.length >= 6 ? 2 : a.length >= 5 ? 1 : 0;
+  // Spelling differences keep the length within one letter ("religion" is not "region").
+  if (!limit || Math.abs(a.length - b.length) > Math.min(limit, 1)) return false;
   let row = Array.from({ length: b.length + 1 }, (_v, j) => j);
   for (let i = 1; i <= a.length; i += 1) {
     const next = [i];
@@ -60,10 +64,12 @@ export function retrieve(question: string, entries: Entry[], limit = 8): Entry[]
   const df = new Map(base.map((word) => [word, entries.reduce((count, _entry, index) => count + (has(index, word) ? 1 : 0), 0)]));
   const idf = new Map(base.map((word) => [word, Math.log(1 + entries.length / (1 + (df.get(word) ?? 0)))]));
   const total = base.reduce((sum, word) => sum + (idf.get(word) ?? 0), 0);
+  // A room speech line answers only when it holds the thing asked: at least two content words of the question, or one rare word that names a drug or a test.
+  const named = (word: string) => word.length >= 5 && !GENERIC.has(word) && (df.get(word) ?? 0) <= 3;
   const scored = entries.map((entry, index) => {
     const hits = base.filter((word) => has(index, word));
-    return { entry, hits: hits.length, score: hits.reduce((sum, word) => sum + (idf.get(word) ?? 0), 0) };
-  }).filter((item) => item.hits > 0 && item.score / total > 0.5 && (base.length > 2 || item.hits === base.length));
+    return { entry, hits: hits.length, named: hits.some(named), score: hits.reduce((sum, word) => sum + (idf.get(word) ?? 0), 0) };
+  }).filter((item) => item.hits > 0 && item.score / total > 0.5 && (base.length > 2 || item.hits === base.length) && (item.entry.kind !== "speech" || item.hits >= 2 || item.named));
   const top = scored.sort((a, b) => b.score - a.score).slice(0, limit);
   // `full`: the entries that hold every word asked. When the model finds no answer in them the record still holds the field, so they are shown as written.
   return Object.assign(top.map((item) => item.entry), { full: top.filter((item) => item.hits === base.length).map((item) => item.entry) });
@@ -87,6 +93,42 @@ export const INTENTS: Intent[] = [
     pick: (e) => ids(e, ["risk-icu", "risk-icu-planned", "risk-child"]) },
   { id: "author", match: /\bwho (?:wrote|authored|signed|completed|filled)\b|\bwho (?:was|were) the (?:surgeon|anaesthetist|assistants?|operating)|\bauthor\b/i,
     pick: (e) => ids(e, ["f-ot-surgeon", "f-ot-anaesthetist", "f-ot-assistants", "f-ot-source"]) },
+  // The words doctors use for each field of the record: ASA, fasting, home medicines, airway, findings and the rest. Each answers from the record field or the Handover figure.
+  { id: "under65", match: /(?:minutes?|time|how long|duration|how many).{0,40}(?:under|below|less than|<)\s*65|(?:under|below|<)\s*65.{0,40}(?:minutes?|time|how long|duration)|hypotens\w*.{0,25}(?:minutes?|how long|duration|time)|(?:minutes?|how long|duration).{0,25}hypotens/i,
+    pick: (e) => ids(e, ["under65"]) },
+  { id: "asa", match: /^(?!.*(?:apgar|\bsasa?\b)).*(?:\basa\b|physical status|anaesthetic risk class)/i,
+    pick: (e) => unique(ids(e, ["f-pac-asa", "pac-main"])) },
+  { id: "fasting", match: /\bfast(?:ing|ed)?\b|\bnpo\b|\bnbm\b|nil (?:by|per) mouth|nothing by mouth|last (?:meal|ate|food|oral)|when did .{0,25}\beat\b/i,
+    pick: (e) => unique(ids(e, ["f-pac-fasting", "pac-main"])) },
+  { id: "allergies", match: /allerg|reaction to (?:any )?(?:drug|medicine)/i,
+    pick: (e) => unique(ids(e, ["f-pac-allergies", "pac-medicines"])) },
+  { id: "home-medicines", match: /(?:home|long.?term|regular|usual|daily|chronic|existing|current|routine|pre-?op\w*)\s+(?:medicines?|medications?|meds|drugs|tablets|treatment)|(?:medicines?|medications?|meds|tablets|drugs)\s+(?:at home|taken at home|long.?term|regularly|usually|before (?:the )?(?:surgery|admission))|\b(?:takes?|taking|taken)\b.{0,25}\b(?:medicines?|medications?|meds|tablets)\b|what (?:medicines?|medications?|meds|tablets|drugs)\b.{0,30}\b(?:take|taking|on)\b/i,
+    pick: (e) => unique(ids(e, ["f-pac-medications", "pac-medicines"])) },
+  { id: "airway", match: /airway|mallampati|\bmp\s*(?:class|grade|score)?\s*[1-4]\b|difficult (?:intubation|airway)|neck (?:movement|extension)|mouth opening|thyromental|dentition/i,
+    pick: (e) => unique(ids(e, ["f-pac-airway", "pac-airway"])) },
+  { id: "diagnosis", match: /\bdiagnos\w*|what (?:is|was) wrong|\bindication\b|why (?:was|is|did) .{0,25}(?:surgery|operation|operated)|reason for (?:the )?(?:surgery|operation)/i,
+    pick: (e) => unique(ids(e, ["f-pac-diagnosis", "f-pac-history", "f-pac-planned_operation", "operation"])) },
+  { id: "anaesthesia", match: /\banaesthesia\b|\banesthesia\b|\banaesthetic\b|\banesthetic\b|type of anaesth|\bspinal\b|\bepidural\b/i,
+    pick: (e) => unique(ids(e, ["f-pac-anaesthesia_plan", "anaesthesia-type", "pac-main"])) },
+  { id: "plan", match: /^(?!.*(?:post.?op|after surgery|orders?)).*\bplan\b/i,
+    pick: (e) => unique(ids(e, ["f-pac-anaesthesia_plan", "f-pac-plan", "anaesthesia-type"])) },
+  { id: "findings", match: /\bfindings?\b|what (?:was|did they) (?:found|find|see)\b/i,
+    pick: (e) => unique(ids(e, ["f-ot-findings"])) },
+  { id: "steps", match: /\bsteps?\b|how was (?:the )?(?:surgery|operation|procedure) (?:done|performed|carried out)|\btechnique\b/i,
+    pick: (e) => unique(ids(e, ["f-ot-steps"])) },
+  { id: "drains", match: /\bdrains?\b|\bdrainage\b/i,
+    pick: (e) => unique(ids(e, ["drain", "f-ot-drains"])) },
+  { id: "implants", match: /\bimplants?\b|\bprosthes\w+|\bscrews?\b|\bplates?\b|\bmesh\b|\bgraft\b|\bstent\b/i,
+    pick: (e) => unique(ids(e, ["f-ot-implants"])) },
+  { id: "specimens", match: /\bspecimens?\b/i,
+    pick: (e) => unique(ids(e, ["f-ot-specimens"])) },
+  { id: "complications", match: /complications?|anything go wrong|\badverse\b/i,
+    pick: (e) => unique(ids(e, ["f-ot-complications"])) },
+  { id: "red-cells", match: /red (?:blood )?cells?|\bprbc\b|\brbc\b|packed (?:red )?cells?|transfus\w+|units? of blood|blood (?:was )?given/i,
+    pick: (e) => unique(ids(e, ["rbc", "f-ot-blood_given"])) },
+  // When the patient moved to a place and how long: the transfers of the record, then the place now.
+  { id: "place-time", match: /\b(?:icu|intensive care|special care|ward|hdu|recovery)\b.{0,40}\b(?:time|when|how long|since|arriv\w*|admitted|admission|shift\w*|moved|transfer\w*)\b|\b(?:when|what time|how long|since when)\b.{0,40}\b(?:icu|intensive care|special care|ward|hdu|recovery|moved|shifted|transferred)\b|\b(?:icu|ward) (?:time|stay)\b/i,
+    pick: (e) => unique([...e.filter((entry) => entry.label === "Transfer"), ...ids(e, ["now-place", "now-discharged", "now-left"])]) },
   { id: "baseline", match: /(?:baseline|usual|normal|pre-?op\w*|pre-?anaes\w*|before (?:the )?(?:surgery|operation)|admission|\bpac\b|at rest).{0,40}(?:pressure|\bbp\b|pulse|heart rate|weigh\w*|saturation|spo2)|(?:pressure|\bbp\b|pulse|heart rate|weigh\w*).{0,40}(?:baseline|usual|before (?:the )?(?:surgery|operation)|pre-?op\w*|\bpac\b|at rest)|\bweigh\b|\bweight\b/i,
     pick: (e) => unique(ids(e, ["f-pac-baseline"])) },
   { id: "done", match: /\bwhat (?:was|has been|did they|have they) done\b|\bwhat (?:was )?the (?:operation|surgery|procedure)\b|\bwhat operation\b|\bwhat (?:happened|did they do) (?:in|during) (?:the )?(?:surgery|operation|theatre)\b/i,
@@ -100,8 +142,9 @@ export const INTENTS: Intent[] = [
   { id: "where", match: /where is (?:the patient|he|she|this patient)|where (?:is|was) the patient|which (?:ward|bed|unit)|what (?:ward|bed)|where (?:has|was) (?:the patient|he|she) (?:been )?(?:moved|shifted|sent)/i,
     // The state now comes first and alone: older moves would only be read as a second place.
     pick: (e) => { const now = ids(e, ["now-discharged", "now-place", "now-left"]); return now.length ? now : e.filter((entry) => entry.label === "Transfer").slice(-1); } },
-  { id: "orders", match: /(?:post.?operative|post.?op|after surgery).{0,20}orders?|orders? (?:after|post)|what are the orders|(?:current|active|latest) orders?/i,
-    pick: (e) => unique([...ids(e, ["orders-latest"]), ...ids(e, ["ot-orders"])]).slice(0, 4) },
+  { id: "orders", match: /(?:post.?operative|post.?op|after surgery).{0,20}(?:orders?|plan)|orders? (?:after|post)|what are the orders|(?:current|active|latest|all) orders?/i,
+    // Every set of orders the record holds, newest first, each with the time it was written.
+    pick: (e) => unique([...ids(e, ["orders-latest", /^orders-\d+$/]), ...ids(e, ["ot-orders"])]).slice(0, 8) },
   { id: "pressure", match: /blood pressure|\bbp\b|hypotens|mean (?:arterial )?pressure|\bmap\b/i,
     pick: (e) => unique([...ids(e, ["risk-map", /^drug-/]), ...e.filter((entry) => entry.label === "Observations" || (entry.kind === "theatre" && entry.verbatim !== true && /pressure|hypotens|vasopress|norepi|noradren/i.test(entry.text)))]).slice(0, 8) },
   { id: "heart", match: /\b(?:heart rate|pulse)\b|brady|tachy/i,

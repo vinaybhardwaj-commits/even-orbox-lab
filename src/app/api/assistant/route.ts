@@ -6,7 +6,7 @@ const bad = (error: string, status = 400) => NextResponse.json({ error }, { stat
 
 type Numbered = { n: number; text: string };
 const numberedList = (value: unknown): Numbered[] | null =>
-  Array.isArray(value) && value.length <= 60 && value.every((item) => item && typeof item === "object" && Number.isFinite((item as Numbered).n) && typeof (item as Numbered).text === "string")
+  Array.isArray(value) && value.length <= 160 && value.every((item) => item && typeof item === "object" && Number.isFinite((item as Numbered).n) && typeof (item as Numbered).text === "string")
     ? (value as Numbered[])
     : null;
 

@@ -371,8 +371,8 @@ check("O3 empty or whitespace text_en counts as absent: assistant uses the origi
 });
 check("O4 hidden-flag dot title names no camera", () => {
   const source = readFileSync(join(root, "src/components/or-box.tsx"), "utf8");
-  assert.ok(source.includes('data-flag="hidden"') && source.includes('title="Capture note"'));
-  assert.ok(!/Capture note: /.test(source));
+  assert.ok(source.includes('data-flag="hidden"') && source.includes('title="Note"'));
+  assert.ok(!/Capture note/i.test(source));
 });
 check("O2 source: a clip that failed to load is no film", () => {
   const source = readFileSync(join(root, "src/components/or-box.tsx"), "utf8");
@@ -2359,11 +2359,12 @@ check("R28-1 one blood loss resolver for the tile and the block: a saved Blood l
   const ui = readFileSync(join(root, "src/lib/handover/asof.ts"), "utf8");
   assert.ok(/resolveInputs\(/.test(ui) && !/lineSource/.test(ui), "the Handover reads the one resolver and does not exclude heard lines");
   const pack = withRecord(ICU_RECORD);
-  for (const source of ["ot_note", "heard", undefined]) {
+  // R69: only a line the surgeon said or typed (no source of the record or the room) is the Surgeon note; a line from the record keeps its name, a spoken figure is heard in the room.
+  for (const [source, named] of [["ot_note", "ot_note"], ["heard", "heard"], [undefined, "surgeon_note"], ["none", "surgeon_note"]]) {
     const saved = { lines: [{ slot: "blood_loss", text: "Blood loss 900 mL", source }] };
-    assert.deepEqual(noteEbl(pack, saved), { ml: 900, source: "surgeon_note" }, String(source));
+    assert.deepEqual(noteEbl(pack, saved), { ml: 900, source: named }, String(source));
     const block = resolveInputs(pack, { saved }).ebl;
-    assert.equal(block.ml, 900); assert.equal(block.source, "surgeon_note");
+    assert.equal(block.ml, 900); assert.equal(block.source, named);
   }
   const heardOnly = { lines: [{ slot: "blood_loss", text: "The bleeding was controlled", source: "heard" }] };
   assert.deepEqual(noteEbl(pack, heardOnly), { ml: 1800, source: "ot_note" }, "a heard sentence with no quantity falls to the record");
@@ -2520,6 +2521,18 @@ await checkAsync("REC6 pull-record on the real export files (when present): code
     }
   }
   void seen;
+});
+
+// R72: our own generated room sentences (events sv-NN, timeline sv-tl-NN) name the patient "the patient", never "she" or "he", and spell out the short forms (packed red cells, twice a day).
+check("R72 generated room sentences: no she or he for the patient, no 'prpc' and no 'BD'", () => {
+  for (const [id, pack] of Object.entries(all)) {
+    if (!list.find((item) => item.id === id)?.private || id === "role-fixture" || id === "wave-fixture") continue;
+    const generated = [...pack.events.filter((event) => /^sv-/.test(event.id)).map((event) => event.label), ...pack.timeline.filter((row) => /^sv-tl-/.test(row.id ?? "")).map((row) => row.text ?? "")];
+    for (const text of generated) {
+      assert.ok(!/\b(?:she|he|her|his|him|herself|himself)\b/i.test(text), `${id}: "${text.slice(0, 60)}" names the patient with a pronoun`);
+      assert.ok(!/\bprpc\b/i.test(text) && !/\bBD\b/.test(text), `${id}: "${text.slice(0, 60)}" holds a short form`);
+    }
+  }
 });
 
 console.log(failures ? `\n${failures} check(s) FAILED` : "\nall checks passed");
