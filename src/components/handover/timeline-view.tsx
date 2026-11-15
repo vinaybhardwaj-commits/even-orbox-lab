@@ -74,14 +74,40 @@ function marksOf(lo: number, hi: number, usual: number[], colour: string): Scale
   return values.map((v) => ({ v, label: String(v), colour }));
 }
 
-/** The value of a lane at a read: a small dark pill at the top edge of the lane, on the side of the cursor that has more room, so it never covers the trace it reads. */
-function ReadPill({ read, width, text, colour, top = 1 }: { read: Read; width: number; text: string; colour: string; top?: number }) {
+/**
+ * The value of a lane at a read: a small dark pill at an edge of the lane, never on a trace of its lane.
+ * First choice: the side of the cursor that has more room, and the top edge when the trace at the cursor lies in the lower half of the lane, the bottom edge when it lies
+ * in the upper half. The first of the four places (two sides, two edges; the top one over the band when `bandTop` is given) that holds no point of a trace is taken;
+ * when every place holds some, the one with the fewest. `points` are the vertices of the traces in lane pixels; `focus` the height of the trace at the cursor.
+ */
+function ReadPill({ read, width, height, text, colour, top = 1, bandTop, points = [], focus = null }: { read: Read; width: number; height: number; text: string; colour: string; top?: number; bandTop?: number; points?: [number, number][]; focus?: number | null }) {
   const w = text.length * 6.5 + 10;
-  const x = read.x < width / 2 ? Math.min(width - w - 2, read.x + 5) : Math.max(2, read.x - 5 - w);
-  const y = top + (read.kind === "hover" ? 15 : 0);
+  const h = 13;
+  // Places beside the cursor, nearest first; the side with more room first. A trace that crosses the near places lets the pill stand further off, never on it.
+  const offsets = [5, 29, 53, 77, 101];
+  const rights = offsets.map((d) => Math.min(width - w - 2, read.x + d));
+  const lefts = offsets.map((d) => Math.max(2, read.x - d - w));
+  const sides = [...new Set(read.x < width / 2 ? [rights[0], lefts[0], ...rights.slice(1), ...lefts.slice(1)] : [lefts[0], rights[0], ...lefts.slice(1), ...rights.slice(1)])];
+  const step = read.kind === "hover" ? 15 : 0;
+  const yTop = top + step;
+  const yBottom = Math.max(yTop, height - h - 1 - step);
+  const edges = focus !== null && focus < height / 2 ? [yBottom, yTop] : [yTop, yBottom];
+  if (bandTop !== undefined) edges.push(bandTop + step);
+  // `points` are in order of x: only those under the pill's width are looked at.
+  const hits = (x0: number, y0: number) => {
+    let lo = 0;
+    let hi = points.length;
+    while (lo < hi) { const mid = (lo + hi) >> 1; if (points[mid][0] < x0 - 1) lo = mid + 1; else hi = mid; }
+    let n = 0;
+    for (let i = lo; i < points.length && points[i][0] <= x0 + w + 1; i += 1) if (points[i][1] >= y0 - 1 && points[i][1] <= y0 + h + 1) n += 1;
+    return n;
+  };
+  const tries = sides.flatMap((x0) => edges.map((y0) => ({ x: x0, y: y0, n: hits(x0, y0) })));
+  const best = tries.find((item) => item.n === 0) ?? tries.reduce((low, item) => (item.n < low.n ? item : low));
+  const { x, y } = best;
   return (
-    <g data-readout={read.kind}>
-      <rect x={x} y={y} width={w} height="13" rx="2" fill="#0a0c0d" fillOpacity=".94" stroke={colour} strokeOpacity=".7" />
+    <g data-readout={read.kind} data-place={y === yTop ? "top" : y === yBottom ? "bottom" : "band"}>
+      <rect x={x} y={y} width={w} height={h} rx="2" fill="#0a0c0d" fillOpacity=".94" stroke={colour} strokeOpacity=".7" />
       <text x={x + 5} y={y + 10} fontSize="11" fontWeight="700" fontFamily="ui-monospace, monospace" fill={colour} fillOpacity={read.kind === "hover" ? 0.85 : 1}>{text}</text>
     </g>
   );
@@ -132,20 +158,22 @@ function LineLane({ box, view, rows, field, colour, minSpan, top, floor }: { box
     const seen = windowSamples(rows, view.from, view.to);
     const [lo, hi] = lineRange(rows, field, minSpan, top, floor);
     const y = (value: number) => 3 + (box.h - 6) * (1 - (value - lo) / Math.max(1e-6, hi - lo));
-    return { path: tracePath(seen, field, (t, value) => [ax.x(t), y(value)]) };
+    const points = seen.flatMap((row) => (row[field] === null ? [] : [[ax.x(row.t), y(row[field] as number)] as [number, number]]));
+    return { path: tracePath(seen, field, (t, value) => [ax.x(t), y(value)]), points, y };
   }, [rows, view.from, view.to, ax, box.h, field, minSpan, top, floor]);
   return (
     <svg width={box.w} height={box.h} className="block">
       <path d={drawn.path} fill="none" stroke={colour} strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" data-trace={field} />
-      {reads.map((read) => (read.m[field] !== null ? <ReadPill key={read.kind} read={read} width={box.w} text={String(read.m[field])} colour={colour} /> : null))}
+      {reads.map((read) => (read.m[field] !== null ? <ReadPill key={read.kind} read={read} width={box.w} height={box.h} points={drawn.points} focus={drawn.y(read.m[field] as number)} text={String(read.m[field])} colour={colour} /> : null))}
     </svg>
   );
 }
 
-function PressureLane({ box, view, pack, rows }: { box: Box; view: View; pack: CasePack; rows: PhysioSample[] }) {
+function PressureLane({ box, view, pack, rows, adult }: { box: Box; view: View; pack: CasePack; rows: PhysioSample[]; adult: boolean }) {
   const ax = useAxis();
   const reads = useReads();
   const { from, to } = view;
+  const physio = pack.physio;
   const drawn = useMemo(() => {
     const seen = windowSamples(rows, from, to);
     const [lo, hi] = pressureRange(rows);
@@ -167,7 +195,7 @@ function PressureLane({ box, view, pack, rows }: { box: Box; view: View; pack: C
     flush();
     const point = (key: "sys" | "dia" | "abp_map") => tracePath(seen, key, (t, value) => [x(t), y(value)]);
     // Time under 65: from a reading under 65 to the next reading, at most 5 minutes (the rule of the minutes under 65).
-    const series = mapSeries(pack.physio);
+    const series = adult ? mapSeries(physio) : [];
     const under: { x0: number; x1: number }[] = [];
     series.forEach((reading, i) => {
       if (reading.v >= 65 || reading.t > to) return;
@@ -177,12 +205,13 @@ function PressureLane({ box, view, pack, rows }: { box: Box; view: View; pack: C
       under.push({ x0: x(Math.max(reading.t, from)), x1: x(Math.min(end, to)) });
     });
     const cuffs = seen.filter((row) => row.nibp_sys !== null && row.nibp_dia !== null && row.t >= from && row.t <= to).map((row) => ({ t: row.t, x: x(row.t), sys: y(row.nibp_sys as number), dia: y(row.nibp_dia as number) }));
-    return { band, sys: point("sys"), dia: point("dia"), map: point("abp_map"), under, cuffs, y65: y(65), y, lo, hi };
-  }, [rows, pack.physio, from, to, ax, box.h]);
+    const points = seen.flatMap((row) => [row.sys, row.dia, row.abp_map].flatMap((value) => (value === null ? [] : [[x(row.t), y(value)] as [number, number]])));
+    return { band, sys: point("sys"), dia: point("dia"), map: point("abp_map"), under, cuffs, y65: y(65), y, lo, hi, points };
+  }, [rows, physio, from, to, ax, box.h, adult]);
   return (
     <svg width={box.w} height={box.h} className="block" data-pressure>
       {drawn.under.map((item, i) => <rect key={i} x={item.x0} y="0" width={Math.max(1, item.x1 - item.x0)} height={box.h} fill="#ef4444" fillOpacity=".2" data-under-65 />)}
-      <line x1="0" x2={box.w} y1={drawn.y65} y2={drawn.y65} stroke="#ef4444" strokeOpacity=".7" strokeDasharray="4 3" strokeWidth="1" />
+      {adult && <line x1="0" x2={box.w} y1={drawn.y65} y2={drawn.y65} stroke="#ef4444" strokeOpacity=".7" strokeDasharray="4 3" strokeWidth="1" data-limit-65 />}
       <path d={drawn.band} fill={COLOUR.abp} fillOpacity=".22" />
       <path d={drawn.sys} fill="none" stroke={COLOUR.abp} strokeWidth="1" strokeOpacity=".8" />
       <path d={drawn.dia} fill="none" stroke={COLOUR.abp} strokeWidth="1" strokeOpacity=".8" />
@@ -191,7 +220,7 @@ function PressureLane({ box, view, pack, rows }: { box: Box; view: View; pack: C
         const sys = read.m.sys ?? read.m.cuff?.sys ?? null;
         const dia = read.m.dia ?? read.m.cuff?.dia ?? null;
         const map = read.m.map ?? read.m.cuff?.map ?? null;
-        return sys !== null && dia !== null ? <ReadPill key={read.kind} read={read} width={box.w} text={`${sys}/${dia}${map !== null ? ` (${map})` : ""}`} colour="#fecaca" /> : null;
+        return sys !== null && dia !== null ? <ReadPill key={read.kind} read={read} width={box.w} height={box.h} points={drawn.points} focus={drawn.y(map ?? (sys + 2 * dia) / 3)} text={`${sys}/${dia}${map !== null ? ` (${map})` : ""}`} colour="#fecaca" /> : null;
       })}
       {drawn.cuffs.map((item) => (
         <g key={item.t} stroke="#fca5a5" fill="#fca5a5" data-cuff={item.t}>
@@ -232,7 +261,8 @@ function VentLane({ box, view, pack }: { box: Box; view: View; pack: CasePack })
       return d;
     };
     const marks = ventMarks(pack.physio).filter((mark) => mark.t >= view.from && mark.t <= view.to).map((mark) => ({ ...mark, x: x(mark.t) }));
-    return { runs, bandH, marks, fio2: step(fio2, "fio2", yFio2), peep: step(peep, "peep", yPeep) };
+    const points = [...fio2.map((row) => [x(row.t), yFio2(row.fio2 as number)] as [number, number]), ...peep.map((row) => [x(row.t), yPeep(row.peep as number)] as [number, number])].sort((a, b) => a[0] - b[0]);
+    return { runs, bandH, marks, fio2: step(fio2, "fio2", yFio2), peep: step(peep, "peep", yPeep), points, yFio2 };
   }, [pack.physio, view.from, view.to, ax, box.h]);
   return (
     <svg width={box.w} height={box.h} className="block" data-vent>
@@ -255,7 +285,7 @@ function VentLane({ box, view, pack }: { box: Box; view: View; pack: CasePack })
       ))}
       <path d={drawn.peep} fill="none" stroke={COLOUR.peep} strokeWidth="1.3" data-trace="peep" />
       <path d={drawn.fio2} fill="none" stroke={COLOUR.fio2} strokeWidth="1.5" data-trace="fio2" />
-      {reads.map((read) => (read.mode || read.fio2 !== null ? <ReadPill key={read.kind} read={read} width={box.w} top={drawn.bandH + 1} text={[read.mode, read.fio2 !== null ? `FiO₂ ${read.fio2} %` : ""].filter(Boolean).join(" ")} colour={COLOUR.fio2} /> : null))}
+      {reads.map((read) => (read.mode || read.fio2 !== null ? <ReadPill key={read.kind} read={read} width={box.w} height={box.h} points={drawn.points} focus={read.fio2 !== null ? drawn.yFio2(read.fio2) : null} top={drawn.bandH + 1} bandTop={0} text={[read.mode, read.fio2 !== null ? `FiO₂ ${read.fio2} %` : ""].filter(Boolean).join(" ")} colour={COLOUR.fio2} /> : null))}
     </svg>
   );
 }
@@ -372,6 +402,8 @@ function RecordLane({ box, view, marks, onSeek }: { box: Box; view: View; marks:
 
 export type TimelineProps = {
   pack: CasePack;
+  /** Patient aged 16 or more: only then the 65 mmHg line, shading and mark are drawn. */
+  adult?: boolean;
   /** Blood loss and red cells as the facts state them, one mark at each change. */
   bloodMarks: GivenMark[];
   /** The monitor rows with the bounds applied (cleanSamples). */
@@ -396,7 +428,7 @@ function PlotLane({ spec }: { spec: LaneSpec }) {
   return <div ref={ref} data-lane={spec.id} className="relative min-h-0 border-t border-zinc-800/80" style={{ flex: `${spec.weight} 1 0`, minHeight: spec.min }}>{box.w > 0 && spec.draw(box)}</div>;
 }
 
-export function TimelineView({ pack, bloodMarks, samples, domain, jumps, cursor, scale, onScale, onCursor, onJump, playing, onPlay, onOpenFilm }: TimelineProps) {
+export function TimelineView({ pack, adult = true, bloodMarks, samples, domain, jumps, cursor, scale, onScale, onCursor, onJump, playing, onPlay, onOpenFilm }: TimelineProps) {
   const stamp = useStamp();
   const view: View = scale === "stay" && domain.stay ? domain.stay : { from: domain.from, to: domain.to };
   const [plotRef, plot] = useBox<HTMLDivElement>();
@@ -421,7 +453,7 @@ export function TimelineView({ pack, bloodMarks, samples, domain, jumps, cursor,
   const lanes: LaneSpec[] = [];
   if (channels.pressure || channels.cuff) {
     const [lo, hi] = pressureRange(rows);
-    lanes.push({ id: "pressure", label: "Pressure", unit: "mmHg", weight: 3, min: 72, draw: (box) => <PressureLane box={box} view={view} pack={pack} rows={rows} />, scale: { lo, hi, marks: [{ v: 65, label: "65", colour: "#ef4444" }, ...marksOf(lo, hi, [100, 150, 50], "#fca5a5")] } });
+    lanes.push({ id: "pressure", label: "Pressure", unit: "mmHg", weight: 3, min: 72, draw: (box) => <PressureLane box={box} view={view} pack={pack} rows={rows} adult={adult} />, scale: { lo, hi, marks: [...(adult ? [{ v: 65, label: "65", colour: "#ef4444" }] : []), ...marksOf(lo, hi, [100, 150, 50], "#fca5a5").filter((mark) => adult || mark.label !== "65")] } });
   }
   if (channels.hr) { const [lo, hi] = lineRange(rows, "hr", 30); lanes.push({ id: "hr", label: "Heart rate", unit: "/min", weight: 1.4, min: 36, draw: (box) => <LineLane box={box} view={view} rows={rows} field="hr" colour={COLOUR.hr} minSpan={30} />, scale: { lo, hi, marks: marksOf(lo, hi, [100, 50], COLOUR.hr) } }); }
   if (channels.spo2) { const [lo, hi] = lineRange(rows, "spo2", 8, 100); lanes.push({ id: "spo2", label: "SpO₂", unit: "%", weight: 1.2, min: 36, draw: (box) => <LineLane box={box} view={view} rows={rows} field="spo2" colour={COLOUR.spo2} minSpan={8} top={100} />, scale: { lo, hi, marks: marksOf(lo, hi, [100, 90], COLOUR.spo2) } }); }
@@ -467,6 +499,8 @@ export function TimelineView({ pack, bloodMarks, samples, domain, jumps, cursor,
   const flag = scale === "stay" ? stampOf(pack, cursor) : roomClock(pack, cursor);
   const flagLeft = Math.min(Math.max(cursorX, 44), Math.max(44, plot.w - 44));
   const stays = domain.stay !== null;
+  // A tick label under the flag of the cursor is left out: the flag stands on the axis row and the two never touch (H23).
+  const flagHalf = ((flag ?? "").length * 6 + 12) / 2;
 
   return (
     <AxisContext.Provider value={ax}>
@@ -531,7 +565,7 @@ export function TimelineView({ pack, bloodMarks, samples, domain, jumps, cursor,
             })}
           </div>
           <div style={{ height: AXIS_H }} className="relative shrink-0 overflow-hidden border-b border-zinc-800" data-axis>
-            {ticks.filter((tick) => { const half = ((tick.day ? tick.day.length + 1 : 0) + tick.label.length) * 2.8 + 4; const px = x(tick.t); return px - half >= 2 && px + half <= plot.w - 2 && ax.breaks.every((b) => px + half < b - 4 || px - half > b + 4); }).map((tick) => (
+            {ticks.filter((tick) => { const half = ((tick.day ? tick.day.length + 1 : 0) + tick.label.length) * 2.8 + 4; const px = x(tick.t); return px - half >= 2 && px + half <= plot.w - 2 && ax.breaks.every((b) => px + half < b - 4 || px - half > b + 4) && Math.abs(px - flagLeft) >= half + flagHalf + 3; }).map((tick) => (
               <span key={tick.t} data-tick={tick.t} className="absolute top-0 -translate-x-1/2 whitespace-nowrap font-mono text-[9px] leading-[13px] text-zinc-400" style={{ left: x(tick.t) }}>{tick.day ? `${tick.day} ${tick.label}` : tick.label}</span>
             ))}
           </div>

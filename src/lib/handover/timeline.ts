@@ -1,5 +1,4 @@
 import type { AlarmSpan, CasePack, PhysioSample } from "@/lib/case-types";
-import { MAX_VITAL_AGE_MS } from "@/lib/physio";
 import { afterTheatreMs, caseStartMs } from "@/lib/record-v2";
 import { isMilestoneEcho, roomClock } from "@/lib/milestones";
 import { hasKinds, isClinical } from "@/lib/transcript";
@@ -10,8 +9,11 @@ import { entryKey, lineOf, type Intervention, type InterventionGroup } from "./i
 
 // The data of the Handover timeline and of the state at the cursor. Pure functions of the pack: the screen only draws them.
 
-/** A cuff reading counts as the pressure at the cursor for this long. */
-export const CUFF_AGE_MS = 20 * 60000;
+/** A cuff reading counts as the pressure at the cursor for this long; a monitor value counts for `FRESH_MS`. Older values show grey with their age. */
+export const CUFF_AGE_MS = 15 * 60000;
+export const FRESH_MS = 60000;
+/** A row with no value at all in this long is not drawn. */
+export const OLD_LOOKBACK_MS = 30 * 60000;
 export const SPOKEN_WINDOW_MS = 3 * 60000;
 
 const mapOf = (sys: number, dia: number) => Math.round((sys + 2 * dia) / 3);
@@ -58,7 +60,7 @@ export function lastAtOrBefore(rows: { t: number }[], t: number): number {
   return found;
 }
 
-/** The numbers of the monitor at `t`: the latest value of each, none older than 30 s (the cuff: 20 min). `rows` come from `cleanSamples`. */
+/** The numbers of the monitor at `t`: the latest value of each, none older than 60 s (the cuff: 15 min). `rows` come from `cleanSamples`. */
 export function monitorAt(rows: PhysioSample[], t: number): Monitor {
   const out: Monitor = { hr: null, sys: null, dia: null, map: null, cuff: null, spo2: null, etco2: null, rr: null, pi: null };
   const at = lastAtOrBefore(rows, t);
@@ -69,7 +71,7 @@ export function monitorAt(rows: PhysioSample[], t: number): Monitor {
     const row = rows[i];
     const age = t - row.t;
     if (!out.cuff && row.nibp_sys !== null && row.nibp_dia !== null && age <= CUFF_AGE_MS) out.cuff = { sys: row.nibp_sys, dia: row.nibp_dia, map: row.nibp_map ?? mapOf(row.nibp_sys, row.nibp_dia), ageMs: age };
-    if (age > MAX_VITAL_AGE_MS) { if (out.cuff || age > CUFF_AGE_MS) break; continue; }
+    if (age > FRESH_MS) { if (out.cuff || age > CUFF_AGE_MS) break; continue; }
     if (out.hr === null && row.hr !== null) out.hr = row.hr;
     if (pulse === null && row.pulse !== null) pulse = row.pulse;
     if (!pressure && row.sys !== null && row.dia !== null) { out.sys = row.sys; out.dia = row.dia; out.map = row.abp_map ?? mapOf(row.sys, row.dia); pressure = true; }
@@ -80,6 +82,33 @@ export function monitorAt(rows: PhysioSample[], t: number): Monitor {
   }
   if (out.hr === null) out.hr = pulse;
   if (pressure) out.cuff = null;
+  return out;
+}
+
+/** What a row of the monitor column shows when no fresh value stands at the cursor: the last value of the last 30 minutes, with its age. */
+export type OldValue = { text: string; map: number | null; ageMs: number };
+export type OldMonitor = { hr?: OldValue; pressure?: OldValue; cuff?: boolean; spo2?: OldValue; etco2?: OldValue; rr?: OldValue; pi?: OldValue };
+
+/** The last value of every number that is not fresh at `t` (see `monitorAt`), looking back 30 minutes. A fresh number is not repeated here. `rows` come from `cleanSamples`. */
+export function oldAt(rows: PhysioSample[], t: number, fresh: Monitor): OldMonitor {
+  const out: OldMonitor = {};
+  const at = lastAtOrBefore(rows, t);
+  let pulse: OldValue | undefined;
+  for (let i = at; i >= 0; i -= 1) {
+    const row = rows[i];
+    const age = t - row.t;
+    if (age > OLD_LOOKBACK_MS) break;
+    const put = (key: "hr" | "spo2" | "etco2" | "rr" | "pi", value: number | null) => { if (value !== null && !out[key]) out[key] = { text: String(value), map: null, ageMs: age }; };
+    put("spo2", row.spo2); put("etco2", row.etco2); put("rr", row.rr); put("pi", row.pi); put("hr", row.hr);
+    if (!pulse && row.pulse !== null) pulse = { text: String(row.pulse), map: null, ageMs: age };
+    if (!out.pressure && row.sys !== null && row.dia !== null) { out.pressure = { text: `${row.sys}/${row.dia}`, map: row.abp_map ?? mapOf(row.sys, row.dia), ageMs: age }; out.cuff = false; }
+    else if (!out.pressure && row.nibp_sys !== null && row.nibp_dia !== null) { out.pressure = { text: `${row.nibp_sys}/${row.nibp_dia}`, map: row.nibp_map ?? mapOf(row.nibp_sys, row.nibp_dia), ageMs: age }; out.cuff = true; }
+  }
+  if (!out.hr && pulse) out.hr = pulse;
+  // A number that is fresh is not old.
+  if (fresh.hr !== null) delete out.hr;
+  if (fresh.sys !== null || fresh.cuff) delete out.pressure;
+  for (const key of ["spo2", "etco2", "rr", "pi"] as const) if (fresh[key] !== null) delete out[key];
   return out;
 }
 

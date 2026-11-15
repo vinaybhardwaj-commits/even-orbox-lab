@@ -7,11 +7,12 @@ import { roomClock } from "@/lib/milestones";
 import { handoverFacts, stampOf, type HandoverFacts } from "@/lib/handover/facts";
 import type { LiveExtras } from "@/lib/handover/feed";
 import { bloodMarks, givenAt, holdsGiven, type GivenView } from "@/lib/handover/given";
-import { aroundAt, channelsOf, cleanSamples, domainOf, filmBars, jumpsOf, monitorAt, type Jump } from "@/lib/handover/timeline";
+import { aroundAt, channelsOf, cleanSamples, domainOf, filmBars, jumpsOf, monitorAt, oldAt, type Jump } from "@/lib/handover/timeline";
 import { aboutRecord, ruleSummary, SUMMARY_ORDER } from "@/lib/handover/rule-summary";
 import { isSummaryText } from "@/lib/summary-rules";
 import { refusal } from "@/lib/handover/summary-guard";
 import { recordV2 } from "@/lib/record-v2";
+import type { WaveChannel } from "@/lib/wave-types";
 import { resolveNoteSheet } from "@/lib/note-agent";
 import { ClockContext } from "@/components/timeline/clock";
 import { AirwayColumn, AroundColumn, GivenColumn, MonitorColumn, WardColumn } from "./state-columns";
@@ -47,7 +48,7 @@ export function HandoverSurface({ pack, now, onSeek, extras = null, showDraft = 
   // Reads the saved note (its blood loss) and the wave index (a central line, the waves) of the open case.
   const rootRef = useRef<HTMLDivElement>(null);
   const [saved, setSaved] = useState<{ forCase: string; note: SavedNote } | null>(null);
-  const [index, setIndex] = useState<{ forCase: string; cvpAt: number | null; waves: boolean } | null>(null);
+  const [index, setIndex] = useState<{ forCase: string; cvpAt: number | null; waves: boolean; channels: WaveChannel[] } | null>(null);
   const real = pack.manifest.flag === "real";
   useEffect(() => {
     let active = true;
@@ -64,21 +65,23 @@ export function HandoverSurface({ pack, now, onSeek, extras = null, showDraft = 
       });
     }
     if (!pack.hasWaves) return () => { active = false; };
-    read(`/api/cases/${encodeURIComponent(caseId)}/waves/index`).then((body: { channels?: { id: string; t0_rel_ms?: number }[] } | null) => {
+    read(`/api/cases/${encodeURIComponent(caseId)}/waves/index`).then((body: { channels?: WaveChannel[] } | null) => {
       const channel = body?.channels?.find((item) => item.id === "cvp");
-      if (active) setIndex({ forCase: caseId, cvpAt: real && channel ? (typeof channel.t0_rel_ms === "number" ? channel.t0_rel_ms : 0) : null, waves: Boolean(body?.channels?.length) });
+      if (active) setIndex({ forCase: caseId, cvpAt: real && channel ? (typeof channel.t0_rel_ms === "number" ? channel.t0_rel_ms : 0) : null, waves: Boolean(body?.channels?.length), channels: body?.channels ?? [] });
     });
     return () => { active = false; };
   }, [caseId, real, pack.hasWaves, pack.manifest]);
   const savedNote = saved?.forCase === caseId ? saved.note : null;
   const cvpAt = pack.hasWaves && index?.forCase === caseId ? index.cvpAt : null;
   const waves = Boolean(pack.hasWaves) && index?.forCase === caseId && index.waves;
+  const waveChannels = pack.hasWaves && index?.forCase === caseId ? index.channels : [];
 
   // The heavy part (every fact of the screen) follows the cursor a frame behind while it is dragged or played; the numbers of the monitor never wait.
   const at = useDeferredValue(cursor);
   const facts = useMemo(() => handoverFacts(pack, at, { saved: savedNote, cvp: cvpAt !== null, cvpAt, extras, draft: showDraft }), [pack, at, savedNote, cvpAt, extras, showDraft]);
   const clock = useCallback((t: number) => roomClock(pack, t) ?? `${Math.floor(t / 60000)} min`, [pack]);
   const monitor = useMemo(() => monitorAt(samples, cursor), [samples, cursor]);
+  const oldNumbers = useMemo(() => oldAt(samples, cursor, monitor), [samples, cursor, monitor]);
   const given = useMemo(() => givenAt(pack, facts, at), [pack, facts, at]);
   const bloodMarkList = useMemo(() => bloodMarks(pack, { saved: savedNote, cvp: cvpAt !== null }), [pack, savedNote, cvpAt]);
   const around = useMemo(() => aroundAt(pack, at), [pack, at]);
@@ -167,6 +170,8 @@ export function HandoverSurface({ pack, now, onSeek, extras = null, showDraft = 
   ].filter(Boolean);
   const columns = [showMonitor, showWard, showAirway, showGiven, showAround].filter(Boolean).length;
   const t3 = warning.some((item) => item.id === "T3");
+  // The 65 mmHg limit is an adult limit: under 16 years no line, shading, mark or row of it.
+  const child = facts.z1.age !== null && facts.z1.age < 16;
 
   return (
     <ClockContext.Provider value={pack.manifest.clock.t0}>
@@ -174,10 +179,10 @@ export function HandoverSurface({ pack, now, onSeek, extras = null, showDraft = 
         <div className="flex min-h-full flex-col gap-1" data-fold>
           <PatientBar pack={pack} facts={facts} />
           {warning.length > 0 && <WatchStrip lines={warning} />}
-          <TimelineView pack={pack} bloodMarks={bloodMarkList} samples={samples} domain={domain} jumps={jumps} cursor={cursor} scale={scale} onScale={changeScale} onCursor={(t) => { setPlaying(false); setCursor(t); }} onJump={jump} playing={playing} onPlay={togglePlay} onOpenFilm={(t) => onOpenFilm?.(t)} />
+          <TimelineView adult={!child} pack={pack} bloodMarks={bloodMarkList} samples={samples} domain={domain} jumps={jumps} cursor={cursor} scale={scale} onScale={changeScale} onCursor={(t) => { setPlaying(false); setCursor(t); }} onJump={jump} playing={playing} onPlay={togglePlay} onOpenFilm={(t) => onOpenFilm?.(t)} />
           {columns > 0 && (
             <div data-state-row className="grid shrink-0 gap-1" style={{ gridTemplateColumns: [showMonitor ? `minmax(0, ${waves ? 1.7 : 1.1}fr)` : "", showWard ? "minmax(0, 1.3fr)" : "", showAirway ? `minmax(0, ${maxH < 300 ? 1.3 : 1}fr)` : "", showGiven ? "minmax(0, 1.05fr)" : "", showAround ? "minmax(0, 1fr)" : ""].filter(Boolean).join(" "), alignItems: "start" }}>
-              {showMonitor && <MonitorColumn pack={pack} monitor={facts.z3?.off ? { ...monitor, etco2: null } : monitor} channels={channels} cursor={cursor} playing={playing} waves={waves} facts={facts} showUnder65={!t3} notes={notes} maxH={maxH} />}
+              {showMonitor && <MonitorColumn pack={pack} monitor={facts.z3?.off ? { ...monitor, etco2: null } : monitor} old={facts.z3?.off ? { ...oldNumbers, etco2: undefined } : oldNumbers} channels={channels} cursor={cursor} playing={playing} waves={waves} waveChannels={waveChannels} facts={facts} showUnder65={!t3 && !child} notes={notes} maxH={maxH} />}
               {showWard && <WardColumn facts={facts} notes={notes} maxH={maxH} />}
               {showAirway && <AirwayColumn facts={facts} maxH={maxH} compact={maxH < 300} />}
               {showGiven && <GivenColumn given={given} clock={clock} maxH={maxH} />}

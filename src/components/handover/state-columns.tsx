@@ -3,10 +3,11 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { CasePack } from "@/lib/case-types";
 import { WaveStrip } from "@/components/wave-strip";
+import { defaultChannels, type WaveChannel } from "@/lib/wave-types";
 import { useStamp } from "@/components/timeline/clock";
 import { type HandoverFacts } from "@/lib/handover/facts";
 import type { GivenView } from "@/lib/handover/given";
-import { filmFrameAt, type Around, type Monitor } from "@/lib/handover/timeline";
+import { filmFrameAt, type Around, type Monitor, type OldMonitor, type OldValue } from "@/lib/handover/timeline";
 
 // L3: the state of the patient at the cursor, four columns. A column with nothing to show is not drawn.
 
@@ -15,12 +16,22 @@ const COLOUR = { hr: "#68d391", abp: "#ef6262", spo2: "#66d9ef", etco2: "#fcd34d
 /** The heading of a column. */
 const Head = ({ children }: { children: ReactNode }) => <h2 className="mb-1 shrink-0 font-mono text-[9px] font-bold uppercase tracking-[0.14em] text-zinc-500">{children}</h2>;
 
-/** One large number of the monitor: its name and unit on the left, the value, 28 px, in the colour of its trace. */
-function Reading({ id, label, unit, colour, value, sub, height = 34 }: { id: string; label: string; unit: string; colour: string; value: string | null; sub?: string | null; height?: number }) {
+/** "6 min ago": the age of a number that is not fresh, in whole minutes (at least 1). */
+const agoText = (ageMs: number) => `${Math.max(1, Math.round(ageMs / 60000))} min ago`;
+
+/**
+ * One large number of the monitor: its name and unit on the left, the value, 28 px, in the colour of its trace.
+ * A number older than its limit shows its last value in grey with its age under the name; a row with no value at all is not drawn.
+ */
+function Reading({ id, label, unit, colour, value, sub, old, height = 34 }: { id: string; label: string; unit: string; colour: string; value: string | null; sub?: string | null; old?: OldValue | null; height?: number }) {
+  const aged = value === null && old ? old : null;
+  if (value === null && !aged) return null;
+  const shown = aged ? aged.text : value;
+  const under = aged ? [id === "pressure" && aged.map !== null ? `MAP ${aged.map}` : "", agoText(aged.ageMs)].filter(Boolean).join(" · ") : sub;
   return (
-    <div data-number={id} className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-1 border-b border-zinc-800 px-2" style={{ height }}>
-      <div className="min-w-0 leading-tight"><p className="truncate font-mono text-[9px] font-bold uppercase tracking-wide" style={{ color: colour }}>{label} <span className="font-normal text-zinc-500">{unit}</span></p>{sub && <p className="truncate font-mono text-[10px] text-zinc-400" data-number-sub>{sub}</p>}</div>
-      <p data-value className="text-right font-mono font-bold leading-none tabular-nums" style={{ color: colour, fontSize: 28 }}>{value}</p>
+    <div data-number={id} data-old={aged ? "" : undefined} className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-1 border-b border-zinc-800 px-2" style={{ height }}>
+      <div className="min-w-0 leading-tight"><p className="truncate font-mono text-[9px] font-bold uppercase tracking-wide" style={{ color: aged ? "#71717a" : colour }}>{label} <span className="font-normal text-zinc-500">{unit}</span></p>{under && <p className="truncate font-mono text-[10px] text-zinc-400" data-number-sub {...(aged ? { "data-age": Math.round(aged.ageMs) } : {})}>{under}</p>}</div>
+      <p data-value className="text-right font-mono font-bold leading-none tabular-nums" style={{ color: aged ? "#71717a" : colour, fontSize: aged ? 24 : 28 }}>{shown}</p>
     </div>
   );
 }
@@ -31,39 +42,68 @@ export type MonitorChannels = { hr: boolean; pressure: boolean; cuff: boolean; s
  * Column A: the numbers of the monitor at the cursor, under them the lowest MAP, the lowest heart rate and the minutes under 65 (full-size rows), and the waves.
  * `maxH` is the height the screen leaves. When it is short the waves give way first: they drop to two traces, to one, to none; the numbers and the rows never.
  */
-export function MonitorColumn({ pack, monitor, channels, cursor, playing, waves, facts, showUnder65, notes = [], maxH = 322 }: { pack: CasePack; monitor: Monitor; channels: MonitorChannels; cursor: number; playing: boolean; waves: boolean; facts: HandoverFacts; showUnder65: boolean; notes?: string[]; maxH?: number }) {
+export function MonitorColumn({ pack, monitor, old = {}, channels, cursor, playing, waves, waveChannels = [], facts, showUnder65, notes = [], maxH = 322 }: { pack: CasePack; monitor: Monitor; old?: OldMonitor; channels: MonitorChannels; cursor: number; playing: boolean; waves: boolean; waveChannels?: WaveChannel[]; facts: HandoverFacts; showUnder65: boolean; notes?: string[]; maxH?: number }) {
   const pressure = monitor.sys !== null && monitor.dia !== null ? `${monitor.sys}/${monitor.dia}` : monitor.cuff ? `${monitor.cuff.sys}/${monitor.cuff.dia}` : null;
   const sub = monitor.map !== null ? `MAP ${monitor.map}` : monitor.cuff ? `MAP ${monitor.cuff.map}` : null;
-  const count = [channels.hr, channels.pressure || channels.cuff, channels.spo2, channels.etco2, channels.rr, channels.pi].filter(Boolean).length;
+  const held = {
+    hr: monitor.hr !== null || Boolean(old.hr),
+    pressure: pressure !== null || Boolean(old.pressure),
+    spo2: monitor.spo2 !== null || Boolean(old.spo2),
+    etco2: monitor.etco2 !== null || Boolean(old.etco2),
+    rr: monitor.rr !== null || Boolean(old.rr),
+    pi: monitor.pi !== null || Boolean(old.pi),
+  };
+  const count = [channels.hr && held.hr, (channels.pressure || channels.cuff) && held.pressure, channels.spo2 && held.spo2, channels.etco2 && held.etco2, channels.rr && held.rr, channels.pi && held.pi].filter(Boolean).length;
   const rowH = maxH < 300 ? 30 : 34;
   const z4 = facts.z4;
   const rows = z4 ? [z4.lowestMap, z4.lowestHr, showUnder65 && z4.minutesUnder65 ? 1 : null].filter(Boolean).length : 0;
   const underRows = rows * 15 + (rows ? 6 : 0) + notes.length * 12;
   const content = maxH - 22;
   const topH = Math.min(288, Math.max(count * rowH, content - underRows));
-  const waveMax = topH - 32;
-  const showWaves = waves && waveMax >= 64;
+  // The waves: only where a wave is recorded at the cursor, and only whole traces (two, one or none) in the height that is left.
+  const strip = waves ? waveRowsFor(waveChannels, cursor, topH - WAVE_HEAD) : { shown: 0, height: 0 };
+  const showWaves = strip.shown > 0;
+  const pressureOld = old.pressure;
   const numbers = (
     <div data-numbers className={showWaves ? "flex w-[196px] shrink-0 flex-col border-l border-zinc-800" : "flex min-w-0 flex-1 flex-col"}>
-      {channels.hr && <Reading height={rowH} id="hr" label="Heart rate" unit="/min" colour={COLOUR.hr} value={monitor.hr !== null ? String(monitor.hr) : null} />}
-      {(channels.pressure || channels.cuff) && <Reading height={rowH} id="pressure" label={monitor.sys === null && monitor.cuff ? `NIBP ${Math.max(1, Math.round(monitor.cuff.ageMs / 60000))} min` : "ABP"} unit="" colour={COLOUR.abp} value={pressure} sub={sub} />}
-      {channels.spo2 && <Reading height={rowH} id="spo2" label="SpO₂" unit="%" colour={COLOUR.spo2} value={monitor.spo2 !== null ? String(monitor.spo2) : null} />}
-      {channels.etco2 && <Reading height={rowH} id="etco2" label="EtCO₂" unit="mmHg" colour={COLOUR.etco2} value={monitor.etco2 !== null ? String(monitor.etco2) : null} />}
-      {channels.rr && <Reading height={rowH} id="rr" label="Resp. rate" unit="/min" colour={COLOUR.rr} value={monitor.rr !== null ? String(monitor.rr) : null} />}
-      {channels.pi && <Reading height={rowH} id="pi" label="PI" unit="" colour={COLOUR.pi} value={monitor.pi !== null ? String(monitor.pi) : null} />}
+      {channels.hr && <Reading height={rowH} id="hr" label="Heart rate" unit="/min" colour={COLOUR.hr} value={monitor.hr !== null ? String(monitor.hr) : null} old={old.hr} />}
+      {(channels.pressure || channels.cuff) && <Reading height={rowH} id="pressure" label={monitor.sys === null && monitor.cuff ? `NIBP ${Math.max(1, Math.round(monitor.cuff.ageMs / 60000))} min` : pressureOld?.map !== undefined && old.cuff ? "NIBP" : "ABP"} unit="" colour={COLOUR.abp} value={pressure} sub={sub} old={pressureOld} />}
+      {channels.spo2 && <Reading height={rowH} id="spo2" label="SpO₂" unit="%" colour={COLOUR.spo2} value={monitor.spo2 !== null ? String(monitor.spo2) : null} old={old.spo2} />}
+      {channels.etco2 && <Reading height={rowH} id="etco2" label="EtCO₂" unit="mmHg" colour={COLOUR.etco2} value={monitor.etco2 !== null ? String(monitor.etco2) : null} old={old.etco2} />}
+      {channels.rr && <Reading height={rowH} id="rr" label="Resp. rate" unit="/min" colour={COLOUR.rr} value={monitor.rr !== null ? String(monitor.rr) : null} old={old.rr} />}
+      {channels.pi && <Reading height={rowH} id="pi" label="PI" unit="" colour={COLOUR.pi} value={monitor.pi !== null ? String(monitor.pi) : null} old={old.pi} />}
     </div>
   );
   return (
     <section data-zone="monitor" className="flex min-h-0 min-w-0 flex-col border border-zinc-700 bg-[#090b0c] px-2 py-1 text-zinc-200" style={{ maxHeight: maxH }}>
       <Head>Monitor</Head>
       <div className="flex min-w-0" style={showWaves ? { height: topH } : undefined}>
-        {showWaves && <div className="min-w-[184px] flex-1 overflow-hidden [&_[data-wave-box]]:max-h-[var(--wave-max)]" style={{ ["--wave-max" as string]: `${waveMax}px` }}><WaveStrip caseId={pack.manifest.case_id} playhead={cursor} playing={playing} /></div>}
+        {showWaves && <div data-wave-holder className="min-w-[184px] flex-1 overflow-hidden [&_[data-wave-box]]:overflow-hidden [&_[data-wave-box]]:max-h-[var(--wave-max)] [&_[data-wave-window-option]]:whitespace-nowrap [&_[data-wave-leads]]:whitespace-nowrap" style={{ ["--wave-max" as string]: `${strip.height}px` }}><WaveStrip caseId={pack.manifest.case_id} playhead={cursor} playing={playing} /></div>}
         {numbers}
       </div>
       <SoFar facts={facts} showUnder65={showUnder65} />
       {notes.map((line) => <p key={line} data-row={/^Lines/.test(line) ? "lines" : /^Blood loss/.test(line) ? "blood-loss" : /^Red cells/.test(line) ? "blood" : "airway"} className="px-2 font-mono text-[9px] leading-[11px] text-zinc-400">{line}</p>)}
     </section>
   );
+}
+
+// The rows of the wave strip: the height of each (as the strip draws it), the header of its window buttons, and the border under the header.
+const WAVE_ROW_H: Record<string, number> = { ecg: 64, pleth: 36, abp: 52, co2: 40, resp: 32, other: 36 };
+const WAVE_HEAD = 33;
+
+/** How many whole traces of the strip fit in `room` px, and their height. None when no trace is recorded at the cursor. The 10 s window is the one the strip opens with. */
+function waveRowsFor(channels: WaveChannel[], cursor: number, room: number): { shown: number; height: number } {
+  const drawn = defaultChannels(channels).filter((channel) => channel.id !== "cvp" || (channel.t1_rel_ms > cursor - 10000 && channel.t0_rel_ms <= cursor));
+  if (!drawn.some((channel) => channel.t0_rel_ms <= cursor && cursor < channel.t1_rel_ms)) return { shown: 0, height: 0 };
+  let height = 0;
+  let shown = 0;
+  for (const channel of drawn) {
+    const next = height + (WAVE_ROW_H[channel.group] ?? 36);
+    if (next > room) break;
+    height = next;
+    shown += 1;
+  }
+  return { shown, height };
 }
 
 /** The running extremes up to the cursor, under the numbers of the monitor: each appears here and nowhere else. The minutes under 65 are left out when the warning line states them. */

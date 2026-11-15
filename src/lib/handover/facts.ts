@@ -315,7 +315,8 @@ export function handoverFacts(pack: CasePack, now: number, context: FactsContext
       to: moment.until,
       lowestMap: inputs.map ? { value: medianWords(inputs.map.value), t: inputs.map.t, cuff: inputs.map.kind === "cuff" } : null,
       lowestHr: inputs.hr ? { value: medianWords(inputs.hr.value), t: inputs.hr.t } : null,
-      minutesUnder65: minutesUnder65(view, moment),
+      // The 65 mmHg limit is an adult limit: under 16 years no minutes under 65 are counted or shown.
+      minutesUnder65: age !== null && age < 16 ? null : minutesUnder65(view, moment),
       lines,
     };
   }
