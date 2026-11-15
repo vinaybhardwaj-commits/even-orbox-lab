@@ -825,7 +825,7 @@
 {
 "field": "postop_dx",
 "reply": "same as pre-op plus a dural tear",
-"class": "answer",
+"class": "pointer_with_addition",
 "has": "dural tear"
 },
 {
@@ -1442,5 +1442,145 @@
 "field": "*",
 "reply": "no idea about the specimens",
 "class": "not_an_answer"
+},
+{
+"field": "postop_dx",
+"reply": "same as pre-op, I suppose",
+"class": "pointer"
+},
+{
+"field": "postop_dx",
+"reply": "same as pre-op, probably",
+"class": "pointer"
+},
+{
+"field": "postop_dx",
+"reply": "probably the same as pre-op",
+"class": "pointer"
+},
+{
+"field": "postop_dx",
+"reply": "same as pre-op more or less",
+"class": "pointer"
+},
+{
+"field": "postop_dx",
+"reply": "same as pre-op but I'm not sure",
+"class": "pointer"
+},
+{
+"field": "postop_dx",
+"reply": "like before and so on",
+"class": "pointer"
+},
+{
+"field": "postop_dx",
+"reply": "same as before, I think",
+"class": "pointer"
+},
+{
+"field": "postop_dx",
+"reply": "as per pre-op, I guess",
+"class": "pointer"
+},
+{
+"field": "postop_dx",
+"reply": "same as pre-op, maybe",
+"class": "pointer"
+},
+{
+"field": "postop_dx",
+"reply": "same as planned, roughly",
+"class": "pointer"
+},
+{
+"field": "postop_dx",
+"reply": "same as pre-op with a small bowel nick",
+"class": "pointer_with_addition",
+"has": "bowel nick"
+},
+{
+"field": "postop_dx",
+"reply": "same as before but with a cortical breach",
+"class": "pointer_with_addition",
+"has": "cortical breach"
+},
+{
+"field": "postop_dx",
+"reply": "as per pre-op and also a ureteric injury",
+"class": "pointer_with_addition",
+"has": "ureteric injury"
+},
+{
+"field": "postop_dx",
+"reply": "same as pre-op, plus a torn meniscus",
+"class": "pointer_with_addition",
+"has": "torn meniscus"
+},
+{
+"field": "postop_dx",
+"reply": "like before but now a loose body in the joint",
+"class": "pointer_with_addition",
+"has": "loose body"
+},
+{
+"field": "postop_dx",
+"reply": "same as pre-op except the polyp was benign",
+"class": "pointer_with_addition",
+"has": "polyp was benign"
+},
+{
+"field": "postop_dx",
+"reply": "same as pre-op and a hiatus hernia",
+"class": "pointer_with_addition",
+"has": "hiatus hernia"
+},
+{
+"field": "postop_dx",
+"reply": "same as before, with an abscess behind the sac",
+"class": "pointer_with_addition",
+"has": "abscess"
+},
+{
+"field": "postop_dx",
+"reply": "as per pre-op plus an incidental cyst",
+"class": "pointer_with_addition",
+"has": "incidental cyst"
+},
+{
+"field": "findings",
+"reply": "pT2 tumour with clear margins",
+"class": "answer",
+"has": "pT2"
+},
+{
+"field": "postop_dx",
+"reply": "pTNM stage two, no nodes",
+"class": "answer",
+"has": "pTNM"
+},
+{
+"field": "steps",
+"reply": "ASA-III patient, tolerated well",
+"class": "answer",
+"has": "ASA-III"
+},
+{
+"field": "postop_orders",
+"reply": "IV fluids and PPI for two days",
+"class": "answer",
+"has": "IV"
+},
+{
+"field": "steps",
+"reply": "Gentamicin wash then closure",
+"class": "answer",
+"has": "Gentamicin"
+},
+{
+"field": "steps",
+"reply": "mCherry-free closure of the fascia",
+"class": "answer",
+"has": "mCherry-free"
 }
 ]

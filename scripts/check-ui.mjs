@@ -938,10 +938,10 @@ await check("N2 clicking a Heard or Film sentence moves the case clock to its ci
   }
   assert.equal(await agent().locator("[data-note-line][data-source=ot_note][data-seek]").count(), 0, "OT note sentences carry no cite time");
 });
-await check("N7 a pack with neither seed nor sheet renders no agent block and no sentence about one", async () => {
+await check("N7 (B1) a pack with neither seed nor sheet of its own draws the Surgeon note on the general operative-note sheet, with no sentence about a beat sheet", async () => {
   for (const id of ["plain", "track-a"]) {
     await surgeon(id);
-    assert.equal(await page.locator("[data-note-agent]").count(), 0, id);
+    assert.ok((await page.locator("[data-note-agent]").count()) > 0, `${id}: the Surgeon note is blank`);
     const body = await page.locator("body").innerText();
     assert.ok(!/OT note agent|beat sheet|data-note-agent/i.test(body), id);
   }

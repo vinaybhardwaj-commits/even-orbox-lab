@@ -1,5 +1,5 @@
 import type { BeatSheet, BeatSlot, NoteAgentState } from "@/lib/note-agent";
-import { bySlot, layoutDraft, withIds } from "@/lib/note-agent";
+import { GENERIC_SHEET_ID, bySlot, layoutDraft, sheetById, withIds } from "@/lib/note-agent";
 import { openProposals, resolveSheet, type Candidate, type NoteLineEx } from "@/lib/note-agent/extras";
 import type { CaseManifest } from "@/lib/case-types";
 import { recordOfMeta, type OtNoteFacts, type PacFacts } from "@/lib/record-v2";
@@ -127,9 +127,15 @@ export function extendSheet(sheet: BeatSheet): BeatSheet {
   return { ...sheet, slots, policy: { ...sheet.policy, max_gap_questions_per_session: 60, never_mouth: never, mouth_priority: order } };
 }
 
+const general = (manifest: Pick<CaseManifest, "flag" | "case_id">) => {
+  const sheet = sheetById(GENERIC_SHEET_ID);
+  return sheet ? { sheet, noteCase: manifest.case_id, storeKey: manifest.case_id, simulated: manifest.flag === "simulated" } : null;
+};
+
 /** The extended sheet and note ids for a manifest, or null when the case has no note sheet. */
 export function resolveSurgeonSheet(manifest: Pick<CaseManifest, "note_agent" | "flag" | "procedure" | "case_id">) {
-  const resolved = resolveSheet(manifest);
+  // B1: the Surgeon note draws for every pack. A pack with no sheet of its own (a public case with no note_agent) gets the general operative-note sheet.
+  const resolved = resolveSheet(manifest) ?? general(manifest);
   return resolved ? { ...resolved, sheet: extendSheet(resolved.sheet) } : null;
 }
 
@@ -384,7 +390,7 @@ export function shapeOf(fieldId: string, reply: string): string | null {
   }
 }
 
-// ---- Step 4: a pointer with content, for a field with a held twin. -------------------------------------------------------------------------------------------
+// ---- The fixed form that splits a pointer with an addition. Used only after the model names the class pointer_with_addition, and only on a field with a held twin. ----
 
 const POINTER_JOIN = /^(?:same as|as per|like)\s+(?:the\s+)?(?:pre[- ]?op(?:erative)?(?:\s+diagnosis)?|before|planned|booked|above)\s*(?:,\s*|\s+(?=(?:plus|with|and|but|except|also)\b))(\S[\s\S]*)$/i;
 

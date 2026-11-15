@@ -67,13 +67,14 @@ const MAX_COMMITS = 200;
  */
 // ---- The model, S-1 step 3: one typed call per reply. It returns a class; the stored text is always the surgeon's own words. -------------------------------------
 
-const REPLY_CLASSES = ["answer", "pointer", "accept", "none", "not_an_answer"] as const;
+const REPLY_CLASSES = ["answer", "pointer", "pointer_with_addition", "accept", "none", "not_an_answer"] as const;
 type ModelClass = (typeof REPLY_CLASSES)[number];
 const CLASS_SYSTEM = [
-  "You sort one reply of a surgeon who is dictating an operation note. The note agent asked a question about one field of the note. Return the class of the reply as JSON, {\"class\":\"<class>\"}, and nothing else: no explanation before or after it.",
+  "You sort one reply of a surgeon who is dictating an operation note. The note agent asked a question about one field of the note. Return the class of the reply as JSON, {\"class\":\"<class>\"}, and nothing else: no explanation before or after it. Answer at once and keep the reply short.",
   "Classes:",
   "answer: the reply itself states the content of that field: a fact, a finding, a name, a value, a plan, or a short phrase that names the thing asked for. A reply that begins with the word same, no or none and goes on to state content is an answer (\"no change to the medications\", \"same day discharge\", \"none of the screws were loose\").",
-  "pointer: the whole reply points to an earlier text (\"same again\", \"as we planned\") and holds no content of its own.",
+  "pointer: the whole reply points to an earlier text (\"same again\", \"as we planned\") and holds no content of its own. A hedge or a remark after the pointer adds no fact (\"same as pre-op, I suppose\", \"probably the same\") and is still a pointer.",
+  "pointer_with_addition: the reply points to an earlier text AND adds a fact of its own (\"same as pre-op plus a dural tear\", \"as planned but with a drain\").",
   "accept: the whole reply agrees or confirms (\"fine by me\", \"that works\", \"haan ji\", \"yes yes\") and holds no content of its own.",
   "none: the whole reply says there is nothing for this field (\"none\", \"no, nothing given\", \"nahi\"), with or without filler.",
   "not_an_answer: anything else: filler, a stall (\"one second\"), a remark about the talk itself, chatter, a request or an order to someone, a reply that names the field but states nothing about it (\"ask the anaesthesia team\", \"no idea about the drain\", \"I will check the implants later\"), or words that state nothing for this field.",
@@ -82,20 +83,25 @@ const CLASS_SYSTEM = [
   "Field: Drains. Question: Was a drain left? Reply: \"one drain in the left flank\" -> {\"class\":\"answer\"}",
   "Field: Post-operative plan. Question: What is the plan? Reply: \"no change to the medications\" -> {\"class\":\"answer\"}",
   "Field: Findings. Question: What were the findings? Reply: \"as we planned\" -> {\"class\":\"pointer\"}",
+  "Field: Post-operative diagnosis. Question: What is the diagnosis? Reply: \"same as pre-op, I suppose\" -> {\"class\":\"pointer\"}",
+  "Field: Post-operative diagnosis. Question: What is the diagnosis? Reply: \"same as pre-op plus a dural tear\" -> {\"class\":\"pointer_with_addition\"}",
   "Field: Implants. Question: Any implant? Reply: \"that works for me\" -> {\"class\":\"accept\"}",
   "Field: Specimens. Question: Was a specimen sent? Reply: \"no, nothing was sent\" -> {\"class\":\"none\"}",
   "Field: Type of anaesthesia. Question: What anaesthesia was used? Reply: \"ask the anaesthesia team\" -> {\"class\":\"not_an_answer\"}",
   "Field: Steps. Question: What were the main steps? Reply: \"good question, let me think\" -> {\"class\":\"not_an_answer\"}",
 ].join("\n");
 const MODEL_CLASS_MS = 8000;
+/** The pool spends hidden thinking tokens before the JSON: 200 stopped 11 % of calls with an empty reply. */
+const CLASS_MAX_TOKENS = 1000;
 
 /** One try at the class of one reply: null when the call fails, is slow or its answer is not one of the five classes. */
 async function modelClassOnce(field: string, question: string, reply: string): Promise<ModelClass | null> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), MODEL_CLASS_MS);
   try {
-    const raw = await askModel(CLASS_SYSTEM, `Field: ${field}\nQuestion: ${question}\nReply: ${JSON.stringify(reply)}`, controller.signal, { maxTokens: 200 });
-    const found = [...raw.matchAll(/["']?class["']?\s*:\s*["']?([a-z_]+)/gi)].at(-1)?.[1]?.toLowerCase();
+    const raw = await askModel(CLASS_SYSTEM, `Field: ${field}\nQuestion: ${question}\nReply: ${JSON.stringify(reply)}`, controller.signal, { maxTokens: CLASS_MAX_TOKENS });
+    // Tolerant: the first of the six class words anywhere in the text (a cut or loose JSON still gives its class).
+    const found = /not_an_answer|pointer_with_addition|answer|pointer|accept|none/i.exec(raw)?.[0].toLowerCase();
     if (!found && process.env.ORBOX_SURGEON_DEV === "1") console.error("note class call: unreadable:", JSON.stringify(raw).slice(0, 120));
     return REPLY_CLASSES.find((name) => name === found) ?? null;
   } catch (error) {
@@ -113,8 +119,9 @@ async function modelClass(field: string, question: string, reply: string): Promi
 
 /** The health test of the model route: one tiny call (one retry), kept for a minute when it passes and for 15 seconds when it fails. A route that is absent or fails puts every session in form mode (S-2). */
 let health: { at: number; up: boolean } | null = null;
-async function modelUp(): Promise<boolean> {
+async function modelUp(fresh = false): Promise<boolean> {
   if (!modelRoute()) return false;
+  if (fresh) health = null;
   if (health && Date.now() - health.at < (health.up ? 60_000 : 15_000)) return health.up;
   let up = false;
   for (let attempt = 0; attempt < 2 && !up; attempt += 1) {
@@ -134,9 +141,10 @@ async function modelUp(): Promise<boolean> {
 
 /** Sessions that went to form mode after the model gave no verdict (step 6), and the stalls waited out for the waiting field. Lost on a restart: a restart asks the health test again. */
 const formSessions = new Set<string>();
-type Side = { slot: string; stalls: number };
+type Side = { slot: string; stalls: number; misses: number };
 const sides = new Map<string, Side>();
 const FORM_LINE = "The model is not answering. Type the note.";
+const AGAIN_LINE = "Say that again.";
 
 const sessionKey = (context: Context, sessionId: string) => (context.simulated ? `${context.storeKey}:${sessionId}` : context.storeKey);
 const bad = (error: string, status = 400) => Response.json({ error }, { status });
@@ -433,15 +441,14 @@ async function applyOnce(body: RequestBody, sessionId: string, context: Context)
   const slotQuestions = bySlot(machineSheet) && machineSheet.id !== LAP_SHEET_ID;
 
   if (body.action === "set") {
-    // A form field saved as typed: the text replaces what the field holds. Only the listed reply words alone are refused.
+    // A form field saved as typed: the text replaces what the field holds, as typed.
     if (!surgeon) return bad("set is for the surgeon note");
     const slotId = body.slot;
     const slot = machineSheet.slots.find((item) => item.id === slotId);
     const typedText = (body.text ?? "").replace(/\s+/g, " ").trim();
     if (!slot || !fieldOfSlot(slot.id)) return bad("That field is not in this note");
     if (!typedText || typedText.length > 600) return bad("A sentence needs 1 to 600 characters");
-    if (isGuardWordText(typedText)) return bad("State the words of the sentence");
-    try {
+        try {
       let next = baseState;
       for (const line of withIds(baseState).lines.filter((item) => item.slot === slot.id)) next = removeLine(machineSheet, next, (line as NoteLineEx).id ?? "");
       const waitingSlot = next.pendingQuestionSlot;
@@ -505,13 +512,13 @@ async function applyOnce(body: RequestBody, sessionId: string, context: Context)
   if (mine.commits >= MAX_COMMITS) return bad("Too many lines in this session", 413);
   // The Surgeon note: a reply to a waiting question becomes a field's text in the ways of S-1 only, in this order:
   //  1. the whole reply is one listed phrase (a pointer, an acceptance, a none word, a stall)   2. the whole reply is a strict format (times, blood loss, red cells, counts)
-  //  4. a pointer with content, for a field with a held twin   3. one typed model verdict (the stored text is always the surgeon's whole reply)
-  // The model gives no verdict after one retry (step 6): the reply is not stored, its words go back to the input box, and the session is a form (S-2).
+  //  3. one typed model verdict (the stored text is the surgeon's whole reply; only a pointer_with_addition on a field with a held twin is split, by the fixed form)
+  // No verdict after one retry: the reply is not stored and the field is asked once more; the second no verdict in a row, or a failed health test, makes the session a form (S-2).
   if (surgeon && (await inForm())) return formRefusal(baseState, null);
   const guarded = surgeon && baseState.pendingQuestionSlot ? machineSheet.slots.find((item) => item.id === baseState.pendingQuestionSlot) : null;
   if (surgeon && guarded) {
     const prior = sides.get(sideKey);
-    const side: Side = prior && prior.slot === guarded.id ? prior : { slot: guarded.id, stalls: 0 };
+    const side: Side = prior && prior.slot === guarded.id ? prior : { slot: guarded.id, stalls: 0, misses: 0 };
     const candidates = withUnplaced(context.candidates, baseState);
     const held = { twin: twinOf(machineSheet, baseState, surgeon.facts, guarded.id), proposal: (openProposals(candidates, baseState).bySlot[guarded.id] ?? []).length > 0 };
     const field = fieldOfSlot(guarded.id);
@@ -519,9 +526,10 @@ async function applyOnce(body: RequestBody, sessionId: string, context: Context)
     const name = fieldName(guarded);
     const question = guarded.mouth.say ?? guarded.open_q ?? name;
     let verdict: ModelClass | null = null;
-    let path: "fast" | "strict" | "pointer" | "model" = "fast";
+    let classMs: number | null = null;
+    let path: "fast" | "strict" | "model" = "fast";
 
-    type Outcome = { t: "store"; text: string } | { t: "accept" } | { t: "state"; say: string } | { t: "wait" } | { t: "left" } | { t: "form" };
+    type Outcome = { t: "store"; text: string } | { t: "accept" } | { t: "state"; say: string } | { t: "wait" } | { t: "left" } | { t: "miss" };
     const fromGuard = (guard: Guard): Outcome => (guard.act === "store" ? { t: "store", text: guard.text } : guard.act === "accept" ? { t: "accept" } : guard.act === "ask" ? { t: "state", say: guard.say } : { t: "left" });
     const decide = async (): Promise<Outcome> => {
       const cls = replyClass(latestCommit);
@@ -530,26 +538,43 @@ async function applyOnce(body: RequestBody, sessionId: string, context: Context)
       path = "strict";
       const shaped = shapeOf(fieldId, latestCommit);
       if (shaped) return { t: "store", text: shaped };
-      const tail = held.twin ? pointerContent(latestCommit) : null;
-      if (tail !== null && held.twin) {
-        path = "pointer";
-        return tail ? { t: "store", text: withTwin(held.twin, tail) } : fromGuard(classGuard(guarded, "pointer", held));
-      }
       path = "model";
-      verdict = await modelClass(name, question, latestCommit);
-      if (!verdict) return { t: "form" };
-      if (verdict === "answer") return { t: "store", text: latestCommit.replace(/\s+/g, " ").trim() };
-      return fromGuard(classGuard(guarded, verdict === "not_an_answer" ? "empty" : verdict, held, latestCommit, "model"));
+      const began = Date.now();
+      const got = await modelClass(name, question, latestCommit);
+      classMs = Date.now() - began;
+      verdict = got;
+      if (!got) return { t: "miss" };
+      const whole = latestCommit.replace(/\s+/g, " ").trim();
+      if (got === "answer") return { t: "store", text: whole };
+      if (got === "pointer_with_addition") {
+        // The fixed form splits "same as pre-op plus <words>"; a reply it cannot split, or a field with no twin, is stored whole as said.
+        const added = held.twin ? pointerContent(latestCommit) : null;
+        return { t: "store", text: held.twin && added ? withTwin(held.twin, added) : whole };
+      }
+      return fromGuard(classGuard(guarded, got === "not_an_answer" ? "empty" : got, held, latestCommit, "model"));
     };
 
-    const outcome = await decide();
-    if (outcome.t === "form") {
-      formSessions.add(sideKey);
-      sides.delete(sideKey);
-      return formRefusal(baseState, { say: FORM_LINE, words: latestCommit, slot: guarded.id });
-    }
     const leave = (): NoteAgentState => ({ ...baseState, pendingQuestionSlot: null, askedTimes: undefined, slots: { ...baseState.slots, [guarded.id]: "left" } });
-    const reply = (state: NoteAgentState, say: string | null) => Response.json({ state, say, mode: "keyword", ...(process.env.ORBOX_SURGEON_DEV === "1" ? { path, ...(verdict ? { verdict } : {}) } : {}), ...surgeonView(context, state) });
+    const reply = (state: NoteAgentState, say: string | null) => Response.json({ state, say, mode: "keyword", ...(process.env.ORBOX_SURGEON_DEV === "1" ? { path, ...(verdict ? { verdict } : {}), ...(classMs !== null ? { classMs } : {}) } : {}), ...surgeonView(context, state) });
+    const outcome = await decide();
+    if (outcome.t === "miss") {
+      // No verdict after the retry: the reply is not stored. The first time the field is asked once more (that is one of its two asks); the form comes
+      // when the health test fails or a second reply in a row gets no verdict.
+      const misses = side.misses + 1;
+      if (misses >= 2 || !(await modelUp(true))) {
+        formSessions.add(sideKey);
+        sides.delete(sideKey);
+        return formRefusal(baseState, { say: FORM_LINE, words: latestCommit, slot: guarded.id });
+      }
+      sides.set(sideKey, { ...side, misses });
+      if ((baseState.askedTimes ?? 1) < 2) {
+        const again: NoteAgentState = { ...baseState, askedTimes: 2 };
+        if (!(await persist(again, priorText))) return null;
+        return reply(again, AGAIN_LINE);
+      }
+      return reply(baseState, null);
+    }
+    if (side.misses) sides.set(sideKey, { ...side, misses: 0 });
     const closeWith = async (done: NoteAgentState) => {
       // The next question follows; the field's side state is over.
       const following = nextFieldQuestion(machineSheet, done, withUnplaced(context.candidates, done), surgeon.facts);
@@ -570,11 +595,14 @@ async function applyOnce(body: RequestBody, sessionId: string, context: Context)
       }
       return closeWith(leave());
     }
-    // A stall waits two times for one field at most; then the field is left empty. Typed chat hears the question once more at the first.
+    // A stall waits two times for one field at most, and it counts as an ask of the field (a field is asked two times in all). Typed chat hears the question once more at the first.
     if (side.stalls >= 2) return closeWith(leave());
     sides.set(sideKey, { ...side, stalls: side.stalls + 1 });
     if (sides.size > 500) sides.delete(sides.keys().next().value as string);
-    return reply(baseState, typed && side.stalls === 0 ? question : null);
+    const fresh = (baseState.askedTimes ?? 1) < 2;
+    const waited: NoteAgentState = fresh ? { ...baseState, askedTimes: 2 } : baseState;
+    if (fresh && !(await persist(waited, priorText))) return null;
+    return reply(waited, typed && fresh ? question : null);
   }
   // Filler ("okay", "one second") is nothing for a note: dropped, and a waiting question keeps waiting.
   const pendingNow = machineSheet.slots.find((slot) => slot.id === baseState.pendingQuestionSlot);

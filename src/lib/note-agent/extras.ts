@@ -389,7 +389,8 @@ export function withUnplaced(candidates: Candidate[], state: NoteAgentState): Ca
 export function answerQuestion(sheet: BeatSheet, state: NoteAgentState, text: string): NoteAgentState {
   assertOpen(sheet, state);
   const slot = state.pendingQuestionSlot;
-  const clean = sentenceCase(text);
+  // The surgeon's words keep their own case ("pT2 tumour" stays as said).
+  const clean = text.trim().replace(/\s+/g, " ");
   if (!slot || !clean) throw new NoteEditError("No question is waiting");
   const line: NoteLineEx = { slot, text: clean.slice(0, MAX_LINE), source: "none", t_rel_ms: null };
   const next = relayout(sheet, state, [...lineOf(state), line], { ...state.picks });

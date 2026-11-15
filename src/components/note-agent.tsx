@@ -608,9 +608,11 @@ function Agent({ pack, sheet, noteCase, onSigned, onSeek, onForm, surgeon }: Pro
 
         {surgeon && turns.length ? (
           <ol data-chat aria-label="Conversation" className="mt-4 space-y-1.5">
-            {turns.map((turn, at) => (
+            {/* B2: in voice the open question is in the Question box; its chat line is not drawn a second time. */}
+            {turns.map((turn, at) => (gap && !typed && turn.who === "agent" && turn.text === gap && at === turns.length - 1 ? null : (
+
               <li key={at} data-turn={turn.who} className={`max-w-[92%] border px-3 py-2 text-sm ${turn.who === "agent" ? "border-sky-200 bg-sky-50 text-sky-950" : "ml-auto border-zinc-300 bg-white text-zinc-900"}`}>{turn.text}</li>
-            ))}
+            )))}
           </ol>
         ) : null}
 
