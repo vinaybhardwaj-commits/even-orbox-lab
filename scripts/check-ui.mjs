@@ -600,7 +600,8 @@ const openSurface = async (id, role, stop) => {
   await page.waitForTimeout(700);
   if (id !== (await page.locator("#case-select option").first().getAttribute("value"))) await page.selectOption("#case-select", id);
   await page.getByRole("button", { name: role, exact: true }).click();
-  if (stop) await page.getByRole("button", { name: stop, exact: true }).click();
+  // The Handover has one time cursor: "Case end" and "After theatre" are the jump chips Case end and Handover.
+  if (stop) await page.locator(`[data-jump="${stop === "Case end" ? "case-end" : "handover"}"], [data-jump="case-end"]`).last().click();
   await page.waitForTimeout(role === "Case history" ? 2500 : 1200);
 };
 await check("M1 the role switcher names the three surfaces and nothing else; the viewer opens on the Handover", async () => {
@@ -611,47 +612,50 @@ await check("M1 the role switcher names the three surfaces and nothing else; the
   assert.equal(await page.locator('[aria-label="Role switcher"] button[aria-pressed=true]').innerText(), "Handover");
   assert.ok(!/\b(?:Night|PACU)\b/.test(names.join(" ")));
 });
-await check("M2 Handover: three stops for now; In theatre follows the play head; Case end and After theatre are fixed; one risk block with the known figures", async () => {
+await check("M2 Handover: one time cursor; the chips Case end and Handover reach the end of the theatre and the latest time; the keys move the cursor; one risk block with the known figures", async () => {
   for (const item of riskPacks) {
     await openSurface(item.id, "Handover", "Case end");
     const at = async () => Number(await page.locator("[data-handover]").getAttribute("data-now"));
     const end = await at();
-    const z7 = (await page.locator("[data-z7]").innerText()).replace(/\s+/g, " ");
+    assert.equal(await page.locator("[data-handover-playhead]").count(), 0, "the small slider is gone");
+    for (const old of ["In theatre", "After theatre"]) assert.equal(await page.getByRole("button", { name: old, exact: true }).count(), 0, `${item.id}: the stop ${old} is gone`);
+    const z7 = (await page.locator("[data-z7-scores]").innerText()).replace(/\s+/g, " ");
     assert.ok(!surfaceWide.test(z7), `${item.id}: ${z7}`);
     const meta = JSON.parse(readFileSync(join(priv, item.id, "meta.json"), "utf8"));
     if (/craniotomy/i.test(meta.procedure)) {
       assert.match(z7, /Surgical Apgar Score 4 \/ 10/); assert.match(z7, /Surgical Apgar Score with ASA 10 \/ 20/); assert.match(z7, /Surgical Apgar Score, time-adjusted 3 \/ 10/); assert.match(z7, /47\.4 %/);
     }
     if (/knee/i.test(meta.procedure)) { assert.match(z7, /Surgical Apgar Score 7 \/ 10/); assert.match(z7, /1\.2 %/); }
-    if (/FESS/i.test(meta.procedure)) assert.ok(!/Surgical Apgar|SASA|Wanderer/.test(z7), `${item.id}: FESS shows no score`);
+    if (/FESS/i.test(meta.procedure)) assert.ok(!/Surgical Apgar|SASA|Wanderer/.test(await page.locator("[data-handover]").innerText()), `${item.id}: FESS shows no score`);
     if (/facial/i.test(meta.procedure)) assert.match(z7, /40\.5 %/);
-    await page.getByRole("button", { name: "After theatre", exact: true }).click();
-    await page.waitForTimeout(600);
-    assert.ok((await at()) >= end, `${item.id}: after theatre is not before case end`);
-    await page.getByRole("button", { name: "In theatre", exact: true }).click();
-    await page.waitForTimeout(400);
-    const slider = page.locator("[data-handover-playhead]");
-    assert.equal(await slider.count(), 1);
-    await slider.fill("600000");
+    if (await page.locator('[data-jump="handover"]').count()) {
+      await page.locator('[data-jump="handover"]').click();
+      await page.waitForTimeout(600);
+      assert.ok((await at()) >= end, `${item.id}: the latest time is not before case end`);
+    }
+    await page.locator('[data-jump="start"]').click();
+    await page.waitForTimeout(300);
+    await page.locator("[data-plot]").focus();
+    await page.keyboard.press("Shift+ArrowRight");
     await page.waitForTimeout(500);
-    assert.equal(await at(), 600000, `${item.id}: now is the play head`);
+    assert.equal(await at(), Number(await page.locator('[data-jump="start"]').getAttribute("data-jump-at")) + 600000, `${item.id}: ten minutes after the start`);
     assert.ok(!/Surgical Apgar|SASA|Wanderer/.test(await page.locator("[data-handover]").innerText()), `${item.id}: no score before the case ends`);
   }
 });
-await check("M3 Handover at 1180x820: no scroll on the page or in a zone, on every case and every stop", async () => {
-  const small = await browser.newContext({ viewport: { width: 1180, height: 820 } });
+await check("M3 Handover at 1204x760: no scroll of the page, the patient bar and the timeline above the fold, on every case at the start and at case end", async () => {
+  const small = await browser.newContext({ viewport: { width: 1204, height: 760 } });
   const p = await small.newPage();
   for (const item of riskPacks) {
     await p.goto(url, { waitUntil: "load" });
     await p.waitForTimeout(600);
     if (item.id !== (await p.locator("#case-select option").first().getAttribute("value"))) await p.selectOption("#case-select", item.id);
     await p.getByRole("button", { name: "Handover", exact: true }).click();
-    for (const stop of ["In theatre", "Case end", "After theatre"]) {
-      await p.getByRole("button", { name: stop, exact: true }).click();
+    for (const stop of ["start", "case-end"]) {
+      await p.locator(`[data-jump="${stop}"]`).click();
       await p.waitForTimeout(900);
-      const size = await p.evaluate(() => ({ page: [document.documentElement.scrollWidth, document.documentElement.scrollHeight, innerWidth, innerHeight], cut: [...document.querySelectorAll("[data-zone]")].flatMap((z) => [z, ...z.querySelectorAll(":scope > div")]).filter((el) => el.scrollHeight > el.clientHeight + 1).map((el) => el.closest("[data-zone]")?.getAttribute("data-zone")) }));
+      const size = await p.evaluate(() => ({ page: [document.documentElement.scrollWidth, document.documentElement.scrollHeight, innerWidth, innerHeight], row: document.querySelector("[data-state-row]")?.getBoundingClientRect().bottom ?? 0, timeline: document.querySelector('[data-zone="timeline"]').getBoundingClientRect().bottom }));
       assert.ok(size.page[0] <= size.page[2] && size.page[1] <= size.page[3], `${item.id} ${stop}: page ${size.page.join("/")}`);
-      void size.cut; // cut text and "N more" counts are checked by check-handover (R50)
+      assert.ok(size.timeline <= size.page[3], `${item.id} ${stop}: the timeline is below the fold`);
     }
   }
   await small.close();

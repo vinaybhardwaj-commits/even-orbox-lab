@@ -21,7 +21,7 @@ export type HandoverFacts = {
   now: number;
   moment: Moment;
   caseId: string;
-  z1: { patient: string | null; age: number | null; sex: string | null; operation: string; stage: string; minutes: number | null; discharge: string | null; where: string | null; whereSince: string | null; nowAt: string | null };
+  z1: { patient: string | null; age: number | null; sex: string | null; operation: string; stage: string; /** Before the first monitor row (or the table-on time). */ before: boolean; minutes: number | null; /** A pack with no table-on time: minutes from its first monitor row. */ monitorMinutes: number | null; discharge: string | null; where: string | null; whereSince: string | null; nowAt: string | null };
   z2: { asa: string | null; plan: string | null; diagnosis: string | null; plannedOperation: string | null; history: string | null; comorbidities: string[]; medications: string[]; allergies: string[]; airway: string | null; baseline: string | null; fasting: string | null };
   z3: { tiles: { label: string; value: string }[]; off: OffVentilator | null; runs: ModeRun[]; marks: Mark[]; from: number; to: number } | null;
   z4: {
@@ -200,7 +200,11 @@ export function handoverFacts(pack: CasePack, now: number, context: FactsContext
   const sex = text(pack.meta.record?.sex) || null;
   const phase = pack.phases.find((item) => now >= item.t_start && now < item.t_end);
   const discharged = dischargedMs(pack);
-  const stage = moment.after ? "After theatre" : moment.ended ? "Table empty" : moment.on === null || now < moment.on ? "Before the patient is on the table" : phase?.label ?? "On the table";
+  // A pack with no table-on time is in theatre from its first monitor row.
+  const startAt = moment.on ?? pack.physio[0]?.t ?? null;
+  const before = !moment.ended && (startAt === null || now < startAt);
+  const stage = moment.after ? "After theatre" : moment.ended ? "Table empty" : before ? "Before the patient is on the table" : phase?.label ?? "On the table";
+  const monitorMinutes = moment.on === null && startAt !== null && moment.until >= startAt ? Math.round((moment.until - startAt) / 60000) : null;
   const minutes = moment.on !== null && moment.until >= moment.on ? Math.round((moment.until - moment.on) / 60000) : null;
   const patientName = text(pack.meta.patient);
   // Where the patient is now: the latest transfer of the record up to now (a pack with no transfer entry: the move the flat keys state).
@@ -213,7 +217,9 @@ export function handoverFacts(pack: CasePack, now: number, context: FactsContext
     sex,
     operation: text(pack.meta.procedure),
     stage,
+    before,
     minutes,
+    monitorMinutes,
     discharge: discharged !== null && now > discharged ? clock(discharged) : null,
     where: moment.after ? whereNow || null : null,
     whereSince: moment.after && lastMove ? stampOf(pack, lastMove.t) : null,

@@ -1,9 +1,8 @@
 "use client";
 
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
 import {
   Activity,
-  Mic2,
   Pause,
   Keyboard,
   Play,
@@ -12,18 +11,18 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { SurgeonNote } from "@/components/note-surgeon";
+import { ClockContext, timecode, useStamp } from "@/components/timeline/clock";
+import { BlendedTimeline, type SpeechView } from "@/components/timeline/blended-timeline";
+import { hasArterial } from "@/components/timeline/trace-window";
 import { HandoverSurface } from "@/components/handover/handover-surface";
 import { CaseHistorySurface } from "@/components/case-history/case-history-surface";
-import { momentOf } from "@/lib/handover/asof";
 import { firedTriggers } from "@/lib/handover/triggers";
 import { afterTheatreMs, caseStartMs } from "@/lib/record-v2";
-import { patientWindowMs, roomClock, isMilestoneEcho } from "@/lib/milestones";
+import { patientWindowMs } from "@/lib/milestones";
 import type {
-  AlarmSpan,
   CaseListItem,
   CasePack,
   Citation,
-  NumericPhysioKey,
   PhysioSample,
   Role,
 } from "@/lib/case-types";
@@ -32,35 +31,13 @@ import { recordFacts, saidBloodLoss } from "@/lib/note-agent/extras";
 import type { RiskContext, SavedNote } from "@/lib/risk";
 import { resolveNoteSheet } from "@/lib/note-agent";
 import type { VideoSpec } from "@/lib/case-types";
-import { englishText, hasEnglish, hasKinds, isClinical, kindWord, nowLine, speakerLabel, topicLabel } from "@/lib/transcript";
+import { englishText, hasEnglish, hasKinds, isClinical, kindWord, speakerLabel, topicLabel } from "@/lib/transcript";
 import { WaveStrip } from "@/components/wave-strip";
-import { latestArterial, latestVital, tracePath, VENT_KEYS } from "@/lib/physio";
-import { clusterAlarms, differingPulse, hasVentilator, isAlarmEcho, modeAt, modeRuns, topPriority, type AlarmCluster } from "@/lib/vent";
+import { latestArterial, latestVital } from "@/lib/physio";
+import { differingPulse } from "@/lib/vent";
 
 const KIND_TAG = { none: "No video", lap: "Lap", open: "Open field" } as const;
 const ROLES: Role[] = ["Surgeon note", "Handover", "Case history"];
-
-function timecode(ms: number, compact = false) {
-  const seconds = Math.max(0, Math.floor(ms / 1000));
-  const h = Math.floor(seconds / 3600);
-  const m = Math.floor((seconds % 3600) / 60);
-  const s = seconds % 60;
-  return compact
-    ? `T+${h ? `${h}:` : ""}${String(m).padStart(h ? 2 : 1, "0")}:${String(s).padStart(2, "0")}`
-    : `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
-}
-
-/** The clock of the case (manifest t0): every time on screen is read on the room clock, the elapsed time only beside it. */
-const ClockContext = createContext<string | null>(null);
-
-/** Room-clock time, HH:MM on every row; the film player's own timecode keeps the seconds. The elapsed time when the pack has no readable clock. */
-function stampAt(t0: string | null | undefined, ms: number, seconds: boolean) {
-  return (t0 ? roomClock({ manifest: { clock: { t0 } } } as Pick<CasePack, "manifest">, ms, seconds) : null) ?? timecode(ms, true);
-}
-function useStamp(seconds = false) {
-  const t0 = useContext(ClockContext);
-  return useCallback((ms: number) => stampAt(t0, ms, seconds), [t0, seconds]);
-}
 
 function TopBar({
   cases,
@@ -117,154 +94,6 @@ function lastNibp(physio: PhysioSample[], t: number) {
     if (sample.nibp_sys !== null && sample.nibp_dia !== null) return { sample, ageMs: t - sample.t };
   }
   return null;
-}
-
-function hasArterial(physio: PhysioSample[]) {
-  return physio.some((sample) => sample.sys !== null || sample.dia !== null);
-}
-
-function windowSamples(physio: PhysioSample[], from: number, to: number) {
-  const first = physio.findIndex((sample) => sample.t >= from);
-  if (first < 0) return physio.slice(-1);
-  let end = first;
-  while (end < physio.length && physio[end].t <= to) end += 1;
-  return physio.slice(Math.max(0, first - 1), Math.min(physio.length, end + 1));
-}
-
-/** Typical spacing of the first monitor rows, 0 when there are too few. */
-function sampleSpacing(physio: PhysioSample[]) {
-  const gaps: number[] = [];
-  for (let i = 1; i < Math.min(physio.length, 201); i += 1) {
-    const gap = physio[i].t - physio[i - 1].t;
-    if (gap > 0) gaps.push(gap);
-  }
-  gaps.sort((a, b) => a - b);
-  return gaps.length ? gaps[gaps.length >> 1] : 0;
-}
-
-function traceWindow(pack: CasePack, playhead: number) {
-  const duration = pack.manifest.clock.duration_ms;
-  const clip = pack.media.fieldClips.find((item) => item.available && playhead >= item.t_start && playhead < item.t_end);
-  // A pack with no film and slow monitor rows (10 s) shows at least 60 samples, so cuff readings come into view.
-  const slow = pack.video.kind === "none" ? 60 * sampleSpacing(pack.physio) : 0;
-  const span = Math.min(duration, Math.max(180000, slow, clip ? clip.t_end - clip.t_start : 0));
-  let from = playhead - span / 2;
-  let to = playhead + span / 2;
-  if (from < 0) { to -= from; from = 0; }
-  if (to > duration) { from = Math.max(0, from - (to - duration)); to = duration; }
-  return { from, to };
-}
-
-/** [min, max] of the values with 12% padding each side and at least `minSpan` wide. A pack with no values gets [0, minSpan]. */
-function valueRange(values: (number | null)[], minSpan: number): [number, number] {
-  const data = values.filter((value): value is number => value !== null && Number.isFinite(value));
-  if (!data.length) return [0, minSpan];
-  const lo = Math.min(...data);
-  const hi = Math.max(...data);
-  const pad = Math.max((hi - lo) * 0.12, 0);
-  const centre = (lo + hi) / 2;
-  const half = Math.max((hi - lo) / 2 + pad, minSpan / 2);
-  return [centre - half, centre + half];
-}
-
-function Trace({
-  pack,
-  playhead,
-  onSeek,
-  tall = false,
-}: {
-  pack: CasePack;
-  playhead: number;
-  onSeek: (ms: number) => void;
-  tall?: boolean;
-}) {
-  const stamp = useStamp();
-  const width = 900;
-  const height = 132;
-  const { from, to } = traceWindow(pack, playhead);
-  const span = Math.max(1, to - from);
-  const samples = windowSamples(pack.physio, from, to);
-  const arterial = hasArterial(pack.physio);
-  const hasEtco2 = pack.physio.some((sample) => sample.etco2 !== null);
-  const hasFico2 = pack.physio.some((sample) => sample.fico2 != null);
-  const hasGas = hasEtco2 || hasFico2;
-  const x = (t: number) => ((t - from) / span) * width;
-  // Rows share the height: pressure, SpO2, HR and, when the pack has values, EtCO2.
-  const hasRr = pack.physio.some((sample) => sample.rr !== null);
-  const rowCount = 3 + (hasGas ? 1 : 0) + (hasRr ? 1 : 0);
-  const etco2Row = hasGas ? 3 : -1;
-  const rrRow = hasRr ? (hasGas ? 4 : 3) : -1;
-  const rowHeight = (height - 18) / rowCount;
-  const band = (row: number) => ({ y: 4 + row * rowHeight + 2, h: rowHeight - 4 });
-  // Each trace is scaled to the range of its own data over the whole case, with padding. Never clamped.
-  const ranges = useMemo(() => ({
-    bp: valueRange(pack.physio.flatMap((sample) => [sample.sys, sample.dia, sample.nibp_sys, sample.nibp_dia]), 40),
-    spo2: valueRange(pack.physio.map((sample) => sample.spo2), 6),
-    hr: valueRange(pack.physio.map((sample) => sample.hr), 20),
-    // FiCO2 shares the row, so its range is part of the row's scale.
-    etco2: valueRange(pack.physio.flatMap((sample) => [sample.etco2, sample.fico2]), 10),
-    rr: valueRange(pack.physio.map((sample) => sample.rr), 8),
-  }), [pack.physio]);
-  const yOf = (value: number, [min, max]: [number, number], row: number) => {
-    const { y, h } = band(row);
-    return y + h - ((value - min) / (max - min)) * h;
-  };
-  // The pen lifts across a local gap (see tracePath); isolated samples are dots.
-  const points = (key: Exclude<NumericPhysioKey, "t">, range: [number, number], row: number) =>
-    tracePath(samples, key, (t, value) => [x(t), yOf(value, range, row)]);
-  // An alarm shades the trace it names, over the time it was active.
-  const alarmRow = (label: string) => {
-    if (/etco2|co2/i.test(label)) return etco2Row;
-    if (/\b(rr|resp\w*|ventilat\w*|apnea|apnoea)\b/i.test(label)) return rrRow;
-    if (/spo2|sp02|oxygen|desat/i.test(label)) return 1;
-    if (/\b(hr|heart|pulse|rate)\b|brady|tachy/i.test(label)) return 2;
-    if (/nibp|abp|\bbp\b|pressure|\bmap\b|hypoten|hyperten/i.test(label)) return 0;
-    return -1;
-  };
-  const alarmBands = pack.alarms.flatMap((alarm) => {
-    const row = alarmRow(alarm.label);
-    if (row < 0 || alarm.t_end < from || alarm.t_start > to) return [];
-    const x0 = Math.max(0, x(alarm.t_start));
-    const x1 = Math.min(width, x(alarm.t_end));
-    return [{ id: alarm.id, row, x0, w: Math.max(2, x1 - x0) }];
-  });
-  const nibp = samples.filter((sample) => sample.nibp_sys !== null && sample.nibp_dia !== null);
-  const cursorX = x(playhead);
-  return (
-    <div className="relative overflow-hidden border-y border-zinc-800 bg-[#090b0c]">
-      <svg viewBox={`0 0 ${width} ${height}`} className={`block w-full ${tall ? "h-48 sm:h-56" : "h-32"}`} preserveAspectRatio="none" onClick={(event) => {
-        const rect = event.currentTarget.getBoundingClientRect();
-        onSeek(from + ((event.clientX - rect.left) / rect.width) * span);
-      }}>
-        <defs><pattern id="grid" width="45" height="22" patternUnits="userSpaceOnUse"><path d="M45 0H0V22" fill="none" stroke="#22272a" strokeWidth="0.7" /></pattern></defs>
-        <rect width={width} height={height} fill="url(#grid)" />
-        {alarmBands.map((item) => <rect key={item.id} data-alarm-band={item.id} x={item.x0} y={band(item.row).y} width={item.w} height={band(item.row).h} fill={["#ef6262", "#66d9ef", "#68d391", "#fcd34d", "#c4b5fd"][item.row]} fillOpacity=".22" />)}
-        {arterial && <path d={points("sys", ranges.bp, 0)} fill="none" strokeLinecap="round" stroke="#ef6262" strokeWidth="1.7" vectorEffect="non-scaling-stroke" />}
-        {arterial && <path d={points("dia", ranges.bp, 0)} fill="none" strokeLinecap="round" stroke="#ef6262" strokeWidth="1" strokeOpacity=".55" vectorEffect="non-scaling-stroke" />}
-        {nibp.map((sample) => (
-          <g key={sample.t} stroke="#fca5a5" strokeLinecap="round" vectorEffect="non-scaling-stroke">
-            <line x1={x(sample.t)} x2={x(sample.t)} y1={yOf(sample.nibp_sys!, ranges.bp, 0)} y2={yOf(sample.nibp_dia!, ranges.bp, 0)} strokeWidth="2" vectorEffect="non-scaling-stroke" />
-            <line x1={x(sample.t)} x2={x(sample.t)} y1={yOf(sample.nibp_sys!, ranges.bp, 0)} y2={yOf(sample.nibp_sys!, ranges.bp, 0)} strokeWidth="6" vectorEffect="non-scaling-stroke" />
-            <line x1={x(sample.t)} x2={x(sample.t)} y1={yOf(sample.nibp_dia!, ranges.bp, 0)} y2={yOf(sample.nibp_dia!, ranges.bp, 0)} strokeWidth="6" vectorEffect="non-scaling-stroke" />
-          </g>
-        ))}
-        <path d={points("spo2", ranges.spo2, 1)} fill="none" strokeLinecap="round" stroke="#66d9ef" strokeWidth="1.6" vectorEffect="non-scaling-stroke" />
-        <path d={points("hr", ranges.hr, 2)} fill="none" strokeLinecap="round" stroke="#68d391" strokeWidth="1.6" vectorEffect="non-scaling-stroke" />
-        {hasEtco2 && <path d={points("etco2", ranges.etco2, etco2Row)} data-trace="etco2" fill="none" strokeLinecap="round" stroke="#fcd34d" strokeWidth="1.6" vectorEffect="non-scaling-stroke" />}
-        {hasFico2 && <path d={points("fico2", ranges.etco2, etco2Row)} data-trace="fico2" fill="none" strokeLinecap="round" stroke="#fb923c" strokeDasharray="3 2" strokeWidth="1.2" vectorEffect="non-scaling-stroke" />}
-        {hasRr && <path d={points("rr", ranges.rr, rrRow)} data-trace="rr" fill="none" strokeLinecap="round" stroke="#c4b5fd" strokeWidth="1.6" vectorEffect="non-scaling-stroke" />}
-        <line x1={cursorX} x2={cursorX} y1="0" y2={height} stroke="#f4f4f5" strokeWidth="1" vectorEffect="non-scaling-stroke" />
-      </svg>
-      {[[arterial ? "ABP" : "NIBP", "text-red-400"], ["SpO₂", "text-cyan-300"], ["HR", "text-emerald-300"], ...(hasGas ? [[hasEtco2 && hasFico2 ? "EtCO₂ · FiCO₂" : hasEtco2 ? "EtCO₂" : "FiCO₂", "text-amber-300"]] : []), ...(hasRr ? [["RR", "text-violet-300"]] : [])].map(([label, colour], row) => (
-        <span key={label} className={`pointer-events-none absolute left-2 font-mono text-[9px] font-bold tracking-wider ${colour}`} style={{ top: `${(band(row).y / height) * 100}%` }}>{label}</span>
-      ))}
-      <div className="pointer-events-none absolute inset-x-0 bottom-1 flex justify-between px-2 font-mono text-[8px] tracking-wider text-zinc-600">
-        <span>{stamp(from)}</span>
-        <span>{Math.round(span / 1000)}s window</span>
-        <span>{stamp(to)}</span>
-      </div>
-    </div>
-  );
 }
 
 /** The film that would play at the playhead, or null. Captions follow this, never the clip schedule alone. */
@@ -523,296 +352,11 @@ function FilmMasks({ masks, videoRef }: { masks: NonNullable<VideoSpec["masks"]>
   );
 }
 
-type Lane = {
-  label: string;
-  color: string;
-  hatched?: boolean;
-  /** A quieter lane (technical notices and device states). */
-  dim?: boolean;
-  /** Set on the ALARMS lane when the pack has device-log alarms: marks are coloured by priority and merged into count chips. */
-  alarms?: AlarmSpan[];
-  items: { id: string; t_start: number; t_end: number; label: string; clinical?: boolean; title?: string }[];
-};
-
-const LANE_BY_KIND: Record<string, { label: string; color: string; hatched?: boolean }> = {
-  field: { label: "FIELD", color: "bg-cyan-300" },
-  documentation: { label: "DOCUMENTATION", color: "bg-sky-300" },
-  physio: { label: "VITALS EVENT", color: "bg-red-300" },
-  phase: { label: "PHASE", color: "bg-zinc-300" },
-};
-// The time line shows clinical lanes only: roof-camera signals, the capture and the device records are not lanes.
-const HIDDEN_KINDS = new Set(["door", "swap", "process", "device", "gap", "capture_gap", "obstructed"]);
-const NONE_LANES: { label: string; kinds: string[]; color: string; hatched?: boolean }[] = [
-  { label: "ALARMS", kinds: ["device"], color: "bg-rose-300" },
-  { label: "SPEECH", kinds: [], color: "bg-emerald-300" },
-];
-
-function speechItems(pack: CasePack) {
-  return (pack.transcript ?? []).map((line) => ({
-    id: line.id,
-    t_start: line.t_rel_ms,
-    t_end: Math.max(line.t_rel_ms, line.t_end_ms ?? line.t_rel_ms),
-    label: speakerLabel(line.role),
-    clinical: hasKinds(pack.transcript ?? []) ? isClinical(line) : undefined,
-  }));
-}
-
-const milestoneItems = (pack: CasePack) => pack.milestones.map((item) => ({ id: item.id, t_start: item.t_rel_ms, t_end: item.t_rel_ms, label: item.label }));
-
-/** Room-clock milestones (patient on the table, table empty) ride on their own lane. */
-function buildLanes(pack: CasePack): Lane[] {
-  const lanes = buildEventLanes(pack);
-  const marks = milestoneItems(pack);
-  if (!marks.length) return lanes;
-  return [...lanes, { label: "THEATRE", color: "bg-emerald-300", items: marks }];
-}
-
-function buildEventLanes(full: CasePack): Lane[] {
-  // A process event that milestones.json already draws is not drawn twice; nor is an alarm episode the ALARMS lane holds.
-  const pack: CasePack = { ...full, events: full.events.filter((item) => !isMilestoneEcho(full, item) && !isAlarmEcho(full.alarms ?? [], item)) };
-  if (pack.video.kind === "none") {
-    return NONE_LANES.map((lane) => ({
-      label: lane.label,
-      color: lane.color,
-      hatched: lane.hatched,
-      alarms: lane.label === "ALARMS" && pack.alarms?.length ? pack.alarms : undefined,
-      items: lane.label === "SPEECH"
-        ? speechItems(pack)
-        : lane.label === "ALARMS" && pack.alarms?.length
-          ? pack.alarms
-          : pack.events.filter((item) => lane.kinds.includes(item.kind)),
-    }));
-  }
-  const order: string[] = [];
-  for (const item of pack.events) {
-    if (HIDDEN_KINDS.has(item.kind)) continue;
-    const spec = LANE_BY_KIND[item.kind] ?? { label: item.kind.toUpperCase(), color: "bg-zinc-300" };
-    if (!order.includes(spec.label)) order.push(spec.label);
-  }
-  const lanes: Lane[] = order.map((label) => {
-    const kinds = pack.events
-      .filter((item) => !HIDDEN_KINDS.has(item.kind) && (LANE_BY_KIND[item.kind]?.label ?? item.kind.toUpperCase()) === label)
-      .map((item) => item.kind);
-    const spec = LANE_BY_KIND[kinds[0]] ?? { label, color: "bg-zinc-300" };
-    return { label, color: spec.color, hatched: spec.hatched, items: pack.events.filter((item) => kinds.includes(item.kind)) };
-  });
-  if (pack.alarms?.length) lanes.push({ label: "ALARMS", color: "bg-rose-300", alarms: pack.alarms, items: pack.alarms });
-  return lanes;
-}
-
-/** Speech lane marks: clinical lines bright, the rest dim, on packs whose lines are tagged. */
-function laneMarkColour(lane: Lane, item: Lane["items"][number]) {
-  if (item.id.startsWith("milestone-")) return "bg-amber-300";
-  if (lane.hatched) return "hatched-dark border-zinc-500";
-  if (lane.label === "SPEECH" && item.clinical === true) return "bg-emerald-200";
-  if (lane.label === "SPEECH" && item.clinical === false) return "bg-emerald-900";
-  return lane.color;
-}
-
-const PRIORITY_BG = { high: "bg-red-500", medium: "bg-amber-400", low: "bg-sky-400", none: "bg-zinc-400" } as const;
-const PRIORITY_WORD = { high: "High priority", medium: "Medium priority", low: "Low priority", none: "No priority" } as const;
-const priorityBg = (priority: AlarmSpan["priority"]) => (priority ? PRIORITY_BG[priority] : "bg-rose-300");
-
-function spanText(ms: number) {
-  const seconds = Math.max(0, Math.round(ms / 1000));
-  return seconds < 60 ? "under 1 min" : `${Math.round(seconds / 60)} min`;
-}
-
-const alarmTitle = (item: AlarmSpan, stamp: (ms: number) => string) => [stamp(item.t_start), item.label, item.priority ? PRIORITY_WORD[item.priority] : "", item.code ? `code ${item.code}` : ""].filter(Boolean).join(" · ");
-
-/** Marks closer than this many pixels merge into one count chip. */
-const CHIP_PX = 26;
-
-/**
- * The ALARMS lane. Marks are coloured by priority. Marks that overlap, or would touch at the lane's width, merge into
- * a count chip that opens a list (time, label, duration, priority); each row seeks.
- */
-function AlarmLane({ lane, duration, playhead, onSeek }: { lane: Lane; duration: number; playhead: number; onSeek: (ms: number) => void }) {
-  const stamp = useStamp();
-  const ref = useRef<HTMLDivElement>(null);
-  const [width, setWidth] = useState(600);
-  const [openId, setOpenId] = useState<string | null>(null);
-  useEffect(() => {
-    const node = ref.current;
-    if (!node) return;
-    const measure = () => setWidth(Math.max(120, node.clientWidth));
-    measure();
-    const observer = new ResizeObserver(measure);
-    observer.observe(node);
-    return () => observer.disconnect();
-  }, []);
-  const clusters = useMemo(() => clusterAlarms(lane.alarms ?? [], (CHIP_PX / width) * duration), [lane.alarms, width, duration]);
-  const open = clusters.find((cluster) => cluster.id === openId && cluster.items.length > 1) ?? null;
-  const pct = (ms: number) => `${(ms / duration) * 100}%`;
-  return (
-    <>
-      <div ref={ref} className="relative h-8 sm:h-6">
-        {clusters.map((cluster: AlarmCluster) => {
-          if (cluster.items.length === 1) {
-            const item = cluster.items[0];
-            const wide = item.t_end - item.t_start > 5000;
-            return <button key={cluster.id} data-alarm-mark onClick={() => onSeek(item.t_start)} title={alarmTitle(item, stamp)} aria-label={`Seek to ${stamp(item.t_start)} · ${item.label}`} className={`absolute top-1 h-6 min-w-[3px] border border-black/40 sm:h-4 ${priorityBg(item.priority)} ${wide ? "rounded-sm opacity-80" : "opacity-90"}`} style={{ left: pct(item.t_start), width: wide ? `${Math.max(0.4, ((item.t_end - item.t_start) / duration) * 100)}%` : undefined }} />;
-          }
-          const word = topPriority(cluster.items);
-          return (
-            <button
-              key={cluster.id}
-              data-alarm-cluster={cluster.items.length}
-              aria-expanded={open?.id === cluster.id}
-              aria-label={`${cluster.items.length} alarms from ${stamp(cluster.t_start)}, open the list`}
-              title={`${cluster.items.length} alarms from ${stamp(cluster.t_start)}${word ? ` · highest: ${PRIORITY_WORD[word].toLowerCase()}` : ""}`}
-              onClick={() => setOpenId(open?.id === cluster.id ? null : cluster.id)}
-              className={`absolute top-1 grid h-6 min-w-5 place-items-center rounded-sm border border-black/50 px-1 text-zinc-950 sm:h-4 ${priorityBg(word)} ${open?.id === cluster.id ? "ring-1 ring-white" : ""}`}
-              style={{ left: `clamp(0px, calc(${pct(cluster.t_start)} - 2px), calc(100% - 22px))` }}
-            >
-              <span className="font-mono text-[9px] font-bold leading-none">{cluster.items.length}</span>
-            </button>
-          );
-        })}
-        <div className="pointer-events-none absolute inset-y-0 w-px bg-white/70" style={{ left: pct(playhead) }} />
-      </div>
-      {open && (
-        <div className="col-span-2 border-t border-zinc-800 bg-[#0c0f10]" data-alarm-list>
-          <div className="flex items-center justify-between px-3 py-1.5 font-mono text-[9px] uppercase tracking-wider text-zinc-500">
-            <span>{open.items.length} alarms · {stamp(open.t_start)} to {stamp(open.t_end)}</span>
-            <button onClick={() => setOpenId(null)} className="min-h-7 px-2 text-zinc-400 hover:text-white" aria-label="Close alarm list">Close</button>
-          </div>
-          <ul className="max-h-48 overflow-y-auto">
-            {open.items.map((item) => (
-              <li key={item.id}>
-                <button onClick={() => onSeek(item.t_start)} title={alarmTitle(item, stamp)} data-alarm-row className="grid min-h-9 w-full grid-cols-[52px_minmax(0,1fr)_auto] items-center gap-x-2 gap-y-0 px-3 py-1 text-left text-[11px] text-zinc-300 hover:bg-zinc-800/70 sm:grid-cols-[52px_minmax(0,1fr)_64px_84px]">
-                  <span className="font-mono text-[9px] font-bold text-sky-300">{stamp(item.t_start)}</span>
-                  <span className="min-w-0 truncate">{item.label}</span>
-                  <span className="text-right font-mono text-[10px] text-zinc-500">{item.still_active ? "to the end" : spanText(item.t_end - item.t_start)}</span>
-                  <span className="hidden items-center justify-end gap-1.5 font-mono text-[9px] uppercase text-zinc-400 sm:flex"><span className={`size-2 rounded-full ${priorityBg(item.priority)}`} />{item.priority ?? ""}</span>
-                </button>
-              </li>
-            ))}
-          </ul>
-        </div>
-      )}
-    </>
-  );
-}
-
-const MODE_BG: Record<string, string> = { Manual: "bg-amber-700/80", VCV: "bg-emerald-700/80", "SIMV+PS": "bg-sky-700/80", Standby: "hatched-dark border-zinc-600" };
-const modeBg = (mode: string) => MODE_BG[mode] ?? "bg-violet-700/80";
-
-const VENT_TILES: { label: string; key: NumericPhysioKey; unit: string }[] = [
-  { label: "Ppeak", key: "ppeak", unit: "cmH₂O" },
-  { label: "Pplat", key: "pplat", unit: "cmH₂O" },
-  { label: "PEEP", key: "peep", unit: "cmH₂O" },
-  { label: "Vt exp", key: "vt_exp", unit: "mL" },
-  { label: "MV", key: "mv", unit: "L/min" },
-  { label: "FiO₂", key: "fio2", unit: "%" },
-  { label: "Rate", key: "vent_rate", unit: "/min" },
-  { label: "Compl", key: "compl", unit: "mL/cmH₂O" },
-];
-
-/**
- * Ventilator panel under the vitals: tiles at the cursor, airway pressure and tidal volume traces over the same window
- * as the vitals trace, and a mode band over the whole case. Same scaling and null rules as the vitals.
- */
-function VentPanel({ pack, playhead, onSeek }: { pack: CasePack; playhead: number; onSeek: (ms: number) => void }) {
-  const stamp = useStamp();
-  const duration = pack.manifest.clock.duration_ms;
-  const width = 900;
-  const height = 84;
-  const { from, to } = traceWindow(pack, playhead);
-  const span = Math.max(1, to - from);
-  const samples = windowSamples(pack.physio, from, to);
-  const runs = useMemo(() => modeRuns(pack.physio), [pack.physio]);
-  const has = (key: NumericPhysioKey) => pack.physio.some((sample) => sample[key] != null);
-  const volumeKey: "vt_exp" | "vt_insp" = has("vt_exp") || !has("vt_insp") ? "vt_exp" : "vt_insp";
-  const ranges = useMemo(() => ({
-    paw: valueRange(pack.physio.flatMap((sample) => [sample.ppeak, sample.pplat]), 10),
-    vt: valueRange(pack.physio.map((sample) => sample[volumeKey]), 100),
-  }), [pack.physio, volumeKey]);
-  const x = (t: number) => ((t - from) / span) * width;
-  const rowH = (height - 14) / 2;
-  const yOf = (value: number, [min, max]: [number, number], row: number) => 4 + row * rowH + 2 + (rowH - 4) - ((value - min) / (max - min)) * (rowH - 4);
-  const path = (key: Exclude<NumericPhysioKey, "t">, range: [number, number], row: number) => tracePath(samples, key, (t, value) => [x(t), yOf(value, range, row)], VENT_KEYS);
-  const mode = modeAt(pack.physio, playhead);
-  const show = (key: NumericPhysioKey) => { const value = latestVital(pack.physio, playhead, key); return value === null ? "—" : String(value); };
-  const pct = (ms: number) => `${(ms / duration) * 100}%`;
-  return (
-    <div className="border-t border-zinc-800" data-vent-panel>
-      <div data-vent-tiles className="flex flex-wrap border-b border-zinc-800 bg-[#111416]">
-        <div data-tile="Mode" className="min-w-0 flex-1 basis-[30%] border-r border-b border-zinc-800 px-2 py-2 sm:basis-[16%] sm:px-3"><p className="font-mono text-[9px] text-zinc-600">Vent mode</p><p className="truncate font-mono text-sm font-semibold text-fuchsia-300">{mode ?? "—"}</p></div>
-        {VENT_TILES.filter((tile) => has(tile.key)).map((tile) => (
-          <div key={tile.label} data-tile={tile.label} className="min-w-0 flex-1 basis-[30%] border-r border-b border-zinc-800 px-2 py-2 sm:basis-[16%] sm:px-3"><p className="truncate font-mono text-[9px] text-zinc-600">{tile.label} <span className="text-zinc-700">{tile.unit}</span></p><p className="font-mono text-sm font-semibold text-fuchsia-200">{show(tile.key)}</p></div>
-        ))}
-      </div>
-      <div className="relative overflow-hidden bg-[#090b0c]">
-        <svg viewBox={`0 0 ${width} ${height}`} className="block h-24 w-full" preserveAspectRatio="none" onClick={(event) => {
-          const rect = event.currentTarget.getBoundingClientRect();
-          onSeek(from + ((event.clientX - rect.left) / rect.width) * span);
-        }}>
-          <rect width={width} height={height} fill="url(#grid)" />
-          {has("pplat") && <path d={path("pplat", ranges.paw, 0)} data-trace="pplat" fill="none" strokeLinecap="round" stroke="#f9a8d4" strokeOpacity=".7" strokeDasharray="3 2" strokeWidth="1.2" vectorEffect="non-scaling-stroke" />}
-          {has("ppeak") && <path d={path("ppeak", ranges.paw, 0)} data-trace="ppeak" fill="none" strokeLinecap="round" stroke="#f472b6" strokeWidth="1.6" vectorEffect="non-scaling-stroke" />}
-          {has(volumeKey) && <path d={path(volumeKey, ranges.vt, 1)} data-trace="vt" fill="none" strokeLinecap="round" stroke="#5eead4" strokeWidth="1.6" vectorEffect="non-scaling-stroke" />}
-          <line x1={x(playhead)} x2={x(playhead)} y1="0" y2={height} stroke="#f4f4f5" strokeWidth="1" vectorEffect="non-scaling-stroke" />
-        </svg>
-        <span className="pointer-events-none absolute left-2 top-1 font-mono text-[9px] font-bold tracking-wider text-pink-400">Paw · cmH₂O</span>
-        <span className="pointer-events-none absolute left-2 font-mono text-[9px] font-bold tracking-wider text-teal-300" style={{ top: `${((4 + rowH + 2) / height) * 100}%` }}>{volumeKey === "vt_exp" ? "Vt exp" : "Vt insp"} · mL</span>
-      </div>
-      <div className="grid grid-cols-[64px_1fr] border-t border-zinc-800/80 sm:grid-cols-[96px_1fr]" data-lane="VENT MODE">
-        <div className="px-2 py-2 font-mono text-[8px] font-bold tracking-wider text-zinc-600 sm:px-3 sm:py-1.5">VENT MODE</div>
-        <div className="relative h-9 sm:h-7">
-          {runs.map((run) => (
-            <button key={`${run.mode}-${run.t_start}`} data-mode-segment={run.mode} onClick={() => onSeek(run.t_start)} title={`${run.mode} from ${stamp(run.t_start)}`} aria-label={`Seek to ${stamp(run.t_start)} · ${run.mode}`} className={`absolute top-1 h-7 overflow-hidden whitespace-nowrap border border-black/40 px-1 text-left text-zinc-100 sm:h-5 ${modeBg(run.mode)}`} style={{ left: pct(run.t_start), width: `${Math.max(0.3, ((Math.min(run.t_end, duration) - run.t_start) / duration) * 100)}%` }}><span className="font-mono text-[9px] font-bold leading-[26px] sm:leading-[18px]">{run.mode}</span></button>
-          ))}
-          <div className="pointer-events-none absolute inset-y-0 w-px bg-white/70" style={{ left: pct(playhead) }} />
-        </div>
-      </div>
-    </div>
-  );
-}
-
-function BlendedTimeline({ pack, playhead, onSeek, tall = false, speechView }: { pack: CasePack; playhead: number; onSeek: (ms: number) => void; tall?: boolean; speechView: SpeechView }) {
-  const stamp = useStamp();
-  const duration = pack.manifest.clock.duration_ms;
-  const lines = pack.transcript ?? [];
-  const clinicalOnly = hasKinds(lines) && speechView === "clinical";
-  const activeTranscript = nowLine(clinicalOnly ? lines.filter(isClinical) : lines, playhead);
-  const lanes = buildLanes(pack);
-  return (
-    <div className="min-w-0 overflow-hidden border-y border-zinc-800 bg-[#090b0c]">
-      {pack.physio.length > 0 && <Trace pack={pack} playhead={playhead} onSeek={onSeek} tall={tall} />}
-      {hasVentilator(pack.physio) && <VentPanel pack={pack} playhead={playhead} onSeek={onSeek} />}
-      <div className="relative">
-        {lanes.map((lane) => (
-          <div key={lane.label} className={`grid grid-cols-[64px_1fr] border-t border-zinc-800/80 sm:grid-cols-[96px_1fr] ${lane.dim ? "opacity-70" : ""}`} data-lane={lane.label}>
-            <div className="px-2 py-2 font-mono text-[8px] font-bold tracking-wider text-zinc-600 sm:px-3 sm:py-1.5">{lane.label === "SPEECH" ? "In the room" : lane.label}</div>
-            {lane.alarms ? <AlarmLane lane={lane} duration={duration} playhead={playhead} onSeek={onSeek} /> : <div className="relative h-8 sm:h-6">
-              {lane.items.map((item) => {
-                const wide = item.t_end - item.t_start > 5000;
-                return (
-                  <button key={item.id} data-clinical={item.clinical === undefined ? undefined : String(item.clinical)} onClick={() => onSeek(item.t_start)} title={item.title ?? [stamp(item.t_start), item.label].filter(Boolean).join(" · ")} aria-label={["Seek to", stamp(item.t_start), ...(item.label ? ["·", item.label] : [])].join(" ")} className={`absolute top-1 h-6 min-w-px border border-black/40 sm:h-4 ${laneMarkColour(lane, item)} ${wide ? "rounded-sm opacity-75" : "w-px opacity-80 sm:w-px"}`} style={{ left: `${(item.t_start / duration) * 100}%`, width: wide ? `${Math.max(0.4, ((item.t_end - item.t_start) / duration) * 100)}%` : undefined }} />
-                );
-              })}
-              <div className="pointer-events-none absolute inset-y-0 w-px bg-white/70" style={{ left: `${(playhead / duration) * 100}%` }} />
-            </div>}
-          </div>
-        ))}
-      </div>
-      {(lines.length > 0 || pack.video.kind === "none") && <div className="flex min-h-9 min-w-0 items-center gap-2 overflow-hidden border-t border-zinc-800 px-3 py-2" data-now-strip>
-        <Mic2 className={`size-3 ${activeTranscript ? "text-emerald-300" : "text-zinc-700"}`} />
-        <span className="font-mono text-[8px] font-bold uppercase tracking-widest text-zinc-600">In the room</span>
-        {activeTranscript ? <p className="min-w-0 flex-1 truncate text-[10px] text-zinc-300"><span className="mr-2 font-mono font-bold text-emerald-300">{speakerLabel(activeTranscript.role) ? `${speakerLabel(activeTranscript.role)} NOW` : "NOW"}</span>{englishText(activeTranscript)}</p> : <p className="text-[10px] text-zinc-700">{clinicalOnly ? "No clinical speech at this minute" : "No speaker at this minute"}</p>}
-      </div>}
-    </div>
-  );
-}
-
 /** Diarizer flags sit behind a small dot with a title. Never flag words or raw flag text. */
 function Flags({ flags }: { flags?: string[] }) {
   if (!flags?.length) return null;
   return <span className="ml-2 inline-block size-1.5 rounded-full bg-zinc-600 align-middle" title="Note" data-flag="hidden" />;
 }
-
-type SpeechView = "clinical" | "all";
 
 /** The view a pack opens on: Clinical, or All speech when no line is clinical. */
 function defaultSpeechView(pack: CasePack): SpeechView {
@@ -1082,7 +626,7 @@ function useSavedNote(pack: CasePack | null, role: Role): SavedNote {
 /** True when the open case has a CVP wave channel (a central line), read from the wave index. */
 function useCvp(pack: CasePack | null): boolean {
   const [seen, setSeen] = useState<{ forCase: string; cvp: boolean } | null>(null);
-  const open = pack?.manifest.flag === "real" ? pack.manifest.case_id : null; // the risk figures are drawn for recorded cases only
+  const open = pack?.manifest.flag === "real" && pack.hasWaves ? pack.manifest.case_id : null; // the risk figures are drawn for recorded cases only; a pack with no waves has no index to ask for (a 404 in the console)
   useEffect(() => {
     if (!open) return;
     let active = true;
@@ -1098,36 +642,6 @@ function useCvp(pack: CasePack | null): boolean {
 /** The blood loss said in the room, as the header words it ("1.2 litres"), for the score. */
 const spokenBloodLoss = (pack: CasePack) => saidBloodLoss(pack.manifest, pack.noteSeed, pack.transcript, pack.events, recordFacts(pack.manifest, pack.meta))?.value ?? null;
 
-/** The three stops of "now" on the Handover. */
-type Stop = "theatre" | "end" | "after";
-const STOPS: { id: Stop; label: string }[] = [
-  { id: "theatre", label: "In theatre" },
-  { id: "end", label: "Case end" },
-  { id: "after", label: "After theatre" },
-];
-
-/** "Now" of the Handover: the play head, the end of the case, or the last entry after theatre. Case ms. */
-function nowAt(pack: CasePack, stop: Stop, playhead: number) {
-  if (stop === "theatre") return Math.max(0, Math.min(playhead, pack.manifest.clock.duration_ms));
-  return stop === "end" ? momentOf(pack, 0).left : afterTheatreMs(pack);
-}
-
-/** The three stops and, in theatre, a slider on the play head. Sits in the first zone of the Handover. */
-function HandoverStops({ pack, stop, onStop, playhead, onSeek }: { pack: CasePack; stop: Stop; onStop: (stop: Stop) => void; playhead: number; onSeek: (ms: number) => void }) {
-  return (
-    <div className="flex items-center gap-2" data-handover-stops>
-      <div role="group" aria-label="Now" className="flex gap-0.5 rounded-sm border border-zinc-300 bg-zinc-100 p-0.5">
-        {STOPS.map((item) => (
-          <button key={item.id} type="button" aria-pressed={stop === item.id} onClick={() => onStop(item.id)} className={`whitespace-nowrap rounded-[2px] px-2 py-0.5 text-[11px] font-semibold ${stop === item.id ? "bg-zinc-900 text-white" : "text-zinc-700 hover:bg-white"}`}>{item.label}</button>
-        ))}
-      </div>
-      {stop === "theatre" && (
-        <input type="range" aria-label="Time in theatre" data-handover-playhead min={0} max={Math.max(1000, pack.manifest.clock.duration_ms)} step={1000} value={Math.max(0, Math.min(playhead, pack.manifest.clock.duration_ms))} onChange={(event) => onSeek(Number(event.target.value))} className="w-40" />
-      )}
-    </div>
-  );
-}
-
 /** The page address ?film=open keeps the film panel open on the Case history (the film checks use it). Otherwise it opens when a row or a citation is opened. */
 const filmByDefault = () => typeof window !== "undefined" && ((window as unknown as { __orboxFilmOpen?: boolean }).__orboxFilmOpen === true || /[?&]film=open\b/.test(window.location.search));
 
@@ -1138,7 +652,6 @@ export default function OrBox({ initialPack: held, cases }: { initialPack: CaseP
   const initialPack = useMemo(() => forScreen(held), [held]);
   const [caseId, setCaseId] = useState(initialPack.manifest.case_id);
   const [role, setRole] = useState<Role>("Handover");
-  const [stop, setStop] = useState<Stop>("end");
   const [pack, setPack] = useState<CasePack | null>(initialPack);
   const savedNote = useSavedNote(pack, role);
   const cvp = useCvp(pack);
@@ -1196,6 +709,12 @@ export default function OrBox({ initialPack: held, cases }: { initialPack: CaseP
     setOpenFilm(true);
     setRevealToken((token) => token + 1);
   }, [seek]);
+  /** The Handover opens the film at the time of its cursor. */
+  const openFilmAt = useCallback((ms: number) => {
+    seek(ms);
+    setOpenFilm(true);
+    setRevealToken((token) => token + 1);
+  }, [seek]);
   const changeCase = (id: string) => {
     if (id === caseId) return;
     setPack(null);
@@ -1210,6 +729,8 @@ export default function OrBox({ initialPack: held, cases }: { initialPack: CaseP
     setRole(nextRole);
     // The film opens with the Surgeon note. On the Case history it opens only when a row or a citation is opened.
     if (nextRole === "Surgeon note") setOpenFilm(true);
+    // The Handover opens the film only when its cursor asks for it.
+    if (nextRole === "Handover") { setOpenFilm(false); setPlaying(false); }
     if (nextRole === "Case history") { setOpenFilm(filmByDefault()); setPlaying(false); }
   };
 
@@ -1229,8 +750,13 @@ export default function OrBox({ initialPack: held, cases }: { initialPack: CaseP
       {loadError && <div className="grid min-h-[80vh] place-items-center px-4"><div className="max-w-md border border-red-200 bg-white p-6"><p className="font-mono text-[10px] font-bold uppercase tracking-widest text-red-700">Case package unavailable</p><p className="mt-2 text-sm text-red-900">{loadError}</p></div></div>}
       {pack && role === "Handover" && (
         <div className="h-[calc(100dvh-57px)] min-h-[600px]">
-          <HandoverSurface pack={pack} now={nowAt(pack, stop, playhead)} onSeek={seek} controls={<HandoverStops pack={pack} stop={stop} onStop={setStop} playhead={playhead} onSeek={seek} />} />
+          <HandoverSurface key={pack.manifest.case_id} pack={pack} onOpenFilm={openFilmAt} />
         </div>
+      )}
+      {pack && role === "Handover" && openFilm === true && (
+        <aside ref={filmRef} data-film-panel className="fixed bottom-0 right-0 top-[57px] z-30 w-[min(660px,100vw)] overflow-y-auto border-l border-zinc-700 bg-[#0e1012] shadow-2xl">
+          <FilmPlayer pack={pack} caseId={caseId} playhead={playhead} setPlayhead={setPlayhead} onSeek={seek} seekToken={seekToken} playing={playing} setPlaying={setPlaying} spanEnd={spanEnd} onSpanComplete={clearSpan} speechChoice={speechChoice} onSpeechChoice={setSpeechChoice} close={() => { setOpenFilm(false); setPlaying(false); }} />
+        </aside>
       )}
       {pack && role === "Case history" && (
         <div className="mx-auto max-w-[1600px] p-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] md:p-5 md:pb-[calc(1.25rem+env(safe-area-inset-bottom))]">
