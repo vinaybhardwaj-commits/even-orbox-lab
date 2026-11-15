@@ -105,13 +105,13 @@ try {
     await home.selectOption("#case-select", id);
     await home.waitForTimeout(800);
     await home.getByRole("button", { name: "Handover", exact: true }).click();
-    await home.getByRole("button", { name: "Case end", exact: true }).click();
+    await home.locator('[data-jump="case-end"]').click(); // the Handover has one time cursor: the chip Case end
     await home.waitForTimeout(1200);
     const read = await home.evaluate(() => {
       const text = (selector) => document.querySelector(selector)?.textContent?.replace(/\s+/g, " ") ?? "";
-      return { z7: text("[data-z7]") + " " + text("[data-z8]"), sas: text("[data-z7] [data-risk=sas]"), sasa: text("[data-z7] [data-risk=sasa]"), icu: text("[data-wanderer-p]"), ebl: text('[data-z5] [data-row="blood-loss"]'), blood: text('[data-z5] [data-row="blood"]'), asa: text('[data-z2] [data-row="ASA"]'), under: text('[data-z4="under-65"]'), aged: Boolean(document.querySelector("[data-z7] [data-risk=aged]")) };
+      return { z7: text("[data-zone=Z7]") + " " + text("[data-z7-scores]") + " " + text("[data-z8]"), sas: text("[data-z7-scores] [data-risk=sas]"), sasa: text("[data-z7-scores] [data-risk=sasa]"), icu: text("[data-wanderer-p]"), ebl: text('[data-z5] [data-row="blood-loss"]'), blood: text('[data-z5] [data-row="blood"]'), asa: text('[data-z2] [data-row="ASA"]'), under: text('[data-z4="under-65"]'), aged: Boolean(document.querySelector("[data-z7-scores] [data-risk=aged]")) };
     });
-    await home.getByRole("button", { name: "After theatre", exact: true }).click();
+    await home.locator('[data-jump="handover"], [data-jump="case-end"]').last().click(); // the latest time
     await home.waitForTimeout(800);
     read.after = await home.evaluate(() => (document.querySelector("[data-handover]")?.textContent ?? "").replace(/\s+/g, " "));
     const num = (re, flat) => { const m = re.exec(flat); return m ? m[1] : null; };

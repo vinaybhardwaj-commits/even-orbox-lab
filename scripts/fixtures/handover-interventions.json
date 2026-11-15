@@ -1,0 +1,23 @@
+{
+  "note": "Invented items for the Handover checks. offset_min is minutes after the case clock t0; the check turns it into the ISO time t. Used on a copy of a case pack, never written to a real pack.",
+  "items": [
+    { "id": "i01", "offset_min": 1, "group": "technique", "entry": "general", "source": "log" },
+    { "id": "i02", "offset_min": 3, "group": "airway", "entry": "intubation", "source": "log" },
+    { "id": "i03", "offset_min": 3, "group": "drug", "entry": "induction_agent", "name": "propofol", "dose": 120, "unit": "mg", "mode": "bolus", "source": "log" },
+    { "id": "i04", "offset_min": 4, "group": "drug", "entry": "opioid", "name": "fentanyl", "dose": 100, "unit": "mcg", "mode": "bolus", "source": "log" },
+    { "id": "i05", "offset_min": 6, "group": "line", "entry": "arterial_line_in", "site": "left radial", "source": "log" },
+    { "id": "i06", "offset_min": 7, "group": "position", "entry": "supine", "source": "log" },
+    { "id": "i07", "offset_min": 10, "group": "fluid", "entry": "crystalloid", "name": "Ringer lactate", "volume_ml": 500, "status": "started", "source": "log" },
+    { "id": "i08", "offset_min": 25, "group": "fluid", "entry": "crystalloid", "name": "Ringer lactate", "volume_ml": 500, "status": "completed", "source": "log" },
+    { "id": "i09", "offset_min": 30, "group": "surgical", "entry": "incision", "source": "log" },
+    { "id": "i10", "offset_min": 35, "group": "drug", "entry": "vasopressor", "name": "phenylephrine", "dose": 100, "unit": "mcg", "mode": "bolus", "source": "log" },
+    { "id": "i11", "offset_min": 50, "group": "loss", "entry": "estimated_blood_loss", "volume_ml": 200, "source": "heard", "ref": "line-fixture" },
+    { "id": "i12", "offset_min": 55, "group": "fluid", "entry": "colloid", "name": "Gelofusine", "volume_ml": 250, "status": "completed", "source": "chart" },
+    { "id": "i13", "offset_min": 60, "group": "drug", "entry": "vasopressor", "name": "ephedrine", "dose": 6, "unit": "mg", "mode": "bolus", "source": "log" },
+    { "id": "i14", "offset_min": 70, "group": "blood", "entry": "red_cells", "units": 1, "source": "log" },
+    { "id": "i15", "offset_min": 80, "group": "loss", "entry": "urine_output", "volume_ml": 150, "source": "chart" },
+    { "id": "i16", "offset_min": 90, "group": "loss", "entry": "estimated_blood_loss", "volume_ml": 600, "source": "log" },
+    { "id": "i17", "offset_min": 95, "group": "blood", "entry": "red_cells", "units": 1, "source": "log" },
+    { "id": "i18", "offset_min": 100, "group": "note", "entry": "note", "text": "Surgeon asked for pressure on the field", "source": "heard", "ref": "line-fixture-2" }
+  ]
+}

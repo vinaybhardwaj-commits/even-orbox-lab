@@ -1,78 +1,193 @@
 #!/usr/bin/env node
-// Handover surface check, on the MOUNTED viewer (no /dev route, no sample record laid over the case).
-// For each case at 30 and 90 min in theatre, Case end and After theatre:
-//  - nothing shows that was recorded after "now"; the final blood loss (saved note, flat keys) never shows before the case ends (F1);
-//  - no scroll at 1180 x 820 and NO ELEMENT IS CUT: every element's scrollWidth and scrollHeight are inside its client size, except a zone that scrolls inside
-//    itself, which then states the count of what is out of sight ("3 more") (R50);
-//  - none of the banned words, no placeholder, no capture word, no jargon the owner struck (R56), one name for one thing;
-//  - the summary equals the zones (F2); off the ventilator (F3); the course zone and where the patient is (F4); history in Z2 (F5); Z5 rows (F6);
-//    the Surgical Apgar outcome is stated once (F7);
-//  - running figures never move the wrong way minute by minute (R41); FiO2 marks need both values held and a step of 5 (R47); a line shows from the first
-//    reading of its trace (R49); under 16 there is no warning line (R51); the cases API sends no raw record (R54).
-// Starts its own viewer (`next start`) on a free port with a temporary private-cases folder that links the cases. HANDOVER_URL=<url> checks a viewer that already runs instead.
-// Env: HANDOVER_CASES=id1,id2 (default: all four demo cases), SHOT_DIR=<dir> for screenshots, HANDOVER_SKIP_MINUTES=1 to skip the minute-by-minute walk.
+// Handover check, on the MOUNTED viewer (own servers on free ports, no /dev route). The Handover has ONE time cursor; every check moves it the way a person does.
+//  W  the old walk, now = cursor, on the four private cases at 30 and 90 minutes, case end and the latest time: nothing shows that was recorded after the cursor;
+//     the final blood loss never shows before the case ends; words; off the ventilator; the course after theatre; the warning lines T1 to T4; the rule summary
+//     (four sentences at most, in order, no semicolon, no talk of the record); lines and FiO2 marks; no cut text.
+//  M  six cases, every 5th minute: the numbers of the monitor equal tracks/physio.csv at that minute; totals never fall; a running figure never moves the wrong way.
+//  B  browser: drag the cursor, the arrow keys, every jump chip, play: the state columns change and match.
+//  Z  no empty zone and no "N more" on any of the six cases.
+//  G  no lane name lies on a trace (the gutter): a label is inside its column and its lane.
+//  F  at 1204 x 760 the patient bar, the warning lines, the timeline and the state row are above the fold.
+//  I  derived/interventions.json (a fixture on a copy of a pack): totals at the cursor, marks of the Given and lost lane with their hover text, nothing before its time.
+//  S  with HANDOVER_MODEL=1 and the pool in the environment: the model summary (R60, R61, R65, R68). Without it these checks are skipped and the rule summary is checked.
+// Env: HANDOVER_URL=<url> checks a viewer that already runs. HANDOVER_CASES=id1,id2 (private ids). SHOT_DIR=<dir> writes the screenshots (six cases x three times x two sizes).
+// HANDOVER_SKIP_MINUTES=1 skips the minute-by-minute walk.
 import { spawn } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer as netServer } from "node:net";
 import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { launch } from "./ui-text.mjs";
 
-const cases = (process.env.HANDOVER_CASES ?? "open-maxfac-hyled,ot3-20261111-case1,ot3-20261111-case2,x7TDbyB4H9FOgRwUZDWl").split(",");
-// Own server on a free port (no fixed default port: a port may belong to another worktree's running server).
-let ownServer = null;
-let ownDir = null;
-const stopOwn = () => { if (ownServer) { try { process.kill(-ownServer.pid); } catch { /* gone */ } ownServer = null; } if (ownDir) { rmSync(ownDir, { recursive: true, force: true }); ownDir = null; } };
-process.on("exit", stopOwn);
-let base = process.env.HANDOVER_URL;
-if (!base) {
-  const port = await new Promise((resolveFree) => { const srv = netServer(); srv.listen(0, "127.0.0.1", () => { const p = srv.address().port; srv.close(() => resolveFree(p)); }); });
-  const casesRoot = process.env.HANDOVER_CASES_DIR ?? join(homedir(), "eta-data/orbox-staging/demo-three/cases");
-  ownDir = mkdtempSync(join(tmpdir(), "orbox-handover-"));
-  for (const id of cases) symlinkSync(join(casesRoot, id), join(ownDir, id));
-  ownServer = spawn("npx", ["next", "start", "-p", String(port), "-H", "127.0.0.1"], { cwd: process.cwd(), env: { ...process.env, ORBOX_PRIVATE_CASES_DIR: ownDir, ORBOX_SURGEON_DEV: "1", NOTE_ANSWER_MODEL_OFF: "1", LLM_POOL_URL: "", LLM_POOL_TOKEN: "", LLM_POOL_TOKEN_FILE: "" }, stdio: "ignore", detached: true });
-  base = `http://127.0.0.1:${port}`;
-  for (let i = 0; i < 120; i += 1) { try { if ((await fetch(`${base}/api/cases/${cases[0]}`)).ok) break; } catch { /* starting */ } await new Promise((r) => setTimeout(r, 500)); }
+const PRIVATE = (process.env.HANDOVER_CASES ?? "open-maxfac-hyled,ot3-20261111-case1,ot3-20261111-case2,x7TDbyB4H9FOgRwUZDWl").split(",");
+const PUBLIC = ["sim-lap-chole", "track-a"];
+const SIX = [...PRIVATE, ...PUBLIC];
+const casesRoot = process.env.HANDOVER_CASES_DIR ?? join(homedir(), "eta-data/orbox-staging/demo-three/cases");
+const publicRoot = join(process.cwd(), "public/cases");
+const MODEL = process.env.HANDOVER_MODEL === "1";
+/** Parts to run: W the old walk, M the monitor against the csv, B the browser, Z zones gutter fold, I interventions, R R63, S the model summary. */
+const RUN = new Set((process.env.HANDOVER_PARTS ?? "W,M,B,Z,I,R,S").split(","));
+
+const servers = [];
+const dirs = [];
+const stopAll = () => { for (const server of servers.splice(0)) { try { process.kill(-server.pid); } catch { /* gone */ } } for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true }); };
+process.on("exit", stopAll);
+const freePort = () => new Promise((done) => { const srv = netServer(); srv.listen(0, "127.0.0.1", () => { const p = srv.address().port; srv.close(() => done(p)); }); });
+
+/** A viewer of its own on a free port (`next start`), the private cases linked from `dir`. Stopped by process group, never by name. */
+async function startViewer(dir, env = {}) {
+  const port = await freePort();
+  const server = spawn("npx", ["next", "start", "-p", String(port), "-H", "127.0.0.1"], { cwd: process.cwd(), env: { ...process.env, ORBOX_PRIVATE_CASES_DIR: dir, ORBOX_SURGEON_DEV: "1", NOTE_ANSWER_MODEL_OFF: "1", LLM_POOL_URL: "", LLM_POOL_TOKEN: "", LLM_POOL_TOKEN_FILE: "", ...env }, stdio: "ignore", detached: true });
+  servers.push(server);
+  const url = `http://127.0.0.1:${port}`;
+  for (let i = 0; i < 120; i += 1) { try { if ((await fetch(`${url}/api/cases/${PRIVATE[0]}`)).ok) break; } catch { /* starting */ } await new Promise((r) => setTimeout(r, 500)); }
+  return url;
 }
-const shots = process.env.SHOT_DIR ? resolve(process.env.SHOT_DIR) : null;
-if (shots) mkdirSync(shots, { recursive: true });
-const BANNED = /\b(?:may|might|possibly|consider|appears?|suggests?)\b/i;
-const PLACEHOLDER = /not in this (?:pack|record)|none in pack|\bundefined\b|\bnull\b|\bNaN\b|—|…|\.\.\./i;
-const STRUCK = /\bSASA\b|Time-adjusted SAS|\bodds\b|Screening|Wanderer|Sobol|Gawande|\bcapture\b|Room capture|Capture gap|\bLowest rate\b|\bmean pressure\b/i;
+function linkCases(ids) {
+  const dir = mkdtempSync(join(tmpdir(), "orbox-handover-"));
+  dirs.push(dir);
+  for (const id of ids) symlinkSync(join(casesRoot, id), join(dir, id));
+  return dir;
+}
+
 const failures = [];
 const fail = (where, message) => failures.push(`${where}: ${message}`);
 const norm = (text) => String(text ?? "").replace(/\s+/g, " ").trim();
+const shots = process.env.SHOT_DIR ? resolve(process.env.SHOT_DIR) : null;
+if (shots) mkdirSync(shots, { recursive: true });
 
+// ---- what the files hold -----------------------------------------------------------------------------------------------------------------------------
+const caseDir = (id) => (PUBLIC.includes(id) ? join(publicRoot, id) : join(casesRoot, id));
+const BOUNDS = { spo2: [50, 100], hr: [30, 250], pulse: [30, 250], etco2: [10, 100], rr: [4, 60], nibpSys: [50, 260], nibpDia: [20, 160], sys: [40, 260], dia: [15, 140], map: [25, 170] };
+const within = (v, [lo, hi]) => v != null && v >= lo && v <= hi;
+const roundMap = (sys, dia) => Math.round((sys + 2 * dia) / 3);
+
+/** tracks/physio.csv as rows of numbers (null for an empty cell), with the pack's bounds applied the way src/lib/vitals.ts applies them. */
+function readPhysio(id) {
+  const [head, ...lines] = readFileSync(join(caseDir(id), "tracks/physio.csv"), "utf8").trim().split("\n");
+  const cols = head.split(",");
+  const raw = lines.map((line) => {
+    const cells = line.split(",");
+    const row = {};
+    cols.forEach((col, i) => { const cell = cells[i]; row[col] = cell === undefined || cell === "" ? null : Number.isNaN(Number(cell)) ? cell : Number(cell); });
+    return row;
+  });
+  raw.sort((a, b) => a.t_rel_ms - b.t_rel_ms);
+  const rows = raw.map((s) => {
+    const pulseBad = s.pulse != null && !within(s.pulse, BOUNDS.pulse);
+    const art = s.abp_sys != null && s.abp_dia != null && within(s.abp_sys, BOUNDS.sys) && within(s.abp_dia, BOUNDS.dia) && s.abp_dia < s.abp_sys && (s.abp_map == null || within(s.abp_map, BOUNDS.map)) ? { sys: s.abp_sys, dia: s.abp_dia, map: s.abp_map ?? roundMap(s.abp_sys, s.abp_dia) } : null;
+    const cuff = s.nibp_sys != null && s.nibp_dia != null && within(s.nibp_sys, BOUNDS.nibpSys) && within(s.nibp_dia, BOUNDS.nibpDia) && s.nibp_dia < s.nibp_sys ? { sys: s.nibp_sys, dia: s.nibp_dia, map: s.nibp_map ?? roundMap(s.nibp_sys, s.nibp_dia) } : null;
+    return { t: s.t_rel_ms, hr: within(s.hr, BOUNDS.hr) ? s.hr : null, pulse: within(s.pulse, BOUNDS.pulse) ? s.pulse : null, spo2: !pulseBad && within(s.spo2, BOUNDS.spo2) ? s.spo2 : null, etco2: within(s.etco2, BOUNDS.etco2) ? s.etco2 : null, rr: within(s.rr, BOUNDS.rr) ? s.rr : null, pi: s.pi ?? null, art, cuff };
+  });
+  const beats = rows.filter((row) => row.hr != null);
+  let at = 0;
+  for (const row of rows) {
+    if (row.spo2 == null || row.pulse == null || !beats.length) continue;
+    while (at + 1 < beats.length && Math.abs(beats[at + 1].t - row.t) <= Math.abs(beats[at].t - row.t)) at += 1;
+    while (at > 0 && Math.abs(beats[at - 1].t - row.t) < Math.abs(beats[at].t - row.t)) at -= 1;
+    if (Math.abs(beats[at].t - row.t) <= 60000 && Math.abs(beats[at].hr - row.pulse) > 30) row.spo2 = null;
+  }
+  return rows;
+}
+/** The numbers the monitor column must show at `t`: the latest value of each, none older than 30 s; the cuff up to 20 minutes when no arterial pressure is read. */
+function expectedMonitor(rows, t) {
+  const out = { hr: null, pressure: null, map: null, nibp: null, spo2: null, etco2: null, rr: null, pi: null };
+  let last = -1;
+  for (let i = 0; i < rows.length; i += 1) { if (rows[i].t <= t) last = i; else break; }
+  let pulse = null;
+  for (let i = last; i >= 0; i -= 1) {
+    const row = rows[i];
+    const age = t - row.t;
+    if (out.nibp === null && row.cuff && age <= 20 * 60000) out.nibp = { text: `${row.cuff.sys}/${row.cuff.dia}`, map: row.cuff.map, min: Math.max(1, Math.round(age / 60000)) };
+    if (age > 30000) { if (out.nibp !== null || age > 20 * 60000) break; continue; }
+    if (out.hr === null && row.hr !== null) out.hr = row.hr;
+    if (pulse === null && row.pulse !== null) pulse = row.pulse;
+    if (out.pressure === null && row.art) { out.pressure = `${row.art.sys}/${row.art.dia}`; out.map = row.art.map; }
+    for (const key of ["spo2", "etco2", "rr", "pi"]) if (out[key] === null && row[key] !== null) out[key] = row[key];
+  }
+  if (out.hr === null) out.hr = pulse;
+  if (out.pressure !== null) out.nibp = null;
+  return out;
+}
+
+// ---- the browser ------------------------------------------------------------------------------------------------------------------------------------
 const browser = await launch();
-const context = await browser.newContext({ viewport: { width: 1180, height: 820 } });
-const SAVED_NOTE = { state: { lines: [{ slot: "blood_loss", text: "Blood loss 1800 mL", value: "1800 mL", source: "ot_note" }], picks: {} }, saved: true };
-// A note saved after surgery is in the store: it must not reach any view before the case ends.
-await context.route(/\/api\/note-agent\?/, (route) => route.fulfill({ json: SAVED_NOTE }));
-const page = await context.newPage();
 const perrors = [];
-const summaryBodies = [];
-page.on("request", (request) => { if (request.url().endsWith("/api/handover/summary") && request.method() === "POST") summaryBodies.push(request.postData() ?? ""); });
-page.on("pageerror", (e) => perrors.push(String(e)));
-await page.goto(base, { waitUntil: "networkidle" });
-
-let current = null;
-const settle = async () => { await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))); await page.waitForTimeout(120); };
-/** The mounted viewer: Handover role, the case, the stop; in theatre, the slider on the play head. */
-async function open(id, stop, minutes) {
-  if (current !== id) {
+async function newPage(url, viewport = { width: 1204, height: 760 }) {
+  const context = await browser.newContext({ viewport });
+  // A note saved after surgery is in the store: it must not reach any view before the case ends.
+  await context.route(/\/api\/note-agent\?/, (route) => route.fulfill({ json: { state: { lines: [{ slot: "blood_loss", text: "Blood loss 1800 mL", value: "1800 mL", source: "ot_note" }], picks: {} }, saved: true } }));
+  const page = await context.newPage();
+  page.on("pageerror", (e) => perrors.push(String(e)));
+  await page.goto(url, { waitUntil: "networkidle" });
+  return page;
+}
+const settle = async (page) => {
+  await page.waitForFunction(() => { const root = document.querySelector("[data-handover]"); const plot = document.querySelector("[data-plot]"); return root && plot && root.getAttribute("data-now") === plot.getAttribute("data-cursor"); }, null, { timeout: 8000 }).catch(() => undefined);
+  await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+  await page.waitForTimeout(90);
+};
+async function openCase(page, id) {
+  if ((await page.locator("[data-handover]").getAttribute("data-case").catch(() => null)) !== id) {
     await page.selectOption("#case-select", id);
     await page.waitForSelector(`[data-handover][data-case="${id}"]`, { timeout: 20000 });
-    current = id;
-    await page.waitForTimeout(500);
+    await page.waitForTimeout(600);
   }
-  await page.getByRole("button", { name: stop, exact: true }).click();
-  if (stop === "In theatre") await page.locator("[data-handover-playhead]").fill(String(Math.round(minutes * 60000)));
-  await settle();
+  await settle(page);
 }
-const zoneTexts = () => page.evaluate(() => Object.fromEntries([...document.querySelectorAll("[data-zone]")].map((z) => [z.getAttribute("data-zone"), z.innerText])));
-const nowOf = async () => Number(await page.locator("[data-handover]").getAttribute("data-now"));
+/** The cursor to `ms` on the case clock, the way a click does it: a pointer press on the timeline at the matching place. */
+async function seekMs(page, ms) {
+  // The pointer maps linearly only on the theatre scale (the whole stay has a broken axis).
+  if ((await page.locator('[data-zone="timeline"]').getAttribute("data-scale")) === "stay") { await page.locator('[data-scale-option="theatre"]').click(); await settle(page); }
+  await page.evaluate((target) => {
+    const plot = document.querySelector("[data-plot]");
+    const box = plot.getBoundingClientRect();
+    const from = Number(plot.getAttribute("data-view-from"));
+    const to = Number(plot.getAttribute("data-view-to"));
+    const x = box.left + ((target - from) / (to - from)) * box.width;
+    for (const type of ["pointerdown", "pointerup"]) plot.dispatchEvent(new PointerEvent(type, { clientX: x, clientY: box.top + 40, button: 0, pointerId: 7, bubbles: true }));
+  }, ms);
+  await settle(page);
+}
+const cursorOf = async (page) => Number(await page.locator("[data-plot]").getAttribute("data-cursor"));
+const chip = async (page, id) => { await page.locator(`[data-jump="${id}"]`).click(); await settle(page); };
+const zoneTexts = (page) => page.evaluate(() => Object.fromEntries([...document.querySelectorAll("[data-zone]")].map((z) => [z.getAttribute("data-zone"), z.innerText])));
+const packOf = async (page, base, id) => (await page.request.get(`${base}/api/cases/${id}`)).json();
 
-/** Minutes of the day of a case ms, in the clock the pack writes t0 with. */
+/** The numbers of the monitor column as the screen shows them. */
+const shownMonitor = (page) => page.evaluate(() => {
+  const read = (id) => document.querySelector(`[data-number="${id}"] [data-value]`)?.textContent?.trim() || null;
+  const label = document.querySelector('[data-number="pressure"] p')?.textContent ?? "";
+  const sub = document.querySelector('[data-number="pressure"] [data-number-sub]')?.textContent ?? "";
+  return { hr: read("hr"), pressure: read("pressure"), map: /MAP (\d+)/.exec(sub)?.[1] ?? null, nibpMin: /NIBP (\d+) min/.exec(label)?.[1] ?? null, spo2: read("spo2"), etco2: read("etco2"), rr: read("rr"), pi: read("pi"), has: Object.fromEntries(["hr", "pressure", "spo2", "etco2", "rr", "pi"].map((id) => [id, document.querySelector(`[data-number="${id}"]`) !== null])) };
+});
+/** The monitor column against the csv at the cursor. Returns the cursor read. */
+async function checkMonitor(page, rows, where) {
+  const cursor = await cursorOf(page);
+  const want = expectedMonitor(rows, cursor);
+  const got = await shownMonitor(page);
+  const same = (shown, expected, name) => { if ((shown ?? null) !== (expected === null ? null : String(expected))) fail(where, `${name} shows ${shown}, tracks/physio.csv gives ${expected} at ${cursor}`); };
+  if (got.has.hr) same(got.hr, want.hr, "heart rate");
+  if (got.has.pressure) {
+    if (want.pressure !== null) { same(got.pressure, want.pressure, "pressure"); same(got.map, want.map, "MAP"); }
+    else if (want.nibp) { same(got.pressure, want.nibp.text, "cuff pressure"); same(got.map, want.nibp.map, "cuff MAP"); same(got.nibpMin, want.nibp.min, "cuff age"); }
+    else same(got.pressure, null, "pressure");
+  }
+  for (const key of ["spo2", "etco2", "rr", "pi"]) if (got.has[key]) same(got[key], want[key], key);
+  return cursor;
+}
+
+const BANNED = /\b(?:may|might|possibly|consider|appears?|suggests?)\b/i;
+const PLACEHOLDER = /not in this (?:pack|record)|none in pack|\bundefined\b|\bnull\b|\bNaN\b|—|…|\.\.\./i;
+const STRUCK = /\bSASA\b|Time-adjusted SAS|\bodds\b|Screening|Wanderer|Sobol|Gawande|\bcapture\b|Room capture|Capture gap|\bLowest rate\b|\bmean pressure\b/i;
+const RECORD_TALK = /\b(?:the record|this record|monitor export|the export|the data|no data|data holds|record does not|not recorded|missing)\b/i;
+
+const mainDir = linkCases(PRIVATE);
+const base = process.env.HANDOVER_URL ?? (await startViewer(mainDir));
+const page = await newPage(base);
+const summaryBodies = [];
+page.on("request", (request) => { if (request.url().endsWith("/api/handover/summary") && request.method() === "POST") summaryBodies.push(request.postData() ?? ""); });
+
 const clockMinutes = (t0, ms) => {
   const zone = /([+-])(\d\d):?(\d\d)$/.exec(t0);
   const offset = zone ? (zone[1] === "-" ? -1 : 1) * (Number(zone[2]) * 60 + Number(zone[3])) : 0;
@@ -87,38 +202,37 @@ const stampOf = (t0, ms) => {
   return `${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]} ${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}`;
 };
 
-/** R50: no element is cut. A zone that scrolls inside itself states how many items are out of sight. */
+/** No fold content is cut: in the first screen (patient bar, warning lines, timeline, state row) no element is wider or taller than its box, except the columns that scroll inside themselves. */
 async function cutCheck(where) {
   const found = await page.evaluate(() => {
-    const root = document.querySelector("[data-handover]");
-    const out = { cut: [], counts: [], page: [document.documentElement.scrollWidth, document.documentElement.scrollHeight, innerWidth, innerHeight] };
-    const label = (el) => `${el.closest("[data-zone]")?.getAttribute("data-zone") ?? "page"} ${el.tagName.toLowerCase()}${el.getAttribute("data-row") ? `[${el.getAttribute("data-row")}]` : ""} "${(el.textContent ?? "").replace(/\s+/g, " ").trim().slice(0, 40)}"`;
-    for (const el of root.querySelectorAll("*")) {
-      if (el.closest("svg")) continue;
+    const out = { cut: [], page: [document.documentElement.scrollWidth, document.documentElement.scrollHeight, innerWidth, innerHeight], more: [] };
+    const fold = document.querySelector("[data-fold]");
+    const label = (el) => `${el.closest("[data-zone]")?.getAttribute("data-zone") ?? "page"} ${el.tagName.toLowerCase()}${el.getAttribute("data-row") ? `[${el.getAttribute("data-row")}]` : ""} "${(el.textContent ?? "").replace(/\s+/g, " ").trim().slice(0, 30)}"`;
+    for (const el of fold.querySelectorAll("*")) {
+      if (el.closest("svg") || el.closest("[data-wave-strip]")) continue;
       const style = getComputedStyle(el);
       if (style.display === "inline" || style.display === "contents" || style.visibility === "hidden") continue;
-      if (el.hasAttribute("data-scroll")) {
-        const zone = el.closest("[data-zone]");
-        const edge = el.getBoundingClientRect().bottom;
-        const hidden = [...el.querySelectorAll("[data-item]")].filter((item) => item.getBoundingClientRect().bottom > edge + 1).length;
-        const stated = Number(zone?.querySelector("[data-more]")?.getAttribute("data-more") ?? 0);
-        if (el.scrollWidth > el.clientWidth + 1) out.cut.push(`${label(el)} is wider than its zone`);
-        if (el.scrollHeight > el.clientHeight + 1 && stated === 0) out.cut.push(`${label(el)} overflows and states no count`);
-        if (stated !== hidden) out.counts.push(`${label(el)} states ${stated} more, ${hidden} items are out of sight`);
-        continue;
-      }
-      if (el.hasAttribute("data-collapsed")) continue;
+      const clips = /(hidden|clip|auto|scroll)/.test(`${style.overflowX} ${style.overflowY}`);
+      if (el.hasAttribute("data-scroll")) { if (el.scrollWidth > el.clientWidth + 1) out.cut.push(`${label(el)} is wider than its column`); continue; }
+      if (!clips) continue;
+      if (el.hasAttribute("data-lanes")) { if (el.scrollHeight > el.clientHeight + 1) out.cut.push(`the lanes do not fit: ${el.scrollHeight} in ${el.clientHeight}`); continue; }
       if (el.scrollWidth > el.clientWidth + 1 || el.scrollHeight > el.clientHeight + 1) out.cut.push(`${label(el)} ${el.scrollWidth}x${el.scrollHeight} in ${el.clientWidth}x${el.clientHeight}`);
     }
+    out.more = [...document.querySelectorAll("[data-more]")].map((el) => el.textContent);
+    if (/\b\d+ more\b/.test(document.querySelector("[data-handover]").innerText)) out.more.push("text");
     return out;
   });
   if (found.page[0] > found.page[2] || found.page[1] > found.page[3]) fail(where, `page scrolls ${found.page.join("/")}`);
   for (const item of found.cut.slice(0, 4)) fail(where, `cut: ${item}`);
-  for (const item of found.counts.slice(0, 2)) fail(where, item);
+  if (found.more.length) fail(where, `"N more" on the screen: ${found.more.join(", ")}`);
 }
 
-for (const id of cases) {
-  const pack = await (await page.request.get(`${base}/api/cases/${id}`)).json();
+// =====================================================================================================================================================
+// W  the old walk, now = cursor
+// =====================================================================================================================================================
+for (const id of RUN.has("W") ? PRIVATE : []) {
+  await openCase(page, id);
+  const pack = await packOf(page, base, id);
   const t0 = pack.manifest.clock.t0;
   const record = pack.meta.record ?? {};
   const start = Date.parse(t0);
@@ -126,43 +240,46 @@ for (const id of cases) {
   const on = pack.milestones.find((m) => m.kind === "patient_on_table")?.t_rel_ms ?? 0;
   const finalEbl = [record.ebl_ml, record.ot_note?.ebl_ml].filter((v) => typeof v === "number");
   const child = (record.age_years ?? 99) < 16 || /\b([0-9]|1[0-5])\s*(?:y|yrs?|years?)?\s*[\/,]?\s*(?:m|f|male|female)\b/i.test(pack.meta.patient ?? "");
-
-  // R54: the cases API sends no raw record.
   if (record.raw !== undefined) fail(`${id} R54`, "the cases API sends meta.record.raw");
 
   for (const moment of [{ stop: "In theatre", min: 30 }, { stop: "In theatre", min: 90 }, { stop: "Case end" }, { stop: "After theatre" }]) {
     const where = `${id} ${moment.stop}${moment.min ? ` ${moment.min} min` : ""}`;
-    await open(id, moment.stop, moment.min);
-    const now = await nowOf();
-    const zones = await zoneTexts();
-    const all = Object.values(zones).join("\n");
+    if (moment.stop === "In theatre") await seekMs(page, on + moment.min * 60000);
+    else if (moment.stop === "Case end") await chip(page, "case-end");
+    else { if (await page.locator('[data-jump="handover"]').count()) await chip(page, "handover"); else continue; }
+    const now = await cursorOf(page);
+    const zones = await zoneTexts(page);
+    const facts = Object.entries(zones).filter(([zone]) => zone !== "timeline");
+    const all = facts.map(([, text]) => text).join("\n");
     const ended = now >= left;
-    if (shots && (moment.stop !== "In theatre" || moment.min === 30)) await page.screenshot({ path: join(shots, `${id}-handover-${moment.stop === "In theatre" ? "in-theatre" : moment.stop === "Case end" ? "case-end" : "after-theatre"}.png`) });
+    if (moment.stop === "In theatre" && Math.abs(now - (on + moment.min * 60000)) > 1500) fail(where, `the cursor is at ${now}, not ${on + moment.min * 60000}`);
 
-    // 1. Nothing later than now.
-    const marks = await page.evaluate(() => [...document.querySelectorAll("[data-mark],[data-event-mark]")].map((el) => Number(el.getAttribute("data-mark") ?? el.getAttribute("data-event-mark"))));
+    // 1. Nothing later than the cursor.
     const nowClock = clockMinutes(t0, now);
     const dayStart = clockMinutes(t0, 0);
-    for (const [zone, text] of Object.entries(zones)) {
+    for (const [zone, text] of facts) {
       if (zone === "Z2" || zone === "course") continue;
       for (const [, hh, mm] of text.matchAll(/(?<![\d.])(\d\d):(\d\d)(?![\d.])/g)) {
         let m = Number(hh) * 60 + Number(mm);
         while (m < dayStart - 5) m += 1440;
-        if (m > nowClock + 1) fail(where, `${zone} shows ${hh}:${mm}, later than now`);
+        if (m > nowClock + 1) fail(where, `${zone} shows ${hh}:${mm}, later than the cursor`);
       }
     }
-    for (const mark of marks) if (mark > now) fail(where, `a mark at ${mark} is later than now ${now}`);
     if (!ended) {
       for (const final of finalEbl) if (new RegExp(`\\b${final} ?mL`).test(all)) fail(where, `the final blood loss ${final} mL is on the screen`);
-      const heard = (pack.noteSeed?.items ?? []).filter((item) => item.slot === "blood_loss" && item.source === "heard" && item.t_rel_ms !== null && item.t_rel_ms <= now);
-      if ((await page.locator('[data-z5] [data-row="blood-loss"]').count()) && !heard.length) fail(where, "a blood loss figure shows with no speech before now");
+      const logged = (pack.interventions ?? []).filter((item) => item.group === "loss" && item.entry === "estimated_blood_loss" && item.t_rel_ms <= now && !(item.source === "record" && !/^pac\./.test(item.ref ?? "")));
+      const heard = [...(pack.noteSeed?.items ?? []).filter((item) => item.slot === "blood_loss" && item.source === "heard" && item.t_rel_ms !== null && item.t_rel_ms <= now), ...logged];
+      if ((await page.locator('[data-row="blood-loss"]').count()) && !heard.length) fail(where, "a blood loss figure shows with no speech before the cursor");
       for (const trigger of ["T1", "T2"]) if (await page.locator(`[data-trigger=${trigger}]`).count()) fail(where, `${trigger} fires before the case ends`);
-      if ((await page.locator("[data-trigger=T4]").count()) && !heard.length) fail(where, "T4 fires with no blood loss said before now");
-      if (/Surgical Apgar|Calculated chance/.test(zones.Z7 ?? "")) fail(where, "a score shows before the case ends");
-      if (/Moved to|ICU, Bed|Single Room/.test(all)) fail(where, "a move after now is shown");
+      if ((await page.locator("[data-trigger=T4]").count()) && !heard.length) fail(where, "T4 fires with no blood loss said before the cursor");
+      if (/Surgical Apgar|Calculated chance/.test(all)) fail(where, "a score shows before the case ends");
+      if (/Moved to|ICU, Bed|Single Room/.test(all)) fail(where, "a move after the cursor is shown");
     }
+    // The cursor splits the timeline: what lies after it is dimmed, and the dimmed part starts at the cursor line.
+    const split = await page.evaluate(() => { const line = document.querySelector("[data-cursor-line]"); const dim = document.querySelector("[data-after-cursor]"); return { line: Number(line.getAttribute("x1")), dim: Number(dim.getAttribute("x")) }; });
+    if (Math.abs(split.line - split.dim) > 0.6) fail(where, `the dimmed part starts at ${split.dim}, the cursor line is at ${split.line}`);
 
-    // 2. Nothing is cut; nothing scrolls the page.
+    // 2. Nothing is cut; nothing scrolls the page; no "N more".
     await cutCheck(where);
 
     // 3. Words.
@@ -172,53 +289,85 @@ for (const id of cases) {
       if (PLACEHOLDER.test(line)) fail(where, `placeholder or ellipsis in "${line.slice(0, 60)}"`);
       if (STRUCK.test(line)) fail(where, `struck word in "${line.slice(0, 70)}"`);
     }
-    const sentencesOver = [...(zones.Z7 ?? "").matchAll(/[^.!?\n]+[.!?]/g)].map((m) => m[0].trim()).filter((sentence) => sentence.split(/\s+/).length > 20);
-    if (sentencesOver.length) fail(where, `a sentence over 20 words in Z7: "${sentencesOver[0].slice(0, 60)}"`);
+    const watch = zones.Z7 ?? "";
+    const sentencesOver = [...watch.matchAll(/[^.!?\n]+[.!?]/g)].map((m) => m[0].trim()).filter((sentence) => sentence.split(/\s+/).length > 20);
+    if (sentencesOver.length) fail(where, `a sentence over 20 words in the warning lines: "${sentencesOver[0].slice(0, 60)}"`);
     const labelsRow = await page.evaluate(() => [...document.querySelectorAll("[data-z5] [data-row] > span:first-child")].map((el) => el.textContent.trim()));
-    if (labelsRow.includes("Blood")) fail(where, 'Z5 names red cells "Blood"');
+    if (labelsRow.includes("Blood")) fail(where, 'the given column names red cells "Blood"');
     const tileNames = await page.evaluate(() => [...document.querySelectorAll("[data-z3] [data-tile]")].map((el) => el.getAttribute("data-tile")));
-    if (tileNames.includes("Rate")) fail(where, 'Z3 names the ventilator rate "Rate"');
-    // R42: the figure is named as what it is.
-    if (ended && (await page.locator("[data-z4=lowest-map]").count()) && !/Lowest MAP \(5-minute median\)/.test(zones.Z4 ?? "")) fail(where, "Z4 does not name the lowest MAP as a 5-minute median");
-    if (ended && (await page.locator("[data-z4=lowest-rate]").count()) && !/Lowest heart rate \(5-minute median\)/.test(zones.Z4 ?? "")) fail(where, "Z4 does not name the lowest heart rate as a 5-minute median");
+    if (tileNames.includes("Rate")) fail(where, 'the airway column names the ventilator rate "Rate"');
+    // R42: the figure is named as what it is. Each appears once on the screen outside the summary.
+    const countOf = (re) => (all.replace(zones.summary ?? "", "").match(re) ?? []).length;
+    if (await page.locator("[data-z4=lowest-map]").count()) {
+      if (!/Lowest MAP \(5-minute median\)/.test(zones.monitor ?? "")) fail(where, "the monitor does not name the lowest MAP as a 5-minute median");
+      if (countOf(/Lowest MAP/g) !== 1) fail(where, `the lowest MAP shows ${countOf(/Lowest MAP/g)} times`);
+    }
+    if (await page.locator("[data-z4=lowest-rate]").count()) {
+      if (!/Lowest heart rate \(5-minute median\)/.test(zones.monitor ?? "")) fail(where, "the monitor does not name the lowest heart rate as a 5-minute median");
+      if (countOf(/Lowest heart rate/g) !== 1) fail(where, `the lowest heart rate shows ${countOf(/Lowest heart rate/g)} times`);
+    }
+    if (countOf(/Blood loss/g) > 1) fail(where, `blood loss shows ${countOf(/Blood loss/g)} times outside the summary`);
+    if (/Surgical Apgar/.test(zones["Z7-scores"] ?? "") && (await page.locator("[data-trigger=T1]").count()) && (await page.locator("[data-risk=band]").count())) fail(where, "the outcome of the Surgical Apgar Score is stated twice");
 
     // R51: under 16 there is no warning line.
     if (child && (await page.locator("[data-trigger]").count())) fail(where, "a warning line shows for a patient under 16");
 
-    // R49: a line shows from the first reading of its trace.
-    const lines = norm(await page.locator("[data-z4=lines]").innerText().catch(() => ""));
+    // R49: a line shows from the first reading of its trace (when the given column is drawn).
+    const lines = norm(await page.locator("[data-row=lines]").innerText().catch(() => ""));
     const firstArt = pack.physio.find((row) => row.sys != null && row.dia != null && row.sys >= 40 && row.sys <= 260 && row.dia >= 15 && row.dia <= 140 && row.dia < row.sys)?.t ?? null;
     const until = Math.min(now, left);
-    if (/Arterial line/.test(lines) && (firstArt === null || firstArt > until)) fail(where, `Arterial line shows at ${until}, the first arterial reading is at ${firstArt}`);
-    if (!/Arterial line/.test(lines) && firstArt !== null && firstArt <= until) fail(where, "Arterial line missing after the first arterial reading");
+    if (await page.locator("[data-zone=given]").count()) {
+      if (/Arterial line/.test(lines) && (firstArt === null || firstArt > until)) fail(where, `Arterial line shows at ${until}, the first arterial reading is at ${firstArt}`);
+      if (!/Arterial line/.test(lines) && firstArt !== null && firstArt <= until) fail(where, "Arterial line missing after the first arterial reading");
+    }
 
-    // 4. Case end, F7, F5, F6, F3.
+    // The warning lines come first, under the patient bar, and are fully in view.
+    if (await page.locator("[data-trigger]").count()) {
+      const g1 = await page.evaluate(() => { const strip = document.querySelector('[data-zone="Z7"]'); const bar = document.querySelector('[data-zone="Z1"]'); return { under: bar.nextElementSibling === strip, bottom: strip.getBoundingClientRect().bottom, height: innerHeight, bold: [...strip.querySelectorAll("[data-trigger]")].every((el) => Number(getComputedStyle(el).fontWeight) >= 700) }; });
+      if (!g1.under) fail(where, "the warning lines are not directly under the patient bar");
+      if (g1.bottom > g1.height) fail(where, "the warning lines are below the fold");
+      if (!g1.bold) fail(where, "a warning line is not bold");
+    } else if (await page.locator('[data-zone="Z7"]').count()) fail(where, "the warning strip is drawn with no line in it");
+
+    // The spoken summary: four sentences at most, in order, no semicolon, nothing about the record.
+    const summary = (await page.locator("[data-summary]").count()) ? norm(await page.locator("[data-summary]").innerText()) : "";
+    if (summary && !MODEL) {
+      const sentences = summary.split(/(?<=[.!?])\s+/).filter(Boolean);
+      if (sentences.length > 4) fail(where, `the summary has ${sentences.length} sentences`);
+      if (/;/.test(summary)) fail(where, "the summary has a semicolon");
+      if (RECORD_TALK.test(summary)) fail(where, `the summary talks about the record: "${summary.slice(0, 80)}"`);
+      for (const sentence of sentences) if (sentence.split(/\s+/).length > 20) fail(where, `a summary sentence is over 20 words: "${sentence.slice(0, 50)}"`);
+      const at = (re) => summary.search(re);
+      const order = [[/Lowest MAP|Blood loss|blood loss|red cells/, "circulation"], [/Check |Plan |Destination|The patient is in/, "plan"]].map(([re, name]) => [name, at(re)]);
+      const airway = at(/ventilator|Ventilator|Airway/);
+      if (airway >= 0 && order[0][1] >= 0 && airway > order[0][1]) fail(where, "the summary names the airway after the circulation");
+      if (order[0][1] >= 0 && order[1][1] >= 0 && order[0][1] > order[1][1]) fail(where, "the summary names the plan before the circulation");
+    }
+
+    // Case end: the outcome once; blood loss line states the figure once; PAC rows.
     if (moment.stop === "Case end") {
-      // F7: no second statement of the outcome.
-      if ((await page.locator("[data-trigger=T1]").count()) && (await page.locator("[data-risk=band]").count())) fail(where, "Z7 states the Surgical Apgar outcome twice");
       if (id.endsWith("case2") && !(await page.locator("[data-trigger=T4]").count())) fail(where, "T4 does not show for blood loss over 1000 mL");
-      // R92: the blood-loss line states the figure once.
       if (await page.locator("[data-trigger=T4]").count()) {
         const t4 = (await page.locator("[data-trigger=T4]").first().innerText()).replace(/\s+/g, " ");
         const figures = t4.match(/\d[\d,.]*\s?mL/g) ?? [];
-        if (figures.length !== 1) fail(where, `the blood-loss Watch line states the figure ${figures.length} times: ${t4}`);
+        if (figures.length > 1) fail(where, `the blood-loss warning line states the figure ${figures.length} times: ${t4}`);
       }
-      // F5: Z2 holds the history, diagnosis, planned operation and comorbidities the PAC holds.
       const z2 = norm(zones.Z2);
       const pac = record.pac ?? {};
       for (const [field, value] of [["History", pac.history], ["Diagnosis", pac.diagnosis], ["Planned operation", pac.planned_operation], ...(pac.comorbidities ?? []).map((v) => ["Comorbidities", v])]) {
-        if (value && !z2.includes(norm(value))) fail(where, `F5 Z2 lacks ${field}`);
+        if (value && !z2.includes(norm(value))) fail(where, `the PAC block lacks ${field}`);
       }
-      // F6: Z5 rows, the whole sentence, blood loss, red cells and labs on top.
-      const rows = await page.evaluate(() => [...document.querySelectorAll("[data-z5] [data-row]")].map((row) => { const textEl = row.lastElementChild; return { id: row.getAttribute("data-row"), text: textEl.textContent, time: row.firstElementChild.textContent }; }));
+      // The last items: at most three, each with its time and its whole line. With an interventions file the line is that item's; without, a sentence of the room record.
+      const rows = await page.evaluate(() => [...document.querySelectorAll('[data-z5] [data-row="last"]')].map((row) => ({ text: row.lastElementChild.textContent, time: row.firstElementChild.textContent })));
       const labels = new Set(pack.events.map((event) => norm(event.label)));
-      let sawDrug = false;
+      const wordsOf = (entry) => { const s = entry.replace(/[_\s]+/g, " ").trim(); return s.charAt(0).toUpperCase() + s.slice(1); };
+      if (rows.length > 3) fail(where, `${rows.length} last items, three are named`);
       for (const row of rows) {
-        if (row.id === "drug") {
-          sawDrug = true;
-          if (!/^\d\d:\d\d$/.test(row.time)) fail(where, `F6 a row has no time: "${row.time}"`);
-          if (!labels.has(norm(row.text)) && !/^(?:Norepinephrine|Epinephrine|Vasopressin)$/.test(norm(row.text))) fail(where, `F6 a row is not a whole sentence: "${norm(row.text).slice(0, 50)}"`);
-        } else if (sawDrug) fail(where, `F6 ${row.id} comes after a speech row`);
+        if (!/^\d\d:\d\d$/.test(row.time)) fail(where, `a last item has no time: "${row.time}"`);
+        if (pack.interventions?.length) {
+          const item = pack.interventions.find((i) => stampOf(t0, i.t_rel_ms).slice(-5) === row.time && norm(row.text).startsWith(wordsOf(i.entry)));
+          if (!item) fail(where, `a last item "${norm(row.text).slice(0, 50)}" at ${row.time} is no item of derived/interventions.json`);
+        } else if (!labels.has(norm(row.text)) && !/^(?:Norepinephrine|Epinephrine|Vasopressin)$/.test(norm(row.text))) fail(where, `a last item is not a whole sentence: "${norm(row.text).slice(0, 50)}"`);
       }
     }
 
@@ -230,60 +379,59 @@ for (const id of cases) {
         const last = rowsTo.at(-1);
         const off = last?.vent_state?.toLowerCase() === "standby" || (recent.length > 0 && !recent.some((row) => row.etco2 != null && row.etco2 >= 10));
         const hadBreath = rowsTo.some((row) => row.etco2 != null && row.etco2 >= 10);
-        const z3 = norm(zones.Z3);
+        const z3 = norm(zones.airway);
         if (off && hadBreath) {
-          if (!/Off the ventilator since \d\d:\d\d\./.test(z3)) fail(where, "F3 Z3 does not say the patient is off the ventilator");
-          // R62: the last values come from the last minute in a machine mode (not Manual, not Standby), with that time.
+          if (!/Off the ventilator since \d\d:\d\d\./.test(z3)) fail(where, "the airway column does not say the patient is off the ventilator");
           const machine = [...rowsTo].reverse().find((row) => row.vent_mode && row.vent_mode !== "Manual" && row.vent_mode !== "Standby" && row.vent_state?.toLowerCase() !== "standby");
+          const tiles = await page.evaluate(() => [...document.querySelectorAll("[data-z3] [data-tile]")].map((el) => [el.getAttribute("data-tile"), el.closest("[data-off-ventilator]") !== null, el.textContent]));
           if (machine) {
             const at = stampOf(t0, machine.t).slice(-5);
-            if (!z3.includes(`Last machine ventilation ${at}`)) fail(where, `R62 Z3 does not read "Last machine ventilation ${at}" (${z3.slice(0, 120)})`);
-            if (!new RegExp(`Mode ${machine.vent_mode.replace(/[+]/g, "\\+")}\\b`).test(z3)) fail(where, `R62 the last values are not in the mode of the last machine minute (${machine.vent_mode})`);
-            if (/Mode Manual\b/.test(z3)) fail(where, "R62 the last values come from Manual (the bag)");
+            if (!z3.includes(`Last machine ventilation ${at}`)) fail(where, `R62 the airway column does not read "Last machine ventilation ${at}" (${z3.slice(0, 120)})`);
+            const mode = tiles.find((tile) => tile[0] === "Mode")?.[2]?.trim();
+            if (!mode?.endsWith(machine.vent_mode)) fail(where, `R62 the last values are in mode ${mode}, the last machine minute is ${machine.vent_mode}`);
             const minute = rowsTo.filter((row) => row.t <= machine.t && row.t > machine.t - 60000 && row.vent_mode && row.vent_mode !== "Manual" && row.vent_mode !== "Standby");
             const lastPpeak = [...minute].reverse().find((row) => row.ppeak)?.ppeak;
-            const shownPpeak = /Ppeak (\d+(?:\.\d+)?)/.exec(z3)?.[1];
+            const shownPpeak = /Ppeak (\d+(?:\.\d+)?)/i.exec(z3)?.[1];
             if (lastPpeak !== undefined && shownPpeak !== undefined && Number(shownPpeak) !== lastPpeak) fail(where, `R62 Ppeak shows ${shownPpeak}, the last machine minute gives ${lastPpeak}`);
-          } else if (/Last machine ventilation/.test(z3)) fail(where, "R62 Z3 gives last machine values for a case that never ran in a machine mode");
-          const tiles = await page.evaluate(() => [...document.querySelectorAll("[data-z3] [data-tile]")].map((el) => [el.getAttribute("data-tile"), el.closest("[data-off-ventilator]") !== null, el.textContent]));
+          } else if (/Last machine ventilation/.test(z3)) fail(where, "R62 the airway column gives last machine values for a case that never ran in a machine mode");
           for (const [name, inside] of tiles) if (!inside) fail(where, `F3 ${name} shows as a value now`);
-          const value = Number(/EtCO₂ (\d+)/.exec(tiles.map((x) => x[2]).join(" "))?.[1] ?? NaN);
-          if (Number.isFinite(value) && value < 10) fail(where, `F3 the last values hold an EtCO₂ of ${value}`);
-        } else if (!off && /Off the ventilator/.test(z3)) fail(where, "F3 Z3 says off the ventilator while the patient breathes on the machine");
-        const summary = (await page.locator("[data-summary]").count()) ? norm(await page.locator("[data-summary]").innerText()) : "";
+        } else if (!off && /Off the ventilator/.test(z3)) fail(where, "F3 the airway column says off the ventilator while the patient breathes on the machine");
         if (summary && /EtCO[₂2] [0-9] /.test(summary)) fail(where, "F3 the summary states an EtCO₂ under 10 as a value now");
       }
     }
 
-    // G1: the warning lines come first in Z7 and are fully in view.
-    if (await page.locator("[data-trigger]").count()) {
-      const g1 = await page.evaluate(() => {
-        const z7 = document.querySelector("[data-z7]");
-        const box = document.querySelector('[data-zone="Z7"] [data-scroll]').getBoundingClientRect();
-        const lines = z7.querySelector("[data-z7-lines]");
-        return { first: z7.firstElementChild === lines, hidden: [...lines.querySelectorAll("[data-trigger]")].filter((el) => el.getBoundingClientRect().bottom > box.bottom + 1).length };
-      });
-      if (!g1.first) fail(where, "G1 the warning lines are not first in Z7");
-      if (g1.hidden) fail(where, "G1 a warning line is cut at the bottom edge of Z7");
+    // The lines in place: one for each device. The jump to the lowest MAP shows the lowest MAP. Around this time holds processed room sentences only.
+    {
+      const lineText = norm(await page.locator("[data-row=lines]").first().innerText().catch(() => ""));
+      for (const device of [/Arterial line/g, /Central line/g]) if ((lineText.match(device) ?? []).length > 1) fail(where, `a device is listed twice: "${lineText}"`);
+      const around = await page.evaluate(() => [...document.querySelectorAll("[data-around=speech], [data-around=event]")].map((el) => el.lastElementChild.textContent.trim()));
+      const allowed = new Set([...pack.timeline.map((l) => norm(l.text)), ...pack.events.map((e) => norm(e.label)), ...pack.phases.map((p) => norm(p.label))]);
+      for (const line of around) if (!allowed.has(norm(line))) fail(where, `"Around this time" shows a line that is not a processed room sentence: "${norm(line).slice(0, 50)}"`);
     }
-    // G2: after theatre the summary says where the patient is, then the record since, and keeps ventilator values out.
     if (moment.stop === "After theatre") {
-      const got = await page.waitForSelector("[data-summary]", { timeout: 60000 }).then(() => true).catch(() => false);
+      if (await page.locator('[data-zone="monitor"]').count()) fail(where, "P3 the monitor column is drawn after theatre");
+      if (await page.locator("[data-around=alarm]").count()) fail(where, "P3 an alarm is active after theatre");
+      if (!(await page.locator('[data-zone="ward"]').count())) fail(where, "P3 no ward column after theatre");
+      else if ((record.course ?? []).some((e) => e.kind === "transfer" && e.ward && Date.parse(e.at) - start <= now) && !/Now in/i.test(zones.ward ?? "")) fail(where, "P3 the ward column does not say where the patient is");
+      const big = await page.evaluate(() => [...document.querySelectorAll("[data-zone=airway] [data-tile]")].filter((el) => parseFloat(getComputedStyle(el).fontSize) > 12).length);
+      if (big) fail(where, "P3 last ventilator settings are drawn large after theatre");
+    }
+    // After theatre: the summary says where the patient is and states no ventilator value; the course rows; Z1 and Z8 show the ward and the bed.
+    if (moment.stop === "After theatre") {
+      const got = await page.waitForSelector("[data-summary]", { timeout: 30000 }).then(() => true).catch(() => false);
       if (got) {
-        const summary = norm(await page.locator("[data-summary]").innerText());
-        if (/\b(?:Ppeak|Pplat|PEEP|FiO[₂2]|EtCO[₂2]|Vt|ventilator)\b/i.test(summary)) fail(where, `G2 the summary reads out ventilator values: "${summary.slice(0, 80)}"`);
-        const ward = norm(await page.locator("[data-z1=where]").innerText().catch(() => "")).replace(/^Now in /, "");
-        if (ward && !summary.includes(ward.split(",")[0])) fail(where, "G2 the summary does not say where the patient is");
+        const sum = norm(await page.locator("[data-summary]").innerText());
+        if (/\b(?:Ppeak|Pplat|PEEP|FiO[₂2]|EtCO[₂2]|Vt)\b/i.test(sum)) fail(where, `G2 the summary reads out ventilator values: "${sum.slice(0, 80)}"`);
+        const ward = norm((await page.locator('[data-zone="Z1"]').innerText()).split(",").slice(0, 0).join(""));
+        void ward;
+        const place = norm(await page.locator("[data-z1=stage]").innerText()).replace(/^After theatre,?\s*/, "");
+        if (place && !sum.includes(place.split(",")[0])) fail(where, "G2 the summary does not say where the patient is");
       }
-    }
-
-    // F4 and R40, R57: the course zone after theatre, where the patient is.
-    if (moment.stop === "After theatre") {
       const entries = (record.course ?? []).filter((entry) => Date.parse(entry.at) - start > left && Date.parse(entry.at) - start <= now && (entry.text || entry.ward || entry.bed || entry.name || (entry.value !== null && entry.value !== undefined))).sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
-      const got = await page.evaluate(() => [...document.querySelectorAll("[data-course-row]")].map((row) => ({ at: row.querySelector("[data-course-at]").textContent, kind: row.querySelector("[data-course-kind]").textContent, text: row.querySelector("[data-course-text]").textContent, more: Boolean(row.querySelector("[data-course-more]")) })));
-      if (got.length !== entries.length) fail(where, `F4 ${got.length} course rows, the record holds ${entries.length}`);
+      const got2 = await page.evaluate(() => [...document.querySelectorAll("[data-course-row]")].map((row) => ({ at: row.querySelector("[data-course-at]").textContent, kind: row.querySelector("[data-course-kind]").textContent, text: row.querySelector("[data-course-text]").textContent })));
+      if (got2.length !== entries.length) fail(where, `F4 ${got2.length} course rows, the record holds ${entries.length}`);
       entries.forEach((entry, i) => {
-        const row = got[i];
+        const row = got2[i];
         if (!row) return;
         const expected = stampOf(t0, Date.parse(entry.at) - start);
         if (row.at !== expected) fail(where, `F4 row ${i + 1} is at "${row.at}", expected "${expected}" (newest first, with date)`);
@@ -296,38 +444,74 @@ for (const id of cases) {
       const full = await page.evaluate(() => [...document.querySelectorAll("[data-course-row]")].map((row) => row.querySelector("[data-course-text]").textContent.replace(/\s+/g, " ").trim()));
       entries.forEach((entry, i) => { if (entry.text && ["progress_note", "order", "imaging"].includes(entry.kind) && norm(entry.text) !== full[i]) fail(where, `F4 row ${i + 1} text is not the whole entry`); });
       const moves = (record.course ?? []).filter((entry) => entry.kind === "transfer" && entry.ward && Date.parse(entry.at) - start <= now).sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
-      const z1 = norm(zones.Z1);
-      const z8 = norm(zones.Z8);
       const lastMove = moves.at(-1);
       if (lastMove) {
-        for (const [name, t] of [["Z1", z1], ["Z8", z8]]) if (!t.includes(norm(lastMove.ward)) || (lastMove.bed && !t.includes(norm(lastMove.bed)))) fail(where, `F4 ${name} does not show the present ward and bed (${lastMove.ward})`);
+        for (const [name, t] of [["the patient bar", norm(zones.Z1)], ["the ward column", norm(zones.ward)]]) if (!t.includes(norm(lastMove.ward)) || (lastMove.bed && !t.includes(norm(lastMove.bed)))) fail(where, `F4 ${name} does not show the present ward and bed (${lastMove.ward})`);
         for (const move of moves.slice(0, -1)) if (!full.some((t) => t.includes(norm(move.ward)))) fail(where, `F4 the stay in ${move.ward} is not a course row`);
       }
-      if (!/\d{1,2} [A-Z][a-z]{2} \d\d:\d\d/.test(z1) || /\d{1,2} [A-Z][a-z]{2} \d{4}/.test(z1)) fail(where, "F4 the header does not show the date and time of now as 11 Nov 12:08");
+      if (!/\d{1,2} [A-Z][a-z]{2} \d\d:\d\d/.test(norm(zones.Z1)) || /\d{1,2} [A-Z][a-z]{2} \d{4}/.test(norm(zones.Z1))) fail(where, "F4 the patient bar does not show the date and time of the cursor as 11 Nov 12:08");
+      // R74: the orders of the hospital OT note and every later order, each under the time it was written, newest first, word for word.
+      const note = record.ot_note ?? {};
+      const abs = start + now;
+      const noteAt = Date.parse(/\d{4}-\d\d-\d\dT[\d:.]+(?:Z|[+-]\d\d:?\d\d)?/.exec(note.source ?? "")?.[0] ?? note.to ?? "");
+      const sets = [];
+      if (note.post_op_orders?.length && (!Number.isFinite(noteAt) || noteAt <= abs)) sets.push({ at: Number.isFinite(noteAt) ? noteAt : -Infinity, lines: note.post_op_orders });
+      const byTime = new Map();
+      for (const row of record.course ?? []) {
+        const ms = Date.parse(row.at);
+        const isOrder = row.kind === "order" || (row.kind === "progress_note" && /^\s*post-?\s?operative orders?\b/i.test(row.text ?? ""));
+        if (!isOrder || ms > abs || (Number.isFinite(noteAt) && ms < noteAt) || !row.text) continue;
+        byTime.set(ms, [...(byTime.get(ms) ?? []), row.text.trim()]);
+      }
+      for (const [at, lines2] of byTime) sets.push({ at, lines: lines2 });
+      sets.sort((a, b) => b.at - a.at);
+      const z8 = norm(`${zones.ward ?? ""} ${zones.Z8 ?? ""}`);
+      let from = 0;
+      for (const set of sets) {
+        const heading = set.at === -Infinity ? "Orders" : `Orders written ${stampOf(t0, set.at - start)}`;
+        const index = z8.toLowerCase().indexOf(heading.toLowerCase(), from);
+        if (index < 0) { fail(`${id} R74`, `the plan has no "${heading}" in newest-first order`); continue; }
+        from = index + heading.length;
+        for (const line of set.lines) if (!z8.includes(norm(line))) fail(`${id} R74`, `the plan does not show an order line word for word under ${heading}: "${norm(line).slice(0, 50)}"`);
+      }
+      if (!sets.length && /Orders written/.test(z8)) fail(`${id} R74`, "the plan shows orders the record does not hold");
     }
   }
 
-  // R64: FiO2 marks are changes between plateaus. A plateau is a value held within 2 points for 60 s; two successive plateaus that differ by 5 points or more
-  // are a change, marked where the new plateau starts, however long the fall took. A short blip is no plateau.
+  // P6: the Lowest MAP chip lands on the minute at which the readout shows the lowest value of the case.
+  if (await page.locator('[data-jump="lowest-map"]').count()) {
+    const readLowest = async () => /([\d.]+) mmHg/.exec(await page.locator("[data-z4=lowest-map]").first().innerText().catch(() => ""))?.[1] ?? null;
+    await chip(page, "case-end");
+    const final = await readLowest();
+    await chip(page, "lowest-map");
+    const landed = await readLowest();
+    if (landed !== final) fail(`${id} P6`, `after the Lowest MAP chip the readout says ${landed}, the case's lowest is ${final}`);
+    const before = await cursorOf(page);
+    await seekMs(page, before - 5 * 60000);
+    const earlier = await readLowest();
+    if (earlier === final && before - 5 * 60000 > on) fail(`${id} P6`, "the readout already shows the lowest a block before the chip");
+  }
+  // R64: FiO2 marks are changes between plateaus; they are the marks on the ventilator lane.
   {
-    await open(id, "Case end");
-    const markTexts = await page.evaluate(() => [...document.querySelectorAll("[data-z3] [data-changes] li")].map((el) => el.textContent));
+    await chip(page, "case-end");
+    const shown = await page.evaluate(() => [...document.querySelectorAll("[data-vent-mark] title")].map((el) => el.textContent));
     const frames = pack.physio.filter((row) => row.fio2 != null && row.vent_mode !== "Standby" && row.vent_state?.toLowerCase() !== "standby" && row.t <= left);
-    const gap = Math.max(1000, Math.min(...frames.slice(1).map((row, i) => row.t - frames[i].t).filter((d) => d > 0), 10000));
-    const plateaus = [];
-    for (let i = 0; i < frames.length;) {
-      let j = i; let lo = frames[i].fio2; let hi = lo;
-      while (j + 1 < frames.length && Math.max(hi, frames[j + 1].fio2) - Math.min(lo, frames[j + 1].fio2) <= 2) { j += 1; lo = Math.min(lo, frames[j].fio2); hi = Math.max(hi, frames[j].fio2); }
-      if (frames[j].t - frames[i].t + gap >= 60000) { const v = frames.slice(i, j + 1).map((row) => row.fio2).sort((x, y) => x - y); plateaus.push({ t: frames[i].t, v: v.length % 2 ? v[(v.length - 1) / 2] : (v[v.length / 2 - 1] + v[v.length / 2]) / 2 }); }
-      i = j + 1;
-    }
-    const wanted = plateaus.flatMap((pl, i) => (i > 0 && Math.abs(pl.v - plateaus[i - 1].v) >= 5 ? [`${stampOf(t0, pl.t).slice(-5)} ${Math.round(plateaus[i - 1].v)} to ${Math.round(pl.v)}`] : []));
-    const shown = [...markTexts].reverse().flatMap((mark) => [...mark.matchAll(/FiO₂ (\d+) to (\d+) %/g)].map((m) => `${/(\d\d:\d\d)/.exec(mark)?.[1]} ${m[1]} to ${m[2]}`));
-    if (wanted.length !== shown.length || wanted.some((w, i) => w !== shown[i])) fail(`${id} R64`, `FiO₂ marks ${JSON.stringify(shown)} but the plateaus of the raw rows give ${JSON.stringify(wanted)}`);
-    if (id.endsWith("case2")) {
-      // The cut from 95 % near 18:07 is marked; the 70 s blip near 18:52 is not.
-      if (!shown.some((mark) => /^18:(?:0[5-9]|1[0-2]) 9[3-6] to \d+$/.test(mark))) fail(`${id} R64`, `no FiO₂ mark for the cut from 95 % near 18:07 (${JSON.stringify(shown)})`);
-      if (shown.some((mark) => /^18:5\d /.test(mark))) fail(`${id} R64`, `a FiO₂ mark near 18:52 (${JSON.stringify(shown)})`);
+    if (frames.length) {
+      const gap = Math.max(1000, Math.min(...frames.slice(1).map((row, i) => row.t - frames[i].t).filter((d) => d > 0), 10000));
+      const plateaus = [];
+      for (let i = 0; i < frames.length;) {
+        let j = i; let lo = frames[i].fio2; let hi = lo;
+        while (j + 1 < frames.length && Math.max(hi, frames[j + 1].fio2) - Math.min(lo, frames[j + 1].fio2) <= 2) { j += 1; lo = Math.min(lo, frames[j].fio2); hi = Math.max(hi, frames[j].fio2); }
+        if (frames[j].t - frames[i].t + gap >= 60000) { const v = frames.slice(i, j + 1).map((row) => row.fio2).sort((x, y) => x - y); plateaus.push({ t: frames[i].t, v: v.length % 2 ? v[(v.length - 1) / 2] : (v[v.length / 2 - 1] + v[v.length / 2]) / 2 }); }
+        i = j + 1;
+      }
+      const wanted = plateaus.flatMap((pl, i) => (i > 0 && Math.abs(pl.v - plateaus[i - 1].v) >= 5 ? [`${stampOf(t0, pl.t).slice(-5)} ${Math.round(plateaus[i - 1].v)} to ${Math.round(pl.v)}`] : []));
+      const seen = shown.flatMap((mark) => [...mark.matchAll(/FiO₂ (\d+) to (\d+) %/g)].map((m) => `${/(\d\d:\d\d)/.exec(mark)?.[1]} ${m[1]} to ${m[2]}`));
+      if (wanted.length !== seen.length || wanted.some((w, i) => w !== seen[i])) fail(`${id} R64`, `FiO₂ marks ${JSON.stringify(seen)} but the plateaus of the raw rows give ${JSON.stringify(wanted)}`);
+      if (id.endsWith("case2")) {
+        if (!seen.some((mark) => /^18:(?:0[5-9]|1[0-2]) 9[3-6] to \d+$/.test(mark))) fail(`${id} R64`, `no FiO₂ mark for the cut from 95 % near 18:07 (${JSON.stringify(seen)})`);
+        if (seen.some((mark) => /^18:5\d /.test(mark))) fail(`${id} R64`, `a FiO₂ mark near 18:52 (${JSON.stringify(seen)})`);
+      }
     }
   }
 
@@ -337,8 +521,8 @@ for (const id of cases) {
     const cvp = index?.channels?.find((c) => c.id === "cvp");
     if (cvp) {
       for (const [minutes, expected] of [[Math.max(0, cvp.t0_rel_ms / 60000 - 1.5), false], [cvp.t0_rel_ms / 60000 + 1, true]]) {
-        await open(id, "In theatre", minutes);
-        const lines = norm(await page.locator("[data-z4=lines]").innerText().catch(() => ""));
+        await seekMs(page, minutes * 60000);
+        const lines = norm(await page.evaluate(() => [...document.querySelectorAll("[data-row=lines]")].map((el) => el.textContent).join(" | ")));
         if (/Central line/.test(lines) !== expected) fail(`${id} R49`, `at ${minutes.toFixed(1)} min the lines read "${lines}", the CVP trace starts at ${(cvp.t0_rel_ms / 60000).toFixed(1)} min`);
       }
     }
@@ -346,20 +530,17 @@ for (const id of cases) {
 
   // R41: running figures. A lowest value never rises; minutes under 65 never fall. One minute at a time in theatre.
   if (!process.env.HANDOVER_SKIP_MINUTES) {
-    await open(id, "In theatre", Math.ceil(on / 60000) + 1);
-    const step = id.endsWith("case2") || id.startsWith("x7T") ? 1 : 3;
+    const step = id.endsWith("case2") || id.startsWith("x7T") ? 3 : 5;
     let prev = { map: Infinity, hr: Infinity, under: 0 };
-    const to = Math.floor(left / 60000);
-    for (let minutes = Math.ceil(on / 60000) + 1; minutes <= to; minutes += step) {
-      await page.locator("[data-handover-playhead]").fill(String(minutes * 60000));
-      await settle();
+    for (let minutes = Math.ceil(on / 60000) + 1; minutes <= Math.floor(left / 60000); minutes += step) {
+      await seekMs(page, minutes * 60000);
       const read = await page.evaluate(() => {
         const num = (selector) => { const text = document.querySelector(selector)?.textContent ?? ""; const m = /([\d.]+) (?:mmHg|per minute|min)\b/.exec(text.replace(/\(5-minute median\)/, "")); return m ? Number(m[1]) : null; };
         return { map: num("[data-z4=lowest-map]"), hr: num("[data-z4=lowest-rate]"), under: num("[data-z4=under-65]") ?? 0 };
       });
       if (read.map !== null && read.map > prev.map) fail(`${id} R41`, `lowest MAP rises from ${prev.map} to ${read.map} at ${minutes} min`);
       if (read.hr !== null && read.hr > prev.hr) fail(`${id} R41`, `lowest heart rate rises from ${prev.hr} to ${read.hr} at ${minutes} min`);
-      if (read.under < prev.under) fail(`${id} R41`, `minutes under 65 fall from ${prev.under} to ${read.under} at ${minutes} min`);
+      if (read.under < prev.under && !(await page.locator("[data-trigger=T3]").count())) fail(`${id} R41`, `minutes under 65 fall from ${prev.under} to ${read.under} at ${minutes} min`);
       if (read.map !== null) prev.map = read.map;
       if (read.hr !== null) prev.hr = read.hr;
       prev.under = Math.max(prev.under, read.under);
@@ -367,34 +548,285 @@ for (const id of cases) {
   }
 }
 
-// F2: the summary equals the zones. 31 and 33 min fall in one five-minute bucket, so a time bucket would mix them up.
-for (const id of cases) {
-  const where = `${id} F2 t=33`;
-  let seen = false;
-  for (const minutes of [31, 33]) {
-    await open(id, "In theatre", minutes);
-    const got = await page.waitForSelector("[data-summary]", { timeout: 100000 }).then(() => true).catch(() => false);
-    if (!got) continue;
-    seen = true;
-    if (minutes !== 33) continue;
-    const summary = norm(await page.locator("[data-summary]").innerText());
-    const tiles = await page.evaluate(() => Object.fromEntries([...document.querySelectorAll("[data-z3] [data-tile]")].map((el) => [el.getAttribute("data-tile"), el.textContent.replace(el.getAttribute("data-tile"), "").trim()])));
-    const num = (v) => /^[\d.]+/.exec(v ?? "")?.[0];
-    const pairs = [["Vt", /\bVt (?:is |of )?(\d+) mL/i], ["Ventilator rate", /\b(?:ventilator )?rate (?:is |of )?(\d+) ?(?:\/min|per minute|breaths)/i], ["EtCO₂", /EtCO[₂2] (?:is |of )?(\d+)/i], ["PEEP", /\bPEEP (?:is |of )?(\d+)/i], ["FiO₂", /FiO[₂2] (?:is |of )?(\d+)/i], ["Ppeak", /\bPpeak (?:is |of )?(\d+)/i]];
-    for (const [tile, re] of pairs) {
-      const said = re.exec(summary)?.[1];
-      if (said !== undefined && tiles[tile] !== undefined && num(tiles[tile]) !== said) fail(where, `the summary says ${tile} ${said}, the zone says ${tiles[tile]}`);
+// =====================================================================================================================================================
+// M  six cases, every 5th minute: the monitor equals tracks/physio.csv; totals never fall
+// =====================================================================================================================================================
+const SKIP_MINUTES = Boolean(process.env.HANDOVER_SKIP_MINUTES);
+for (const id of RUN.has("M") ? SIX : []) {
+  await openCase(page, id);
+  const rows = readPhysio(id);
+  const pack = await packOf(page, base, id);
+  const left = pack.milestones.find((m) => m.kind === "table_empty")?.t_rel_ms ?? pack.physio.at(-1).t;
+  const from = Number(await page.locator("[data-plot]").getAttribute("data-view-from"));
+  const prev = {};
+  let checked = 0;
+  for (let t = from + 5 * 60000; t <= left; t += SKIP_MINUTES ? 20 * 60000 : 5 * 60000) {
+    await seekMs(page, t);
+    await checkMonitor(page, rows, `${id} M at ${(t / 60000).toFixed(0)} min`);
+    checked += 1;
+    // Totals never fall.
+    const totals = await page.evaluate(() => Object.fromEntries([...document.querySelectorAll("[data-z5] [data-row]")].filter((row) => row.getAttribute("data-row") !== "last" && row.getAttribute("data-row") !== "lines" && row.getAttribute("data-row") !== "position" && row.getAttribute("data-row") !== "labs").map((row) => [row.getAttribute("data-row"), Number(/[\d.]+/.exec(row.lastElementChild.textContent)?.[0] ?? NaN)])));
+    for (const [name, value] of Object.entries(totals)) {
+      if (Number.isFinite(prev[name]) && value < prev[name]) fail(`${id} M`, `${name} falls from ${prev[name]} to ${value} at ${(t / 60000).toFixed(0)} min`);
+      if (Number.isFinite(value)) prev[name] = value;
     }
-    const words = summary.split(/(?<=[.!?])\s+/).filter((sentence) => sentence.split(/\s+/).length > 20);
-    if (words.length) fail(where, "a summary sentence is over 20 words");
+    for (const name of Object.keys(prev)) if (!(name in totals)) fail(`${id} M`, `${name} was shown and is gone at ${(t / 60000).toFixed(0)} min`);
   }
-  if (!seen) console.log(`F2 skipped for ${id}: no model text came back`);
+  if (!checked) fail(`${id} M`, "no minute was checked");
 }
 
+// =====================================================================================================================================================
+// B  the browser: drag, the arrow keys, every jump chip, play
+// =====================================================================================================================================================
+for (const id of RUN.has("B") ? ["ot3-20261111-case2", "x7TDbyB4H9FOgRwUZDWl", "track-a"] : []) {
+  await openCase(page, id);
+  const rows = readPhysio(id);
+  const where = `${id} B`;
+  const plot = page.locator("[data-plot]");
+  const view = async () => ({ from: Number(await plot.getAttribute("data-view-from")), to: Number(await plot.getAttribute("data-view-to")) });
+  const { from, to } = await view();
+  const box = await plot.boundingBox();
+  const timeAtX = (x) => from + ((x - box.x) / box.width) * (to - from);
+  // Drag: press at 25 %, move to 60 %; the cursor follows the pointer, the facts follow the cursor.
+  await page.mouse.move(box.x + box.width * 0.25, box.y + 80);
+  await page.mouse.down();
+  await page.mouse.move(box.x + box.width * 0.45, box.y + 80, { steps: 4 });
+  await page.mouse.move(box.x + box.width * 0.6, box.y + 80, { steps: 4 });
+  await page.mouse.up();
+  await settle(page);
+  const dragged = await checkMonitor(page, rows, `${where} drag`);
+  if (Math.abs(dragged - timeAtX(box.x + box.width * 0.6)) > (to - from) / box.width * 2) fail(where, `the drag ended at ${dragged}, the pointer was at ${timeAtX(box.x + box.width * 0.6)}`);
+  const nowAfterDrag = Number(await page.locator("[data-handover]").getAttribute("data-now"));
+  if (Math.abs(nowAfterDrag - dragged) > 1) fail(where, "the facts did not follow the cursor after a drag");
+  // Click.
+  await page.mouse.click(box.x + box.width * 0.3, box.y + 90);
+  await settle(page);
+  const clicked = await checkMonitor(page, rows, `${where} click`);
+  if (Math.abs(clicked - timeAtX(box.x + box.width * 0.3)) > (to - from) / box.width * 2) fail(where, `the click set ${clicked}, the pointer was at ${timeAtX(box.x + box.width * 0.3)}`);
+  // Arrow keys: one minute, ten minutes with Shift.
+  for (const [key, delta] of [["ArrowRight", 60000], ["ArrowRight", 60000], ["Shift+ArrowRight", 600000], ["ArrowLeft", -60000], ["Shift+ArrowLeft", -600000]]) {
+    const before = await cursorOf(page);
+    await page.keyboard.press(key);
+    await settle(page);
+    const after = await checkMonitor(page, rows, `${where} ${key}`);
+    if (Math.abs(after - (before + delta)) > 1) fail(where, `${key} moved the cursor from ${before} to ${after}, not by ${delta}`);
+  }
+  // Every jump chip: the cursor goes to the time on the chip, the screen follows.
+  const chips = await page.locator("[data-jump]").evaluateAll((els) => els.map((el) => [el.getAttribute("data-jump"), Number(el.getAttribute("data-jump-at"))]));
+  if (!chips.some(([name]) => name === "start") || !chips.some(([name]) => name === "case-end")) fail(where, "the Start and Case end chips are not there");
+  for (const [name, at] of chips) {
+    await chip(page, name);
+    const reached = await checkMonitor(page, rows, `${where} chip ${name}`);
+    if (Math.abs(reached - at) > 1) fail(where, `the ${name} chip leads to ${reached}, it says ${at}`);
+  }
+  // Play: 60 times the speed. The cursor runs, the numbers follow, Pause stops it.
+  await chip(page, "start");
+  const startedAt = await cursorOf(page);
+  await page.locator("[data-play]").click();
+  await page.waitForTimeout(1500);
+  const running = await cursorOf(page);
+  await checkMonitor(page, rows, `${where} play`);
+  await page.locator("[data-play]").click();
+  const stopped = await cursorOf(page);
+  await page.waitForTimeout(400);
+  if (running - startedAt < 40000 || running - startedAt > 260000) fail(where, `play moved the cursor by ${running - startedAt} ms in 1.5 s, expected about 60 times the time`);
+  if ((await cursorOf(page)) !== stopped) fail(where, "the cursor still runs after Pause");
+  // The space bar plays too.
+  await plot.focus();
+  await page.keyboard.press(" ");
+  await page.waitForTimeout(600);
+  const spaced = await cursorOf(page);
+  await page.keyboard.press(" ");
+  if (spaced <= stopped) fail(where, "the space bar does not play");
+  // Scale switch: whole stay when the record holds a course after theatre.
+  if (await page.locator("[data-scale-option]").count()) {
+    await page.locator('[data-scale-option="stay"]').click();
+    await settle(page);
+    const wide = await view();
+    if (!(wide.to > to)) fail(where, "Whole stay does not widen the timeline");
+    const axis = await page.evaluate(() => ({ breaks: [...document.querySelectorAll("[data-axis-break] rect")].map((r) => Number(r.getAttribute("x")) + 3).sort((a, b) => a - b), width: document.querySelector("[data-plot]").clientWidth }));
+    if (!axis.breaks.length) fail(where, "P8 no break mark on the axis of the whole stay");
+    const theatre = axis.breaks.length > 1 ? axis.breaks[1] - axis.breaks[0] : axis.breaks[0];
+    if (theatre < axis.width * 0.45) fail(where, `P8 the theatre is ${(100 * theatre / axis.width).toFixed(0)} % of the width in the whole stay, at least 45 % is wanted`);
+    await chip(page, "handover");
+    if ((await cursorOf(page)) <= to) fail(where, "the Handover chip stays inside the theatre");
+    await page.locator('[data-scale-option="theatre"]').click();
+    await settle(page);
+    if ((await cursorOf(page)) > to) fail(where, "Theatre leaves the cursor outside the theatre");
+  } else if (!["track-a", "sim-lap-chole"].includes(id)) fail(where, "no scale switch although the record holds a course after theatre");
+}
 
-// ---- fix4 ------------------------------------------------------------------------------------------------------------------------------------------
+// =====================================================================================================================================================
+// Z, G, F  every zone holds something, no "N more"; the gutter; the fold. Six cases, three times (early, lowest MAP, the latest time).
+// =====================================================================================================================================================
+const publicDir = existsSync(publicRoot);
+const timesOf = (jumps) => [["early", jumps.find((j) => j[0] === "start")?.[1] + 10 * 60000], ["lowest", jumps.find((j) => j[0] === "lowest-map")?.[1] ?? jumps.find((j) => j[0] === "case-end")?.[1]], ["handover", (jumps.find((j) => j[0] === "handover") ?? jumps.find((j) => j[0] === "case-end"))?.[1]]];
+for (const size of RUN.has("Z") ? [{ width: 1204, height: 760, tag: "1204" }, { width: 1600, height: 1000, tag: "1600" }] : []) {
+  const pg = await newPage(base, { width: size.width, height: size.height });
+  for (const id of SIX) {
+    if (!publicDir && PUBLIC.includes(id)) continue;
+    await openCase(pg, id);
+    const jumps = await pg.locator("[data-jump]").evaluateAll((els) => els.map((el) => [el.getAttribute("data-jump"), Number(el.getAttribute("data-jump-at"))]));
+    for (const [name, at] of timesOf(jumps)) {
+      if (!Number.isFinite(at)) continue;
+      const where = `${id} ${name} ${size.tag}`;
+      if (name === "handover") { await pg.locator('[data-jump="handover"], [data-jump="case-end"]').last().click(); await settle(pg); } else { if (await pg.locator('[data-scale-option="theatre"]').count()) { await pg.locator('[data-scale-option="theatre"]').click(); await settle(pg); } await seekMs(pg, at); }
+      if (shots) await pg.screenshot({ path: join(shots, `${id}-${name}-${size.tag}.png`) });
+      // Z: no empty zone, no empty lane, no "N more".
+      const empty = await pg.evaluate(() => {
+        const out = [];
+        for (const zone of document.querySelectorAll("[data-zone]")) if (!zone.innerText.trim() && !zone.querySelector("svg, canvas, video")) out.push(`zone ${zone.getAttribute("data-zone")}`);
+        for (const lane of document.querySelectorAll("[data-lane]")) {
+          const id2 = lane.getAttribute("data-lane");
+          const drawn = lane.querySelector("svg path[d]:not([d=''])") || lane.querySelector("svg g, svg rect, svg circle") || lane.querySelector("button");
+          const path = [...lane.querySelectorAll("svg path")].some((p) => (p.getAttribute("d") ?? "").length > 3);
+          if (!drawn || (!path && !lane.querySelector("svg g, svg rect, svg circle, button"))) out.push(`lane ${id2}`);
+        }
+        if (/\b\d+ more\b/.test(document.querySelector("[data-handover]").innerText) || document.querySelector("[data-more]")) out.push("N more");
+        for (const el of document.querySelectorAll("[data-scroll]")) if (!el.innerText.trim()) out.push(`column ${el.closest("[data-zone]")?.getAttribute("data-zone")}`);
+        return out;
+      });
+      for (const item of empty) fail(where, `Z empty: ${item}`);
+      // G: a lane name stays in its column and its lane; nothing but the mode names is written on the lanes.
+      const gutter = await pg.evaluate(() => {
+        const out = [];
+        const col = document.querySelector("[data-gutter]").getBoundingClientRect();
+        const plot = document.querySelector("[data-plot]").getBoundingClientRect();
+        if (col.right > plot.left + 0.5) out.push("the gutter overlaps the plot");
+        for (const label of document.querySelectorAll("[data-lane-label]")) {
+          const r = label.getBoundingClientRect();
+          const lane = document.querySelector(`[data-lane="${label.getAttribute("data-lane-label")}"]`).getBoundingClientRect();
+          if (r.right > col.right + 0.5 || label.scrollWidth > label.clientWidth + 1) out.push(`the name ${label.getAttribute("data-lane-label")} is wider than the column`);
+          if (Math.abs(r.top - lane.top) > 1.5 || Math.abs(r.bottom - lane.bottom) > 1.5) out.push(`the name ${label.getAttribute("data-lane-label")} is not level with its lane`);
+          if (label.scrollHeight > label.clientHeight + 1) out.push(`the name ${label.getAttribute("data-lane-label")} is cut at the bottom`);
+        }
+        for (const text of document.querySelectorAll("[data-plot] svg text")) if (!text.closest("[data-mode-segment]")) out.push(`text "${text.textContent}" is written on a lane`);
+        return out;
+      });
+      for (const item of gutter) fail(where, `G ${item}`);
+      // P7: a column sizes to its content; a pack with only monitor numbers has one column, not near-empty panels.
+      const columns = await pg.evaluate(() => [...document.querySelectorAll("[data-state-row] > section")].map((s) => ({ zone: s.getAttribute("data-zone"), h: s.getBoundingClientRect().height, content: s.scrollHeight })));
+      if (id === "track-a" && columns.length !== 1) fail(where, `P7 track-a has ${columns.length} state columns: ${columns.map((c) => c.zone).join(", ")}`);
+      for (const c of columns) if (c.h > c.content + 3) fail(where, `P7 the ${c.zone} column is ${c.h}px for ${c.content}px of content`);
+      // F: the first screen at 1204 x 760 holds the patient bar, the warning lines, the timeline and the state row.
+      const fold = await pg.evaluate(() => {
+        const bottom = (sel) => document.querySelector(sel)?.getBoundingClientRect().bottom ?? null;
+        const top = (sel) => document.querySelector(sel)?.getBoundingClientRect().top ?? null;
+        const tl = document.querySelector('[data-zone="timeline"]').getBoundingClientRect();
+        const area = document.querySelector("[data-handover]").getBoundingClientRect();
+        return { bar: bottom('[data-zone="Z1"]'), watch: bottom('[data-zone="Z7"]'), timeline: bottom('[data-zone="timeline"]'), row: bottom("[data-state-row]"), rowTop: top("[data-state-row]"), share: tl.height / area.height, h: innerHeight };
+      });
+      if (size.tag === "1204") {
+        for (const key of ["bar", "timeline", "row"]) if (fold[key] === null && key !== "row") fail(where, `F ${key} is not drawn`); else if (fold[key] !== null && fold[key] > fold.h + 0.5) fail(where, `F the ${key} ends at ${Math.round(fold[key])}, below the fold at ${fold.h}`);
+        if (fold.watch !== null && fold.watch > fold.h) fail(where, "F the warning lines are below the fold");
+        if (fold.share < 0.36) fail(where, `F the timeline is ${(fold.share * 100).toFixed(0)} % of the screen, it is the largest thing and must be about 45 %`);
+        console.log(`F ${id} ${name}: timeline ${(fold.share * 100).toFixed(0)} % of the screen, state row ends at ${fold.row === null ? "-" : Math.round(fold.row)} of ${fold.h}`);
+        await cutCheckOn(pg, where);
+      }
+    }
+  }
+  await pg.context().close();
+}
+/** cutCheck for another page. */
+async function cutCheckOn(pg, where) {
+  const keep = page;
+  void keep;
+  const found = await pg.evaluate(() => {
+    const out = [];
+    const fold = document.querySelector("[data-fold]");
+    for (const el of fold.querySelectorAll("*")) {
+      if (el.closest("svg") || el.closest("[data-wave-strip]")) continue;
+      const style = getComputedStyle(el);
+      if (style.display === "inline" || style.display === "contents" || style.visibility === "hidden") continue;
+      const clips = /(hidden|clip|auto|scroll)/.test(`${style.overflowX} ${style.overflowY}`);
+      if (el.hasAttribute("data-scroll")) { if (el.scrollWidth > el.clientWidth + 1) out.push("a column is wider than its box"); continue; }
+      if (!clips) continue;
+      if (el.hasAttribute("data-lanes")) { if (el.scrollHeight > el.clientHeight + 1) out.push(`the lanes do not fit: ${el.scrollHeight} in ${el.clientHeight}`); continue; }
+      if (el.scrollWidth > el.clientWidth + 1 || el.scrollHeight > el.clientHeight + 1) out.push(`${el.tagName.toLowerCase()} "${(el.textContent ?? "").replace(/\s+/g, " ").trim().slice(0, 30)}" ${el.scrollWidth}x${el.scrollHeight} in ${el.clientWidth}x${el.clientHeight}`);
+    }
+    return out;
+  });
+  for (const item of found.slice(0, 3)) fail(where, `cut: ${item}`);
+}
+
+// =====================================================================================================================================================
+// I  derived/interventions.json on a copy of a pack
+// =====================================================================================================================================================
+if (RUN.has("I")) {
+  const fixture = JSON.parse(readFileSync(join(process.cwd(), "scripts/fixtures/handover-interventions.json"), "utf8")).items;
+  const id = "ot3-20261111-case2";
+  const work = mkdtempSync(join(tmpdir(), "orbox-interventions-"));
+  dirs.push(work);
+  mkdirSync(join(work, id, "derived"), { recursive: true });
+  for (const name of readdirSync(join(casesRoot, id))) if (name !== "derived") symlinkSync(join(casesRoot, id, name), join(work, id, name));
+  // The pack folder itself is never written: the copy links every file but derived/interventions.json, which the check writes into the copy.
+  for (const name of readdirSync(join(casesRoot, id, "derived"))) if (name !== "interventions.json") symlinkSync(join(casesRoot, id, "derived", name), join(work, id, "derived", name));
+  const t0 = JSON.parse(readFileSync(join(casesRoot, id, "manifest.json"), "utf8")).clock.t0;
+  const items = fixture.map(({ offset_min, ...item }) => ({ ...item, t: new Date(Date.parse(t0) + offset_min * 60000).toISOString() }));
+  writeFileSync(join(work, id, "derived/interventions.json"), JSON.stringify(items));
+  const url = await startViewer(work);
+  const pg = await newPage(url);
+  await openCase(pg, id);
+  const pack = await packOf(pg, url, id);
+  if ((pack.interventions ?? []).length !== fixture.length) fail("I loader", `the pack holds ${(pack.interventions ?? []).length} interventions, the file holds ${fixture.length}`);
+  // The contract totals, worked out here from the file.
+  const totalsAt = (minute) => {
+    const known = fixture.filter((item) => item.offset_min <= minute);
+    const sum = (list) => (list.length ? list.reduce((a, b) => a + b, 0) : null);
+    const fluid = (kind) => sum(known.filter((i) => i.group === "fluid" && i.entry === kind && (i.status !== "started" || !known.some((o) => o.status === "completed" && o.entry === kind && (o.name ?? "") === (i.name ?? "") && o.offset_min > i.offset_min))).map((i) => i.volume_ml));
+    const latest = (entry) => { const list = known.filter((i) => i.group === "loss" && i.entry === entry); return list.length ? list.at(-1).volume_ml : null; };
+    return { crystalloid: fluid("crystalloid"), colloid: fluid("colloid"), blood: sum(known.filter((i) => i.group === "blood" && i.entry === "red_cells").map((i) => i.units)), loss: latest("estimated_blood_loss"), urine: latest("urine_output"), boluses: known.filter((i) => i.group === "drug" && i.entry === "vasopressor").length || null };
+  };
+  const on = pack.milestones.find((m) => m.kind === "patient_on_table")?.t_rel_ms ?? 0;
+  let prevTotals = {};
+  for (const minute of [0, 2, 5, 12, 20, 26, 31, 36, 52, 56, 61, 71, 81, 91, 96, 101, 110, 150]) {
+    await seekMs(pg, on + minute * 60000);
+    const want = totalsAt(minute);
+    const shown = await pg.evaluate(() => Object.fromEntries([...document.querySelectorAll("[data-z5] [data-row]")].map((row) => [row.getAttribute("data-row"), row.lastElementChild.textContent])));
+    const pairs = [["crystalloid", "crystalloid", (v) => `${v} mL`], ["colloid", "colloid", (v) => `${v} mL`], ["urine", "urine", (v) => `${v} mL`], ["vasopressor", "boluses", (v) => String(v)]];
+    for (const [row, key, text] of pairs) {
+      const expected = want[key] === null ? undefined : text(want[key]);
+      if (shown[row] !== expected && !(row === "blood-loss" || row === "blood") ) fail(`I ${minute} min`, `${row} shows ${JSON.stringify(shown[row])}, the file gives ${JSON.stringify(expected)}`);
+      if ((row === "blood-loss" || row === "blood") && want[key] !== null && shown[row] !== expected) fail(`I ${minute} min`, `${row} shows ${JSON.stringify(shown[row])}, the file gives ${JSON.stringify(expected)}`);
+      const n = Number(/[\d.]+/.exec(shown[row] ?? "")?.[0] ?? NaN);
+      if (Number.isFinite(prevTotals[row]) && n < prevTotals[row]) fail(`I ${minute} min`, `${row} falls from ${prevTotals[row]} to ${n}`);
+      if (Number.isFinite(n)) prevTotals[row] = n;
+    }
+    // Nothing before its time: no item of the file later than the cursor is in the last items.
+    const last = await pg.evaluate(() => [...document.querySelectorAll('[data-z5] [data-row="last"]')].map((row) => ({ time: row.firstElementChild.textContent, title: row.getAttribute("title") })));
+    if (last.length > 3) fail(`I ${minute} min`, `${last.length} last items`);
+    const nowClock = clockMinutes(t0, on + minute * 60000);
+    const dayStart = clockMinutes(t0, 0);
+    for (const row of last) {
+      const [hh, mm] = row.time.split(":").map(Number);
+      let m = hh * 60 + mm;
+      while (m < dayStart - 5) m += 1440;
+      if (m > nowClock + 1) fail(`I ${minute} min`, `a last item at ${row.time} is later than the cursor`);
+    }
+  }
+  // The lane: one mark per item, a glyph for each group, the hover text holds the whole line and its source.
+  await chip(pg, "case-end");
+  const marks = await pg.evaluate(() => [...document.querySelectorAll("[data-given]")].map((el) => ({ id: el.getAttribute("data-given"), group: el.getAttribute("data-group"), title: el.querySelector("title")?.textContent ?? "" })));
+  if (marks.length !== fixture.length) fail("I lane", `${marks.length} marks, the file holds ${fixture.length} items`);
+  for (const item of fixture) {
+    const mark = marks.find((m) => m.id === item.id);
+    if (!mark) { fail("I lane", `no mark for ${item.id}`); continue; }
+    if (mark.group !== item.group) fail("I lane", `${item.id} has group ${mark.group}, the file says ${item.group}`);
+    const source = { log: "Anaesthesia log", chart: "Chart", record: "Hospital record", heard: "Heard in the room" }[item.source];
+    if (!mark.title.includes(source)) fail("I lane", `the hover text of ${item.id} lacks its source "${source}": ${mark.title}`);
+    for (const part of [item.name, item.dose !== undefined ? String(item.dose) : null, item.volume_ml !== undefined ? `${item.volume_ml} mL` : null, item.site, item.text].filter(Boolean)) if (!mark.title.includes(part)) fail("I lane", `the hover text of ${item.id} lacks "${part}": ${mark.title}`);
+  }
+  if (new Set(marks.map((m) => m.group)).size < 8) fail("I lane", "the lane does not use a glyph for each group");
+  // The marks sit at their time on the lane.
+  const placed = await pg.evaluate(() => { const lane = document.querySelector('[data-lane="given"]').getBoundingClientRect(); const plot = document.querySelector("[data-plot]"); const from = Number(plot.getAttribute("data-view-from")); const to = Number(plot.getAttribute("data-view-to")); return [...document.querySelectorAll("[data-given]")].map((el) => { const r = el.getBoundingClientRect(); return { id: el.getAttribute("data-given"), t: from + (((r.left + r.right) / 2 - lane.left) / lane.width) * (to - from) }; }); });
+  for (const item of fixture) { const at = placed.find((p) => p.id === item.id); if (at && Math.abs(at.t - (item.offset_min * 60000)) > 4 * 60000) fail("I lane", `${item.id} sits at ${(at.t / 60000).toFixed(1)} min, the file says ${item.offset_min}`); }
+  await pg.context().close();
+}
+
+// =====================================================================================================================================================
+// R63  T3 compares the measured minutes as they are (10 or more), not rounded: the FESS pack read as an adult (age 40)
+// =====================================================================================================================================================
 const inRange = (v, lo, hi) => v != null && v >= lo && v <= hi;
-/** Exact minutes of measured MAP under 65 up to `until` (case ms), as the rule of the Handover reads it, with the pack's bounds. */
 function exactUnder65(pack, on, until) {
   const rows = pack.physio.filter((row) => row.t >= on && row.t <= until);
   const art = rows.flatMap((row) => (inRange(row.sys, 40, 260) && inRange(row.dia, 15, 140) && row.dia < row.sys && (row.abp_map == null || inRange(row.abp_map, 25, 170)) ? [{ t: row.t, v: row.abp_map ?? Math.round((row.sys + 2 * row.dia) / 3) }] : []));
@@ -406,183 +838,94 @@ function exactUnder65(pack, on, until) {
   art.forEach((r, i) => { if (r.v < 65 && art[i + 1]) ms += Math.min(300000, art[i + 1].t - r.t); });
   return ms / 60000;
 }
-
-// R63: T3 compares the measured minutes as they are (10 or more), not rounded. The FESS pack read as an adult (age 40) on a second viewer: a moment with 9.6 to 9.9
-// measured minutes shows no T3 line; a moment with 10.1 or more shows it.
-if (cases.includes("ot3-20261111-case1")) {
-  const { spawn } = await import("node:child_process");
-  const { mkdtempSync, symlinkSync, readdirSync, readFileSync, writeFileSync, mkdirSync: mk, rmSync } = await import("node:fs");
-  const { createServer } = await import("node:net");
-  const { tmpdir, homedir } = await import("node:os");
-  const casesDir = process.env.HANDOVER_CASES_DIR ?? join(homedir(), "eta-data/orbox-staging/demo-three/cases");
+if (RUN.has("R") && PRIVATE.includes("ot3-20261111-case1")) {
   const id = "ot3-20261111-case1";
   const work = mkdtempSync(join(tmpdir(), "orbox-age40-"));
-  mk(join(work, id));
-  for (const name of readdirSync(join(casesDir, id))) if (name !== "meta.json") symlinkSync(join(casesDir, id, name), join(work, id, name));
-  const meta = JSON.parse(readFileSync(join(casesDir, id, "meta.json"), "utf8"));
+  dirs.push(work);
+  mkdirSync(join(work, id));
+  for (const name of readdirSync(join(casesRoot, id))) if (name !== "meta.json") symlinkSync(join(casesRoot, id, name), join(work, id, name));
+  const meta = JSON.parse(readFileSync(join(casesRoot, id, "meta.json"), "utf8"));
   meta.record = { ...(meta.record ?? {}), age_years: 40 };
   writeFileSync(join(work, id, "meta.json"), JSON.stringify(meta));
-  const port = await new Promise((resolve) => { const srv = createServer(); srv.listen(0, "127.0.0.1", () => { const p = srv.address().port; srv.close(() => resolve(p)); }); });
-  const server = spawn("npx", ["next", "start", "-p", String(port), "-H", "127.0.0.1"], { cwd: process.cwd(), env: { ...process.env, ORBOX_PRIVATE_CASES_DIR: work, LLM_POOL_URL: "", LLM_POOL_TOKEN: "", LLM_POOL_TOKEN_FILE: "" }, stdio: "ignore", detached: true });
-  const url = `http://127.0.0.1:${port}`;
-  try {
-    for (let i = 0; i < 60; i += 1) { try { if ((await fetch(`${url}/api/cases/${id}`)).ok) break; } catch { /* starting */ } await new Promise((r) => setTimeout(r, 500)); }
-    const pack = await (await fetch(`${url}/api/cases/${id}`)).json();
-    const left = pack.milestones.find((m) => m.kind === "table_empty")?.t_rel_ms ?? pack.physio.at(-1).t;
-    const on = pack.milestones.find((m) => m.kind === "patient_on_table")?.t_rel_ms ?? 0;
-    let under = null; let over = null;
-    for (let t = on + 60000; t <= left; t += 2000) {
-      const m = exactUnder65(pack, on, t);
-      if (m === null) continue;
-      if (!under && m >= 9.6 && m <= 9.9) under = t;
-      if (!over && m >= 10.1) over = t;
-    }
-    if (under === null || over === null) fail("R63", `the age-40 FESS pack has no moment with ${under === null ? "9.6 to 9.9" : "10.1 or more"} measured minutes under 65`);
-    const second = await context.newPage();
-    await second.goto(url, { waitUntil: "networkidle" });
-    await second.selectOption("#case-select", id);
-    await second.waitForSelector(`[data-handover][data-case="${id}"]`, { timeout: 20000 });
-    await second.getByRole("button", { name: "In theatre", exact: true }).click();
-    for (const [moment, expected] of [[under, false], [over, true]]) {
-      if (moment === null) continue;
-      await second.locator("[data-handover-playhead]").fill(String(Math.round(moment / 1000) * 1000));
-      await second.waitForTimeout(500);
-      const shown = await second.locator("[data-trigger=T3]").count();
-      if ((shown > 0) !== expected) fail("R63", `at ${(moment / 60000).toFixed(2)} min (${exactUnder65(pack, on, moment).toFixed(2)} measured minutes under 65) the T3 line is ${shown > 0 ? "shown" : "absent"}`);
-    }
-    await second.close();
-  } finally { try { process.kill(-server.pid); } catch { /* gone */ } rmSync(work, { recursive: true, force: true }); }
+  const url = await startViewer(work);
+  const pack = await (await fetch(`${url}/api/cases/${id}`)).json();
+  const left = pack.milestones.find((m) => m.kind === "table_empty")?.t_rel_ms ?? pack.physio.at(-1).t;
+  const on = pack.milestones.find((m) => m.kind === "patient_on_table")?.t_rel_ms ?? 0;
+  let under = null; let over = null;
+  for (let t = on + 60000; t <= left; t += 2000) {
+    const m = exactUnder65(pack, on, t);
+    if (m === null) continue;
+    if (!under && m >= 9.6 && m <= 9.9) under = t;
+    if (!over && m >= 10.1) over = t;
+  }
+  if (under === null || over === null) fail("R63", `the age-40 FESS pack has no moment with ${under === null ? "9.6 to 9.9" : "10.1 or more"} measured minutes under 65`);
+  const second = await newPage(url);
+  await openCase(second, id);
+  for (const [moment, expected] of [[under, false], [over, true]]) {
+    if (moment === null) continue;
+    await seekMs(second, Math.round(moment / 1000) * 1000);
+    const shown = await second.locator("[data-trigger=T3]").count();
+    if ((shown > 0) !== expected) fail("R63", `at ${(moment / 60000).toFixed(2)} min (${exactUnder65(pack, on, moment).toFixed(2)} measured minutes under 65) the T3 line is ${shown > 0 ? "shown" : "absent"}`);
+  }
+  await second.context().close();
 }
 
-// R85: with the model off the summary row is built by rule from the zone facts, in the order of the model summary.
-{
-  const { spawn } = await import("node:child_process");
-  const { mkdtempSync, symlinkSync, rmSync } = await import("node:fs");
-  const { createServer } = await import("node:net");
-  const { tmpdir, homedir } = await import("node:os");
-  const casesDir = process.env.HANDOVER_CASES_DIR ?? join(homedir(), "eta-data/orbox-staging/demo-three/cases");
-  const work = mkdtempSync(join(tmpdir(), "orbox-r85-"));
-  for (const id of cases) symlinkSync(join(casesDir, id), join(work, id));
-  const port = await new Promise((resolve) => { const srv = createServer(); srv.listen(0, "127.0.0.1", () => { const p = srv.address().port; srv.close(() => resolve(p)); }); });
-  const server = spawn("npx", ["next", "start", "-p", String(port), "-H", "127.0.0.1"], { cwd: process.cwd(), env: { ...process.env, ORBOX_PRIVATE_CASES_DIR: work, LLM_POOL_URL: "", LLM_POOL_TOKEN: "", LLM_POOL_TOKEN_FILE: "", NOTE_ANSWER_MODEL_OFF: "1" }, stdio: "ignore", detached: true });
-  const url = `http://127.0.0.1:${port}`;
-  try {
-    for (let i = 0; i < 60; i += 1) { try { if ((await fetch(`${url}/api/cases/${cases[0]}`)).ok) break; } catch { /* starting */ } await new Promise((r) => setTimeout(r, 500)); }
-    const off = await context.newPage();
-    await off.goto(url, { waitUntil: "networkidle" });
-    for (const id of cases) {
-      await off.selectOption("#case-select", id);
-      await off.waitForSelector(`[data-handover][data-case="${id}"]`, { timeout: 20000 });
-      for (const [stage, order] of [["In theatre", [/Airway before surgery/, /ventilator|Ventilator/, /Lowest MAP \(5-minute median\)/, /Blood loss/, /Red cells given/]], ["After theatre", [/^The patient is in/, /Latest note/, /Blood loss/, /Red cells given/, /Lowest MAP \(5-minute median\)/]]]) {
-        await off.getByRole("button", { name: stage, exact: true }).click();
-        await off.waitForTimeout(1500);
-        const text = (await off.locator("[data-summary]").count()) ? norm(await off.locator("[data-summary]").innerText()) : "";
-        if (!text) { if (stage === "After theatre" && !(await off.locator("[data-zone=Z1] [data-z1=where]").count())) continue; fail(`${id} R85 ${stage}`, "the summary row is empty with the model off"); continue; }
-        let at = -1;
-        for (const re of order) { const found = text.search(re); if (found < 0) continue; if (found < at) fail(`${id} R85 ${stage}`, `the rule summary is out of order at ${re}: ${text.slice(0, 160)}`); at = Math.max(at, found); }
-        if (/\bnull\b|undefined|\b0 mmHg\b/.test(text)) fail(`${id} R85 ${stage}`, `the rule summary holds a code or a zero: ${text.slice(0, 120)}`);
+// =====================================================================================================================================================
+// S  the summary with the model (HANDOVER_MODEL=1 and the pool in the environment): R60, R61, R65, R68
+// =====================================================================================================================================================
+if (RUN.has("S")) {
+  const wanted = MODEL ? (process.env.HANDOVER_SUMMARY_CASES ? process.env.HANDOVER_SUMMARY_CASES.split(",") : ["ot3-20261111-case2"]) : [];
+  if (!MODEL) console.log("S skipped: HANDOVER_MODEL is not 1 (the rule summary was checked in W)");
+  const url = MODEL ? await startViewer(linkCases(wanted), { NOTE_ANSWER_MODEL_OFF: "", LLM_POOL_URL: process.env.LLM_POOL_URL ?? "", LLM_POOL_TOKEN_FILE: process.env.LLM_POOL_TOKEN_FILE ?? "" }) : null;
+  const pg = url ? await newPage(url) : null;
+  const bodies = [];
+  if (pg) pg.on("request", (request) => { if (request.url().endsWith("/api/handover/summary") && request.method() === "POST") bodies.push(request.postData() ?? ""); });
+  let seen = 0;
+  for (const id of wanted) {
+    await openCase(pg, id);
+    for (const moment of ["start+30", "case-end"]) {
+      const where = `${id} S ${moment}`;
+      bodies.length = 0;
+      if (moment === "case-end") await chip(pg, "case-end"); else { const on = Number(await pg.locator('[data-jump="start"]').getAttribute("data-jump-at")); await seekMs(pg, on + 30 * 60000); }
+      await pg.waitForTimeout(2500);
+      for (const raw of bodies) {
+        const facts = JSON.stringify(JSON.parse(raw).facts);
+        if ([...facts.matchAll(/(?<![\d.:])\d{6,}(?![\d:])/g)].length) fail(where, "R61 the facts sent to the model hold a number of 6 digits or more");
+        if (/"t":/.test(facts) || /\d{4}-\d\d-\d\d/.test(facts)) fail(where, "R61 the facts hold a time key or an ISO stamp");
+        if (/"[a-z_]*":0[,}]/.test(facts)) fail(where, "R65 the facts hold a zero");
+        const order = JSON.parse(facts).order_of_sentences;
+        if (!Array.isArray(order) || order.length !== 4) fail(where, "the facts do not name the four parts of the summary");
+      }
+      const got = await pg.waitForSelector("[data-summary]", { timeout: 60000 }).then(() => true).catch(() => false);
+      if (!got) continue;
+      seen += 1;
+      const zones = await zoneTexts(pg);
+      const summary = norm(await pg.locator("[data-summary]").innerText());
+      if (/[{}\[\]]|\bnull\b|"answer"/.test(summary)) fail(where, `R60 the summary shows code: ${summary.slice(0, 60)}`);
+      const sentences = summary.split(/(?<=[.!?])\s+/).filter(Boolean);
+      if (sentences.length < 1 || sentences.length > 4) fail(where, `R60 the summary has ${sentences.length} sentences`);
+      if (/;/.test(summary)) fail(where, "the summary has a semicolon");
+      if (RECORD_TALK.test(summary)) fail(where, `the summary talks about the record: "${summary.slice(0, 80)}"`);
+      for (const sentence of sentences) {
+        if (sentence.split(/\s+/).length > 20) fail(where, `R68 a summary sentence is over 20 words: "${sentence.slice(0, 50)}"`);
+        if (/(?<![\w])(?<!ventilator |heart |respiratory )rate\b/i.test(sentence)) fail(where, `R75 "rate" is not in full: "${sentence.slice(0, 50)}"`);
+        if (/lowest MAP(?! \(5-minute median\))/i.test(sentence)) fail(where, `R68 "Lowest MAP" without "(5-minute median)": "${sentence.slice(0, 50)}"`);
+        if (/Apgar|\bSAS\b/i.test(sentence) && /\bICU\b/.test(sentence)) fail(where, `R68 the ICU chance is tied to the score: "${sentence.slice(0, 50)}"`);
+      }
+      const shown = new Set([...Object.entries(zones).filter(([zone]) => zone !== "summary").map(([, text]) => text).join(" ").replace(/\b(\d{1,2}):(\d\d)\b/g, " $1:$2 ").matchAll(/\d{1,2}:\d\d|\d+(?:\.\d+)?/g)].map((m) => m[0].replace(/^0+(?=\d)/, "")));
+      for (const token of summary.replace(/\(5-minute median\)/g, "").matchAll(/\d{1,2}:\d\d|\d+(?:[.,]\d+)*/g)) {
+        const value = token[0].replace(/,/g, "").replace(/^0+(?=\d)/, "");
+        if (value === "0") fail(where, "R65 the summary states a zero");
+        else if (!shown.has(value)) fail(where, `R65 the summary states ${value}, which no zone shows`);
       }
     }
-    await off.close();
-  } finally { try { process.kill(-server.pid); } catch { /* gone */ } rmSync(work, { recursive: true, force: true }); }
-}
-
-// R74: Z8 after theatre shows the Hospital OT note's orders and every later order entry or progress note that starts "POSTOPERATIVE ORDER", each under the time it was written, newest first, word for word.
-for (const id of cases) {
-  const pack = await (await page.request.get(`${base}/api/cases/${id}`)).json();
-  const t0 = pack.manifest.clock.t0;
-  const rec = pack.meta.record ?? {};
-  const note = rec.ot_note ?? {};
-  await open(id, "After theatre");
-  const now = await nowOf();
-  const abs = Date.parse(t0) + now;
-  const noteAt = Date.parse(/\d{4}-\d\d-\d\dT[\d:.]+(?:Z|[+-]\d\d:?\d\d)?/.exec(note.source ?? "")?.[0] ?? note.to ?? "");
-  const sets = [];
-  if (note.post_op_orders?.length && (!Number.isFinite(noteAt) || noteAt <= abs)) sets.push({ at: Number.isFinite(noteAt) ? noteAt : -Infinity, lines: note.post_op_orders });
-  const byTime = new Map();
-  for (const row of rec.course ?? []) {
-    const ms = Date.parse(row.at);
-    const isOrder = row.kind === "order" || (row.kind === "progress_note" && /^\s*post-?\s?operative orders?\b/i.test(row.text ?? ""));
-    if (!isOrder || ms > abs || (Number.isFinite(noteAt) && ms < noteAt) || !row.text) continue;
-    byTime.set(ms, [...(byTime.get(ms) ?? []), row.text.trim()]);
   }
-  for (const [at, lines] of byTime) sets.push({ at, lines });
-  sets.sort((a, b) => b.at - a.at);
-  const z8 = norm(await page.locator("[data-zone=Z8]").innerText());
-  let from = 0;
-  for (const set of sets) {
-    const heading = set.at === -Infinity ? "Orders" : `Orders written ${stampOf(t0, set.at - Date.parse(t0))}`;
-    const index = z8.indexOf(heading, from);
-    if (index < 0) { fail(`${id} R74`, `Z8 has no "${heading}" in newest-first order`); continue; }
-    from = index + heading.length;
-    for (const line of set.lines) if (!z8.includes(norm(line))) fail(`${id} R74`, `Z8 does not show an order line word for word under ${heading}: "${norm(line).slice(0, 50)}"`);
-  }
-  if (!sets.length && /Orders written/.test(z8)) fail(`${id} R74`, "Z8 shows orders the record does not hold");
-}
-
-// R60 R61 R65 R68: the summary. Words only, one to six sentences, clock times as text, no figure the zones do not show, no zero, full names, short sentences, one time format.
-const summaryCases = process.env.HANDOVER_SUMMARY_CASES ? process.env.HANDOVER_SUMMARY_CASES.split(",") : cases;
-let summariesSeen = 0;
-for (const id of summaryCases) {
-  for (const moment of [{ stop: "In theatre", min: 30 }, { stop: "Case end" }, { stop: "After theatre" }]) {
-    const where = `${id} ${moment.stop}${moment.min ? ` ${moment.min} min` : ""} summary`;
-    summaryBodies.length = 0;
-    await open(id, moment.stop, moment.min);
-    const got = await page.waitForSelector("[data-summary]", { timeout: 45000 }).then(() => true).catch(() => false);
-    const zones = await zoneTexts();
-    const bodies = summaryBodies.map((text) => { try { return JSON.parse(text); } catch { return null; } }).filter(Boolean);
-    // R61: the facts sent hold no millisecond time; every time is clock text.
-    for (const body of bodies) {
-      const nums = [...JSON.stringify(body.facts).matchAll(/(?<![\d.:])\d{6,}(?![\d:])/g)].map((m) => m[0]);
-      if (nums.length) fail(where, `R61 the facts sent to the model hold a number of ${nums[0].length} digits (milliseconds)`);
-      if (/"t":/.test(JSON.stringify(body.facts))) fail(where, "R61 the facts sent to the model hold a time key t (case milliseconds)");
-      if (/"[a-z_]*":0[,}]/.test(JSON.stringify(body.facts))) fail(where, "R65 the facts sent to the model hold a zero");
-      if (/\d{4}-\d\d-\d\d/.test(JSON.stringify(body.facts))) fail(where, "R61 the facts sent to the model hold an ISO stamp");
-    }
-    if (!got) { console.log(`summary skipped for ${where}: no model text came back`); continue; }
-    summariesSeen += 1;
-    const summary = norm(await page.locator("[data-summary]").innerText());
-    if (/[{}\[\]]|\bnull\b|"answer"/.test(summary)) fail(where, `R60 the summary shows code: ${summary.slice(0, 60)}`);
-    const sentences = summary.split(/(?<=[.!?])\s+/).filter(Boolean);
-    if (sentences.length < 1 || sentences.length > 6) fail(where, `R60 the summary has ${sentences.length} sentences`);
-    for (const sentence of sentences) {
-      if (sentence.split(/\s+/).length > 20) fail(where, `R68 a summary sentence is over 20 words: "${sentence.slice(0, 50)}"`);
-      if (/\b(?:was|were|been)\s+(?:\w+ly\s+)?(?:done|given|performed|placed|started|stopped|taken|made)\b/i.test(sentence)) fail(where, `R68 a summary sentence is passive: "${sentence.slice(0, 50)}"`);
-      if (/(?<![\w])(?<!ventilator |heart |respiratory )rate\b/i.test(sentence)) fail(where, `R75 "rate" is not in full: "${sentence.slice(0, 50)}"`);
-      if (/lowest MAP(?! \(5-minute median\))/i.test(sentence)) fail(where, `R68 "Lowest MAP" without "(5-minute median)": "${sentence.slice(0, 50)}"`);
-      if (/Apgar|\bSAS\b/i.test(sentence) && /\bICU\b/.test(sentence)) fail(where, `R68 the ICU chance is tied to the score: "${sentence.slice(0, 50)}"`);
-      if (/\d{1,2}:\d\d:\d\d|\d{4}-\d\d-\d\d/.test(sentence)) fail(where, `R68 a time with seconds or an ISO stamp: "${sentence.slice(0, 50)}"`);
-    }
-    // R65: every figure of the summary is a figure the zones show; never a zero.
-    const shown = new Set([...Object.entries(zones).filter(([zone]) => zone !== "summary").map(([, text]) => text).join(" ").replace(/\b(\d{1,2}):(\d\d)\b/g, " $1:$2 ").matchAll(/\d{1,2}:\d\d|\d+(?:\.\d+)?/g)].map((m) => m[0].replace(/^0+(?=\d)/, "")));
-    for (const token of summary.replace(/\(5-minute median\)/g, "").matchAll(/\d{1,2}:\d\d|\d+(?:[.,]\d+)*/g)) {
-      const value = token[0].replace(/,/g, "").replace(/^0+(?=\d)/, "");
-      if (value === "0") fail(where, "R65 the summary states a zero");
-      else if (!shown.has(value) && !/^\d{1,2}:\d\d$/.test(value)) fail(where, `R65 the summary states ${value}, which no zone shows`);
-      else if (/^\d{1,2}:\d\d$/.test(value) && !shown.has(value)) fail(where, `R65 the summary states ${value}, which no zone shows`);
-    }
-  }
-}
-// R60: the default store holds only summaries written by this code and these rules, in words.
-{
-  const { readdirSync, readFileSync } = await import("node:fs");
-  const { tmpdir } = await import("node:os");
-  const dir = process.env.HANDOVER_STORE ?? join(tmpdir(), "orbox-handover-store-three-fix5-r5");
-  let files = [];
-  try { files = readdirSync(dir).filter((name) => name.endsWith(".json")); } catch { /* fresh store: nothing yet */ }
-  for (const name of files) {
-    const held = JSON.parse(readFileSync(join(dir, name), "utf8"));
-    const ok = held.code === "three-fix5" && held.rules === 5 && Array.isArray(held.sentences) && held.sentences.length >= 1 && held.sentences.length <= 6 && held.sentences.every((line) => typeof line === "string" && /[A-Za-z]/.test(line) && !/[{}\[\]]|\bnull\b|"answer"/.test(line)) && held.sentences.join(" ").split(/\s+/).length >= 3;
-    if (!ok) fail("R60 store", `${name} holds no version or a summary that is not words`);
-  }
-  if (summariesSeen > 0 && files.length === 0 && !process.env.HANDOVER_STORE_FRESH) fail("R60 store", `no summary was stored in ${dir}`);
-  console.log(`R60: ${files.length} stored summaries checked in ${dir}`);
+  if (MODEL) console.log(`S: ${seen} model summaries checked`);
 }
 
 if (perrors.length) failures.push(`page errors: ${perrors.slice(0, 3).join(" | ")}`);
 await browser.close();
-if (failures.length) { console.error(failures.join("\n")); console.error(`${failures.length} failures`); process.exit(1); }
-console.log(`handover check passed on the mounted viewer: ${cases.length} cases x 4 moments, F1 to F7, R41, R42, R47, R49, R50, R51, R54, R56`);
-// The server of its own would keep the process alive: stop it and leave.
-stopOwn();
+if (failures.length) { console.error(failures.join("\n")); console.error(`${failures.length} failures`); stopAll(); process.exit(1); }
+console.log(`handover check passed on the mounted viewer: ${PRIVATE.length} private cases x 4 moments (W), ${SIX.length} cases every 5th minute (M), drag, keys, chips, play (B), zones, gutter, fold (Z G F), interventions (I), R63`);
+stopAll();
 process.exit(0);

@@ -14,6 +14,8 @@ import { makeWavePack } from "./fixtures/make-wave-pack.mjs";
 
 const require = createRequire(import.meta.url);
 const root = process.cwd();
+/** The source of the viewer's screens: or-box.tsx and, since the trace, alarm, ventilator and blended time line moved, src/components/timeline/*.tsx. */
+const uiSource = () => [readFileSync(join(root, "src/components/or-box.tsx"), "utf8"), ...readdirSync(join(root, "src/components/timeline")).sort().map((name) => readFileSync(join(root, "src/components/timeline", name), "utf8"))].join("\n");
 const build = join(tmpdir(), "orbox-check-build");
 execFileSync("npx", ["tsc", "-p", "scripts/tsconfig.check.json", "--outDir", build], { cwd: root, stdio: "inherit" });
 
@@ -229,7 +231,7 @@ check("lap quick-question answers byte-identical to the role-reductions baseline
   }
 });
 check("assistant has no case-id branches", () => {
-  const source = readFileSync(join(root, "src/lib/assistant.ts"), "utf8") + readFileSync(join(root, "src/components/or-box.tsx"), "utf8");
+  const source = readFileSync(join(root, "src/lib/assistant.ts"), "utf8") + uiSource();
   assert.ok(!/case_id\s*[=!]==|caseId\s*[=!]==|[=!]==\s*"(sim-lap-chole|track-a)"/.test(source));
 });
 check("non-lap packs answer the lap questions with 'Not in the record.' or generic text, not lap text", () => {
@@ -261,7 +263,7 @@ check("F1 continuous vitals: never from the future, nothing older than 30 s", ()
   assert.equal(latestVital([sample(0, { hr: 0 })], 1000, "hr"), 0, "a real 0 stays 0");
 });
 check("F1 NIBP rule unchanged: still last cuff within 20 min (source rule intact)", () => {
-  const source = readFileSync(join(root, "src/components/or-box.tsx"), "utf8");
+  const source = uiSource();
   assert.ok(/20 \* 60000/.test(source) && /lastNibp/.test(source));
   assert.ok(!/sampleAt/.test(source), "nearest-sample lookup must be gone");
 });
@@ -321,7 +323,7 @@ check("F3 caption model line: never names a placeholder, unnamed model stated", 
   for (const key of ["lap", "open"]) assert.ok(!/placeholder/i.test(packs[key].captions?.model ?? ""), key);
 });
 check("F3 source: captions need film at the playhead", () => {
-  const source = readFileSync(join(root, "src/components/or-box.tsx"), "utf8");
+  const source = uiSource();
   assert.ok(/captionsAvailable = [^;]*playableFilmAt\(pack, playhead, failedUrl\) !== null/.test(source));
   assert.ok(/caption && activeMedia/.test(source));
 });
@@ -335,7 +337,7 @@ check("F4 lap role.json carries the three role-reductions strings; other packs s
   }
 });
 check("F5 status labels are absent from the UI source; manifest.flag stays in data", () => {
-  const source = readFileSync(join(root, "src/components/or-box.tsx"), "utf8") + readFileSync(join(root, "src/lib/captions.ts"), "utf8");
+  const source = uiSource() + readFileSync(join(root, "src/lib/captions.ts"), "utf8");
   for (const text of ["SIMULATED", "PSEUDONYMIZED", "REAL CASE", "REAL FILM", "CASE PACKAGE", "NO FILM IN THIS DROP", "not run on this film", "not verified by a surgeon", "Film read by", "Chat is not part of the chart", "Answers only from this case record"]) {
     assert.ok(!source.includes(text), text);
   }
@@ -366,16 +368,16 @@ check("O3 empty or whitespace text_en counts as absent: assistant uses the origi
     assert.ok(a.answer.includes("original wound line"), JSON.stringify(empty));
     assert.ok(a.citations[0].label.includes("original wound line"), JSON.stringify(empty));
   }
-  const source = readFileSync(join(root, "src/components/or-box.tsx"), "utf8");
+  const source = uiSource();
   assert.ok(!/\.text_en \?\? /.test(source) && !/\.text_en \?\? /.test(readFileSync(join(root, "src/lib/assistant.ts"), "utf8")));
 });
 check("O4 hidden-flag dot title names no camera", () => {
-  const source = readFileSync(join(root, "src/components/or-box.tsx"), "utf8");
+  const source = uiSource();
   assert.ok(source.includes('data-flag="hidden"') && source.includes('title="Note"'));
   assert.ok(!/Capture note/i.test(source));
 });
 check("O2 source: a clip that failed to load is no film", () => {
-  const source = readFileSync(join(root, "src/components/or-box.tsx"), "utf8");
+  const source = uiSource();
   assert.ok(/playableFilmAt\(pack, playhead, failedUrl\)/.test(source) && /film\.url !== failedUrl/.test(source));
 });
 
@@ -504,7 +506,7 @@ check("G2 blood loss and drain: the recorded value and the drain statement first
   assert.ok(!extractiveAnswer("How much blood was lost?", none).answer.startsWith("Not in this pack"));
 });
 check("F8 residue: no film status word anywhere in the viewer source; track-a card text; capitals", () => {
-  const ui = readFileSync(join(root, "src/components/or-box.tsx"), "utf8");
+  const ui = uiSource();
   assert.ok(!/film not in this drop|No field clip scheduled/i.test(ui));
   assert.ok(!/uppercase[^"]*"[^<]*>[^<]*not in this pack/i.test(ui) && !/>(Vitals · not in this pack|transcript · not in this pack)</.test(ui));
   const trackA = packs.trackA;
@@ -643,7 +645,7 @@ check("C speakerLabel maps theatre roles; speaker_N, unknown, empty and others h
   assert.ok(said.answer.includes("Surgeon: blood loss is 100"), said.answer);
 });
 check("B/A10 source: no flag words, no subline hedges, speech choice lives above the role switch", () => {
-  const ui = readFileSync(join(root, "src/components/or-box.tsx"), "utf8");
+  const ui = uiSource();
   for (const text of ["low confidence", "Rule-derived", "Extractive reduction", "Scheduled chips remain", "Speaker "]) assert.ok(!ui.includes(text), text);
   assert.ok(/useState<SpeechView \| null>/.test(ui) && !/const \[speechView, setSpeechView\]/.test(ui));
   for (const file of ["public/cases/sim-lap-chole/meta.json", "public/cases/track-a/meta.json", "scripts/generate-cases.mjs"]) assert.ok(!/PSEUDO-LC|PSEUDONYMIZED ·/.test(readFileSync(join(root, file), "utf8")), file);
@@ -689,7 +691,7 @@ check("4 milestones: missing or malformed is none; bad items skipped; sorted; fi
   for (const key of ["lap", "trackA", "tkr"]) assert.ok(Array.isArray(packs[key].milestones), key);
 });
 check("3 source: trace is not clamped, EtCO2 trace and tile exist, film packs get the transcript pane", () => {
-  const ui = readFileSync(join(root, "src/components/or-box.tsx"), "utf8");
+  const ui = uiSource();
   assert.ok(!/Math\.max\(bandY, Math\.min/.test(ui) && !/points\("hr", 56, 84/.test(ui));
   assert.ok(/data-trace="etco2"/.test(ui) && /\["EtCO₂"/.test(ui));
   assert.ok(/timelineOnly \|\| pack\.transcript\?\.length \? <TranscriptPane/.test(ui));
@@ -1242,7 +1244,7 @@ check("V8 case list: private packs in manifest order (by the clock start), label
   }
 });
 check("V9 the viewer reads no pack id: no id in src (except the public default list), check-packs names none", () => {
-  const src = [readFileSync(join(root, "src/components/or-box.tsx"), "utf8"), readFileSync(join(root, "src/app/page.tsx"), "utf8"), readFileSync(join(root, "src/lib/vent.ts"), "utf8")].join("\n");
+  const src = [uiSource(), readFileSync(join(root, "src/app/page.tsx"), "utf8"), readFileSync(join(root, "src/lib/vent.ts"), "utf8")].join("\n");
   assert.ok(!/x7TDbyB4H9FOgRwUZDWl|open-maxfac-hyled|ot3-2026/.test(src));
   assert.ok(!/useState\("sim-lap-chole"\)|readCase\("sim-lap-chole"\)/.test(src), "the first listed pack opens, not a named one");
   const self = readFileSync(join(root, "scripts/check-packs.mjs"), "utf8");
@@ -1363,7 +1365,7 @@ check("NP-6 G7: pack prose that names an alarm loses its bracketed device code, 
   rmSync(proseDir, { recursive: true, force: true });
 });
 check("NP-7 G11 G12: the film cards print no clip source and the film has no caption model line", () => {
-  const src = readFileSync(join(root, "src/components/or-box.tsx"), "utf8");
+  const src = uiSource();
   assert.ok(!/\{clip\.source\}/.test(src), "a clip's source id is not printed");
   assert.ok(!/captionModelLine|data-caption-model/.test(src), "no caption model line");
 });
@@ -1517,13 +1519,13 @@ check("R5-5 the clock total is the patient window (on the table to table empty),
     const on = pack.milestones.find((item) => item.kind === "patient_on_table"); const off = [...pack.milestones].reverse().find((item) => item.kind === "table_empty");
     if (on && off && off.t_rel_ms > on.t_rel_ms) assert.equal(patientWindowMs(pack), off.t_rel_ms - on.t_rel_ms, id); else assert.equal(patientWindowMs(pack), null, id);
   }
-  const src = readFileSync(join(root, "src/components/or-box.tsx"), "utf8");
+  const src = uiSource();
   assert.ok(/timecode\(patientWindowMs\(pack\) \?\? duration\)/.test(src), "the player shows the patient window as its total");
 });
 
 check("R5-6 owner rule: no status phrase is drawn for a fact the pack does not hold (the views omit it)", () => {
   // The waveform strip belongs to another lane; its one overlay line is left out of this check.
-  const text = readFileSync(join(root, "src/components/or-box.tsx"), "utf8").split("\n").filter((line) => !line.includes("bg-black/70 px-2 py-1")).join("\n");
+  const text = uiSource().split("\n").filter((line) => !line.includes("bg-black/70 px-2 py-1")).join("\n");
   for (const phrase of ["Not in this pack", "NONE IN THIS PACK", "none in this pack", "None in pack\"", "No source spans", "No clinical lines in this pack", "Closed captions not in this pack"]) assert.ok(!text.includes(phrase), `or-box.tsx: ${phrase}`);
   assert.ok(!/Nothing in the record|nothing in the record/.test(readFileSync(join(root, "src/components/note-proposals.tsx"), "utf8")));
 });
@@ -1868,7 +1870,7 @@ check("RS12 packs: the risk block can be built for every pack that has rows; inp
   assert.ok(seen >= 1);
 });
 check("RS13 a pack's fill is read by the viewer but never named on screen; meta.fill and meta.anaesthesia are the only new fields", () => {
-  const ui = readFileSync(join(root, "src/components/or-box.tsx"), "utf8");
+  const ui = uiSource();
   assert.ok(!/>[^<>{}]*\bfill\b[^<>{}]*</i.test(ui.slice(ui.indexOf("function RiskBlock"), ui.indexOf("function LastRecorded"))), "no text 'fill' in the block");
   const script = readFileSync(join(root, "scripts/apply-fill.mjs"), "utf8");
   assert.ok(/before-fill/.test(script) && /kind: "fill"/.test(script) && !/unlink|rmSync|rm\(/.test(script), "backup kept, provenance written, nothing deleted");
@@ -2039,7 +2041,7 @@ check("RC3-3 R13 an SpO2 whose pulse is 30+ per minute from the nearest ECG hear
   }
 });
 check("RC3-4 R14 role labels: the three surfaces carry one name each and no T+20 or 02:00; the pack prose is not touched", () => {
-  const ui = readFileSync(join(root, "src/components/or-box.tsx"), "utf8");
+  const ui = uiSource();
   assert.ok(!/T\+20 receive|Night review|PACU · receive|Night · 02:00/.test(ui));
   assert.ok(/const ROLES: Role\[\] = \["Surgeon note", "Handover", "Case history"\]/.test(ui));
 });
