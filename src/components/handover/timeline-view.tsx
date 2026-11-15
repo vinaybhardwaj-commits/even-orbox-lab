@@ -10,7 +10,7 @@ import { stampOf, ventMarks } from "@/lib/handover/facts";
 import { courseOf } from "@/lib/handover/record";
 import { recordV2 } from "@/lib/record-v2";
 import { lineOf, sourceWord, type InterventionGroup } from "@/lib/handover/interventions";
-import { axisOf, channelsOf, clockTicks, monitorAt, type Axis, type Monitor, eventMarks, filmBars, lastAtOrBefore, spokenLines, type Domain, type GivenMark, type Jump } from "@/lib/handover/timeline";
+import { axisOf, channelsOf, clockTicks, monitorAt, type Axis, type Monitor, filmBars, lastAtOrBefore, spokenLines, type Domain, type GivenMark, type Jump } from "@/lib/handover/timeline";
 import { AlarmLane } from "@/components/timeline/alarm-lane";
 import { useStamp } from "@/components/timeline/clock";
 import { valueRange, windowSamples } from "@/components/timeline/trace-window";
@@ -243,12 +243,18 @@ function VentLane({ box, view, pack }: { box: Box; view: View; pack: CasePack })
 
 /** Marks spread over two rows so that two marks less than 11 px apart do not sit on each other. */
 function rowsFor(xs: number[], rowCount: number) {
+  return fan(xs, rowCount).map((place) => place.row);
+}
+
+/** Rows and a sideways shift for marks that share a minute: each keeps its own 11 px so it can be hovered. */
+function fan(xs: number[], rowCount: number): { row: number; dx: number }[] {
   const last = new Array(rowCount).fill(-99);
   return xs.map((x) => {
-    let row = last.findIndex((edge) => x - edge >= 11);
-    if (row < 0) row = last.indexOf(Math.min(...last));
-    last[row] = x;
-    return row;
+    for (let dx = 0; dx < 400; dx += 12) {
+      const row = last.findIndex((edge) => x + dx - edge >= 12);
+      if (row >= 0) { last[row] = x + dx; return { row, dx }; }
+    }
+    return { row: 0, dx: 0 };
   });
 }
 
@@ -258,15 +264,15 @@ function GivenLane({ box, view, marks, onSeek }: { box: Box; view: View; marks: 
   const shown = marks.filter((mark) => mark.t >= view.from && mark.t <= view.to);
   const xs = shown.map((mark) => ax.x(mark.t));
   const rowCount = box.h >= 34 ? 3 : box.h >= 24 ? 2 : 1;
-  const rows = rowsFor(xs, rowCount);
+  const places = fan(xs, rowCount);
   const rowH = (box.h - 4) / rowCount;
   return (
     <svg width={box.w} height={box.h} className="block" data-given-lane>
       {shown.map((mark, i) => (
-        <g key={mark.id} data-given={mark.id} data-group={mark.group} className="cursor-pointer" onPointerDown={(event) => event.stopPropagation()} onClick={() => onSeek(mark.t)}>
+        <g key={mark.id} data-given={mark.id} data-group={mark.group} data-t={Math.round(mark.t)} className="cursor-pointer" onPointerDown={(event) => event.stopPropagation()} onClick={() => onSeek(mark.t)}>
           <title>{`${stamp(mark.t)} ${mark.line}. ${mark.source}`}</title>
-          <rect x={xs[i] - 6} y={2 + rows[i] * rowH} width="12" height={rowH} fill="transparent" />
-          <Glyph group={mark.group} cx={xs[i]} cy={2 + rows[i] * rowH + rowH / 2} />
+          <rect x={xs[i] + places[i].dx - 6} y={2 + places[i].row * rowH} width="12" height={rowH} fill="transparent" />
+          <Glyph group={mark.group} cx={xs[i] + places[i].dx} cy={2 + places[i].row * rowH + rowH / 2} />
         </g>
       ))}
     </svg>
@@ -346,6 +352,8 @@ function RecordLane({ box, view, marks, onSeek }: { box: Box; view: View; marks:
 
 export type TimelineProps = {
   pack: CasePack;
+  /** Blood loss and red cells as the facts state them, one mark at each change. */
+  bloodMarks: GivenMark[];
   /** The monitor rows with the bounds applied (cleanSamples). */
   samples: PhysioSample[];
   domain: Domain;
@@ -368,7 +376,7 @@ function PlotLane({ spec }: { spec: LaneSpec }) {
   return <div ref={ref} data-lane={spec.id} className="relative min-h-0 border-t border-zinc-800/80" style={{ flex: `${spec.weight} 1 0`, minHeight: spec.min }}>{box.w > 0 && spec.draw(box)}</div>;
 }
 
-export function TimelineView({ pack, samples, domain, jumps, cursor, scale, onScale, onCursor, onJump, playing, onPlay, onOpenFilm }: TimelineProps) {
+export function TimelineView({ pack, bloodMarks, samples, domain, jumps, cursor, scale, onScale, onCursor, onJump, playing, onPlay, onOpenFilm }: TimelineProps) {
   const stamp = useStamp();
   const view: View = scale === "stay" && domain.stay ? domain.stay : { from: domain.from, to: domain.to };
   const [plotRef, plot] = useBox<HTMLDivElement>();
@@ -376,7 +384,11 @@ export function TimelineView({ pack, samples, domain, jumps, cursor, scale, onSc
   const dragging = useRef(false);
   const channels = useMemo(() => channelsOf(samples), [samples]);
   const rows = useMemo(() => samples.map((row) => (row.hr === null && row.pulse !== null ? { ...row, hr: row.pulse } : row)), [samples]);
-  const given = useMemo<GivenMark[]>(() => (pack.interventions?.length ? pack.interventions.map((item) => ({ id: item.id, t: item.t_rel_ms, group: item.group, line: lineOf(item), source: sourceWord(item.source) })) : eventMarks(pack)), [pack]);
+  // The lane: the items of the interventions file, but blood loss and red cells from the facts (a mark at each time the fact changes), so the lane, the column and the summary say one thing.
+  const given = useMemo<GivenMark[]>(() => [
+    ...(pack.interventions ?? []).filter((item) => !((item.group === "loss" && /blood loss/i.test(item.entry.replace(/_/g, " "))) || (item.group === "blood" && /red cells/i.test(item.entry.replace(/_/g, " "))))).map((item) => ({ id: item.id, t: item.t_rel_ms, group: item.group, line: lineOf(item), source: sourceWord(item.source) })),
+    ...bloodMarks,
+  ].sort((a, b) => a.t - b.t), [pack, bloodMarks]);
   const heard = useMemo(() => spokenLines(pack).map((line) => line.t_rel_ms), [pack]);
   const films = useMemo(() => filmBars(pack), [pack]);
   const record = useMemo(() => recordMarks(pack, view), [pack, view.from, view.to]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -395,7 +407,16 @@ export function TimelineView({ pack, samples, domain, jumps, cursor, scale, onSc
   if (given.some((mark) => inView(mark.t))) lanes.push({ id: "given", label: "Given and lost", weight: 1.3, min: 22, draw: (box) => <GivenLane box={box} view={view} marks={given} onSeek={onCursor} /> });
   const alarms = pack.alarms.filter((alarm) => alarm.t_start >= domain.from && alarm.t_start <= domain.to);
   if (alarms.length) {
-    lanes.push({ id: "alarms", label: "Alarms", weight: 0.9, min: 16, draw: () => <div className="absolute inset-y-0" style={{ left: ax.x(domain.from), width: Math.max(1, ax.x(domain.to) - ax.x(domain.from)) }}><AlarmLane lane={{ label: "ALARMS", color: "bg-rose-300", alarms, items: alarms }} duration={Math.max(1, domain.to - domain.from)} from={domain.from} playhead={cursor} onSeek={onCursor} heightClass="h-full" float cursor={false} compact /></div> });
+    // The lane shows what the cursor has reached: alarms that began are clipped at the cursor (no end, no length before its time) and counted up to the cursor;
+    // those still to come are plain dim ticks with no number.
+    const began = alarms.filter((alarm) => alarm.t_start <= cursor).map((alarm) => (alarm.t_end > cursor || alarm.still_active ? { ...alarm, t_end: cursor, still_active: false } : alarm));
+    const ahead = alarms.filter((alarm) => alarm.t_start > cursor);
+    lanes.push({ id: "alarms", label: "Alarms", weight: 0.9, min: 16, draw: () => (
+      <div className="absolute inset-y-0" style={{ left: ax.x(domain.from), width: Math.max(1, ax.x(domain.to) - ax.x(domain.from)) }}>
+        <AlarmLane lane={{ label: "ALARMS", color: "bg-rose-300", alarms: began, items: began }} duration={Math.max(1, domain.to - domain.from)} from={domain.from} playhead={cursor} onSeek={onCursor} heightClass="h-full" float cursor={false} compact />
+        {ahead.map((alarm) => <span key={alarm.id} data-alarm-ahead className="pointer-events-none absolute top-1 h-[10px] w-[3px] bg-zinc-600" style={{ left: `${((alarm.t_start - domain.from) / Math.max(1, domain.to - domain.from)) * 100}%` }} />)}
+      </div>
+    ) });
   }
   if (heard.some(inView)) lanes.push({ id: "heard", label: "Heard in the room", weight: 0.8, min: 10, draw: (box) => <HeardLane box={box} view={view} times={heard} /> });
   if (films.some((bar) => bar.t_end > view.from && bar.t_start < view.to)) lanes.push({ id: "film", label: "Film", weight: 0.8, min: 14, draw: (box) => <FilmLane box={box} view={view} bars={films} onOpen={onOpenFilm} /> });
@@ -486,7 +507,7 @@ export function TimelineView({ pack, samples, domain, jumps, cursor, scale, onSc
             })}
           </div>
           <div style={{ height: AXIS_H }} className="relative shrink-0 overflow-hidden border-b border-zinc-800" data-axis>
-            {ticks.filter((tick) => x(tick.t) >= 16 && x(tick.t) <= plot.w - 16).map((tick) => (
+            {ticks.filter((tick) => { const half = ((tick.day ? tick.day.length + 1 : 0) + tick.label.length) * 2.8 + 4; const px = x(tick.t); return px - half >= 2 && px + half <= plot.w - 2 && ax.breaks.every((b) => px + half < b - 4 || px - half > b + 4); }).map((tick) => (
               <span key={tick.t} data-tick={tick.t} className="absolute top-0 -translate-x-1/2 whitespace-nowrap font-mono text-[9px] leading-[13px] text-zinc-400" style={{ left: x(tick.t) }}>{tick.day ? `${tick.day} ${tick.label}` : tick.label}</span>
             ))}
           </div>

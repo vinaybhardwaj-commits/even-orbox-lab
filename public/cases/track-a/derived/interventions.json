@@ -4,40 +4,11 @@
     "t": "2026-08-18T08:12:00Z",
     "group": "technique",
     "entry": "general",
+    "text": "Started before this record",
     "source": "log"
   },
   {
     "id": "iv-002",
-    "t": "2026-08-18T08:12:05Z",
-    "group": "drug",
-    "entry": "induction_agent",
-    "name": "propofol",
-    "dose": 140,
-    "unit": "mg",
-    "source": "log"
-  },
-  {
-    "id": "iv-003",
-    "t": "2026-08-18T08:12:10Z",
-    "group": "drug",
-    "entry": "opioid",
-    "name": "fentanyl",
-    "dose": 100,
-    "unit": "mcg",
-    "source": "log"
-  },
-  {
-    "id": "iv-004",
-    "t": "2026-08-18T08:12:20Z",
-    "group": "drug",
-    "entry": "relaxant",
-    "name": "atracurium",
-    "dose": 35,
-    "unit": "mg",
-    "source": "log"
-  },
-  {
-    "id": "iv-005",
     "t": "2026-08-18T08:12:30Z",
     "group": "fluid",
     "entry": "crystalloid",
@@ -46,24 +17,7 @@
     "source": "log"
   },
   {
-    "id": "iv-006",
-    "t": "2026-08-18T08:13:00Z",
-    "group": "airway",
-    "entry": "intubation",
-    "source": "log"
-  },
-  {
-    "id": "iv-007",
-    "t": "2026-08-18T08:13:30Z",
-    "group": "drug",
-    "entry": "antibiotic",
-    "name": "cefuroxime",
-    "dose": 1500,
-    "unit": "mg",
-    "source": "log"
-  },
-  {
-    "id": "iv-008",
+    "id": "iv-003",
     "t": "2026-08-18T08:57:00Z",
     "group": "fluid",
     "entry": "crystalloid",
@@ -72,7 +26,7 @@
     "source": "log"
   },
   {
-    "id": "iv-009",
+    "id": "iv-004",
     "t": "2026-08-18T08:57:00Z",
     "group": "loss",
     "entry": "urine_output",
@@ -80,7 +34,7 @@
     "source": "log"
   },
   {
-    "id": "iv-010",
+    "id": "iv-005",
     "t": "2026-08-18T09:02:00Z",
     "group": "drug",
     "entry": "relaxant",
@@ -90,7 +44,7 @@
     "source": "log"
   },
   {
-    "id": "iv-011",
+    "id": "iv-006",
     "t": "2026-08-18T09:22:00Z",
     "group": "drug",
     "entry": "opioid",
@@ -100,7 +54,7 @@
     "source": "log"
   },
   {
-    "id": "iv-012",
+    "id": "iv-007",
     "t": "2026-08-18T09:27:00Z",
     "group": "drug",
     "entry": "antiemetic",
@@ -110,7 +64,7 @@
     "source": "log"
   },
   {
-    "id": "iv-013",
+    "id": "iv-008",
     "t": "2026-08-18T09:37:00Z",
     "group": "loss",
     "entry": "urine_output",
@@ -118,7 +72,7 @@
     "source": "log"
   },
   {
-    "id": "iv-014",
+    "id": "iv-009",
     "t": "2026-08-18T09:38:00Z",
     "group": "drug",
     "entry": "reversal",
@@ -128,7 +82,7 @@
     "source": "log"
   },
   {
-    "id": "iv-015",
+    "id": "iv-010",
     "t": "2026-08-18T09:38:00Z",
     "group": "drug",
     "entry": "anticholinergic",
@@ -138,7 +92,7 @@
     "source": "log"
   },
   {
-    "id": "iv-016",
+    "id": "iv-011",
     "t": "2026-08-18T09:40:00Z",
     "group": "airway",
     "entry": "extubation",

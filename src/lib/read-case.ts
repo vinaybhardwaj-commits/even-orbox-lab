@@ -577,6 +577,7 @@ export async function readCase(caseId: string): Promise<CasePack> {
     deviceStates: parseDeviceStates(devicesText),
     milestones: parseMilestones(milestonesText),
     interventions: parseInterventions(interventionsText, manifest.clock.t0),
+    hasWaves: await exists(join(base, "tracks", "waves", "index.json")),
     noteSeed: parseNoteSeed(noteSeedText, { lineIds: new Set((transcript ?? []).map((line) => line.id)), durationMs: manifest.clock.duration_ms }),
     familySummary: familySummary?.trim() ?? "Not in this record.",
     captions,

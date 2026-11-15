@@ -12,7 +12,7 @@ const upper = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 /** A text as one clause: no end mark, no sentence break, no semicolon inside. */
 const plain = (text: string) => text.replace(/[.;:\s]+$/, "").replace(/[.;]\s+/g, ", ");
 /** What the screen shows about the record or the data is not said about the patient. */
-const aboutRecord = /\b(?:export|physio-only|monitor capture|record|data)\b/i;
+export const aboutRecord = /\b(?:export|physio-only|monitor capture|record|data)\b/i;
 
 /** All the parts in one sentence of 20 words or fewer, or null. */
 function fitAll(parts: string[]): string | null {
@@ -44,16 +44,18 @@ export function ruleSummary(facts: HandoverFacts, clock: (t: number) => string, 
   const tile = (label: string) => (z3?.off ? z3.off.tiles : z3?.tiles ?? []).find((item) => item.label === label)?.value ?? null;
   const out: (string | null)[] = [];
 
-  // 1. Patient and operation.
+  // 1. Patient and operation: always the first sentence. A long operation is cut at a word boundary, never dropped; a pack with no operation says who and how long the monitor ran.
   const sex = /^(?:m|male|man)$/i.test(z1.sex ?? "") ? "man" : /^(?:f|female|woman)$/i.test(z1.sex ?? "") ? "woman" : "patient";
-  const who = z1.age !== null ? `${z1.age}-year-old ${sex}` : z1.sex ? "" : "";
-  const operation = aboutRecord.test(z1.operation) ? "" : z1.operation;
+  const who = z1.age !== null ? `${z1.age}-year-old ${sex}` : z1.sex && sex !== "patient" ? sex : "";
+  const operation = aboutRecord.test(z1.operation) ? "" : plain(z1.operation).split(/\s+/).slice(0, 12).join(" ");
   const place = z1.where ? `now in ${z1.where}` : "";
   const opDate = `${operation}${operation && context.date ? ` on ${context.date}` : ""}`;
-  // After theatre the place stays and the operation gives way when the sentence is too long.
-  out.push(after
-    ? fitAll([who, opDate, place].filter(Boolean)) ?? fitAll([who, operation, place].filter(Boolean)) ?? fitAll([who, place].filter(Boolean)) ?? fit([who, opDate].filter(Boolean))
-    : fit([who, operation, z1.minutes !== null ? `${z1.minutes} minutes on the table` : ""].filter(Boolean)));
+  const minutes = z1.minutes !== null ? `${z1.minutes} minutes on the table` : z1.monitorMinutes !== null ? `${z1.monitorMinutes} minutes of monitor record` : "";
+  const label = !who && !operation && z1.patient && z1.patient.length <= 24 ? z1.patient : "";
+  const first = after
+    ? fitAll([who || label, opDate, place].filter(Boolean)) ?? fitAll([who || label, operation, place].filter(Boolean)) ?? fitAll([who || label, place].filter(Boolean)) ?? fit([who || label, opDate].filter(Boolean))
+    : fit([who || label, operation, minutes].filter(Boolean));
+  out.push(first ?? "A patient in theatre.");
 
   // 2. Airway and breathing.
   if (z3?.off) out.push(fit([`Off the ventilator since ${z3.off.sinceClock}`]));

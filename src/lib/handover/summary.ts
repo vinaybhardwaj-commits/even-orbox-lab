@@ -3,7 +3,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import * as answer from "@/lib/note-agent/answer";
-import { checkedSentences, isSummaryText, SUMMARY_CODE, SUMMARY_RULES } from "@/lib/summary-rules";
+import { checkedSentences, isSummaryText, sentencesOf, SUMMARY_CODE, SUMMARY_RULES } from "@/lib/summary-rules";
 import { refusal } from "./summary-guard";
 
 // The role summary: at most four sentences, written by the model from the zone facts. Every figure in it must be a figure of the facts.
@@ -30,9 +30,21 @@ const noSemicolon = (sentence: string): string[] => {
 
 /** The sentences of the model text that pass: one to four, words only, short, active, no hedge word, no semicolon, every figure one of the facts' figures, no zero. */
 export const checkSummary = (raw: string, facts: unknown): string[] => {
-  const kept = checkedSentences(raw, JSON.stringify(facts), 12).flatMap(noSemicolon).slice(0, MAX_SENTENCES);
-  const fired = (facts as { watch_and_plan?: { warning_lines?: unknown } } | null)?.watch_and_plan?.warning_lines;
-  // A summary that talks of a missing value, of the record, or gives an instruction no fired warning line gave is refused as a whole: the screen then reads the rule summary.
+  const text = raw.trim();
+  // A reply that was cut, has more than four sentences or a semicolon is refused whole.
+  if (!/[.!?]$/.test(text) || text.includes(";")) return [];
+  const asked = sentencesOf(text);
+  const kept = checkedSentences(text, JSON.stringify(facts), 12).flatMap(noSemicolon);
+  // Every sentence must pass: one that fails the rules (a figure not in the facts, a hedge, a passive, a zero) refuses the whole reply.
+  if (!kept.length || kept.length < asked.length || kept.length > MAX_SENTENCES) return [];
+  const record = facts as { watch_and_plan?: { warning_lines?: unknown }; patient_and_operation?: { age_years?: unknown; operation?: unknown } } | null;
+  // The summary opens with the patient and the operation.
+  const age = record?.patient_and_operation?.age_years;
+  const operation = typeof record?.patient_and_operation?.operation === "string" ? record.patient_and_operation.operation.toLowerCase().split(/\W+/).filter((word) => word.length > 3)[0] : null;
+  const opens = (typeof age === "number" && new RegExp(`\\b${age}\\b`).test(kept[0])) || (operation !== null && kept[0].toLowerCase().includes(operation));
+  if (!opens) return [];
+  const fired = record?.watch_and_plan?.warning_lines;
+  // Talk of a missing value or the record, and an instruction no fired warning line gave, refuse the whole reply: the screen then reads the rule summary.
   return refusal(kept, Array.isArray(fired) ? fired.filter((line): line is string => typeof line === "string") : []) === null ? kept : [];
 };
 

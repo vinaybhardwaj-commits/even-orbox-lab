@@ -25,8 +25,8 @@ const SIX = [...PRIVATE, ...PUBLIC];
 const casesRoot = process.env.HANDOVER_CASES_DIR ?? join(homedir(), "eta-data/orbox-staging/demo-three/cases");
 const publicRoot = join(process.cwd(), "public/cases");
 const MODEL = process.env.HANDOVER_MODEL === "1";
-/** Parts to run: W the old walk, M the monitor against the csv, B the browser, Z zones gutter fold, I interventions, R R63, S the model summary. */
-const RUN = new Set((process.env.HANDOVER_PARTS ?? "W,M,B,Z,I,R,S").split(","));
+/** Parts to run: E every minute of every case (H1 to H9, H11), W the old walk, M the monitor against the csv, B the browser, Z zones gutter fold, I interventions, R R63, S the model summary. */
+const RUN = new Set((process.env.HANDOVER_PARTS ?? "W,M,E,B,Z,I,R,S").split(","));
 
 const servers = [];
 const dirs = [];
@@ -58,11 +58,9 @@ if (shots) mkdirSync(shots, { recursive: true });
 
 // ---- what the files hold -----------------------------------------------------------------------------------------------------------------------------
 const caseDir = (id) => (PUBLIC.includes(id) ? join(publicRoot, id) : join(casesRoot, id));
-const BOUNDS = { spo2: [50, 100], hr: [30, 250], pulse: [30, 250], etco2: [10, 100], rr: [4, 60], nibpSys: [50, 260], nibpDia: [20, 160], sys: [40, 260], dia: [15, 140], map: [25, 170] };
-const within = (v, [lo, hi]) => v != null && v >= lo && v <= hi;
 const roundMap = (sys, dia) => Math.round((sys + 2 * dia) / 3);
 
-/** tracks/physio.csv as rows of numbers (null for an empty cell), with the pack's bounds applied the way src/lib/vitals.ts applies them. */
+/** tracks/physio.csv as rows of numbers (null for an empty cell): what the monitor recorded, no bound hides a value (H11). */
 function readPhysio(id) {
   const [head, ...lines] = readFileSync(join(caseDir(id), "tracks/physio.csv"), "utf8").trim().split("\n");
   const cols = head.split(",");
@@ -73,21 +71,14 @@ function readPhysio(id) {
     return row;
   });
   raw.sort((a, b) => a.t_rel_ms - b.t_rel_ms);
-  const rows = raw.map((s) => {
-    const pulseBad = s.pulse != null && !within(s.pulse, BOUNDS.pulse);
-    const art = s.abp_sys != null && s.abp_dia != null && within(s.abp_sys, BOUNDS.sys) && within(s.abp_dia, BOUNDS.dia) && s.abp_dia < s.abp_sys && (s.abp_map == null || within(s.abp_map, BOUNDS.map)) ? { sys: s.abp_sys, dia: s.abp_dia, map: s.abp_map ?? roundMap(s.abp_sys, s.abp_dia) } : null;
-    const cuff = s.nibp_sys != null && s.nibp_dia != null && within(s.nibp_sys, BOUNDS.nibpSys) && within(s.nibp_dia, BOUNDS.nibpDia) && s.nibp_dia < s.nibp_sys ? { sys: s.nibp_sys, dia: s.nibp_dia, map: s.nibp_map ?? roundMap(s.nibp_sys, s.nibp_dia) } : null;
-    return { t: s.t_rel_ms, hr: within(s.hr, BOUNDS.hr) ? s.hr : null, pulse: within(s.pulse, BOUNDS.pulse) ? s.pulse : null, spo2: !pulseBad && within(s.spo2, BOUNDS.spo2) ? s.spo2 : null, etco2: within(s.etco2, BOUNDS.etco2) ? s.etco2 : null, rr: within(s.rr, BOUNDS.rr) ? s.rr : null, pi: s.pi ?? null, art, cuff };
+  return raw.map((s) => {
+    const standby = String(s.vent_state ?? "").toLowerCase() === "standby" || s.vent_mode === "Standby";
+    return {
+      t: s.t_rel_ms, hr: s.hr ?? null, pulse: s.pulse ?? null, spo2: s.spo2 ?? null, etco2: standby ? null : s.etco2 ?? null, rr: s.rr ?? null, pi: s.pi ?? null,
+      art: s.abp_sys != null && s.abp_dia != null ? { sys: s.abp_sys, dia: s.abp_dia, map: s.abp_map ?? roundMap(s.abp_sys, s.abp_dia) } : null,
+      cuff: s.nibp_sys != null && s.nibp_dia != null ? { sys: s.nibp_sys, dia: s.nibp_dia, map: s.nibp_map ?? roundMap(s.nibp_sys, s.nibp_dia) } : null,
+    };
   });
-  const beats = rows.filter((row) => row.hr != null);
-  let at = 0;
-  for (const row of rows) {
-    if (row.spo2 == null || row.pulse == null || !beats.length) continue;
-    while (at + 1 < beats.length && Math.abs(beats[at + 1].t - row.t) <= Math.abs(beats[at].t - row.t)) at += 1;
-    while (at > 0 && Math.abs(beats[at - 1].t - row.t) < Math.abs(beats[at].t - row.t)) at -= 1;
-    if (Math.abs(beats[at].t - row.t) <= 60000 && Math.abs(beats[at].hr - row.pulse) > 30) row.spo2 = null;
-  }
-  return rows;
 }
 /** The numbers the monitor column must show at `t`: the latest value of each, none older than 30 s; the cuff up to 20 minutes when no arterial pressure is read. */
 function expectedMonitor(rows, t) {
@@ -161,19 +152,27 @@ const shownMonitor = (page) => page.evaluate(() => {
   const sub = document.querySelector('[data-number="pressure"] [data-number-sub]')?.textContent ?? "";
   return { hr: read("hr"), pressure: read("pressure"), map: /MAP (\d+)/.exec(sub)?.[1] ?? null, nibpMin: /NIBP (\d+) min/.exec(label)?.[1] ?? null, spo2: read("spo2"), etco2: read("etco2"), rr: read("rr"), pi: read("pi"), has: Object.fromEntries(["hr", "pressure", "spo2", "etco2", "rr", "pi"].map((id) => [id, document.querySelector(`[data-number="${id}"]`) !== null])) };
 });
-/** The monitor column against the csv at the cursor. Returns the cursor read. */
+/** The monitor column against the csv at the cursor. A number in the file that is missing on the screen fails (EtCO2 aside while the patient is off the ventilator). Returns the cursor read. */
 async function checkMonitor(page, rows, where) {
   const cursor = await cursorOf(page);
   const want = expectedMonitor(rows, cursor);
   const got = await shownMonitor(page);
+  const off = (await page.locator("[data-off-ventilator]").count()) > 0;
+  const columnDrawn = (await page.locator('[data-zone="monitor"]').count()) > 0;
   const same = (shown, expected, name) => { if ((shown ?? null) !== (expected === null ? null : String(expected))) fail(where, `${name} shows ${shown}, tracks/physio.csv gives ${expected} at ${cursor}`); };
+  if (!columnDrawn) { if (want.hr !== null || want.pressure !== null) fail(where, `the monitor column is not drawn while tracks/physio.csv holds numbers at ${cursor}`); return cursor; }
+  const cell = (key, value, name) => { if (value !== null && !got.has[key]) fail(where, `${name} is in tracks/physio.csv at ${cursor} and the screen has no place for it`); };
+  cell("hr", want.hr, "heart rate"); cell("spo2", want.spo2, "SpO₂"); cell("rr", want.rr, "respiratory rate"); cell("pi", want.pi, "PI");
+  if (want.etco2 !== null && !off) cell("etco2", want.etco2, "EtCO₂");
+  if (want.pressure !== null || want.nibp !== null) cell("pressure", want.pressure ?? want.nibp, "pressure");
   if (got.has.hr) same(got.hr, want.hr, "heart rate");
   if (got.has.pressure) {
     if (want.pressure !== null) { same(got.pressure, want.pressure, "pressure"); same(got.map, want.map, "MAP"); }
     else if (want.nibp) { same(got.pressure, want.nibp.text, "cuff pressure"); same(got.map, want.nibp.map, "cuff MAP"); same(got.nibpMin, want.nibp.min, "cuff age"); }
     else same(got.pressure, null, "pressure");
   }
-  for (const key of ["spo2", "etco2", "rr", "pi"]) if (got.has[key]) same(got[key], want[key], key);
+  for (const key of ["spo2", "rr", "pi"]) if (got.has[key]) same(got[key], want[key], key);
+  if (got.has.etco2 && !off) same(got.etco2, want.etco2, "etco2");
   return cursor;
 }
 
@@ -583,6 +582,138 @@ for (const id of RUN.has("M") ? SIX : []) {
 }
 
 // =====================================================================================================================================================
+// E  every minute of every case: the cursor goes through the theatre one minute at a time (and through the stay in ten points). At each stop:
+//    H1 no alarm end or length before its time, H2 the stage, H3 nothing planned shown as given, H5 a summary that opens with the patient, H7 the lowest values stay,
+//    H8 the lane, the column and the summary say one blood loss and one red-cell figure, H11 every number of the file is on the screen, A2 no 404 but a missing wave minute.
+// =====================================================================================================================================================
+const notFound = [];
+page.on("response", (response) => { if (response.status() === 404 && !/\/waves\/[a-z0-9_]+\/\d+/i.test(response.url())) notFound.push(response.url()); });
+for (const id of RUN.has("E") ? SIX : []) {
+  notFound.length = 0;
+  await openCase(page, id);
+  const rows = readPhysio(id);
+  const pack = await packOf(page, base, id);
+  const t0 = pack.manifest.clock.t0;
+  const left = pack.milestones.find((m) => m.kind === "table_empty")?.t_rel_ms ?? pack.physio.at(-1).t;
+  const hasOn = pack.milestones.some((m) => m.kind === "patient_on_table");
+  const firstRow = pack.milestones.find((m) => m.kind === "patient_on_table")?.t_rel_ms ?? pack.physio[0].t;
+  const items = pack.interventions ?? [];
+  const opWord = (/\b(?:export|physio-only)\b/i.test(pack.meta.procedure ?? "") ? "" : (pack.meta.procedure ?? "").toLowerCase().split(/\W+/).find((w) => w.length > 3)) ?? "";
+  const clockOf = (ms) => stampOf(t0, ms).slice(-5);
+  const secOf = (ms) => { const d = new Date(Date.parse(t0) + ms); const zone = /([+-])(\d\d):?(\d\d)$/.exec(t0); const off = zone ? (zone[1] === "-" ? -1 : 1) * (Number(zone[2]) * 60 + Number(zone[3])) * 60000 : 0; const x = new Date(d.getTime() + off); const p2 = (v) => String(v).padStart(2, "0"); return `${p2(x.getUTCHours())}:${p2(x.getUTCMinutes())}:${p2(x.getUTCSeconds())}`; };
+  await page.locator('[data-scale-option="theatre"]').click().catch(() => undefined);
+  await chip(page, "start");
+  await page.locator("[data-plot]").focus();
+  const seen = { map: false, hr: false };
+  let steps = 0;
+  for (let ms = await cursorOf(page); ms <= left + 1; ms = await cursorOf(page)) {
+    const where = `${id} E at ${(ms / 60000).toFixed(0)} min`;
+    steps += 1;
+    const read = await page.evaluate(() => {
+      const txt = (sel) => document.querySelector(sel)?.textContent?.replace(/\s+/g, " ").trim() ?? null;
+      const cursorX = Number(document.querySelector("[data-cursor-line]").getAttribute("x1"));
+      const plotLeft = document.querySelector("[data-plot]").getBoundingClientRect().left;
+      return {
+        stage: txt('[data-z1="stage"]'),
+        around: [...document.querySelectorAll("[data-around]")].map((el) => ({ kind: el.getAttribute("data-around"), text: el.lastElementChild.textContent.trim() })),
+        bubbles: [...document.querySelectorAll("[data-lane=alarms] [data-alarm-cluster]")].map((el) => ({ n: Number(el.getAttribute("data-alarm-cluster")), x: el.getBoundingClientRect().left - plotLeft })),
+        cursorX,
+        bars: [...document.querySelectorAll("[data-lane=alarms] [data-alarm-mark]")].map((el) => ({ right: el.getBoundingClientRect().right - plotLeft })),
+        summary: txt("[data-summary]"),
+        given: document.querySelector('[data-zone="given"]')?.innerText ?? "",
+        last: [...document.querySelectorAll('[data-z5] [data-row="last"]')].map((row) => ({ time: row.firstElementChild.textContent, text: row.lastElementChild.textContent })),
+        loss: document.querySelector('[data-row="blood-loss"]')?.textContent ?? null,
+        blood: document.querySelector('[data-row="blood"]')?.textContent ?? null,
+        marks: [...document.querySelectorAll("[data-given]")].map((el) => ({ group: el.getAttribute("data-group"), t: Number(el.getAttribute("data-t")), title: el.querySelector("title")?.textContent ?? "" })),
+        lowMap: document.querySelector("[data-z4=lowest-map]") !== null, lowHr: document.querySelector("[data-z4=lowest-rate]") !== null,
+        now: Number(document.querySelector("[data-handover]").getAttribute("data-now")),
+        zones: Object.fromEntries([...document.querySelectorAll("[data-zone]")].map((z) => [z.getAttribute("data-zone"), z.innerText])),
+      };
+    });
+    // The old rule at every minute: nothing on the screen is later than the cursor, and the hospital OT note's figure is not there before case end.
+    {
+      const nowClock = clockMinutes(t0, ms);
+      const dayStart = clockMinutes(t0, 0);
+      for (const [zone, text] of Object.entries(read.zones)) {
+        if (zone === "Z2" || zone === "course" || zone === "timeline") continue;
+        for (const [, hh, mm] of text.matchAll(/(?<![\d.])(\d\d):(\d\d)(?![\d.])/g)) {
+          let m = Number(hh) * 60 + Number(mm);
+          while (m < dayStart - 5) m += 1440;
+          if (m > nowClock + 1) fail(where, `${zone} shows ${hh}:${mm}, later than the cursor`);
+        }
+      }
+      if (ms < left) for (const final of [pack.meta.record?.ebl_ml, pack.meta.record?.ot_note?.ebl_ml].filter((v) => typeof v === "number")) {
+        const spoken = (pack.noteSeed?.items ?? []).some((i) => i.slot === "blood_loss" && i.source === "heard" && i.t_rel_ms <= ms && new RegExp(`\\b${final}\\b`).test(`${i.value ?? ""} ${i.text}`));
+        if (!spoken && new RegExp(`\\b${final} ?mL`).test(Object.entries(read.zones).filter(([z]) => z !== "timeline").map(([, x]) => x).join("\n"))) fail(where, `the final blood loss ${final} mL is on the screen before case end`);
+      }
+    }
+    // H1: nothing about an alarm's end or length before its time.
+    const nowSec = secOf(ms);
+    for (const line of read.around) {
+      for (const m of line.text.matchAll(/\b(\d\d:\d\d:\d\d)\b/g)) if (m[1] > nowSec && nowSec > "02:00:00") fail(where, `H1 "Around this time" names ${m[1]}, later than the cursor: "${line.text.slice(0, 70)}"`);
+      if (line.kind === "alarm") {
+        if (/from \d\d:\d\d|priority/.test(line.text)) fail(where, `H1 a raw alarm line: "${line.text}"`);
+        const n = /(\d+) alarms, longest (\d+) s/.exec(line.text);
+        const ended = pack.alarms.filter((a) => a.t_end <= ms && a.t_end >= ms - 180000 && !a.still_active);
+        if (n && (Number(n[1]) > ended.length || Number(n[2]) > Math.max(...ended.map((a) => Math.round((a.t_end - a.t_start) / 1000)), 0))) fail(where, `H1 "${line.text}" counts more than the alarms that had ended`);
+        const since = /active since (\d\d:\d\d:\d\d)/.exec(line.text);
+        if (since && !pack.alarms.some((a) => secOf(a.t_start) === since[1] && (a.t_end > ms || a.still_active))) fail(where, `H1 "${line.text}" has no running alarm behind it`);
+        if (!since && !n && !/^[^,]+, \d+ s$/.test(line.text)) fail(where, `H1 an alarm line of no known shape: "${line.text}"`);
+      }
+    }
+    for (const b of read.bubbles) if (b.x > read.cursorX + 1) fail(where, `H1 an alarm count bubble (${b.n}) stands after the cursor`);
+    for (const b of read.bars) if (b.right > read.cursorX + 4) fail(where, "H1 an alarm bar reaches past the cursor");
+    // H2: the stage.
+    if (read.stage && ms >= firstRow && /^Before theatre/.test(read.stage)) fail(where, `H2 "${read.stage}" after the first monitor row`);
+    if (ms < firstRow - 1 && !/^Before theatre/.test(read.stage ?? "")) fail(where, `H2 "${read.stage}" before the first monitor row`);
+    if (!hasOn && ms >= firstRow && !/^In theatre/.test(read.stage ?? "") && ms < left) fail(where, `H2 a pack with no table-on time says "${read.stage}"`);
+    // H3: nothing planned is given; the last items are items of the file.
+    if (/would be|to be given|will be given|planned/i.test(read.given)) fail(where, `H3 the given column holds a planned or future line: "${read.given.slice(0, 80)}"`);
+    if (!items.length && read.last.length) fail(where, "H3 last items with no interventions file");
+    for (const row of read.last) if (!items.some((i) => clockOf(i.t_rel_ms) === row.time && i.t_rel_ms <= ms)) fail(where, `H3 a last item "${row.text.slice(0, 40)}" at ${row.time} is no item of the file up to the cursor`);
+    // H5: the summary is never empty and opens with the patient and the operation.
+    if (!read.summary) fail(where, "H5 the summary is empty");
+    else {
+      const first = read.summary.split(/(?<=[.!?])\s+/)[0];
+      const ok = /\d+-year-old/.test(first) || (opWord && first.toLowerCase().includes(opWord)) || (!opWord && /minutes of monitor record/.test(first));
+      if (!ok) fail(where, `H5 the summary does not open with the patient and the operation: "${first.slice(0, 70)}"`);
+    }
+    // H7: the lowest values stay from their first value to the end.
+    if (read.lowMap) seen.map = true; else if (seen.map) fail(where, "H7 the lowest MAP left the screen");
+    if (read.lowHr) seen.hr = true; else if (seen.hr) fail(where, "H7 the lowest heart rate left the screen");
+    // H8: the lane, the column and the summary say one blood loss and one red-cell figure.
+    const lane = (group) => [...read.marks].filter((m) => m.group === group && m.t <= ms && /^\d\d:\d\d (Blood loss|Red cells given) /.test(m.title)).sort((a, b) => a.t - b.t).at(-1)?.title ?? null;
+    const laneLoss = /Blood loss (\d+) mL/.exec(lane("loss") ?? "")?.[1] ?? null;
+    const laneBlood = /Red cells given (\d+) units?/.exec(lane("blood") ?? "")?.[1] ?? null;
+    const colLoss = /(\d+) mL/.exec(read.loss ?? "")?.[1] ?? null;
+    const colBlood = /(\d+) units?/.exec(read.blood ?? "")?.[1] ?? null;
+    if (laneLoss !== colLoss) fail(where, `H8 the lane says blood loss ${laneLoss}, the column ${colLoss}`);
+    if (laneBlood !== colBlood) fail(where, `H8 the lane says red cells ${laneBlood}, the column ${colBlood}`);
+    const sumLoss = /blood loss (\d+) mL/i.exec(read.summary ?? "")?.[1] ?? null;
+    const sumBlood = /(\d+) units? of red cells/i.exec(read.summary ?? "")?.[1] ?? null;
+    if (sumLoss !== colLoss) fail(where, `H8 the summary says blood loss ${sumLoss}, the column ${colLoss}`);
+    if (sumBlood !== colBlood) fail(where, `H8 the summary says red cells ${sumBlood}, the column ${colBlood}`);
+    if (colLoss !== null && (await page.locator("[data-trigger=T4]").count()) !== (Number(colLoss) > 1000 && !((pack.meta.record?.age_years ?? 99) < 16) ? 1 : 0) && !/\b([0-9]|1[0-5])\s*(?:y|yrs?|years?)?\s*[\/,]?\s*(?:m|f)\b/i.test(pack.meta.patient ?? "")) fail(where, `H8 Watch for and the column disagree about a blood loss of ${colLoss} mL`);
+    // H11: every number of the file is on the screen.
+    await checkMonitor(page, rows, where);
+    if (read.now !== ms) fail(where, `the facts are at ${read.now}, the cursor at ${ms}`);
+    if (ms >= left) break;
+    await page.keyboard.press("ArrowRight");
+    await settle(page);
+  }
+  if (!steps) fail(`${id} E`, "no minute was visited");
+  // After theatre: at the latest time the summary is not empty, no alarm runs, the stage names the ward.
+  if (await page.locator('[data-jump="handover"]').count()) {
+    await chip(page, "handover");
+    const at = await page.evaluate(() => ({ stage: document.querySelector('[data-z1="stage"]')?.textContent ?? "", summary: document.querySelector("[data-summary]")?.textContent ?? "", alarms: document.querySelectorAll("[data-around=alarm]").length }));
+    if (!/^After theatre/.test(at.stage)) fail(`${id} E`, `after theatre the stage reads "${at.stage}"`);
+    if (!at.summary) fail(`${id} E`, "H5 no summary after theatre");
+    if (at.alarms) fail(`${id} E`, "an alarm line after theatre");
+  }
+  for (const url of notFound) fail(`${id} A2`, `a 404 on ${url}`);
+}
+
+// =====================================================================================================================================================
 // B  the browser: drag, the arrow keys, every jump chip, play
 // =====================================================================================================================================================
 for (const id of RUN.has("B") ? ["ot3-20261111-case2", "x7TDbyB4H9FOgRwUZDWl", "track-a"] : []) {
@@ -610,6 +741,13 @@ for (const id of RUN.has("B") ? ["ot3-20261111-case2", "x7TDbyB4H9FOgRwUZDWl", "
   await settle(page);
   const clicked = await checkMonitor(page, rows, `${where} click`);
   if (Math.abs(clicked - timeAtX(box.x + box.width * 0.3)) > (to - from) / box.width * 2) fail(where, `the click set ${clicked}, the pointer was at ${timeAtX(box.x + box.width * 0.3)}`);
+  // H13: the lowest MAP stands in full-size type; marks that share a minute can each be hovered.
+  {
+    const size = await page.evaluate(() => { const el = document.querySelector("[data-z4=lowest-map]"); return el ? parseFloat(getComputedStyle(el).fontSize) : null; });
+    if (size !== null && size < 12) fail(where, `H13 the lowest MAP is ${size} px, 12 is the least`);
+    const overlap = await page.evaluate(() => { const hits = [...document.querySelectorAll("[data-lane=given] [data-given] rect[fill=transparent]")].map((r) => r.getBoundingClientRect()); let n = 0; for (let i = 0; i < hits.length; i += 1) for (let j = i + 1; j < hits.length; j += 1) { const a = hits[i]; const b = hits[j]; if (Math.min(a.right, b.right) - Math.max(a.left, b.left) > 1.5 && Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 1.5) n += 1; } return n; });
+    if (overlap) fail(where, `H13 ${overlap} marks of the given lane lie on each other and cannot be hovered one by one`);
+  }
   // Q6: every trace lane has its scale marks; the value at the cursor stands beside the line; hovering reads another minute without moving the cursor.
   if (id !== "track-a" || true) {
     const laneText = (lane, kind) => page.evaluate(({ lane, kind }) => document.querySelector(`[data-lane="${lane}"] [data-readout="${kind}"]`)?.textContent ?? null, { lane, kind });
@@ -684,6 +822,13 @@ for (const id of RUN.has("B") ? ["ot3-20261111-case2", "x7TDbyB4H9FOgRwUZDWl", "
     if (!(wide.to > to)) fail(where, "Whole stay does not widen the timeline");
     const axis = await page.evaluate(() => ({ breaks: [...document.querySelectorAll("[data-axis-break] rect")].map((r) => Number(r.getAttribute("x")) + 3).sort((a, b) => a - b), width: document.querySelector("[data-plot]").clientWidth }));
     if (!axis.breaks.length) fail(where, "P8 no break mark on the axis of the whole stay");
+    // H13: no clock label is cut by a break or by the edge of the plot.
+    const cutTicks = await page.evaluate(() => {
+      const plot = document.querySelector("[data-plot]").getBoundingClientRect();
+      const breaks = [...document.querySelectorAll("[data-axis-break] rect")].map((r) => r.getBoundingClientRect());
+      return [...document.querySelectorAll("[data-tick]")].filter((el) => { const r = el.getBoundingClientRect(); return r.left < plot.left || r.right > plot.right || breaks.some((b) => r.right > b.left && r.left < b.right); }).map((el) => el.textContent);
+    });
+    if (cutTicks.length) fail(where, `H13 a clock label is cut by a break or the edge: ${cutTicks.join(", ")}`);
     const theatre = axis.breaks.length > 1 ? axis.breaks[1] - axis.breaks[0] : axis.breaks[0];
     if (theatre < axis.width * 0.45) fail(where, `P8 the theatre is ${(100 * theatre / axis.width).toFixed(0)} % of the width in the whole stay, at least 45 % is wanted`);
     await chip(page, "handover");
@@ -716,9 +861,9 @@ for (const size of RUN.has("Z") ? [{ width: 1204, height: 760, tag: "1204" }, { 
         for (const zone of document.querySelectorAll("[data-zone]")) if (!zone.innerText.trim() && !zone.querySelector("svg, canvas, video")) out.push(`zone ${zone.getAttribute("data-zone")}`);
         for (const lane of document.querySelectorAll("[data-lane]")) {
           const id2 = lane.getAttribute("data-lane");
-          const drawn = lane.querySelector("svg path[d]:not([d=''])") || lane.querySelector("svg g, svg rect, svg circle") || lane.querySelector("button");
+          const drawn = lane.querySelector("svg path[d]:not([d=''])") || lane.querySelector("svg g, svg rect, svg circle") || lane.querySelector("button") || lane.querySelector("[data-alarm-ahead]");
           const path = [...lane.querySelectorAll("svg path")].some((p) => (p.getAttribute("d") ?? "").length > 3);
-          if (!drawn || (!path && !lane.querySelector("svg g, svg rect, svg circle, button"))) out.push(`lane ${id2}`);
+          if (!drawn || (!path && !lane.querySelector("svg g, svg rect, svg circle, button, [data-alarm-ahead]"))) out.push(`lane ${id2}`);
         }
         if (/\b\d+ more\b/.test(document.querySelector("[data-handover]").innerText) || document.querySelector("[data-more]")) out.push("N more");
         for (const el of document.querySelectorAll("[data-scroll]")) if (!el.innerText.trim()) out.push(`column ${el.closest("[data-zone]")?.getAttribute("data-zone")}`);
@@ -848,8 +993,11 @@ if (RUN.has("I")) {
   // The lane: one mark per item, a glyph for each group, the hover text holds the whole line and its source.
   await chip(pg, "case-end");
   const marks = await pg.evaluate(() => [...document.querySelectorAll("[data-given]")].map((el) => ({ id: el.getAttribute("data-given"), group: el.getAttribute("data-group"), title: el.querySelector("title")?.textContent ?? "" })));
-  if (marks.length !== fixture.length) fail("I lane", `${marks.length} marks, the file holds ${fixture.length} items`);
-  for (const item of fixture) {
+  // Blood loss and red cells are drawn from the facts (a mark at each change), not from the file: those items are not marks of their own.
+  const fromFacts = (item) => (item.group === "loss" && item.entry === "estimated_blood_loss") || (item.group === "blood" && item.entry === "red_cells");
+  const own = fixture.filter((item) => !fromFacts(item));
+  if (marks.filter((m) => !m.id.startsWith("fact-")).length !== own.length) fail("I lane", `${marks.filter((m) => !m.id.startsWith("fact-")).length} marks, the file holds ${own.length} items that are marks of their own`);
+  for (const item of own) {
     const mark = marks.find((m) => m.id === item.id);
     if (!mark) { fail("I lane", `no mark for ${item.id}`); continue; }
     if (mark.group !== item.group) fail("I lane", `${item.id} has group ${mark.group}, the file says ${item.group}`);
@@ -860,7 +1008,7 @@ if (RUN.has("I")) {
   if (new Set(marks.map((m) => m.group)).size < 8) fail("I lane", "the lane does not use a glyph for each group");
   // The marks sit at their time on the lane.
   const placed = await pg.evaluate(() => { const lane = document.querySelector('[data-lane="given"]').getBoundingClientRect(); const plot = document.querySelector("[data-plot]"); const from = Number(plot.getAttribute("data-view-from")); const to = Number(plot.getAttribute("data-view-to")); return [...document.querySelectorAll("[data-given]")].map((el) => { const r = el.getBoundingClientRect(); return { id: el.getAttribute("data-given"), t: from + (((r.left + r.right) / 2 - lane.left) / lane.width) * (to - from) }; }); });
-  for (const item of fixture) { const at = placed.find((p) => p.id === item.id); if (at && Math.abs(at.t - (item.offset_min * 60000)) > 4 * 60000) fail("I lane", `${item.id} sits at ${(at.t / 60000).toFixed(1)} min, the file says ${item.offset_min}`); }
+  for (const item of own) { const at = placed.find((p) => p.id === item.id); if (at && Math.abs(at.t - (item.offset_min * 60000)) > 4 * 60000) fail("I lane", `${item.id} sits at ${(at.t / 60000).toFixed(1)} min, the file says ${item.offset_min}`); }
   await pg.context().close();
 }
 
@@ -930,13 +1078,21 @@ if (RUN.has("S")) {
     for (const id of SIX) {
       await openCase(pg, id);
       const jumps = await pg.locator("[data-jump]").evaluateAll((els) => els.map((el) => [el.getAttribute("data-jump"), Number(el.getAttribute("data-jump-at"))]));
-      for (const [name, at] of timesOf(jumps)) {
-        if (!Number.isFinite(at)) continue;
-        const where = `${id} S ${name}`;
-        if (name === "handover") await pg.locator('[data-jump="handover"], [data-jump="case-end"]').last().click(); else { if (await pg.locator('[data-scale-option="theatre"]').count()) await pg.locator('[data-scale-option="theatre"]').click(); await seekMs(pg, at); }
+      const start = jumps.find((j) => j[0] === "start")?.[1] ?? 0;
+      const caseEnd = jumps.find((j) => j[0] === "case-end")?.[1] ?? start;
+      const five = [["early", start + 10 * 60000], ["middle", Math.round((start + caseEnd) / 2)], ["lowest", jumps.find((j) => j[0] === "lowest-map")?.[1] ?? Math.round((start + caseEnd) * 0.7)], ["case-end", caseEnd], ["handover", jumps.find((j) => j[0] === "handover")?.[1] ?? caseEnd]];
+      for (const [name, at, reader] of five.flatMap(([n, a]) => [[n, a, "anaesthetist"], [n, a, "intensivist"]])) {
+        const where = `${id} S ${name} ${reader}`;
+        if (reader === "anaesthetist") {
+          if (name === "handover") await pg.locator('[data-jump="handover"], [data-jump="case-end"]').last().click(); else if (name === "case-end") await pg.locator('[data-jump="case-end"]').click(); else { if (await pg.locator('[data-scale-option="theatre"]').count()) await pg.locator('[data-scale-option="theatre"]').click(); await seekMs(pg, at); }
+          await settle(pg);
+        }
+        await pg.getByRole("button", { name: `For the ${reader}`, exact: true }).click();
         await settle(pg);
         bodies.length = 0; replies.length = 0;
-        for (let i = 0; i < 90 && !replies.length; i += 1) await pg.waitForTimeout(500);
+        // A request goes out once the cursor has stood still; a pack with no operation is never sent to the model.
+        for (let i = 0; i < 12 && !bodies.length; i += 1) await pg.waitForTimeout(500);
+        for (let i = 0; i < 120 && bodies.length && !replies.length; i += 1) await pg.waitForTimeout(500);
         const fired = (await pg.locator("[data-trigger]").allInnerTexts()).flatMap((text) => text.split(/(?<=[.!?])\s+/)).map((text) => text.toLowerCase().replace(/[.!?\s]+$/g, "").trim());
         for (const raw of bodies.slice(-1)) {
           const facts = JSON.parse(raw).facts;
@@ -955,7 +1111,7 @@ if (RUN.has("S")) {
           if (sentences.length > 4) fail(where, `${label} summary has ${sentences.length} sentences`);
           for (const sentence of sentences) {
             if (/;/.test(sentence)) fail(where, `${label} summary has a semicolon`);
-            if (FORBIDDEN.test(sentence)) fail(where, `Q5 the ${label} summary holds a word about a missing value or the record: "${sentence.slice(0, 80)}"`);
+            if (FORBIDDEN.test(sentence.replace(/minutes of monitor record/i, ""))) fail(where, `Q5 the ${label} summary holds a word about a missing value or the record: "${sentence.slice(0, 80)}"`);
             if (sentence.split(/\s+/).length > 20) fail(where, `R68 a ${label} sentence is over 20 words: "${sentence.slice(0, 50)}"`);
             if (IMPERATIVE.test(sentence)) {
               const key = sentence.toLowerCase().replace(/[.!?\s]+$/g, "");
@@ -965,6 +1121,13 @@ if (RUN.has("S")) {
           }
         }
         screens += 1;
+        {
+          const first = shownSummary.split(/(?<=[.!?])\s+/)[0] ?? "";
+          const op = (/\b(?:export|physio-only)\b/i.test((await packOf(pg, url, id)).meta.procedure ?? "") ? "" : ((await packOf(pg, url, id)).meta.procedure ?? "").toLowerCase().split(/\W+/).find((w) => w.length > 3)) ?? "";
+          if (!shownSummary) fail(where, "H5 empty summary");
+          else if (!(/\d+-year-old/.test(first) || (op && first.toLowerCase().includes(op)) || (!op && /minutes of monitor record/.test(first)))) fail(where, `H5 the summary does not open with the patient and the operation: "${first.slice(0, 60)}"`);
+          if (reply.length && !/[.!?]$/.test(reply[reply.length - 1])) fail(where, "H4 a model reply that was cut was shown");
+        }
         if (reply.length) {
           const zones = await zoneTexts(pg);
           const shown = new Set([...Object.entries(zones).filter(([zone]) => zone !== "summary").map(([, text]) => text).join(" ").replace(/\b(\d{1,2}):(\d\d)\b/g, " $1:$2 ").matchAll(/\d{1,2}:\d\d|\d+(?:\.\d+)?/g)].map((m) => m[0].replace(/^0+(?=\d)/, "")));
@@ -976,7 +1139,7 @@ if (RUN.has("S")) {
         }
       }
     }
-    console.log(`S: ${screens} screens, ${modelSeen} model summaries kept, ${refused} refused or empty (the rule summary stood)`);
+    console.log(`S: ${screens} samples (six cases x five times x two readers), ${modelSeen} model summaries kept, ${refused} fell back to the rule path`);
   }
 }
 

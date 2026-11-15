@@ -109,7 +109,7 @@ export function techniqueOf(plan) {
 const RECORD_POS = [[/\bsupine\b/i, "supine"], [/\bprone\b/i, "prone"], [/\blithotomy\b/i, "lithotomy"], [/\blateral position\b/i, "lateral"]];
 const RECORD_LINE = [[/arterial line|a-line/i, "arterial_line_in"], [/central (venous )?line|central venous catheter/i, "central_line_in"]];
 
-function anaesthesiaStartMs(dir, meta) {
+function anaesthesiaStartMs(dir) {
   const rd = (f) => { try { return JSON.parse(readFileSync(join(dir, "derived", f), "utf8")); } catch { return []; } };
   const ph = rd("phases.json").find((p) => /^anaesthesia/i.test(p.label));
   if (ph) return ph.t_start;
@@ -118,25 +118,40 @@ function anaesthesiaStartMs(dir, meta) {
   return null;
 }
 
+/** The end of the case in epoch ms: the table-empty milestone, else the end of the pack. */
+export function caseEndAbs(dir, clk) {
+  try {
+    const items = JSON.parse(readFileSync(join(dir, "derived", "milestones.json"), "utf8"))?.items ?? [];
+    const off = [...items].reverse().find((i) => i.kind === "table_empty");
+    if (off && Number.isFinite(off.t_rel_ms)) return clk.t0ms + off.t_rel_ms;
+  } catch { /* no milestones */ }
+  return clk.endMs;
+}
+
 export function recordItems(dir, meta, clk) {
   const r = meta.record ?? {};
   const out = [];
   const from = r.ot_note?.from ? Date.parse(r.ot_note.from) : null;
-  const to = r.ot_note?.to ? Date.parse(r.ot_note.to) : null;
   const clamp = (abs) => Math.min(Math.max(abs, clk.t0ms), clk.endMs);
   const rel = (abs) => clamp(abs) - clk.t0ms;
   const plan = r.pac?.anaesthesia_plan;
   const tech = techniqueOf(plan);
   if (tech) {
-    const startRel = anaesthesiaStartMs(dir, meta) ?? (from != null ? rel(from) : 0);
+    const startRel = anaesthesiaStartMs(dir) ?? (from != null ? rel(from) : 0);
     out.push({ t: clk.at(startRel), group: "technique", entry: tech, source: "record", ref: "pac.anaesthesia_plan" });
   }
-  const endAbs = to ?? clk.endMs;
+  // Everything that comes from the hospital OT note is written after the case: it is timed at case end (table empty), never at the note's own from or to time.
+  const endAbs = caseEndAbs(dir, clk);
   const ebl = r.ot_note?.ebl_ml ?? r.ebl_ml;
   if (typeof ebl === "number" && ebl >= 0) out.push({ t: clk.fmtAbs(clamp(endAbs)), group: "loss", entry: "estimated_blood_loss", volume_ml: ebl, source: "record", ref: r.ot_note?.ebl_ml != null ? "ot_note.ebl_ml" : "ebl_ml" });
   if (typeof r.rbc_units === "number" && r.rbc_units > 0) out.push({ t: clk.fmtAbs(clamp(endAbs)), group: "blood", entry: "red_cells", units: r.rbc_units, source: "record", ref: "rbc_units" });
+  // A pack with no OT note but a blood loss in its meta (the public lap case): the figure of the meta, at case end.
+  if (ebl == null && typeof meta.ebl === "string") {
+    const m = /(\d+(?:\.\d+)?)\s*(ml|l|litres?|liters?)\b/i.exec(meta.ebl);
+    if (m) out.push({ t: clk.fmtAbs(clamp(endAbs)), group: "loss", entry: "estimated_blood_loss", volume_ml: Math.round(Number(m[1]) * (/^m/i.test(m[2]) ? 1 : 1000)), source: "record", ref: "ebl" });
+  }
   const steps = String(r.ot_note?.steps ?? "");
-  const at = from != null ? clk.fmtAbs(clamp(from)) : clk.at(0);
+  const at = clk.fmtAbs(clamp(endAbs));
   for (const [re, entry] of RECORD_POS) if (re.test(steps)) out.push({ t: at, group: "position", entry, source: "record", ref: "ot_note.steps" });
   for (const [re, entry] of RECORD_LINE) if (re.test(steps)) out.push({ t: at, group: "line", entry, source: "record", ref: "ot_note.steps" });
   return out;
@@ -293,13 +308,9 @@ function logPlan(id, dir, meta, rows, endS) {
     bolus(11400, "antiemetic", "ondansetron", 4, "mg");
     urine(3600, 40); urine(7200, 110); urine(10800, 190); urine(12600, 240);
   } else if (id === "sim-lap-chole") {
-    // Laparoscopic cholecystectomy, 73-year-old, 67 minutes in the pack; the pack starts after induction, so the induction items sit in its first minute.
-    add(0, "technique", "general");
-    bolus(5, "induction_agent", "propofol", 120, "mg");
-    bolus(10, "opioid", "fentanyl", 100, "mcg");
-    bolus(20, "relaxant", "atracurium", 40, "mg");
-    add(60, "airway", "intubation");
-    bolus(90, "antibiotic", "cefuroxime", 1500, "mg");
+    // Laparoscopic cholecystectomy, 73-year-old, 67 minutes in the pack. The pack opens in surgery: no induction, no relaxant for intubation, no intubation, no first antibiotic.
+    // One technique item at the start says the anaesthetic began before this record; only items that fit inside the pack follow.
+    add(0, "technique", "general", { text: "Started before this record" });
     crystal(30, 500);
     crystal(2100, 500);
     bolus(2400, "relaxant", "atracurium", 10, "mg");
@@ -309,13 +320,8 @@ function logPlan(id, dir, meta, rows, endS) {
     bolus(3600, "anticholinergic", "glycopyrrolate", 0.4, "mg");
     add(3840, "airway", "extubation");
   } else if (id === "track-a") {
-    // Monitor export of 90 minutes, no speech and no film; weight not in the pack (70 kg assumed).
-    add(0, "technique", "general");
-    bolus(5, "induction_agent", "propofol", 140, "mg");
-    bolus(10, "opioid", "fentanyl", 100, "mcg");
-    bolus(20, "relaxant", "atracurium", 35, "mg");
-    add(60, "airway", "intubation");
-    bolus(90, "antibiotic", "cefuroxime", 1500, "mg");
+    // Monitor export of 90 minutes, no speech and no film; the pack opens in surgery (as the lap case): same rule.
+    add(0, "technique", "general", { text: "Started before this record" });
     crystal(30, 500);
     crystal(2700, 500);
     bolus(3000, "relaxant", "atracurium", 10, "mg");

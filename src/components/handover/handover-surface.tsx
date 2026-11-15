@@ -6,12 +6,13 @@ import type { SavedNote } from "@/lib/risk";
 import { roomClock } from "@/lib/milestones";
 import { handoverFacts, stampOf, type HandoverFacts } from "@/lib/handover/facts";
 import type { LiveExtras } from "@/lib/handover/feed";
-import { givenAt, holdsGiven, type GivenView } from "@/lib/handover/given";
+import { bloodMarks, givenAt, holdsGiven, type GivenView } from "@/lib/handover/given";
 import { aroundAt, channelsOf, cleanSamples, domainOf, filmBars, jumpsOf, monitorAt, type Jump } from "@/lib/handover/timeline";
-import { ruleSummary, SUMMARY_ORDER } from "@/lib/handover/rule-summary";
+import { aboutRecord, ruleSummary, SUMMARY_ORDER } from "@/lib/handover/rule-summary";
 import { isSummaryText } from "@/lib/summary-rules";
 import { refusal } from "@/lib/handover/summary-guard";
 import { recordV2 } from "@/lib/record-v2";
+import { resolveNoteSheet } from "@/lib/note-agent";
 import { ClockContext } from "@/components/timeline/clock";
 import { AirwayColumn, AroundColumn, GivenColumn, MonitorColumn, WardColumn } from "./state-columns";
 import { cursorKey, TimelineView, type Scale } from "./timeline-view";
@@ -56,20 +57,21 @@ export function HandoverSurface({ pack, now, onSeek, extras = null, showDraft = 
       if (!response.ok) return null;
       try { return JSON.parse(body); } catch { return null; }
     };
-    if (real) {
+    if (real && resolveNoteSheet(pack.manifest)) {
       read(`/api/note-agent?sessionId=risk-block&caseId=${encodeURIComponent(caseId)}`).then((body: { saved?: boolean; state?: { lines?: { slot: string; text: string; value?: string; source?: string }[]; picks?: Record<string, number> } } | null) => {
         if (active) setSaved({ forCase: caseId, note: body?.saved && body.state?.lines ? { lines: body.state.lines, picks: body.state.picks } : null });
       });
     }
+    if (!pack.hasWaves) return () => { active = false; };
     read(`/api/cases/${encodeURIComponent(caseId)}/waves/index`).then((body: { channels?: { id: string; t0_rel_ms?: number }[] } | null) => {
       const channel = body?.channels?.find((item) => item.id === "cvp");
       if (active) setIndex({ forCase: caseId, cvpAt: real && channel ? (typeof channel.t0_rel_ms === "number" ? channel.t0_rel_ms : 0) : null, waves: Boolean(body?.channels?.length) });
     });
     return () => { active = false; };
-  }, [caseId, real]);
+  }, [caseId, real, pack.hasWaves, pack.manifest]);
   const savedNote = saved?.forCase === caseId ? saved.note : null;
-  const cvpAt = index?.forCase === caseId ? index.cvpAt : null;
-  const waves = index?.forCase === caseId && index.waves;
+  const cvpAt = pack.hasWaves && index?.forCase === caseId ? index.cvpAt : null;
+  const waves = Boolean(pack.hasWaves) && index?.forCase === caseId && index.waves;
 
   // The heavy part (every fact of the screen) follows the cursor a frame behind while it is dragged or played; the numbers of the monitor never wait.
   const at = useDeferredValue(cursor);
@@ -77,6 +79,7 @@ export function HandoverSurface({ pack, now, onSeek, extras = null, showDraft = 
   const clock = useCallback((t: number) => roomClock(pack, t) ?? `${Math.floor(t / 60000)} min`, [pack]);
   const monitor = useMemo(() => monitorAt(samples, cursor), [samples, cursor]);
   const given = useMemo(() => givenAt(pack, facts, at), [pack, facts, at]);
+  const bloodMarkList = useMemo(() => bloodMarks(pack, { saved: savedNote, cvp: cvpAt !== null }), [pack, savedNote, cvpAt]);
   const around = useMemo(() => aroundAt(pack, at), [pack, at]);
 
   // Play: the cursor runs at 60 times the speed of the clock, and stops at the end of the view.
@@ -151,11 +154,11 @@ export function HandoverSurface({ pack, now, onSeek, extras = null, showDraft = 
         <div className="flex min-h-full flex-col gap-1" data-fold>
           <PatientBar pack={pack} facts={facts} />
           {warning.length > 0 && <WatchStrip lines={warning} />}
-          <TimelineView pack={pack} samples={samples} domain={domain} jumps={jumps} cursor={cursor} scale={scale} onScale={changeScale} onCursor={(t) => { setPlaying(false); setCursor(t); }} onJump={jump} playing={playing} onPlay={togglePlay} onOpenFilm={(t) => onOpenFilm?.(t)} />
+          <TimelineView pack={pack} bloodMarks={bloodMarkList} samples={samples} domain={domain} jumps={jumps} cursor={cursor} scale={scale} onScale={changeScale} onCursor={(t) => { setPlaying(false); setCursor(t); }} onJump={jump} playing={playing} onPlay={togglePlay} onOpenFilm={(t) => onOpenFilm?.(t)} />
           {columns > 0 && (
             <div data-state-row className="grid shrink-0 gap-1" style={{ gridTemplateColumns: [showMonitor ? `minmax(0, ${waves ? 1.7 : 1.1}fr)` : "", showWard ? "minmax(0, 1.3fr)" : "", showAirway ? "minmax(0, 1fr)" : "", showGiven ? "minmax(0, 1.05fr)" : "", showAround ? "minmax(0, 1fr)" : ""].filter(Boolean).join(" "), alignItems: "start" }}>
-              {showMonitor && <MonitorColumn pack={pack} monitor={monitor} channels={channels} cursor={cursor} playing={playing} waves={waves} facts={facts} showUnder65={!t3} notes={notes} />}
-              {showWard && <WardColumn facts={facts} />}
+              {showMonitor && <MonitorColumn pack={pack} monitor={facts.z3?.off ? { ...monitor, etco2: null } : monitor} channels={channels} cursor={cursor} playing={playing} waves={waves} facts={facts} showUnder65={!t3} notes={notes} />}
+              {showWard && <WardColumn facts={facts} notes={notes} />}
               {showAirway && <AirwayColumn facts={facts} />}
               {showGiven && <GivenColumn given={given} clock={clock} />}
               {showAround && <AroundColumn pack={pack} around={around} now={at} clock={clock} onOpenFilm={(t) => onOpenFilm?.(t)} />}
@@ -182,7 +185,7 @@ function PatientBar({ pack, facts }: { pack: CasePack; facts: HandoverFacts }) {
   const who = [z1.patient, z1.age !== null && !/\d/.test(z1.patient ?? "") ? `${z1.age} years` : null, z1.sex && !new RegExp(`\\b${z1.sex}\\b`, "i").test(z1.patient ?? "") ? z1.sex : null].filter(Boolean).join(", ");
   const side = moment.ended ? recordV2(pack).otNote?.side : undefined;
   const operation = side && !new RegExp(`\\b${side}\\b`, "i").test(z1.operation) ? `${z1.operation}, ${side}` : z1.operation;
-  const stage = moment.after ? (z1.where ? `After theatre, ${z1.where}` : "After theatre") : moment.ended ? "Case end" : moment.on === null || facts.now < moment.on ? "Before theatre" : `In theatre${z1.stage && z1.stage !== "On the table" && !/^Before the patient/.test(z1.stage) ? `, ${z1.stage}` : ""}`;
+  const stage = moment.after ? (z1.where ? `After theatre, ${z1.where}` : "After theatre") : moment.ended ? "Case end" : z1.before ? "Before theatre" : `In theatre${z1.stage && z1.stage !== "On the table" && !/^Before the patient/.test(z1.stage) ? `, ${z1.stage}` : ""}`;
   return (
     <section data-zone="Z1" className="flex shrink-0 flex-wrap items-baseline gap-x-4 gap-y-0.5 border border-zinc-300 bg-white px-3 py-1.5">
       <p className="min-w-0 break-words text-sm font-bold leading-tight" data-z1="patient">{who}</p>
@@ -191,6 +194,7 @@ function PatientBar({ pack, facts }: { pack: CasePack; facts: HandoverFacts }) {
       <p className="shrink-0 text-[11px] text-zinc-700">
         {z1.nowAt && <span className="font-mono" data-z1="now-at">{z1.nowAt}</span>}
         {z1.minutes !== null && <>{z1.nowAt ? ", " : ""}<span data-z1="minutes">{z1.minutes} min on the table</span></>}
+        {z1.minutes === null && z1.monitorMinutes !== null && <>{z1.nowAt ? ", " : ""}<span data-z1="minutes">{z1.monitorMinutes} min of monitor record</span></>}
         {z8.destination && !moment.after && <>, <span data-z1="destination">{z8.destinationLabel} {z8.destination}</span></>}
       </p>
       {z1.discharge && <p data-z1="discharge" className="basis-full text-[11px] font-semibold">The patient was discharged at {z1.discharge}. This note is closed.</p>}
@@ -246,7 +250,6 @@ function modelFacts(facts: HandoverFacts, given: GivenView, clock: (t: number) =
     circulation_blood_loss_and_given: {
       map_now: after ? undefined : mapNow, lowest_map_5_minute_median: z4?.lowestMap, lowest_heart_rate_5_minute_median: z4?.lowestHr, minutes_map_under_65: z4?.minutesUnder65,
       blood_loss: row("blood-loss"), red_cells_given: row("blood"), plasma_given: row("plasma"), platelets_given: row("platelets"), crystalloid: row("crystalloid"), colloid: row("colloid"), urine: row("urine"), vasopressor_boluses: row("vasopressor"),
-      said_in_the_room: facts.z5.drugs.length ? facts.z5.drugs.slice(-4) : undefined,
     },
     watch_and_plan: { warning_lines: z7.lines.map((item) => item.line), scores: z7.scores, destination: z8.destination, where_now: z1.where, where_since: z1.whereSince, pending: z8.pending },
   }, clock);
@@ -270,15 +273,18 @@ function Summary({ facts, given, clock, mapNow, date }: { facts: HandoverFacts; 
   // The model is asked once the cursor has stood still for a moment: scrubbing never sends a request for each step.
   const request = useMemo(() => ({ key, hold, reader }), [key]); // eslint-disable-line react-hooks/exhaustive-deps
   const asked = useSettled(request, 600);
+  // A pack that holds no operation has nothing to open a spoken handover with: the rule summary stands, the model is not asked.
+  const askable = Boolean(facts.z1.operation.trim()) && !aboutRecord.test(facts.z1.operation);
   useEffect(() => {
+    if (!askable) return;
     const controller = new AbortController();
     fetch("/api/handover/summary", { method: "POST", signal: controller.signal, headers: { "content-type": "application/json" }, body: JSON.stringify({ caseId: facts.caseId, reader: asked.reader, facts: JSON.parse(asked.hold) }) })
       .then((response) => (response.ok ? response.json() : response.arrayBuffer().then(() => null)))
       .then((reply: { sentences?: string[] } | null) => setGot({ key: asked.key, sentences: reply?.sentences ?? [] }))
       .catch(() => undefined);
     return () => controller.abort();
-  }, [asked, facts.caseId]);
-  const held = got?.key === key ? got.sentences : [];
+  }, [asked, facts.caseId, askable]);
+  const held = askable && got?.key === key ? got.sentences : [];
   // The spoken handover: the model text for exactly these facts; until it comes, or with no model, the same four parts built by rule.
   const byRule = useMemo(() => ruleSummary(facts, clock, given, { mapNow, date }), [facts, clock, given, mapNow, date]);
   const fired = facts.z7.lines.map((item) => item.line);

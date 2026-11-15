@@ -373,6 +373,8 @@ export type CasePack = {
   noteSeed: NoteSeed | null;
   /** derived/interventions.json (what was given and lost, sorted by time). Absent or empty when the pack has no file. */
   interventions?: Intervention[];
+  /** The pack holds tracks/waves/index.json. A screen that reads the waves asks only when this is true (a missing index is a 404 in the console). */
+  hasWaves?: boolean;
   familySummary: string;
   captions: CaptionTrack | null;
   role: RoleData | null;

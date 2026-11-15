@@ -4,7 +4,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, join, resolve } from "node:path";
-import { GROUP_ENTRIES, LOG_PACKS, RECORD_ONLY, clockOf, itemInText, recordItems, totalsAt, unitInText } from "./build-interventions.mjs";
+import { GROUP_ENTRIES, LOG_PACKS, RECORD_ONLY, caseEndAbs, clockOf, itemInText, recordItems, totalsAt, unitInText } from "./build-interventions.mjs";
 
 const root = process.cwd();
 const staging = join(homedir(), "eta-data/orbox-staging/demo-three/cases");
@@ -70,6 +70,15 @@ export function checkPack(dir) {
       top[it.entry] = Math.max(top[it.entry] ?? 0, it.volume_ml);
     }
   });
+  // H8: what comes from the hospital OT note is written after the case: no such item before case end.
+  const endAt = caseEndAbs(dir, clk);
+  for (const it of items) if (it.source === "record" && !/^pac\./.test(it.ref ?? "") && Date.parse(it.t) < endAt) bad.push(`${it.id}: a record item of the OT note (${it.ref}) is before case end`);
+  // H9: a pack that opens in surgery (no phase of induction before its start) has no induction, intubation or first antibiotic, and one technique item at its start.
+  if (["sim-lap-chole", "track-a"].includes(id)) {
+    for (const it of items) if (["induction_agent", "intubation", "antibiotic"].includes(it.entry) || (it.entry === "relaxant" && Date.parse(it.t) - clk.t0ms < 20 * 60000)) bad.push(`${it.id}: ${it.entry} in a pack that opens in surgery`);
+    const technique = items.filter((it) => it.group === "technique");
+    if (technique.length !== 1 || Date.parse(technique[0].t) !== clk.t0ms || !/before this record/i.test(technique[0].text ?? "")) bad.push("the pack needs one technique item at its start that says the anaesthetic began before this record");
+  }
   for (const w of recWanted) if (!items.some((it) => it.source === "record" && it.ref === w.ref && it.group === w.group && it.entry === w.entry)) bad.push(`record field ${w.ref} has no item`);
   const counts = {};
   for (const it of items) counts[it.source] = (counts[it.source] ?? 0) + 1;

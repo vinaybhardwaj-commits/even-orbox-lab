@@ -1,8 +1,7 @@
 import type { AlarmSpan, CasePack, PhysioSample } from "@/lib/case-types";
 import { MAX_VITAL_AGE_MS } from "@/lib/physio";
 import { afterTheatreMs, caseStartMs } from "@/lib/record-v2";
-import { cleanRows } from "@/lib/vitals";
-import { isMilestoneEcho } from "@/lib/milestones";
+import { isMilestoneEcho, roomClock } from "@/lib/milestones";
 import { hasKinds, isClinical } from "@/lib/transcript";
 import { inputsAt, momentOf, packAsOf } from "./asof";
 import { isAlarmEcho } from "@/lib/vent";
@@ -18,19 +17,17 @@ export const SPOKEN_WINDOW_MS = 3 * 60000;
 const mapOf = (sys: number, dia: number) => Math.round((sys + 2 * dia) / 3);
 
 /**
- * The monitor rows with the bounds of the pack applied (a reading outside them is an artefact and is dropped), as rows of the same shape:
- * arterial pressure in sys, dia, abp_map (the mean made from sys and dia when the row has none), the cuff in nibp_*.
- * Every number the Handover draws or states comes from these rows.
+ * The monitor rows as the monitor recorded them: no plausibility bound hides a value. The mean pressure is made from systolic and diastolic when the row has none.
+ * One state rule: the EtCO₂ of a row of a ventilator in Standby is not a reading and is left out.
  */
 export function cleanSamples(physio: PhysioSample[]): PhysioSample[] {
-  const rows = cleanRows(physio);
-  return physio.map((sample, i) => {
-    const clean = rows[i];
+  return physio.map((sample) => {
+    const standby = sample.vent_state?.toLowerCase() === "standby" || sample.vent_mode === "Standby";
     return {
       ...sample,
-      hr: clean.hr, pulse: clean.pulse, spo2: clean.spo2, etco2: clean.etco2, rr: clean.rr, temp: clean.temp,
-      sys: clean.art?.sys ?? null, dia: clean.art?.dia ?? null, abp_map: clean.art ? clean.art.map ?? mapOf(clean.art.sys, clean.art.dia) : null,
-      nibp_sys: clean.cuff?.sys ?? null, nibp_dia: clean.cuff?.dia ?? null, nibp_map: clean.cuff ? clean.cuff.map ?? mapOf(clean.cuff.sys, clean.cuff.dia) : null,
+      etco2: standby ? null : sample.etco2,
+      abp_map: sample.sys !== null && sample.dia !== null ? sample.abp_map ?? mapOf(sample.sys, sample.dia) : sample.abp_map,
+      nibp_map: sample.nibp_sys !== null && sample.nibp_dia !== null ? sample.nibp_map ?? mapOf(sample.nibp_sys, sample.nibp_dia) : sample.nibp_map,
     };
   });
 }
@@ -200,26 +197,31 @@ export function aroundAt(pack: CasePack, now: number): Around {
   const left = momentOf(pack, now).left;
   const view = packAsOf(pack, now);
   const echo = (event: CasePack["events"][number]) => isAlarmEcho(pack.alarms ?? [], event) || /priority, from \d\d:\d\d/i.test(event.label);
+  // A sentence that names a time later than the cursor is not shown yet (an alarm sentence states its own end).
+  const nowClock = roomClock(pack, now, true) ?? "99:99:99";
+  const noFuture = (text: string) => [...text.matchAll(/\b(\d\d):(\d\d)(?::(\d\d))?\b/g)].every((m) => `${m[1]}:${m[2]}:${m[3] ?? "00"}` <= nowClock || nowClock < "02:00:00");
   const events = [
     ...pack.phases.filter((phase) => phase.t_start <= now && phase.t_start >= from && phase.t_start > 0).map((phase) => ({ id: phase.id, t: phase.t_start, text: phase.label })),
-    ...pack.events.filter((event) => event.t_start <= now && event.t_start >= from && isAroundEvent(pack, event) && !echo(event)).map((event) => ({ id: event.id, t: event.t_start, text: event.label })),
-    ...(view.interventions ?? []).filter((item) => item.t_rel_ms <= now && item.t_rel_ms >= from).map((item) => ({ id: item.id, t: item.t_rel_ms, text: lineOf(item) })),
+    ...pack.events.filter((event) => event.t_start <= now && event.t_start >= from && isAroundEvent(pack, event) && !echo(event) && noFuture(event.label)).map((event) => ({ id: event.id, t: event.t_start, text: event.label })),
+    ...(view.interventions ?? []).filter((item) => item.t_rel_ms <= now && item.t_rel_ms >= from && noFuture(lineOf(item))).map((item) => ({ id: item.id, t: item.t_rel_ms, text: lineOf(item) })),
   ].sort((a, b) => a.t - b.t);
   const seen = new Set(events.map((event) => event.text.trim().toLowerCase()));
-  const said = pack.timeline.filter((line) => line.t_start <= now && !seen.has(line.text.trim().toLowerCase()) && !/priority, from \d\d:\d\d/i.test(line.text));
+  const said = pack.timeline.filter((line) => line.t_start <= now && !seen.has(line.text.trim().toLowerCase()) && !/priority, from \d\d:\d\d/i.test(line.text) && noFuture(line.text));
   const inWindow = said.filter((line) => line.t_start >= from).slice(-5).map((line) => ({ id: line.id, t: line.t_start, text: line.text, earlier: false }));
   const last = said[said.length - 1];
   const speech = inWindow.length || !last || now > left ? inWindow : [{ id: last.id, t: last.t_start, text: last.text, earlier: true }];
   const alarms: Around["alarms"] = [];
   if (now <= left) {
+    // An alarm counts, and has a length, only once it has ended; one that runs at the cursor says since when it runs. Nothing about its end before that time.
     const kinds = new Map<string, AlarmSpan[]>();
     for (const alarm of pack.alarms) if (alarm.t_start <= now && (alarm.t_end >= from || alarm.still_active)) kinds.set(alarmKind(alarm.label), [...(kinds.get(alarmKind(alarm.label)) ?? []), alarm]);
     for (const [kind, list] of kinds) {
-      const priority = list.find((alarm) => alarm.priority === "high")?.priority ?? list.find((alarm) => alarm.priority === "medium")?.priority ?? list[0].priority ?? null;
-      const longest = Math.max(...list.map((alarm) => Math.min(alarm.t_end, now) - alarm.t_start));
-      const active = list.some((alarm) => alarm.t_end >= now || alarm.still_active);
-      if (list.length > 1) alarms.push({ id: kind, text: `${kind}: ${list.length} alarms, longest ${seconds(longest)}${active ? ", on now" : ""}`, priority: priority && priority !== "none" ? priority : null });
-      else if (active || longest >= ALARM_LONG_MS) alarms.push({ id: kind, text: `${kind}${active ? ", on now" : `, ${seconds(longest)}`}`, priority: priority && priority !== "none" ? priority : null });
+      const running = list.filter((alarm) => alarm.t_end > now || alarm.still_active);
+      const ended = list.filter((alarm) => alarm.t_end <= now && alarm.t_end >= from && !alarm.still_active);
+      const priorityOf = (items: AlarmSpan[]) => { const p = items.find((alarm) => alarm.priority === "high")?.priority ?? items.find((alarm) => alarm.priority === "medium")?.priority ?? items[0]?.priority ?? null; return p && p !== "none" ? p : null; };
+      if (ended.length > 1) alarms.push({ id: `${kind}-ended`, text: `${kind}: ${ended.length} alarms, longest ${seconds(Math.max(...ended.map((alarm) => alarm.t_end - alarm.t_start)))}`, priority: priorityOf(ended) });
+      else if (ended.length === 1 && ended[0].t_end - ended[0].t_start >= ALARM_LONG_MS) alarms.push({ id: `${kind}-ended`, text: `${kind}, ${seconds(ended[0].t_end - ended[0].t_start)}`, priority: priorityOf(ended) });
+      for (const alarm of running) alarms.push({ id: `${kind}-${alarm.id}`, text: `${kind}: active since ${roomClock(pack, alarm.t_start, true) ?? ""}`, priority: priorityOf([alarm]) });
     }
   }
   return { speech, events, alarms };

@@ -164,7 +164,8 @@ function lowestRunning(pack: CasePack, on: number, closedEnd: number): { map: Re
     held = { on, steps: lowestSteps(pack, on, end) };
     stepsHeld.set(pack, held);
   }
-  const step = held.steps[Math.round((closedEnd - on) / BLOCK_MS) - 1];
+  // Past the last whole block of monitor rows (the last minutes of the case) the lowest values stay: they never leave.
+  const step = held.steps[Math.min(held.steps.length, Math.round((closedEnd - on) / BLOCK_MS)) - 1];
   return step ? { map: step.map, hr: step.hr } : { map: null, hr: null };
 }
 

@@ -626,7 +626,7 @@ function useSavedNote(pack: CasePack | null, role: Role): SavedNote {
 /** True when the open case has a CVP wave channel (a central line), read from the wave index. */
 function useCvp(pack: CasePack | null): boolean {
   const [seen, setSeen] = useState<{ forCase: string; cvp: boolean } | null>(null);
-  const open = pack?.manifest.flag === "real" ? pack.manifest.case_id : null; // the risk figures are drawn for recorded cases only
+  const open = pack?.manifest.flag === "real" && pack.hasWaves ? pack.manifest.case_id : null; // the risk figures are drawn for recorded cases only; a pack with no waves has no index to ask for (a 404 in the console)
   useEffect(() => {
     if (!open) return;
     let active = true;

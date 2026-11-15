@@ -4,7 +4,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { CasePack } from "@/lib/case-types";
 import { WaveStrip } from "@/components/wave-strip";
 import { useStamp } from "@/components/timeline/clock";
-import { LOWEST_HR, LOWEST_MAP, type HandoverFacts } from "@/lib/handover/facts";
+import { type HandoverFacts } from "@/lib/handover/facts";
 import type { GivenView } from "@/lib/handover/given";
 import { filmFrameAt, type Around, type Monitor } from "@/lib/handover/timeline";
 
@@ -40,7 +40,7 @@ export function MonitorColumn({ pack, monitor, channels, cursor, playing, waves,
       {channels.rr && <Reading id="rr" label="Resp. rate" unit="/min" colour={COLOUR.rr} value={monitor.rr !== null ? String(monitor.rr) : null} />}
       {channels.pi && <Reading id="pi" label="PI" unit="" colour={COLOUR.pi} value={monitor.pi !== null ? String(monitor.pi) : null} />}
       <SoFar facts={facts} showUnder65={showUnder65} />
-      {notes.map((line) => <p key={line} data-row={/^Lines/.test(line) ? "lines" : "airway"} className="mt-auto px-2 font-mono text-[9px] leading-[11px] text-zinc-400">{line}</p>)}
+      {notes.map((line) => <p key={line} data-row={/^Lines/.test(line) ? "lines" : /^Blood loss/.test(line) ? "blood-loss" : /^Red cells/.test(line) ? "blood" : "airway"} className="mt-auto px-2 font-mono text-[9px] leading-[11px] text-zinc-400">{line}</p>)}
     </div>
   );
   return (
@@ -60,10 +60,10 @@ export function SoFar({ facts, showUnder65 }: { facts: HandoverFacts; showUnder6
   const { z4 } = facts;
   if (!z4 || !(z4.lowestMap || z4.lowestHr || (showUnder65 && z4.minutesUnder65))) return null;
   return (
-    <div data-z4="so-far" className="col-span-2 mt-auto px-2 py-0.5 font-mono text-[9px] leading-[11px] text-zinc-400">
-      {z4.lowestMap && <p data-z4="lowest-map">{LOWEST_MAP} <b className="text-zinc-100">{z4.lowestMap.value} mmHg</b> at {clock(z4.lowestMap.t)}</p>}
-      {z4.lowestHr && <p data-z4="lowest-rate">{LOWEST_HR} <b className="text-zinc-100">{z4.lowestHr.value} per minute</b> at {clock(z4.lowestHr.t)}</p>}
-      {showUnder65 && z4.minutesUnder65 !== null && z4.minutesUnder65 > 0 && <p data-z4="under-65">MAP under 65 <b className="text-zinc-100">{z4.minutesUnder65} min</b></p>}
+    <div data-z4="so-far" className="mt-auto border-t border-zinc-800 px-2 pt-1 text-[12px] leading-[15px] text-zinc-300">
+      {z4.lowestMap && <p data-z4="lowest-map" className="font-semibold">Lowest MAP <span className="text-[9px] font-normal text-zinc-500">(5-minute median)</span> <b className="text-zinc-50">{z4.lowestMap.value} mmHg</b> at {clock(z4.lowestMap.t)}</p>}
+      {z4.lowestHr && <p data-z4="lowest-rate" className="font-semibold">Lowest heart rate <span className="text-[9px] font-normal text-zinc-500">(5-minute median)</span> <b className="text-zinc-50">{z4.lowestHr.value} per minute</b> at {clock(z4.lowestHr.t)}</p>}
+      {showUnder65 && z4.minutesUnder65 !== null && z4.minutesUnder65 > 0 && <p data-z4="under-65" className="font-semibold">MAP under 65 for <b className="text-zinc-50">{z4.minutesUnder65} min</b></p>}
     </div>
   );
 }
@@ -183,7 +183,7 @@ export function AroundColumn({ pack, around, now, clock, onOpenFilm }: { pack: C
 }
 
 /** Column for the time after theatre, in the place of the monitor: where the patient is, the latest progress note, the orders and the moves. */
-export function WardColumn({ facts }: { facts: HandoverFacts }) {
+export function WardColumn({ facts, notes = [] }: { facts: HandoverFacts; notes?: string[] }) {
   const { z1, z8, course } = facts;
   const note = course.find((row) => row.kind === "Progress note");
   const moves = course.filter((row) => row.kind === "Move");
@@ -210,6 +210,7 @@ export function WardColumn({ facts }: { facts: HandoverFacts }) {
           </div>
         )}
         <SoFar facts={facts} showUnder65 />
+        {notes.map((line) => <p key={line} data-row={/^Lines/.test(line) ? "lines" : /^Blood loss/.test(line) ? "blood-loss" : /^Red cells/.test(line) ? "blood" : "airway"} className="py-0.5 text-[12px] font-semibold text-zinc-200">{line}</p>)}
         {moves.length > 0 && (
           <div data-row="moves" className="border-t border-zinc-800 pt-1">
             <p className="font-mono text-[9px] uppercase tracking-wide text-zinc-500">Moves</p>

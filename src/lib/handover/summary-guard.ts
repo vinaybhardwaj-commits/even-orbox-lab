@@ -5,7 +5,7 @@ export const FORBIDDEN = /\b(?:none|not available|unavailable|no data|unknown|re
 
 /** A sentence that gives an instruction: it opens with a verb in the base form, or tells the reader to do it themselves. */
 const IMPERATIVE = /^(?:please\s+)?(?:check|monitor|give|plan|consider|repeat|ensure|watch|start|stop|order|send|call|review|keep|make sure|look|tell|ask|verify|confirm|assess|continue|maintain|arrange|prepare|treat|transfuse|recheck|re-check|measure|observe|note|remember|do|use|take|reassess)\b/i;
-const YOURSELF = /\b(?:yourself|you should|you must|you need|make sure|be sure)\b/i;
+const YOURSELF = /\b(?:yourself|you should|you must|you need|make sure|be sure|should|must|needs? to|need to|ought|recommend\w*|advis\w+|suggest\w*|redose|re-dose|remember|don't forget)\b/i;
 
 const plain = (text: string) => text.toLowerCase().replace(/[.!?\s]+$/g, "").replace(/\s+/g, " ").trim();
 const sentences = (text: string) => text.split(/(?<=[.!?])\s+/).map((item) => item.trim()).filter(Boolean);
