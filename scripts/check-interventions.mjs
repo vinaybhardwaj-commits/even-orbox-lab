@@ -4,7 +4,7 @@
 import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, join, resolve } from "node:path";
-import { GROUP_ENTRIES, LOG_PACKS, RECORD_ONLY, clockOf, itemInText, recordItems, totalsAt } from "./build-interventions.mjs";
+import { GROUP_ENTRIES, LOG_PACKS, RECORD_ONLY, clockOf, itemInText, recordItems, totalsAt, unitInText } from "./build-interventions.mjs";
 
 const root = process.cwd();
 const staging = join(homedir(), "eta-data/orbox-staging/demo-three/cases");
@@ -47,7 +47,8 @@ export function checkPack(dir) {
     if (ms < prev) bad.push(`${at}: not sorted by t`);
     prev = ms;
     for (const k of ["dose", "volume_ml", "units"]) if (it[k] != null && !(typeof it[k] === "number" && Number.isFinite(it[k]) && it[k] >= 0)) bad.push(`${at}: ${k} not a number`);
-    if (it.dose != null && !UNITS.includes(it.unit)) bad.push(`${at}: dose without a unit`);
+    if (it.unit != null && !UNITS.includes(it.unit)) bad.push(`${at}: unit ${it.unit} not in the vocabulary`);
+    if (it.dose != null && it.unit == null && it.source !== "heard") bad.push(`${at}: dose without a unit`);
     if (it.group === "drug" && !it.name) bad.push(`${at}: drug without name`);
     if (it.group === "blood" && it.units == null) bad.push(`${at}: blood without units`);
     if (it.group === "fluid" && it.volume_ml == null) bad.push(`${at}: fluid without volume`);
@@ -56,6 +57,7 @@ export function checkPack(dir) {
       const line = lines.get(it.ref);
       if (!line) bad.push(`${at}: heard line ${it.ref} not in transcript`);
       else {
+        if (it.unit != null && !unitInText(it.unit, `${line.text_en ?? ""} ${line.text ?? ""}`)) bad.push(`${at}: unit not in its line`);
         if (!itemInText(it, `${line.text_en ?? ""} ${line.text ?? ""}`)) bad.push(`${at}: name or number not in its line`);
         if (clk.at(line.t_rel_ms) !== it.t) bad.push(`${at}: t is not the line time`);
       }

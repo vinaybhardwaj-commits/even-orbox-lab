@@ -24,8 +24,6 @@ export const GROUP_ENTRIES = {
   note: ["note"],
 };
 const HEARD_GROUPS = ["airway", "drug", "fluid", "blood", "loss", "position", "line"];
-// Unit used when the line gives a dose without its unit (the usual unit of that drug).
-const DEFAULT_UNIT = { fentanyl: "mcg", phenylephrine: "mcg", glycopyrrolate: "mg", morphine: "mg" };
 const UNITS = ["mg", "mcg", "ml", "units", "mcg_kg_min", "mg_h", "ml_h"];
 
 // ---------- clock ----------
@@ -72,6 +70,9 @@ const KEYWORDS = {
   new_iv: /cannula|iv line|iv access|\biv\b|venflon/, arterial_line_in: /arterial|a-line|art line/, central_line_in: /central (line|venous)|\bcvp\b|\bcvc\b/, flush_or_sample: /flush|sample/, transducer_zero: /zero/, cuff_moved: /cuff/,
 };
 const NAME_ALIAS = { phenylephrine: ["phenylephrine", "neosynephrine", "phenyl"], ephedrine: ["ephedrine"], atracurium: ["atracurium", "atrac"], succinylcholine: ["succinylcholine", "suxamethonium", "scoline"], neostigmine: ["neostigmine", "neostig"], glycopyrrolate: ["glycopyrrolate", "glyco"], noradrenaline: ["noradrenaline", "norepinephrine", "nor adrenaline"], ondansetron: ["ondansetron", "ondem"], paracetamol: ["paracetamol", "acetaminophen"] };
+const UNIT_RE = { mg: /\bmg\b|milligram/, mcg: /\bmcg\b|microgram|\bug\b|µg|μg/, ml: /\bml\b|millilitre|milliliter|cc\b/, units: /\bunits?\b/, mcg_kg_min: /mcg\/kg\/min/, mg_h: /mg\/h|mg per hour/, ml_h: /ml\/h|ml per hour/ };
+/** True when the unit is written in the text of the line. */
+export function unitInText(unit, text) { return !!UNIT_RE[unit]?.test(String(text).toLowerCase()); }
 const norm = (s) => String(s).toLowerCase().replace(/_/g, " ").replace(/\s+/g, " ");
 /** True when the item's name (or its entry word for airway, position and line) and its number are in the text of its line. */
 export function itemInText(item, text) {
@@ -204,7 +205,7 @@ export function heardItem(obj, line, clk) {
   const item = { t: clk.at(line.t_rel_ms), group, entry };
   const name = typeof obj.name === "string" ? obj.name.trim().toLowerCase().slice(0, 60) : "";
   if (name && (group === "drug" || group === "fluid")) item.name = name;
-  if (group === "drug") { const d = num(obj.dose); if (d != null && d > 0) { item.dose = d; item.unit = UNITS.includes(obj.unit) ? obj.unit : DEFAULT_UNIT[name] ?? (obj.entry === "opioid" ? "mcg" : "mg"); } }
+  if (group === "drug") { const d = num(obj.dose); if (d != null && d > 0) { item.dose = d; if (UNITS.includes(obj.unit) && unitInText(obj.unit, `${line.text_en ?? ""} ${line.text ?? ""}`)) item.unit = obj.unit; } }
   if (group === "fluid") { const v = num(obj.volume_ml); if (v != null && v > 0) item.volume_ml = v; }
   if (group === "loss") { const v = num(obj.volume_ml); if (v != null) item.volume_ml = v; }
   if (group === "blood") { const u = num(obj.units); if (u != null && u > 0) item.units = u; }
@@ -393,8 +394,7 @@ export async function buildPack(dir, log = console.log) {
 const PROV_NOTE = "derived/interventions.json: items with source record are the PAC plan and the OT note figures; source heard are lines of tracks/transcript.jsonl read by the model and kept only when name and number are in the line; source log are generated for this pack (technique, induction agent, opioid, relaxant, intubation, antibiotic, crystalloid volumes, urine output, and where the pack allows reversal and extubation) to fit weight, phases and vitals. The screen does not mark them.";
 export function writeProvenance(dir) {
   const f = join(dir, "PROVENANCE.json");
-  if (!existsSync(f)) return false;
-  const p = JSON.parse(readFileSync(f, "utf8"));
+  const p = existsSync(f) ? JSON.parse(readFileSync(f, "utf8")) : { note: "Read by nobody in the viewer. Provenance of the files of this pack." };
   p.files ??= {};
   p.files["derived/interventions.json"] = PROV_NOTE;
   writeFileSync(f, JSON.stringify(p, null, 2) + "\n");
@@ -408,7 +408,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     console.log(`== ${basename(resolve(d))}`);
     const r = await buildPack(d);
     console.log(`  ${r.items.length} items`, JSON.stringify(r.count));
-    if (r.log3 && existsSync(join(d, "PROVENANCE.json"))) console.log(`  provenance entry ${writeProvenance(d) ? "written" : "skipped"}`);
+    if (r.log3) console.log(`  provenance entry ${writeProvenance(d) ? "written" : "skipped"}`);
   }
   console.log(`model calls ${modelUse.calls}, cached ${modelUse.cached}, tokens in ${modelUse.inTokens} out ${modelUse.outTokens}, served by ${[...modelUse.served].join(", ") || "none"}`);
 }
