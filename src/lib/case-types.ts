@@ -1,3 +1,5 @@
+import type { Intervention } from "./handover/interventions";
+
 export type Role = "Surgeon note" | "Handover" | "Case history";
 
 export type Citation = {
@@ -369,6 +371,8 @@ export type CasePack = {
   milestones: Milestone[];
   /** derived/note_seed.json. Null when the file is absent or malformed. */
   noteSeed: NoteSeed | null;
+  /** derived/interventions.json (what was given and lost, sorted by time). Absent or empty when the pack has no file. */
+  interventions?: Intervention[];
   familySummary: string;
   captions: CaptionTrack | null;
   role: RoleData | null;

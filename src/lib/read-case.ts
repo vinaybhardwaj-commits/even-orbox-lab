@@ -2,6 +2,7 @@ import { filmMasks } from "./film-masks";
 import "server-only";
 import { plainCaseLabel } from "./case-label";
 import { alarmLabel, alarmProse, alarmProseDeep, sentenceLabel } from "./label";
+import { parseInterventions } from "./handover/interventions";
 
 export { alarmLabel };
 
@@ -508,6 +509,7 @@ export async function readCase(caseId: string): Promise<CasePack> {
     devicesText,
     milestonesText,
     noteSeedText,
+    interventionsText,
   ] = await Promise.all([
     json<CaseMeta>(join(base, "meta.json")),
     json<CaseEvent[]>(join(base, "derived", "events.json")),
@@ -527,6 +529,7 @@ export async function readCase(caseId: string): Promise<CasePack> {
     optionalText(join(base, "tracks", "devices.jsonl")),
     optionalText(join(base, "derived", "milestones.json")),
     optionalText(join(base, "derived", "note_seed.json")).catch(() => null),
+    optionalText(join(base, "derived", "interventions.json")).catch(() => null),
   ]);
 
   const transcript = parseJsonl<TranscriptLine>(transcriptText);
@@ -573,6 +576,7 @@ export async function readCase(caseId: string): Promise<CasePack> {
     inops: parseInops(devicesText),
     deviceStates: parseDeviceStates(devicesText),
     milestones: parseMilestones(milestonesText),
+    interventions: parseInterventions(interventionsText, manifest.clock.t0),
     noteSeed: parseNoteSeed(noteSeedText, { lineIds: new Set((transcript ?? []).map((line) => line.id)), durationMs: manifest.clock.duration_ms }),
     familySummary: familySummary?.trim() ?? "Not in this record.",
     captions,

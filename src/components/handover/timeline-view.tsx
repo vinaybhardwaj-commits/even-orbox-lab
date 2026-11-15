@@ -1,0 +1,471 @@
+"use client";
+
+import { createContext, useContext, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode, type RefObject } from "react";
+import type { CasePack, PhysioSample } from "@/lib/case-types";
+import { roomClock } from "@/lib/milestones";
+import { tracePath } from "@/lib/physio";
+import { hasVentilator, modeRuns } from "@/lib/vent";
+import { mapSeries } from "@/lib/handover/asof";
+import { stampOf, ventMarks } from "@/lib/handover/facts";
+import { courseOf } from "@/lib/handover/record";
+import { recordV2 } from "@/lib/record-v2";
+import { lineOf, sourceWord, type InterventionGroup } from "@/lib/handover/interventions";
+import { axisOf, channelsOf, clockTicks, type Axis, eventMarks, filmBars, lastAtOrBefore, spokenLines, type Domain, type GivenMark, type Jump } from "@/lib/handover/timeline";
+import { AlarmLane } from "@/components/timeline/alarm-lane";
+import { useStamp } from "@/components/timeline/clock";
+import { valueRange, windowSamples } from "@/components/timeline/trace-window";
+
+/** The width of the column of lane names. A name never leaves it, and nothing is drawn in it. */
+export const GUTTER = 112;
+const PHASE_H = 16;
+const AXIS_H = 14;
+
+export type Scale = "theatre" | "stay";
+
+const COLOUR = { hr: "#68d391", spo2: "#66d9ef", abp: "#ef6262", etco2: "#fcd34d", fio2: "#22d3ee", peep: "#f472b6" };
+const MODE_FILL: Record<string, string> = { Manual: "#b45309", VCV: "#047857", "SIMV+PS": "#0369a1", Standby: "#3f3f46" };
+const GROUP_COLOUR: Record<InterventionGroup, string> = { technique: "#a78bfa", airway: "#38bdf8", drug: "#fbbf24", fluid: "#60a5fa", blood: "#ef4444", loss: "#fb7185", position: "#2dd4bf", line: "#a3e635", surgical: "#fb923c", note: "#a1a1aa" };
+
+function useBox<T extends HTMLElement>(): [RefObject<T | null>, { w: number; h: number }] {
+  const ref = useRef<T>(null);
+  const [box, setBox] = useState({ w: 0, h: 0 });
+  useLayoutEffect(() => {
+    const element = ref.current;
+    if (!element) return;
+    const measure = () => setBox((held) => (held.w === element.clientWidth && held.h === element.clientHeight ? held : { w: element.clientWidth, h: element.clientHeight }));
+    measure();
+    const watch = new ResizeObserver(measure);
+    watch.observe(element);
+    return () => watch.disconnect();
+  }, []);
+  return [ref, box];
+}
+
+type View = { from: number; to: number };
+const AxisContext = createContext<Axis | null>(null);
+const useAxis = () => useContext(AxisContext) as Axis;
+type Box = { w: number; h: number };
+
+/** One glyph of the Given and lost lane, at (cx, cy), 4.5 px from its centre to its edge. */
+function Glyph({ group, cx, cy }: { group: InterventionGroup; cx: number; cy: number }) {
+  const s = 4.5;
+  const fill = GROUP_COLOUR[group];
+  switch (group) {
+    case "technique": return <path d={`M${cx} ${cy - s - 1}L${cx + s + 1} ${cy}L${cx} ${cy + s + 1}L${cx - s - 1} ${cy}Z`} fill={fill} />;
+    case "airway": return <path d={`M${cx} ${cy - s}L${cx + s} ${cy + s}L${cx - s} ${cy + s}Z`} fill={fill} />;
+    case "loss": return <path d={`M${cx - s} ${cy - s}L${cx + s} ${cy - s}L${cx} ${cy + s}Z`} fill={fill} />;
+    case "blood": return <rect x={cx - s} y={cy - s} width={s * 2} height={s * 2} fill={fill} />;
+    case "fluid": return <circle cx={cx} cy={cy} r={s} fill="none" stroke={fill} strokeWidth="2" />;
+    case "position": return <rect x={cx - s} y={cy - s} width={s * 2} height={s * 2} fill="none" stroke={fill} strokeWidth="1.6" transform={`rotate(45 ${cx} ${cy})`} />;
+    case "line": return <rect x={cx - 1.5} y={cy - s - 1} width="3" height={s * 2 + 2} fill={fill} />;
+    case "surgical": return <path d={`M${cx - s} ${cy - s}L${cx + s} ${cy + s}M${cx + s} ${cy - s}L${cx - s} ${cy + s}`} stroke={fill} strokeWidth="2.2" />;
+    case "note": return <circle cx={cx} cy={cy} r="2.6" fill="none" stroke={fill} strokeWidth="1.4" />;
+    default: return <circle cx={cx} cy={cy} r={s} fill={fill} />;
+  }
+}
+
+const gapLimit = (rows: PhysioSample[]) => {
+  const gaps = rows.slice(1, 201).map((row, i) => row.t - rows[i].t).filter((gap) => gap > 0).sort((a, b) => a - b);
+  const typical = gaps.length ? gaps[gaps.length >> 1] : 10000;
+  return Math.min(120000, Math.max(30000, typical * 3));
+};
+
+// ---- the lanes -------------------------------------------------------------------------------------------------------
+
+function LineLane({ box, view, rows, field, colour, minSpan, top, floor }: { box: Box; view: View; rows: PhysioSample[]; field: "hr" | "spo2" | "etco2"; colour: string; minSpan: number; top?: number; floor?: number }) {
+  const ax = useAxis();
+  const path = useMemo(() => {
+    const seen = windowSamples(rows, view.from, view.to);
+    const [lo0, hi0] = valueRange(rows.map((row) => row[field]), minSpan);
+    const lo = floor !== undefined ? Math.min(lo0, floor) : lo0;
+    const hi = top !== undefined ? Math.max(hi0, top) : hi0;
+    const y = (value: number) => 3 + (box.h - 6) * (1 - (value - lo) / Math.max(1e-6, hi - lo));
+    return tracePath(seen, field, (t, value) => [ax.x(t), y(value)]);
+  }, [rows, view.from, view.to, ax, box.h, field, minSpan, top, floor]);
+  return <svg width={box.w} height={box.h} className="block"><path d={path} fill="none" stroke={colour} strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" data-trace={field} /></svg>;
+}
+
+function PressureLane({ box, view, pack, rows }: { box: Box; view: View; pack: CasePack; rows: PhysioSample[] }) {
+  const ax = useAxis();
+  const { from, to } = view;
+  const drawn = useMemo(() => {
+    const seen = windowSamples(rows, from, to);
+    const [lo0, hi0] = valueRange(rows.flatMap((row) => [row.sys, row.dia, row.nibp_sys, row.nibp_dia]), 60);
+    const lo = Math.min(lo0, 50);
+    const hi = Math.max(hi0, 90);
+    const x = (t: number) => ax.x(t);
+    const y = (value: number) => 3 + (box.h - 6) * (1 - (value - lo) / Math.max(1e-6, hi - lo));
+    const limit = gapLimit(rows);
+    // The band between systolic and diastolic: one piece for each run of readings.
+    let band = "";
+    let run: PhysioSample[] = [];
+    const flush = () => {
+      if (run.length > 1) band += `M${run.map((row) => `${x(row.t).toFixed(1)} ${y(row.sys as number).toFixed(1)}`).join("L")}L${[...run].reverse().map((row) => `${x(row.t).toFixed(1)} ${y(row.dia as number).toFixed(1)}`).join("L")}Z`;
+      run = [];
+    };
+    for (const row of seen) {
+      if (row.sys === null || row.dia === null) continue;
+      if (run.length && row.t - run[run.length - 1].t > limit) flush();
+      run.push(row);
+    }
+    flush();
+    const point = (key: "sys" | "dia" | "abp_map") => tracePath(seen, key, (t, value) => [x(t), y(value)]);
+    // Time under 65: from a reading under 65 to the next reading, at most 5 minutes (the rule of the minutes under 65).
+    const series = mapSeries(pack.physio);
+    const under: { x0: number; x1: number }[] = [];
+    series.forEach((reading, i) => {
+      if (reading.v >= 65 || reading.t > to) return;
+      const next = series[i + 1];
+      const end = next ? Math.min(next.t, reading.t + 5 * 60000) : reading.t;
+      if (end <= reading.t || end < from) return;
+      under.push({ x0: x(Math.max(reading.t, from)), x1: x(Math.min(end, to)) });
+    });
+    const cuffs = seen.filter((row) => row.nibp_sys !== null && row.nibp_dia !== null && row.t >= from && row.t <= to).map((row) => ({ t: row.t, x: x(row.t), sys: y(row.nibp_sys as number), dia: y(row.nibp_dia as number) }));
+    return { band, sys: point("sys"), dia: point("dia"), map: point("abp_map"), under, cuffs, y65: y(65) };
+  }, [rows, pack.physio, from, to, ax, box.h]);
+  return (
+    <svg width={box.w} height={box.h} className="block" data-pressure>
+      {drawn.under.map((item, i) => <rect key={i} x={item.x0} y="0" width={Math.max(1, item.x1 - item.x0)} height={box.h} fill="#ef4444" fillOpacity=".2" data-under-65 />)}
+      <line x1="0" x2={box.w} y1={drawn.y65} y2={drawn.y65} stroke="#ef4444" strokeOpacity=".7" strokeDasharray="4 3" strokeWidth="1" />
+      <path d={drawn.band} fill={COLOUR.abp} fillOpacity=".22" />
+      <path d={drawn.sys} fill="none" stroke={COLOUR.abp} strokeWidth="1" strokeOpacity=".8" />
+      <path d={drawn.dia} fill="none" stroke={COLOUR.abp} strokeWidth="1" strokeOpacity=".8" />
+      <path d={drawn.map} fill="none" stroke="#fecaca" strokeWidth="1.6" strokeLinecap="round" data-trace="map" />
+      {drawn.cuffs.map((item) => (
+        <g key={item.t} stroke="#fca5a5" fill="#fca5a5" data-cuff={item.t}>
+          <line x1={item.x} x2={item.x} y1={item.sys} y2={item.dia} strokeWidth="1" strokeOpacity=".6" />
+          <circle cx={item.x} cy={item.sys} r="2.4" stroke="none" />
+          <circle cx={item.x} cy={item.dia} r="2.4" stroke="none" />
+        </g>
+      ))}
+    </svg>
+  );
+}
+
+function VentLane({ box, view, pack }: { box: Box; view: View; pack: CasePack }) {
+  const ax = useAxis();
+  const drawn = useMemo(() => {
+    const x = (t: number) => ax.x(t);
+    const bandH = Math.min(14, Math.max(10, box.h * 0.4));
+    const runs = modeRuns(pack.physio).filter((run) => run.t_end > view.from && run.t_start < view.to).map((run) => ({ ...run, x0: x(Math.max(run.t_start, view.from)), x1: x(Math.min(run.t_end, view.to)) }));
+    const frames = pack.physio.filter((row) => row.vent_mode !== "Standby" && row.vent_state?.toLowerCase() !== "standby" && row.t >= view.from && row.t <= view.to);
+    const area = { top: bandH + 3, bottom: box.h - 2 };
+    const scale = (lo: number, hi: number) => (value: number) => area.bottom - ((value - lo) / Math.max(1e-6, hi - lo)) * (area.bottom - area.top);
+    const fio2 = frames.filter((row) => row.fio2 != null);
+    const peep = frames.filter((row) => row.peep != null);
+    const yFio2 = scale(20, 100);
+    const peepMax = Math.max(10, ...peep.map((row) => row.peep as number)) + 2;
+    const yPeep = scale(0, peepMax);
+    const step = (rows: PhysioSample[], key: "fio2" | "peep", y: (v: number) => number) => {
+      let d = "";
+      let held: number | null = null;
+      for (const row of rows) {
+        const value = row[key] as number;
+        if (held === null) d += `M${x(row.t).toFixed(1)} ${y(value).toFixed(1)}`;
+        else if (value !== held) d += `H${x(row.t).toFixed(1)}V${y(value).toFixed(1)}`;
+        held = value;
+      }
+      if (held !== null && rows.length) d += `H${x(rows[rows.length - 1].t).toFixed(1)}`;
+      return d;
+    };
+    const marks = ventMarks(pack.physio).filter((mark) => mark.t >= view.from && mark.t <= view.to).map((mark) => ({ ...mark, x: x(mark.t) }));
+    return { runs, bandH, marks, fio2: step(fio2, "fio2", yFio2), peep: step(peep, "peep", yPeep) };
+  }, [pack.physio, view.from, view.to, ax, box.h]);
+  return (
+    <svg width={box.w} height={box.h} className="block" data-vent>
+      {drawn.runs.map((run) => {
+        const width = Math.max(1, run.x1 - run.x0);
+        const named = width >= run.mode.length * 6 + 8;
+        return (
+          <g key={`${run.mode}-${run.t_start}`} data-mode-segment={run.mode}>
+            <title>{`${run.mode} from ${roomClock(pack, run.t_start) ?? ""}`}</title>
+            <rect x={run.x0} y="0" width={width} height={drawn.bandH} fill={MODE_FILL[run.mode] ?? "#6d28d9"} fillOpacity=".85" stroke="#000" strokeOpacity=".4" />
+            {named && <text x={run.x0 + 4} y={drawn.bandH - 3} fontSize="9" fill="#f4f4f5" fontFamily="ui-monospace, monospace" fontWeight="700">{run.mode}</text>}
+          </g>
+        );
+      })}
+      {drawn.marks.map((mark) => (
+        <g key={mark.t} data-vent-mark={mark.t}>
+          <title>{`${roomClock(pack, mark.t) ?? ""} ${mark.label}`}</title>
+          <line x1={mark.x} x2={mark.x} y1={drawn.bandH} y2={box.h} stroke="#f4f4f5" strokeOpacity=".55" strokeWidth="1" />
+        </g>
+      ))}
+      <path d={drawn.peep} fill="none" stroke={COLOUR.peep} strokeWidth="1.3" data-trace="peep" />
+      <path d={drawn.fio2} fill="none" stroke={COLOUR.fio2} strokeWidth="1.5" data-trace="fio2" />
+    </svg>
+  );
+}
+
+/** Marks spread over two rows so that two marks less than 11 px apart do not sit on each other. */
+function rowsFor(xs: number[], rowCount: number) {
+  const last = new Array(rowCount).fill(-99);
+  return xs.map((x) => {
+    let row = last.findIndex((edge) => x - edge >= 11);
+    if (row < 0) row = last.indexOf(Math.min(...last));
+    last[row] = x;
+    return row;
+  });
+}
+
+function GivenLane({ box, view, marks, onSeek }: { box: Box; view: View; marks: GivenMark[]; onSeek: (t: number) => void }) {
+  const ax = useAxis();
+  const stamp = useStamp();
+  const shown = marks.filter((mark) => mark.t >= view.from && mark.t <= view.to);
+  const xs = shown.map((mark) => ax.x(mark.t));
+  const rowCount = box.h >= 34 ? 3 : box.h >= 24 ? 2 : 1;
+  const rows = rowsFor(xs, rowCount);
+  const rowH = (box.h - 4) / rowCount;
+  return (
+    <svg width={box.w} height={box.h} className="block" data-given-lane>
+      {shown.map((mark, i) => (
+        <g key={mark.id} data-given={mark.id} data-group={mark.group} className="cursor-pointer" onPointerDown={(event) => event.stopPropagation()} onClick={() => onSeek(mark.t)}>
+          <title>{`${stamp(mark.t)} ${mark.line}. ${mark.source}`}</title>
+          <rect x={xs[i] - 6} y={2 + rows[i] * rowH} width="12" height={rowH} fill="transparent" />
+          <Glyph group={mark.group} cx={xs[i]} cy={2 + rows[i] * rowH + rowH / 2} />
+        </g>
+      ))}
+    </svg>
+  );
+}
+
+function HeardLane({ box, view, times }: { box: Box; view: View; times: number[] }) {
+  const ax = useAxis();
+  const d = useMemo(() => times.filter((t) => t >= view.from && t <= view.to).map((t) => `M${ax.x(t).toFixed(1)} 2V${Math.max(4, box.h - 2)}`).join(""), [times, view.from, view.to, ax, box.h]);
+  return <svg width={box.w} height={box.h} className="block" data-heard-lane><path d={d} stroke="#6ee7b7" strokeOpacity=".75" strokeWidth="1" fill="none" /></svg>;
+}
+
+function FilmLane({ box, view, bars, onOpen }: { box: Box; view: View; bars: ReturnType<typeof filmBars>; onOpen: (t: number) => void }) {
+  const ax = useAxis();
+  const stamp = useStamp();
+  const x = (t: number) => ax.x(t);
+  return (
+    <svg width={box.w} height={box.h} className="block" data-film-lane>
+      {bars.filter((bar) => bar.t_end > view.from && bar.t_start < view.to).map((bar) => {
+        const x0 = x(Math.max(bar.t_start, view.from));
+        const x1 = x(Math.min(bar.t_end, view.to));
+        return (
+          <rect key={`${bar.url}-${bar.t_start}`} x={x0} y="3" width={Math.max(2, x1 - x0)} height={Math.max(4, box.h - 6)} fill="#22d3ee" fillOpacity=".55" stroke="#67e8f9" strokeOpacity=".6" className="cursor-pointer" data-film-bar onPointerDown={(event) => event.stopPropagation()} onClick={(event) => {
+            const svg = event.currentTarget.ownerSVGElement?.getBoundingClientRect();
+            onOpen(svg && svg.width > 0 ? ax.t(event.clientX - svg.left) : bar.t_start);
+          }}>
+            <title>{`Film ${stamp(bar.t_start)} to ${stamp(bar.t_end)}`}</title>
+          </rect>
+        );
+      })}
+    </svg>
+  );
+}
+
+type RecordMark = { id: string; t: number; edge: boolean; kind: string; line: string; colour: string };
+const RECORD_COLOUR: Record<string, string> = { pac: "#fbbf24", ot_note: "#fb923c", transfer: "#38bdf8", progress_note: "#a1a1aa", lab: "#a78bfa", imaging: "#2dd4bf", order: "#f472b6", vitals: "#a3e635", discharge: "#ef4444" };
+const RECORD_WORD: Record<string, string> = { pac: "Before surgery", ot_note: "Hospital OT note", transfer: "Move", progress_note: "Progress note", lab: "Result", imaging: "Imaging", order: "Order", vitals: "Vitals", discharge: "Discharge" };
+
+/** The record lane: the PAC before, the hospital OT note, and what the record holds after theatre. A mark before the left edge sits on the edge. */
+export function recordMarks(pack: CasePack, view: View): RecordMark[] {
+  const record = recordV2(pack);
+  const start = Date.parse(pack.manifest.clock.t0);
+  const out: RecordMark[] = [];
+  const first = (text: string) => text.split(/\n+/).map((line) => line.trim()).find(Boolean) ?? "";
+  if (record.pac) {
+    const at = Date.parse(record.pac.date ?? "");
+    out.push({ id: "pac", t: Number.isFinite(at) ? at - start : view.from, edge: !Number.isFinite(at) || at - start < view.from, kind: "pac", line: `Before surgery${record.pac.asa ? `, ASA ${record.pac.asa}` : ""}`, colour: RECORD_COLOUR.pac });
+  }
+  if (record.otNote) {
+    const stamped = Date.parse(/\d{4}-\d\d-\d\dT[\d:.]+(?:Z|[+-]\d\d:?\d\d)?/.exec(record.otNote.source ?? "")?.[0] ?? record.otNote.to ?? "");
+    out.push({ id: "ot", t: Number.isFinite(stamped) ? stamped - start : view.to, edge: false, kind: "ot_note", line: "Hospital OT note", colour: RECORD_COLOUR.ot_note });
+  }
+  courseOf(pack).forEach((entry, i) => out.push({ id: `course-${i}`, t: entry.t, edge: entry.t < view.from, kind: entry.kind, line: `${RECORD_WORD[entry.kind]}. ${first(entry.text)}`, colour: RECORD_COLOUR[entry.kind] ?? "#a1a1aa" }));
+  return out.filter((mark) => mark.t <= view.to && (mark.t >= view.from || mark.edge));
+}
+
+function RecordLane({ box, view, marks, onSeek }: { box: Box; view: View; marks: RecordMark[]; onSeek: (t: number) => void }) {
+  const ax = useAxis();
+  const xs = marks.map((mark) => (mark.edge ? 7 : Math.min(box.w - 7, Math.max(7, ax.x(mark.t)))));
+  const rows = rowsFor(xs, box.h >= 30 ? 2 : 1);
+  const rowCount = box.h >= 30 ? 2 : 1;
+  const rowH = (box.h - 4) / rowCount;
+  return (
+    <svg width={box.w} height={box.h} className="block" data-record-lane>
+      {marks.map((mark, i) => (
+        <g key={mark.id} data-record={mark.kind} className="cursor-pointer" onPointerDown={(event) => event.stopPropagation()} onClick={() => onSeek(Math.max(view.from, mark.t))}>
+          <title>{mark.line}</title>
+          <rect x={xs[i] - 6} y={2 + rows[i] * rowH} width="12" height={rowH} fill="transparent" />
+          <path d={`M${xs[i]} ${2 + rows[i] * rowH + 1}l5 ${(rowH - 2) / 2}l-5 ${(rowH - 2) / 2}l-5 -${(rowH - 2) / 2}z`} fill={mark.colour} />
+        </g>
+      ))}
+    </svg>
+  );
+}
+
+// ---- the timeline ----------------------------------------------------------------------------------------------------
+
+export type TimelineProps = {
+  pack: CasePack;
+  /** The monitor rows with the bounds applied (cleanSamples). */
+  samples: PhysioSample[];
+  domain: Domain;
+  jumps: Jump[];
+  cursor: number;
+  scale: Scale;
+  onScale: (scale: Scale) => void;
+  onCursor: (t: number) => void;
+  onJump: (jump: Jump) => void;
+  playing: boolean;
+  onPlay: () => void;
+  onOpenFilm: (t: number) => void;
+};
+
+/** A lane: its name in the fixed column on the left, its drawing to the right. Both columns take the same height. */
+type LaneSpec = { id: string; label: string; unit?: string; weight: number; min: number; draw: (box: Box) => ReactNode };
+
+function PlotLane({ spec }: { spec: LaneSpec }) {
+  const [ref, box] = useBox<HTMLDivElement>();
+  return <div ref={ref} data-lane={spec.id} className="relative min-h-0 border-t border-zinc-800/80" style={{ flex: `${spec.weight} 1 0`, minHeight: spec.min }}>{box.w > 0 && spec.draw(box)}</div>;
+}
+
+export function TimelineView({ pack, samples, domain, jumps, cursor, scale, onScale, onCursor, onJump, playing, onPlay, onOpenFilm }: TimelineProps) {
+  const stamp = useStamp();
+  const view: View = scale === "stay" && domain.stay ? domain.stay : { from: domain.from, to: domain.to };
+  const [plotRef, plot] = useBox<HTMLDivElement>();
+  const dragging = useRef(false);
+  const channels = useMemo(() => channelsOf(samples), [samples]);
+  const rows = useMemo(() => samples.map((row) => (row.hr === null && row.pulse !== null ? { ...row, hr: row.pulse } : row)), [samples]);
+  const given = useMemo<GivenMark[]>(() => (pack.interventions?.length ? pack.interventions.map((item) => ({ id: item.id, t: item.t_rel_ms, group: item.group, line: lineOf(item), source: sourceWord(item.source) })) : eventMarks(pack)), [pack]);
+  const heard = useMemo(() => spokenLines(pack).map((line) => line.t_rel_ms), [pack]);
+  const films = useMemo(() => filmBars(pack), [pack]);
+  const record = useMemo(() => recordMarks(pack, view), [pack, view.from, view.to]); // eslint-disable-line react-hooks/exhaustive-deps
+  const inView = (t: number) => t >= view.from && t <= view.to;
+  const phases = useMemo(() => pack.phases.filter((phase) => phase.t_end > view.from && phase.t_start < view.to && phase.t_end - phase.t_start > 0), [pack.phases, view.from, view.to]);
+  const ax = useMemo(() => axisOf(domain, scale, plot.w), [domain, scale, plot.w]);
+  const ticks = useMemo(() => ax.parts.flatMap((part) => clockTicks(pack, part.t0, part.t1, part.x1 - part.x0)), [pack, ax]);
+  const x = (t: number) => ax.x(t);
+
+  const lanes: LaneSpec[] = [];
+  if (channels.pressure || channels.cuff) lanes.push({ id: "pressure", label: "Pressure", unit: "mmHg", weight: 3, min: 34, draw: (box) => <PressureLane box={box} view={view} pack={pack} rows={rows} /> });
+  if (channels.hr) lanes.push({ id: "hr", label: "Heart rate", unit: "/min", weight: 1.4, min: 16, draw: (box) => <LineLane box={box} view={view} rows={rows} field="hr" colour={COLOUR.hr} minSpan={30} /> });
+  if (channels.spo2) lanes.push({ id: "spo2", label: "SpO₂", unit: "%", weight: 1.2, min: 16, draw: (box) => <LineLane box={box} view={view} rows={rows} field="spo2" colour={COLOUR.spo2} minSpan={8} top={100} /> });
+  if (channels.etco2) lanes.push({ id: "etco2", label: "EtCO₂", unit: "mmHg", weight: 1.2, min: 16, draw: (box) => <LineLane box={box} view={view} rows={rows} field="etco2" colour={COLOUR.etco2} minSpan={20} /> });
+  if (hasVentilator(pack.physio)) lanes.push({ id: "vent", label: "Ventilator", weight: 1.9, min: 28, draw: (box) => <VentLane box={box} view={view} pack={pack} /> });
+  if (given.some((mark) => inView(mark.t))) lanes.push({ id: "given", label: "Given and lost", weight: 1.3, min: 22, draw: (box) => <GivenLane box={box} view={view} marks={given} onSeek={onCursor} /> });
+  const alarms = pack.alarms.filter((alarm) => alarm.t_start >= domain.from && alarm.t_start <= domain.to);
+  if (alarms.length) {
+    lanes.push({ id: "alarms", label: "Alarms", weight: 0.9, min: 16, draw: () => <div className="absolute inset-y-0" style={{ left: ax.x(domain.from), width: Math.max(1, ax.x(domain.to) - ax.x(domain.from)) }}><AlarmLane lane={{ label: "ALARMS", color: "bg-rose-300", alarms, items: alarms }} duration={Math.max(1, domain.to - domain.from)} from={domain.from} playhead={cursor} onSeek={onCursor} heightClass="h-full" float cursor={false} compact /></div> });
+  }
+  if (heard.some(inView)) lanes.push({ id: "heard", label: "Heard in the room", weight: 0.8, min: 10, draw: (box) => <HeardLane box={box} view={view} times={heard} /> });
+  if (films.some((bar) => bar.t_end > view.from && bar.t_start < view.to)) lanes.push({ id: "film", label: "Film", weight: 0.8, min: 14, draw: (box) => <FilmLane box={box} view={view} bars={films} onOpen={onOpenFilm} /> });
+  if (record.length) lanes.push({ id: "record", label: "Record", weight: 1, min: 16, draw: (box) => <RecordLane box={box} view={view} marks={record} onSeek={onCursor} /> });
+
+  const timeAt = (clientX: number) => {
+    const rect = plotRef.current?.getBoundingClientRect();
+    if (!rect || rect.width <= 0) return cursor;
+    return ax.t(clientX - rect.left);
+  };
+  const down = (event: PointerEvent<HTMLDivElement>) => {
+    if (event.button !== 0) return;
+    dragging.current = true;
+    try { event.currentTarget.setPointerCapture(event.pointerId); } catch { /* a pointer that is not held (a test, a pen lifted) */ }
+    event.currentTarget.focus({ preventScroll: true });
+    onCursor(timeAt(event.clientX));
+  };
+  const move = (event: PointerEvent<HTMLDivElement>) => { if (dragging.current) onCursor(timeAt(event.clientX)); };
+  const up = (event: PointerEvent<HTMLDivElement>) => { dragging.current = false; try { if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId); } catch { /* not held */ } };
+
+  const cursorX = Math.min(plot.w, Math.max(0, x(cursor)));
+  const flag = scale === "stay" ? stampOf(pack, cursor) : roomClock(pack, cursor);
+  const flagLeft = Math.min(Math.max(cursorX, 44), Math.max(44, plot.w - 44));
+  const stays = domain.stay !== null;
+
+  return (
+    <AxisContext.Provider value={ax}>
+    <section data-zone="timeline" data-scale={scale} className="flex min-h-[260px] flex-1 basis-0 flex-col overflow-hidden border border-zinc-700 bg-[#0a0c0d] text-zinc-200" style={{ maxHeight: "46dvh" }}>
+      <div className="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-zinc-800 px-2 py-px" data-timeline-bar>
+        <span className="mr-1 font-mono text-[9px] font-bold uppercase tracking-[0.14em] text-zinc-500">Timeline</span>
+        {jumps.map((jump) => (
+          <button key={jump.id} type="button" data-jump={jump.id} data-jump-at={Math.round(jump.t)} aria-label={jump.id === "handover" ? "Jump to the handover time" : undefined} onClick={() => onJump(jump)} className="rounded-sm border border-zinc-600 bg-zinc-900 px-2 py-0.5 text-zinc-100 hover:bg-zinc-700" title={`${jump.label}, ${stamp(jump.t)}`}><span className="text-[11px] font-semibold">{jump.label}</span></button>
+        ))}
+        <span className="mx-1 h-4 w-px bg-zinc-700" />
+        <button type="button" data-play onClick={onPlay} aria-pressed={playing} title="Play at 60 times the speed (space)" className={`rounded-sm border px-2 py-0.5 ${playing ? "border-emerald-400 bg-emerald-400 text-zinc-950" : "border-zinc-600 bg-zinc-900 text-zinc-100 hover:bg-zinc-700"}`}><span className="text-[11px] font-semibold">{playing ? "Pause" : "Play 60×"}</span></button>
+        {stays && (
+          <div role="group" aria-label="Scale" className="ml-auto flex gap-0.5 rounded-sm border border-zinc-600 bg-zinc-900 p-0.5">
+            {(["theatre", "stay"] as const).map((item) => (
+              <button key={item} type="button" data-scale-option={item} aria-pressed={scale === item} onClick={() => onScale(item)} className={`rounded-[2px] px-2 py-0.5 ${scale === item ? "bg-zinc-100 text-zinc-950" : "text-zinc-300 hover:bg-zinc-700"}`}><span className="text-[11px] font-semibold">{item === "theatre" ? "Theatre" : "Whole stay"}</span></button>
+            ))}
+          </div>
+        )}
+      </div>
+      <div className="flex min-h-0 flex-1 overflow-y-auto overflow-x-hidden" data-lanes>
+        <div data-gutter className="flex min-h-full shrink-0 flex-col border-r border-zinc-800 bg-[#0c0f10]" style={{ width: GUTTER }}>
+          <div style={{ height: PHASE_H }} className="flex shrink-0 items-center px-2 font-mono text-[9px] font-bold uppercase tracking-wider text-zinc-500">Phase</div>
+          <div style={{ height: AXIS_H }} className="flex shrink-0 items-center px-2 font-mono text-[9px] font-bold uppercase tracking-wider text-zinc-500">Clock</div>
+          {lanes.map((lane) => (
+            <div key={lane.id} data-lane-label={lane.id} className="flex min-h-0 items-center gap-1 overflow-hidden whitespace-nowrap border-t border-zinc-800/80 px-2 text-[10px] font-semibold leading-none text-zinc-300" style={{ flex: `${lane.weight} 1 0`, minHeight: lane.min }}>
+              <span>{lane.label}</span>{lane.unit && <span className="font-normal text-zinc-500">{lane.unit}</span>}
+            </div>
+          ))}
+        </div>
+        <div
+          ref={plotRef}
+          tabIndex={0}
+          role="slider"
+          aria-label="Time cursor"
+          aria-valuemin={Math.round(view.from)}
+          aria-valuemax={Math.round(view.to)}
+          aria-valuenow={Math.round(cursor)}
+          aria-valuetext={flag ?? undefined}
+          data-plot
+          data-cursor={Math.round(cursor)}
+          data-view-from={Math.round(view.from)}
+          data-view-to={Math.round(view.to)}
+          onPointerDown={down}
+          onPointerMove={move}
+          onPointerUp={up}
+          onPointerCancel={up}
+          className="relative flex min-h-full min-w-0 flex-1 cursor-col-resize touch-none select-none flex-col outline-none focus-visible:ring-1 focus-visible:ring-sky-400"
+        >
+          <div style={{ height: PHASE_H }} className="relative shrink-0 overflow-hidden" data-phase-band>
+            {phases.map((phase, i) => {
+              const x0 = x(Math.max(phase.t_start, view.from));
+              const x1 = x(Math.min(phase.t_end, view.to));
+              const width = Math.max(1, x1 - x0);
+              return (
+                <button key={phase.id} type="button" data-phase={phase.id} title={`${phase.label}, ${stamp(phase.t_start)}`} onPointerDown={(event) => event.stopPropagation()} onClick={() => onCursor(Math.max(view.from, phase.t_start))} className={`absolute inset-y-0 overflow-hidden whitespace-nowrap border-r border-black/50 px-1 text-left text-zinc-100 ${i % 2 ? "bg-zinc-700/80" : "bg-zinc-600/80"}`} style={{ left: x0, width, fontSize: 9, lineHeight: "16px" }}>
+                  <span className="text-[9px] font-semibold leading-[16px]">{width >= phase.label.length * 5.2 + 8 ? phase.label : ""}</span>
+                </button>
+              );
+            })}
+          </div>
+          <div style={{ height: AXIS_H }} className="relative shrink-0 overflow-hidden border-b border-zinc-800" data-axis>
+            {ticks.filter((tick) => x(tick.t) >= 16 && x(tick.t) <= plot.w - 16).map((tick) => (
+              <span key={tick.t} data-tick={tick.t} className="absolute top-0 -translate-x-1/2 whitespace-nowrap font-mono text-[9px] leading-[13px] text-zinc-400" style={{ left: x(tick.t) }}>{tick.day ? `${tick.day} ${tick.label}` : tick.label}</span>
+            ))}
+          </div>
+          {lanes.map((lane) => <PlotLane key={lane.id} spec={lane} />)}
+          {/* The cursor: one line through every lane, what lies after it dimmed, a flag with the clock on top. */}
+          <div className="pointer-events-none absolute inset-0 z-10" data-cursor-layer>
+            <svg width={plot.w} height={plot.h} className="absolute inset-0">
+              {ticks.map((tick) => <line key={tick.t} x1={x(tick.t)} x2={x(tick.t)} y1={PHASE_H + AXIS_H} y2={plot.h} stroke="#fff" strokeOpacity=".07" />)}
+              <rect x={cursorX} y={PHASE_H} width={Math.max(0, plot.w - cursorX)} height={Math.max(0, plot.h - PHASE_H)} fill="#05080a" fillOpacity=".55" data-after-cursor />
+              {ax.breaks.map((b) => <g key={b} data-axis-break><rect x={b - 3} y={PHASE_H} width="6" height={Math.max(0, plot.h - PHASE_H)} fill="#0a0c0d" /><path d={`M${b - 5} ${PHASE_H + AXIS_H} l10 -6 M${b - 5} ${PHASE_H + AXIS_H - 5} l10 -6`} stroke="#a1a1aa" strokeWidth="1.5" /></g>)}
+              <line x1={cursorX} x2={cursorX} y1="0" y2={plot.h} stroke="#f8fafc" strokeWidth="1.5" data-cursor-line />
+            </svg>
+            <span data-cursor-flag className="absolute top-0 -translate-x-1/2 whitespace-nowrap rounded-sm bg-sky-400 px-1.5 font-mono text-[10px] font-bold leading-[16px] text-zinc-950" style={{ left: flagLeft, marginTop: PHASE_H }}>{flag}</span>
+          </div>
+        </div>
+      </div>
+    </section>
+    </AxisContext.Provider>
+  );
+}
+
+/** The keys of the cursor: one minute with an arrow, ten with Shift, Home and End to the ends of the view, space to play. Returns the new time, or null when the key is none of these. */
+export function cursorKey(event: Pick<KeyboardEvent, "key" | "shiftKey">, cursor: number, view: View): number | "play" | null {
+  const step = event.shiftKey ? 600000 : 60000;
+  if (event.key === "ArrowLeft") return Math.max(view.from, cursor - step);
+  if (event.key === "ArrowRight") return Math.min(view.to, cursor + step);
+  if (event.key === "Home") return view.from;
+  if (event.key === "End") return view.to;
+  if (event.key === " ") return "play";
+  return null;
+}
+
+export { lastAtOrBefore };

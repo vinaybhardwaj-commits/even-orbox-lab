@@ -16,7 +16,6 @@ import { BlendedTimeline, type SpeechView } from "@/components/timeline/blended-
 import { hasArterial } from "@/components/timeline/trace-window";
 import { HandoverSurface } from "@/components/handover/handover-surface";
 import { CaseHistorySurface } from "@/components/case-history/case-history-surface";
-import { momentOf } from "@/lib/handover/asof";
 import { firedTriggers } from "@/lib/handover/triggers";
 import { afterTheatreMs, caseStartMs } from "@/lib/record-v2";
 import { patientWindowMs } from "@/lib/milestones";
@@ -643,36 +642,6 @@ function useCvp(pack: CasePack | null): boolean {
 /** The blood loss said in the room, as the header words it ("1.2 litres"), for the score. */
 const spokenBloodLoss = (pack: CasePack) => saidBloodLoss(pack.manifest, pack.noteSeed, pack.transcript, pack.events, recordFacts(pack.manifest, pack.meta))?.value ?? null;
 
-/** The three stops of "now" on the Handover. */
-type Stop = "theatre" | "end" | "after";
-const STOPS: { id: Stop; label: string }[] = [
-  { id: "theatre", label: "In theatre" },
-  { id: "end", label: "Case end" },
-  { id: "after", label: "After theatre" },
-];
-
-/** "Now" of the Handover: the play head, the end of the case, or the last entry after theatre. Case ms. */
-function nowAt(pack: CasePack, stop: Stop, playhead: number) {
-  if (stop === "theatre") return Math.max(0, Math.min(playhead, pack.manifest.clock.duration_ms));
-  return stop === "end" ? momentOf(pack, 0).left : afterTheatreMs(pack);
-}
-
-/** The three stops and, in theatre, a slider on the play head. Sits in the first zone of the Handover. */
-function HandoverStops({ pack, stop, onStop, playhead, onSeek }: { pack: CasePack; stop: Stop; onStop: (stop: Stop) => void; playhead: number; onSeek: (ms: number) => void }) {
-  return (
-    <div className="flex items-center gap-2" data-handover-stops>
-      <div role="group" aria-label="Now" className="flex gap-0.5 rounded-sm border border-zinc-300 bg-zinc-100 p-0.5">
-        {STOPS.map((item) => (
-          <button key={item.id} type="button" aria-pressed={stop === item.id} onClick={() => onStop(item.id)} className={`whitespace-nowrap rounded-[2px] px-2 py-0.5 text-[11px] font-semibold ${stop === item.id ? "bg-zinc-900 text-white" : "text-zinc-700 hover:bg-white"}`}>{item.label}</button>
-        ))}
-      </div>
-      {stop === "theatre" && (
-        <input type="range" aria-label="Time in theatre" data-handover-playhead min={0} max={Math.max(1000, pack.manifest.clock.duration_ms)} step={1000} value={Math.max(0, Math.min(playhead, pack.manifest.clock.duration_ms))} onChange={(event) => onSeek(Number(event.target.value))} className="w-40" />
-      )}
-    </div>
-  );
-}
-
 /** The page address ?film=open keeps the film panel open on the Case history (the film checks use it). Otherwise it opens when a row or a citation is opened. */
 const filmByDefault = () => typeof window !== "undefined" && ((window as unknown as { __orboxFilmOpen?: boolean }).__orboxFilmOpen === true || /[?&]film=open\b/.test(window.location.search));
 
@@ -683,7 +652,6 @@ export default function OrBox({ initialPack: held, cases }: { initialPack: CaseP
   const initialPack = useMemo(() => forScreen(held), [held]);
   const [caseId, setCaseId] = useState(initialPack.manifest.case_id);
   const [role, setRole] = useState<Role>("Handover");
-  const [stop, setStop] = useState<Stop>("end");
   const [pack, setPack] = useState<CasePack | null>(initialPack);
   const savedNote = useSavedNote(pack, role);
   const cvp = useCvp(pack);
@@ -741,6 +709,12 @@ export default function OrBox({ initialPack: held, cases }: { initialPack: CaseP
     setOpenFilm(true);
     setRevealToken((token) => token + 1);
   }, [seek]);
+  /** The Handover opens the film at the time of its cursor. */
+  const openFilmAt = useCallback((ms: number) => {
+    seek(ms);
+    setOpenFilm(true);
+    setRevealToken((token) => token + 1);
+  }, [seek]);
   const changeCase = (id: string) => {
     if (id === caseId) return;
     setPack(null);
@@ -755,6 +729,8 @@ export default function OrBox({ initialPack: held, cases }: { initialPack: CaseP
     setRole(nextRole);
     // The film opens with the Surgeon note. On the Case history it opens only when a row or a citation is opened.
     if (nextRole === "Surgeon note") setOpenFilm(true);
+    // The Handover opens the film only when its cursor asks for it.
+    if (nextRole === "Handover") { setOpenFilm(false); setPlaying(false); }
     if (nextRole === "Case history") { setOpenFilm(filmByDefault()); setPlaying(false); }
   };
 
@@ -774,8 +750,13 @@ export default function OrBox({ initialPack: held, cases }: { initialPack: CaseP
       {loadError && <div className="grid min-h-[80vh] place-items-center px-4"><div className="max-w-md border border-red-200 bg-white p-6"><p className="font-mono text-[10px] font-bold uppercase tracking-widest text-red-700">Case package unavailable</p><p className="mt-2 text-sm text-red-900">{loadError}</p></div></div>}
       {pack && role === "Handover" && (
         <div className="h-[calc(100dvh-57px)] min-h-[600px]">
-          <HandoverSurface pack={pack} now={nowAt(pack, stop, playhead)} onSeek={seek} controls={<HandoverStops pack={pack} stop={stop} onStop={setStop} playhead={playhead} onSeek={seek} />} />
+          <HandoverSurface key={pack.manifest.case_id} pack={pack} onOpenFilm={openFilmAt} />
         </div>
+      )}
+      {pack && role === "Handover" && openFilm === true && (
+        <aside ref={filmRef} data-film-panel className="fixed bottom-0 right-0 top-[57px] z-30 w-[min(660px,100vw)] overflow-y-auto border-l border-zinc-700 bg-[#0e1012] shadow-2xl">
+          <FilmPlayer pack={pack} caseId={caseId} playhead={playhead} setPlayhead={setPlayhead} onSeek={seek} seekToken={seekToken} playing={playing} setPlaying={setPlaying} spanEnd={spanEnd} onSpanComplete={clearSpan} speechChoice={speechChoice} onSpeechChoice={setSpeechChoice} close={() => { setOpenFilm(false); setPlaying(false); }} />
+        </aside>
       )}
       {pack && role === "Case history" && (
         <div className="mx-auto max-w-[1600px] p-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] md:p-5 md:pb-[calc(1.25rem+env(safe-area-inset-bottom))]">

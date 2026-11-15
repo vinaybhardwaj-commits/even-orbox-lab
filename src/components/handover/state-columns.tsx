@@ -1,0 +1,221 @@
+"use client";
+
+import { useEffect, useRef, useState, type ReactNode } from "react";
+import type { CasePack } from "@/lib/case-types";
+import { WaveStrip } from "@/components/wave-strip";
+import { useStamp } from "@/components/timeline/clock";
+import { LOWEST_HR, LOWEST_MAP, type HandoverFacts } from "@/lib/handover/facts";
+import type { GivenView } from "@/lib/handover/given";
+import { filmFrameAt, type Around, type Monitor } from "@/lib/handover/timeline";
+
+// L3: the state of the patient at the cursor, four columns. A column with nothing to show is not drawn.
+
+const COLOUR = { hr: "#68d391", abp: "#ef6262", spo2: "#66d9ef", etco2: "#fcd34d", rr: "#c4b5fd", pi: "#e4e4e7", vent: "#f0abfc" };
+
+/** The heading of a column. */
+const Head = ({ children }: { children: ReactNode }) => <h2 className="mb-1 shrink-0 font-mono text-[9px] font-bold uppercase tracking-[0.14em] text-zinc-500">{children}</h2>;
+
+/** One large number of the monitor: its name and unit on the left, the value, 28 px, in the colour of its trace. */
+function Reading({ id, label, unit, colour, value, sub }: { id: string; label: string; unit: string; colour: string; value: string | null; sub?: string | null }) {
+  return (
+    <div data-number={id} className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-1 border-b border-zinc-800 px-2" style={{ height: 34 }}>
+      <div className="min-w-0 leading-tight"><p className="truncate font-mono text-[9px] font-bold uppercase tracking-wide" style={{ color: colour }}>{label} <span className="font-normal text-zinc-500">{unit}</span></p>{sub && <p className="truncate font-mono text-[10px] text-zinc-400" data-number-sub>{sub}</p>}</div>
+      <p data-value className="text-right font-mono font-bold leading-none tabular-nums" style={{ color: colour, fontSize: 28 }}>{value}</p>
+    </div>
+  );
+}
+
+export type MonitorChannels = { hr: boolean; pressure: boolean; cuff: boolean; spo2: boolean; etco2: boolean; rr: boolean; pi: boolean };
+
+/** Column A: the numbers of the monitor at the cursor and the ten seconds of waves that end there. */
+export function MonitorColumn({ pack, monitor, channels, cursor, playing, waves, facts, showUnder65, notes = [] }: { pack: CasePack; monitor: Monitor; channels: MonitorChannels; cursor: number; playing: boolean; waves: boolean; facts: HandoverFacts; showUnder65: boolean; notes?: string[] }) {
+  const pressure = monitor.sys !== null && monitor.dia !== null ? `${monitor.sys}/${monitor.dia}` : monitor.cuff ? `${monitor.cuff.sys}/${monitor.cuff.dia}` : null;
+  const sub = monitor.map !== null ? `MAP ${monitor.map}` : monitor.cuff ? `MAP ${monitor.cuff.map}` : null;
+  const numbers = (
+    <div data-numbers className={waves ? "flex w-[196px] shrink-0 flex-col border-l border-zinc-800" : "flex min-w-0 flex-1 flex-col"}>
+      {channels.hr && <Reading id="hr" label="Heart rate" unit="/min" colour={COLOUR.hr} value={monitor.hr !== null ? String(monitor.hr) : null} />}
+      {(channels.pressure || channels.cuff) && <Reading id="pressure" label={monitor.sys === null && monitor.cuff ? `NIBP ${Math.max(1, Math.round(monitor.cuff.ageMs / 60000))} min` : "ABP"} unit="" colour={COLOUR.abp} value={pressure} sub={sub} />}
+      {channels.spo2 && <Reading id="spo2" label="SpO₂" unit="%" colour={COLOUR.spo2} value={monitor.spo2 !== null ? String(monitor.spo2) : null} />}
+      {channels.etco2 && <Reading id="etco2" label="EtCO₂" unit="mmHg" colour={COLOUR.etco2} value={monitor.etco2 !== null ? String(monitor.etco2) : null} />}
+      {channels.rr && <Reading id="rr" label="Resp. rate" unit="/min" colour={COLOUR.rr} value={monitor.rr !== null ? String(monitor.rr) : null} />}
+      {channels.pi && <Reading id="pi" label="PI" unit="" colour={COLOUR.pi} value={monitor.pi !== null ? String(monitor.pi) : null} />}
+      <SoFar facts={facts} showUnder65={showUnder65} />
+      {notes.map((line) => <p key={line} data-row={/^Lines/.test(line) ? "lines" : "airway"} className="mt-auto px-2 font-mono text-[9px] leading-[11px] text-zinc-400">{line}</p>)}
+    </div>
+  );
+  return (
+    <section data-zone="monitor" className="flex min-h-0 min-w-0 max-h-[322px] flex-col border border-zinc-700 bg-[#090b0c] px-2 py-1 text-zinc-200">
+      <Head>Monitor</Head>
+      <div className="flex min-h-0 min-w-0 flex-1">
+        {waves && <div className="min-w-0 flex-1"><WaveStrip caseId={pack.manifest.case_id} playhead={cursor} playing={playing} /></div>}
+        {numbers}
+      </div>
+    </section>
+  );
+}
+
+/** The running extremes up to the cursor, under the numbers of the monitor: each appears here and nowhere else. The minutes under 65 are left out when the warning line states them. */
+function SoFar({ facts, showUnder65 }: { facts: HandoverFacts; showUnder65: boolean }) {
+  const clock = useStamp();
+  const { z4 } = facts;
+  if (!z4 || !(z4.lowestMap || z4.lowestHr || (showUnder65 && z4.minutesUnder65))) return null;
+  return (
+    <div data-z4="so-far" className="col-span-2 mt-auto px-2 py-0.5 font-mono text-[9px] leading-[11px] text-zinc-400">
+      {z4.lowestMap && <p data-z4="lowest-map">{LOWEST_MAP} <b className="text-zinc-100">{z4.lowestMap.value} mmHg</b> at {clock(z4.lowestMap.t)}</p>}
+      {z4.lowestHr && <p data-z4="lowest-rate">{LOWEST_HR} <b className="text-zinc-100">{z4.lowestHr.value} per minute</b> at {clock(z4.lowestHr.t)}</p>}
+      {showUnder65 && z4.minutesUnder65 !== null && z4.minutesUnder65 > 0 && <p data-z4="under-65">MAP under 65 <b className="text-zinc-100">{z4.minutesUnder65} min</b></p>}
+    </div>
+  );
+}
+
+const split = (value: string) => { const match = /^(-?[\d.]+)\s*(.*)$/.exec(value); return match ? { number: match[1], unit: match[2] } : { number: value, unit: "" }; };
+
+function TileGrid({ tiles, small = false }: { tiles: { label: string; value: string }[]; small?: boolean }) {
+  if (small) {
+    // The last settings of a ventilator that is off: small and grey, never live numbers.
+    return (
+      <p data-last-settings className="flex flex-wrap gap-x-3 font-mono text-[10px] leading-snug text-zinc-500">
+        {tiles.map((tile) => <span key={tile.label} data-tile={tile.label}>{tile.label} {tile.value}</span>)}
+      </p>
+    );
+  }
+  return (
+    <div className="grid grid-cols-2 gap-x-2">
+      {tiles.map((tile) => {
+        const value = tile.label === "Mode" ? { number: tile.value, unit: "" } : split(tile.value);
+        return (
+          <div key={tile.label} data-tile={tile.label} className="min-w-0 border-b border-zinc-800 py-0.5">
+            <p className="truncate font-mono text-[9px] uppercase tracking-wide text-zinc-500">{tile.label}</p>
+            <p className="flex items-baseline gap-1 truncate font-mono font-bold leading-tight" style={{ color: COLOUR.vent, fontSize: tile.label === "Mode" ? 22 : 28 }}>{value.number}{value.unit && <span className="text-[9px] font-normal normal-case text-zinc-500">{value.unit}</span>}</p>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+/** Column B: the ventilator at the cursor (or since when it is off) and the airway the PAC holds. */
+export function AirwayColumn({ facts }: { facts: HandoverFacts }) {
+  const { z3, z2 } = facts;
+  const tiles = (z3?.off ? z3.off.tiles : z3?.tiles ?? []).filter((tile) => tile.label !== "EtCO₂");
+  return (
+    <section data-zone="airway" data-z3 className="flex min-h-0 min-w-0 max-h-[322px] flex-col border border-zinc-700 bg-[#0c0f10] px-2 py-1.5 text-zinc-200">
+      <Head>Airway and ventilator</Head>
+      <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden pr-1" data-scroll>
+        {z3?.off ? (
+          <div data-off-ventilator className="min-w-0">
+            <div className="mb-1 text-[11px]">
+              <p className="font-semibold text-zinc-100">Off the ventilator since {z3.off.sinceClock}.</p>
+              {tiles.length > 0 && <p className="text-zinc-400">Last machine ventilation {z3.off.lastClock}</p>}
+            </div>
+            <TileGrid tiles={tiles} small />
+          </div>
+        ) : tiles.length > 0 && <TileGrid tiles={tiles} />}
+        {z2.airway && <p data-row="airway" className="mt-1 text-[11px] leading-snug"><span className="text-zinc-500">Airway before surgery </span><span className="font-medium text-zinc-100">{z2.airway}</span></p>}
+      </div>
+    </section>
+  );
+}
+
+/** Column C: what was given and lost up to the cursor, in totals; then the last three items, each with its source. */
+export function GivenColumn({ given, clock }: { given: GivenView; clock: (t: number) => string }) {
+  const held = given.rows.length > 0 || given.last.length > 0 || given.lines.length > 0 || given.position !== null || given.labs !== null;
+  return (
+    <section data-zone="given" data-z5 className="flex min-h-0 min-w-0 max-h-[322px] flex-col border border-zinc-700 bg-[#0c0f10] px-2 py-1.5 text-zinc-200">
+      <Head>Given and lost so far</Head>
+      <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden pr-1 text-[11px] leading-snug" data-scroll>
+        {given.rows.map((row, i) => (
+          <p key={`${row.id}-${i}`} data-row={row.id} className="flex items-baseline justify-between gap-2 border-b border-zinc-800/70 py-0.5"><span className="text-zinc-400">{row.label}</span><span className="font-mono text-[13px] font-bold text-zinc-50">{row.value}</span></p>
+        ))}
+        {given.lines.length > 0 && <p data-row="lines" className="flex items-baseline justify-between gap-2 border-b border-zinc-800/70 py-0.5"><span className="text-zinc-400">Lines in place</span><span className="text-right font-semibold text-zinc-100">{given.lines.join(", ")}</span></p>}
+        {given.position && <p data-row="position" className="flex items-baseline justify-between gap-2 border-b border-zinc-800/70 py-0.5"><span className="text-zinc-400">Position</span><span className="font-semibold text-zinc-100">{given.position}</span></p>}
+        {given.labs !== null && <p data-row="labs" className="flex items-baseline justify-between gap-2 border-b border-zinc-800/70 py-0.5"><span className="text-zinc-400">Labs</span><span className="font-semibold text-zinc-100">Sent at {clock(given.labs)}</span></p>}
+        {given.last.length > 0 && <p className="mt-1 font-mono text-[9px] uppercase tracking-wide text-zinc-500">Last items</p>}
+        {given.last.map((item) => (
+          <p key={item.id} data-row="last" title={item.source} className="flex gap-1.5 py-px"><span className="w-10 shrink-0 font-mono text-zinc-400" data-last-at>{clock(item.t)}</span><span className="min-w-0 flex-1 break-words text-zinc-100">{item.line}</span></p>
+        ))}
+        {!held && <p className="text-zinc-500">Nothing given or lost yet.</p>}
+      </div>
+    </section>
+  );
+}
+
+/** The frame of the film at the cursor. A film that cannot be shown leaves no box. */
+function FilmFrame({ pack, now, onOpen }: { pack: CasePack; now: number; onOpen: () => void }) {
+  const frame = filmFrameAt(pack, now);
+  const ref = useRef<HTMLVideoElement>(null);
+  const [failed, setFailed] = useState<string | null>(null);
+  const url = frame?.url ?? null;
+  const seconds = frame?.seconds ?? 0;
+  useEffect(() => {
+    const video = ref.current;
+    if (!video || !url) return;
+    const timer = window.setTimeout(() => { if (Math.abs(video.currentTime - seconds) > 0.2) video.currentTime = seconds; }, 120);
+    return () => window.clearTimeout(timer);
+  }, [url, seconds]);
+  if (!frame || failed === frame.url) return null;
+  return (
+    <button type="button" data-film-frame onClick={onOpen} title="Open the film here" className="relative block aspect-video w-full overflow-hidden border border-zinc-700 bg-black">
+      <video ref={ref} src={`${frame.url}#t=${Math.max(0, seconds).toFixed(1)}`} preload="metadata" muted playsInline className="pointer-events-none h-full w-full object-cover" onError={() => setFailed(frame.url)} />
+    </button>
+  );
+}
+
+/** Column D: what was said, what happened and which alarm is on within 3 minutes up to the cursor, and the film at that time. */
+export function AroundColumn({ pack, around, now, clock, onOpenFilm }: { pack: CasePack; around: Around; now: number; clock: (t: number) => string; onOpenFilm: (t: number) => void }) {
+  return (
+    <section data-zone="around" className="flex min-h-0 min-w-0 max-h-[322px] flex-col border border-zinc-700 bg-[#0c0f10] px-2 py-1.5 text-zinc-200">
+      <Head>Around this time</Head>
+      <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden pr-1 text-[11px] leading-snug" data-scroll>
+        <FilmFrame pack={pack} now={now} onOpen={() => onOpenFilm(now)} />
+        {around.alarms.map((alarm) => (
+          <p key={alarm.id} data-around="alarm" className="mt-1 flex gap-1.5"><span className={`mt-1 size-2 shrink-0 rounded-full ${alarm.priority === "high" ? "bg-red-500" : alarm.priority === "medium" ? "bg-amber-400" : "bg-sky-400"}`} /><span className="min-w-0 flex-1 break-words font-semibold text-rose-200">{alarm.label}</span></p>
+        ))}
+        {around.events.map((event) => (
+          <p key={event.id} data-around="event" className="mt-0.5 flex gap-1.5"><span className="w-10 shrink-0 font-mono text-zinc-400">{clock(event.t)}</span><span className="min-w-0 flex-1 break-words text-zinc-100">{event.text}</span></p>
+        ))}
+        {around.speech.map((line) => (
+          <p key={line.id} data-around="speech" className="mt-0.5 flex gap-1.5"><span className="w-10 shrink-0 font-mono text-emerald-300">{clock(line.t)}</span><span className="min-w-0 flex-1 break-words text-zinc-300">{line.text}</span></p>
+        ))}
+      </div>
+    </section>
+  );
+}
+
+/** Column for the time after theatre, in the place of the monitor: where the patient is, the latest progress note, the orders and the moves. */
+export function WardColumn({ facts }: { facts: HandoverFacts }) {
+  const { z1, z8, course } = facts;
+  const note = course.find((row) => row.kind === "Progress note");
+  const moves = course.filter((row) => row.kind === "Move");
+  const sets = z8.orders;
+  return (
+    <section data-zone="ward" className="flex min-h-0 min-w-0 max-h-[322px] flex-col border border-zinc-700 bg-[#0c0f10] px-2 py-1.5 text-zinc-200">
+      <Head>On the ward</Head>
+      <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden pr-1 text-[12px] leading-snug" data-scroll>
+        {z1.where && <p data-row="where" className="mb-1"><span className="text-zinc-500">Now in </span><span className="text-[15px] font-bold text-zinc-50">{z1.where}</span>{z1.whereSince && <span className="text-zinc-400"> since {z1.whereSince}</span>}</p>}
+        {note && (
+          <div data-row="progress-note" className="mb-1 border-t border-zinc-800 pt-1">
+            <p className="font-mono text-[9px] uppercase tracking-wide text-zinc-500">Latest progress note, {note.at}{note.by ? `, ${note.by}` : ""}</p>
+            <p className="whitespace-pre-line break-words text-zinc-100">{note.text}</p>
+          </div>
+        )}
+        {sets.length > 0 && (
+          <div data-row="orders" className="mb-1 border-t border-zinc-800 pt-1">
+            {sets.map((set, i) => (
+              <div key={`${set.at ?? "none"}-${i}`} data-orders className="mb-1">
+                <p className="font-mono text-[9px] uppercase tracking-wide text-zinc-500">{set.written ? `Orders written ${set.written}` : "Orders"}</p>
+                {set.lines.map((line, k) => <p key={`${k}-${line}`} className="whitespace-pre-line break-words text-zinc-100">{line}</p>)}
+              </div>
+            ))}
+          </div>
+        )}
+        {moves.length > 0 && (
+          <div data-row="moves" className="border-t border-zinc-800 pt-1">
+            <p className="font-mono text-[9px] uppercase tracking-wide text-zinc-500">Moves</p>
+            {moves.map((row) => <p key={row.t} className="flex gap-1.5"><span className="shrink-0 font-mono text-zinc-400">{row.at}</span><span className="min-w-0 flex-1 break-words text-zinc-100">{row.text}</span></p>)}
+          </div>
+        )}
+      </div>
+    </section>
+  );
+}

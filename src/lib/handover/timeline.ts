@@ -1,0 +1,315 @@
+import type { CasePack, PhysioSample } from "@/lib/case-types";
+import { MAX_VITAL_AGE_MS } from "@/lib/physio";
+import { afterTheatreMs, caseStartMs } from "@/lib/record-v2";
+import { cleanRows } from "@/lib/vitals";
+import { isMilestoneEcho } from "@/lib/milestones";
+import { hasKinds, isClinical } from "@/lib/transcript";
+import { inputsAt, momentOf } from "./asof";
+import { courseOf } from "./record";
+import { entryKey, type Intervention, type InterventionGroup } from "./interventions";
+
+// The data of the Handover timeline and of the state at the cursor. Pure functions of the pack: the screen only draws them.
+
+/** A cuff reading counts as the pressure at the cursor for this long. */
+export const CUFF_AGE_MS = 20 * 60000;
+export const SPOKEN_WINDOW_MS = 3 * 60000;
+
+const mapOf = (sys: number, dia: number) => Math.round((sys + 2 * dia) / 3);
+
+/**
+ * The monitor rows with the bounds of the pack applied (a reading outside them is an artefact and is dropped), as rows of the same shape:
+ * arterial pressure in sys, dia, abp_map (the mean made from sys and dia when the row has none), the cuff in nibp_*.
+ * Every number the Handover draws or states comes from these rows.
+ */
+export function cleanSamples(physio: PhysioSample[]): PhysioSample[] {
+  const rows = cleanRows(physio);
+  return physio.map((sample, i) => {
+    const clean = rows[i];
+    return {
+      ...sample,
+      hr: clean.hr, pulse: clean.pulse, spo2: clean.spo2, etco2: clean.etco2, rr: clean.rr, temp: clean.temp,
+      sys: clean.art?.sys ?? null, dia: clean.art?.dia ?? null, abp_map: clean.art ? clean.art.map ?? mapOf(clean.art.sys, clean.art.dia) : null,
+      nibp_sys: clean.cuff?.sys ?? null, nibp_dia: clean.cuff?.dia ?? null, nibp_map: clean.cuff ? clean.cuff.map ?? mapOf(clean.cuff.sys, clean.cuff.dia) : null,
+    };
+  });
+}
+
+export type Monitor = {
+  /** The heart rate of the ECG; the pulse of the probe when the row has no ECG rate. */
+  hr: number | null;
+  sys: number | null;
+  dia: number | null;
+  map: number | null;
+  /** The cuff reading and its age, when no arterial pressure is read. */
+  cuff: { sys: number; dia: number; map: number; ageMs: number } | null;
+  spo2: number | null;
+  etco2: number | null;
+  rr: number | null;
+  pi: number | null;
+};
+
+/** Index of the last row at or before `t`, -1 when none. Rows are in time order. */
+export function lastAtOrBefore(rows: { t: number }[], t: number): number {
+  let lo = 0;
+  let hi = rows.length - 1;
+  let found = -1;
+  while (lo <= hi) {
+    const mid = (lo + hi) >> 1;
+    if (rows[mid].t <= t) { found = mid; lo = mid + 1; } else hi = mid - 1;
+  }
+  return found;
+}
+
+/** The numbers of the monitor at `t`: the latest value of each, none older than 30 s (the cuff: 20 min). `rows` come from `cleanSamples`. */
+export function monitorAt(rows: PhysioSample[], t: number): Monitor {
+  const out: Monitor = { hr: null, sys: null, dia: null, map: null, cuff: null, spo2: null, etco2: null, rr: null, pi: null };
+  const at = lastAtOrBefore(rows, t);
+  if (at < 0) return out;
+  let pulse: number | null = null;
+  let pressure = false;
+  for (let i = at; i >= 0; i -= 1) {
+    const row = rows[i];
+    const age = t - row.t;
+    if (!out.cuff && row.nibp_sys !== null && row.nibp_dia !== null && age <= CUFF_AGE_MS) out.cuff = { sys: row.nibp_sys, dia: row.nibp_dia, map: row.nibp_map ?? mapOf(row.nibp_sys, row.nibp_dia), ageMs: age };
+    if (age > MAX_VITAL_AGE_MS) { if (out.cuff || age > CUFF_AGE_MS) break; continue; }
+    if (out.hr === null && row.hr !== null) out.hr = row.hr;
+    if (pulse === null && row.pulse !== null) pulse = row.pulse;
+    if (!pressure && row.sys !== null && row.dia !== null) { out.sys = row.sys; out.dia = row.dia; out.map = row.abp_map ?? mapOf(row.sys, row.dia); pressure = true; }
+    if (out.spo2 === null && row.spo2 !== null) out.spo2 = row.spo2;
+    if (out.etco2 === null && row.etco2 !== null) out.etco2 = row.etco2;
+    if (out.rr === null && row.rr !== null) out.rr = row.rr;
+    if (out.pi === null && row.pi !== null) out.pi = row.pi;
+  }
+  if (out.hr === null) out.hr = pulse;
+  if (pressure) out.cuff = null;
+  return out;
+}
+
+/** The channels the pack holds (any value in any row): a number or a lane is drawn only for these. */
+export function channelsOf(physio: PhysioSample[]) {
+  const has = (key: keyof PhysioSample) => physio.some((row) => row[key] !== null && row[key] !== undefined);
+  return {
+    hr: has("hr") || has("pulse"), pressure: has("sys") && has("dia"), cuff: has("nibp_sys") && has("nibp_dia"),
+    spo2: has("spo2"), etco2: has("etco2"), rr: has("rr"), pi: has("pi"),
+  };
+}
+
+// ---- the domain of the time cursor -----------------------------------------------------------------------------------
+
+export type Domain = {
+  /** The theatre: from the first row of the monitor or the table-on time, to the table-empty time. */
+  from: number;
+  to: number;
+  /** The whole stay: before the theatre to the latest entry of the record. Null when the record holds nothing after theatre. */
+  stay: { from: number; to: number } | null;
+  /** Patient on the table, case ms. */
+  on: number;
+  /** Table empty, case ms. */
+  left: number;
+  /** The latest time of the case: the last entry after theatre, else the table-empty time. */
+  latest: number;
+};
+
+export function domainOf(pack: CasePack): Domain {
+  const moment = momentOf(pack, 0);
+  const first = pack.physio[0]?.t ?? 0;
+  const on = moment.on ?? Math.min(0, first);
+  const from = Math.min(on, first);
+  const left = moment.left;
+  const course = courseOf(pack);
+  const latest = Math.max(left, course.length ? afterTheatreMs(pack) : left);
+  const earliest = Math.min(from, ...course.map((entry) => entry.t).filter((t) => t < from));
+  const hasStay = latest - left >= 60000 || earliest < from - 60000;
+  return { from, to: left, stay: hasStay ? { from: Math.min(earliest, from - 30 * 60000), to: latest } : null, on, left, latest };
+}
+
+// ---- clock ticks -----------------------------------------------------------------------------------------------------
+
+export type Tick = { t: number; label: string; day: string | null };
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const STEPS = [5, 15, 30, 60, 180, 360, 720, 1440];
+
+/** Clock labels on the room clock for the span [from, to] (case ms): about one label for every `minPx` pixels, at 15 or 30 minutes up to 1 440 on a long span. */
+export function clockTicks(pack: Pick<CasePack, "manifest">, from: number, to: number, widthPx: number, minPx = 74): Tick[] {
+  const t0 = pack.manifest.clock.t0;
+  const start = Date.parse(t0);
+  if (!Number.isFinite(start) || to <= from || widthPx <= 0) return [];
+  const zone = /([+-])(\d\d):?(\d\d)$/.exec(t0);
+  const offset = zone ? (zone[1] === "-" ? -1 : 1) * (Number(zone[2]) * 60 + Number(zone[3])) : 0;
+  const spanMin = (to - from) / 60000;
+  const wanted = Math.max(1, Math.floor(widthPx / minPx));
+  const step = STEPS.find((candidate) => spanMin / candidate <= wanted) ?? 1440;
+  const localOf = (t: number) => Math.floor((start + t) / 60000) + offset;
+  const ticks: Tick[] = [];
+  for (let local = Math.ceil(localOf(from) / step) * step; ; local += step) {
+    const t = (local - offset) * 60000 - start;
+    if (t > to) break;
+    const minuteOfDay = ((local % 1440) + 1440) % 1440;
+    const day = new Date(local * 60000);
+    ticks.push({ t, label: `${String(Math.floor(minuteOfDay / 60)).padStart(2, "0")}:${String(minuteOfDay % 60).padStart(2, "0")}`, day: minuteOfDay === 0 || ticks.length === 0 ? `${day.getUTCDate()} ${MONTHS[day.getUTCMonth()]}` : null });
+  }
+  return ticks;
+}
+
+// ---- what the lanes draw ---------------------------------------------------------------------------------------------
+
+/** A mark of the Given and lost lane: an item of derived/interventions.json, or (a pack with no such file) an event of the room record. */
+export type GivenMark = { id: string; t: number; group: InterventionGroup; line: string; source: string };
+
+/** The kinds of the room record that are things given or lost (the lane of a pack with no interventions file). */
+const EVENT_GROUP: Record<string, InterventionGroup> = { "drugs/fluids": "drug", "haemostasis/blood loss": "loss" };
+
+export function eventMarks(pack: CasePack): GivenMark[] {
+  return pack.events
+    .filter((event) => EVENT_GROUP[event.kind] && !isMilestoneEcho(pack, event))
+    .map((event) => ({ id: event.id, t: event.t_start, group: EVENT_GROUP[event.kind], line: event.label, source: "Heard in the room" }));
+}
+
+/** The events the state column "Around this time" lists: not the kinds the Given and lost lane holds, not the monitor's own events. */
+export const isAroundEvent = (pack: CasePack, event: CasePack["events"][number]) =>
+  !EVENT_GROUP[event.kind] && event.kind !== "physio" && event.kind !== "field" && event.kind !== "device" && event.kind !== "process" && !isMilestoneEcho(pack, event) && !/^Ventilator (?:mode|in use)/i.test(event.label);
+
+/** The clinical speech of the pack: the lines tagged clinical, or all lines when the pack holds no tag. */
+export function spokenLines(pack: CasePack) {
+  const lines = pack.transcript ?? [];
+  return hasKinds(lines) ? lines.filter(isClinical) : lines;
+}
+
+export type Around = {
+  /** The processed room sentences (derived timeline), never the raw transcript. */
+  speech: { id: string; t: number; text: string }[];
+  events: { id: string; t: number; text: string }[];
+  alarms: { id: string; label: string; priority: string | null; t: number }[];
+};
+
+/** What was said (the processed room sentences), what happened and which alarm is on within 3 minutes up to the cursor. Nothing later than the cursor; no alarm once the monitor is off (after the table is empty). */
+export function aroundAt(pack: CasePack, now: number): Around {
+  const from = now - SPOKEN_WINDOW_MS;
+  const left = momentOf(pack, now).left;
+  const events = [
+    ...pack.phases.filter((phase) => phase.t_start <= now && phase.t_start >= from && phase.t_start > 0).map((phase) => ({ id: phase.id, t: phase.t_start, text: phase.label })),
+    ...pack.events.filter((event) => event.t_start <= now && event.t_start >= from && isAroundEvent(pack, event)).map((event) => ({ id: event.id, t: event.t_start, text: event.label })),
+  ].sort((a, b) => a.t - b.t);
+  const seen = new Set(events.map((event) => event.text.trim().toLowerCase()));
+  return {
+    speech: pack.timeline.filter((line) => line.t_start <= now && line.t_start >= from && !seen.has(line.text.trim().toLowerCase())).slice(-5).map((line) => ({ id: line.id, t: line.t_start, text: line.text })),
+    events,
+    alarms: now > left ? [] : pack.alarms.filter((alarm) => alarm.t_start <= now && (alarm.t_end >= now || alarm.still_active)).map((alarm) => ({ id: alarm.id, label: alarm.label, priority: alarm.priority && alarm.priority !== "none" ? alarm.priority : null, t: alarm.t_start })),
+  };
+}
+
+/** The film at a time: the file and the second in it. Null when the pack holds no film there. */
+export function filmFrameAt(pack: CasePack, now: number): { url: string; seconds: number } | null {
+  if (pack.video.kind === "none") return null;
+  const proxy = pack.media.fieldProxy;
+  if (proxy?.available) return { url: proxy.url, seconds: Math.max(0, now / 1000) };
+  const clip = pack.media.fieldClips.find((item) => item.available && now >= item.t_start && now < item.t_end);
+  return clip ? { url: clip.url, seconds: Math.max(0, (now - clip.t_start) / 1000) } : null;
+}
+
+/** The film clips of the pack as bars of the film lane: none when the pack holds no film. */
+export function filmBars(pack: CasePack): { t_start: number; t_end: number; url: string }[] {
+  if (pack.video.kind === "none") return [];
+  const clips = pack.media.fieldClips.filter((clip) => clip.available);
+  if (clips.length) return clips.map((clip) => ({ t_start: clip.t_start, t_end: clip.t_end, url: clip.url }));
+  return pack.media.fieldProxy?.available ? [{ t_start: 0, t_end: pack.manifest.clock.duration_ms, url: pack.media.fieldProxy.url }] : [];
+}
+
+// ---- jump points -----------------------------------------------------------------------------------------------------
+
+export type Jump = { id: "start" | "induction" | "incision" | "lowest-map" | "case-end" | "handover"; label: string; t: number };
+
+/** The first time of an entry of the interventions file, else of an event of the room record whose kind says it. */
+function incisionAt(pack: CasePack): number | null {
+  const entered = pack.interventions?.find((item) => item.group === "surgical" && entryKey(item.entry) === "incision");
+  if (entered) return entered.t_rel_ms;
+  return pack.events.find((event) => event.kind === "incision/exposure")?.t_start ?? null;
+}
+
+/** The end of the phase "Before induction", else the start of the phase that names induction. */
+function inductionAt(pack: CasePack): number | null {
+  const given = pack.interventions?.find((item) => item.group === "airway" && entryKey(item.entry) === "intubation") ?? pack.interventions?.find((item) => item.group === "drug" && entryKey(item.entry) === "induction agent");
+  if (given) return given.t_rel_ms;
+  const before = pack.phases.find((phase) => /^before induction/i.test(phase.label));
+  if (before) return before.t_end;
+  return pack.phases.find((phase) => /\binduction\b/i.test(phase.label))?.t_start ?? null;
+}
+
+/**
+ * The minute at which the readout first shows the lowest closed 5-minute median of the case: the end of the block that closes with it.
+ * The reading itself sits earlier, in the block; the readout cannot show it before the block is closed.
+ */
+function lowestMapJump(pack: CasePack, domain: Domain): number | null {
+  const target = inputsAt(pack, domain.left).inputs.map?.value;
+  if (target === undefined) return null;
+  for (let end = domain.on + 5 * 60000; end <= domain.left; end += 5 * 60000) {
+    const shown = inputsAt(pack, end).inputs.map?.value;
+    if (shown !== undefined && shown <= target) return end;
+  }
+  return domain.left;
+}
+
+/** The jump chips, in the order Start, Induction, Incision, Lowest MAP, Case end, Handover. A chip with no time is not there; two chips less than a minute apart keep the first. */
+export function jumpsOf(pack: CasePack, domain: Domain): Jump[] {
+  const lowest = lowestMapJump(pack, domain);
+  const all: (Jump | null)[] = [
+    { id: "start", label: "Start", t: domain.on },
+    ((t) => (t === null ? null : { id: "induction" as const, label: "Induction", t }))(inductionAt(pack)),
+    ((t) => (t === null ? null : { id: "incision" as const, label: "Incision", t }))(incisionAt(pack)),
+    lowest === null ? null : { id: "lowest-map", label: "Lowest MAP", t: lowest },
+    { id: "case-end", label: "Case end", t: domain.left },
+    domain.latest - domain.left >= 60000 ? { id: "handover", label: "Handover", t: domain.latest } : null,
+  ];
+  const kept: Jump[] = [];
+  for (const jump of all) {
+    if (!jump || jump.t < domain.from - 1 || jump.t > domain.latest + 1) continue;
+    if (kept.some((other) => other.id !== "lowest-map" && jump.id !== "lowest-map" && Math.abs(other.t - jump.t) < 60000)) continue;
+    kept.push(jump);
+  }
+  return kept;
+}
+
+export { caseStartMs };
+export type { Intervention };
+
+// ---- the axis: one scale, or the whole stay with a broken axis -------------------------------------------------------
+
+export type Axis = {
+  /** Pixels from the left edge of the plot for a time. */
+  x: (t: number) => number;
+  /** The time at a pixel. */
+  t: (x: number) => number;
+  /** Where the axis is broken (pixel positions of the breaks). */
+  breaks: number[];
+  /** The pieces: time range and pixel range. */
+  parts: { t0: number; t1: number; x0: number; x1: number }[];
+};
+
+/** The theatre alone: one linear scale. The whole stay: before theatre 6 %, the theatre 50 %, the ward the rest, with a break between the parts. */
+export function axisOf(domain: Domain, scale: "theatre" | "stay", width: number): Axis {
+  const stay = scale === "stay" ? domain.stay : null;
+  const bits: { t0: number; t1: number; share: number }[] = [];
+  if (!stay) bits.push({ t0: domain.from, t1: domain.to, share: 1 });
+  else {
+    const before = stay.from < domain.from - 60000;
+    const after = stay.to > domain.to + 60000;
+    if (before) bits.push({ t0: stay.from, t1: domain.from, share: 0.06 });
+    bits.push({ t0: domain.from, t1: domain.to, share: after ? 0.5 : 1 - (before ? 0.06 : 0) });
+    if (after) bits.push({ t0: domain.to, t1: stay.to, share: 1 - 0.5 - (before ? 0.06 : 0) });
+  }
+  const gap = bits.length > 1 ? 6 : 0;
+  const usable = Math.max(1, width - gap * (bits.length - 1));
+  let cursor = 0;
+  const parts = bits.map((bit) => {
+    const x0 = cursor;
+    cursor += bit.share * usable + gap;
+    return { t0: bit.t0, t1: bit.t1, x0, x1: x0 + bit.share * usable };
+  });
+  const partOf = (t: number) => parts.find((part) => t <= part.t1) ?? parts[parts.length - 1];
+  return {
+    parts,
+    breaks: parts.slice(1).map((part) => part.x0 - gap / 2),
+    x: (t) => { const part = partOf(t); return part.x0 + ((t - part.t0) / Math.max(1, part.t1 - part.t0)) * (part.x1 - part.x0); },
+    t: (px) => { const part = parts.find((item) => px <= item.x1 + gap / 2) ?? parts[parts.length - 1]; const ratio = Math.min(1, Math.max(0, (px - part.x0) / Math.max(1, part.x1 - part.x0))); return part.t0 + ratio * (part.t1 - part.t0); },
+  };
+}

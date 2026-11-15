@@ -61,6 +61,8 @@ export function packAsOf(pack: CasePack, now: number): CasePack {
     alarms: pack.alarms.filter((alarm) => alarm.t_start <= now),
     inops: pack.inops.filter((alarm) => alarm.t_start <= now),
     deviceStates: pack.deviceStates.filter((state) => state.t <= now),
+    // Items of the hospital record other than the PAC (the OT note: blood loss, red cells) are written after surgery: they are not known before the case ends.
+    interventions: pack.interventions?.filter((item) => item.t_rel_ms <= now && !(item.source === "record" && !/^pac\./.test(item.ref ?? ""))),
     milestones: pack.milestones.filter((mark) => mark.t_rel_ms <= now),
     phases: pack.phases.filter((phase) => phase.t_start <= now).map((phase) => ({ ...phase, t_end: Math.min(phase.t_end, now) })),
   };
@@ -123,11 +125,11 @@ export function minutesUnder65(pack: CasePack, moment: Moment): number | null {
 }
 
 /**
- * The lowest 5-minute median of the mean pressure and of the heart rate as of now, over closed blocks only (cut from the table-on time).
- * It is the lowest of what risk.ts reads at each block boundary up to now, so it never rises when a source changes (cuff to arterial line, pulse to ECG rate).
+ * The lowest 5-minute median of the mean pressure and of the heart rate, over closed blocks only (cut from the table-on time), one step for each block end.
+ * Each step is the lowest of what risk.ts reads at each block boundary up to that end, so it never rises when a source changes (cuff to arterial line, pulse to ECG rate).
  * At the end of the case risk.ts reads the whole case and this function is not used.
  */
-function lowestRunning(view: CasePack, on: number, closedEnd: number): { map: Reading | null; hr: Reading | null } {
+function lowestSteps(view: CasePack, on: number, closedEnd: number): { end: number; map: Reading | null; hr: Reading | null }[] {
   const rows = cleanRows(view.physio.filter((row) => row.t >= on && row.t < closedEnd));
   const mapOf = (value: { map?: number | null; sys: number; dia: number }) => value.map ?? Math.round((value.sys + 2 * value.dia) / 3);
   const arterial = rows.flatMap((row) => (row.art ? [{ t: row.t, v: mapOf(row.art) }] : []));
@@ -136,6 +138,7 @@ function lowestRunning(view: CasePack, on: number, closedEnd: number): { map: Re
   const pulse = rows.flatMap((row) => (row.pulse != null ? [{ t: row.t, v: row.pulse }] : []));
   let map: Reading | null = null;
   let hr: Reading | null = null;
+  const steps: { end: number; map: Reading | null; hr: Reading | null }[] = [];
   const lower = (held: Reading | null, next: Reading | null) => (next && (!held || next.value < held.value || (next.value === held.value && next.t < held.t)) ? next : held);
   for (let end = on + BLOCK_MS; end <= closedEnd; end += BLOCK_MS) {
     const upTo = <T extends { t: number }>(list: T[]) => list.filter((item) => item.t < end);
@@ -146,8 +149,23 @@ function lowestRunning(view: CasePack, on: number, closedEnd: number): { map: Re
     const beats = upTo(heart);
     const rate = lowestBlock(beats.length ? beats : upTo(pulse), on, 2);
     hr = lower(hr, rate ? { ...rate } : null);
+    steps.push({ end, map, hr });
   }
-  return { map, hr };
+  return steps;
+}
+
+/** The steps of the whole pack, built once: the running lowest values at any `now` during the case are one of them (rows before a block end are the same in every as-of view). */
+const stepsHeld = new WeakMap<CasePack, { on: number; steps: ReturnType<typeof lowestSteps> }>();
+function lowestRunning(pack: CasePack, on: number, closedEnd: number): { map: Reading | null; hr: Reading | null } {
+  let held = stepsHeld.get(pack);
+  if (!held || held.on !== on) {
+    const lastRow = pack.physio.length ? pack.physio[pack.physio.length - 1].t : on;
+    const end = on + Math.floor(Math.max(0, lastRow - on) / BLOCK_MS) * BLOCK_MS;
+    held = { on, steps: lowestSteps(pack, on, end) };
+    stepsHeld.set(pack, held);
+  }
+  const step = held.steps[Math.round((closedEnd - on) / BLOCK_MS) - 1];
+  return step ? { map: step.map, hr: step.hr } : { map: null, hr: null };
 }
 
 /**
@@ -155,6 +173,21 @@ function lowestRunning(view: CasePack, on: number, closedEnd: number): { map: Re
  * During the case only closed 5-minute blocks give the lowest pressure and rate, so a lowest value never rises.
  */
 export function inputsAt(pack: CasePack, now: number, extra: Pick<RiskContext, "saved" | "cvp"> = {}) {
+  // The same moment is asked for several times while one screen is built (the facts and each warning line): it is worked out once.
+  let held = inputsHeld.get(pack);
+  if (!held) { held = new Map(); inputsHeld.set(pack, held); }
+  const key = `${now}|${extra.cvp ? 1 : 0}|${extra.saved ? JSON.stringify(extra.saved) : ""}`;
+  const found = held.get(key);
+  if (found) return found;
+  const made = inputsAtRaw(pack, now, extra);
+  if (held.size >= 48) held.delete(held.keys().next().value as string);
+  held.set(key, made);
+  return made;
+}
+
+const inputsHeld = new WeakMap<CasePack, Map<string, ReturnType<typeof inputsAtRaw>>>();
+
+function inputsAtRaw(pack: CasePack, now: number, extra: Pick<RiskContext, "saved" | "cvp">) {
   const view = packAsOf(pack, now);
   const moment = momentOf(pack, now);
   // The saved note is written after surgery: before the case ends it is not a source.
@@ -164,6 +197,6 @@ export function inputsAt(pack: CasePack, now: number, extra: Pick<RiskContext, "
   if (moment.on === null) return { view, inputs: { ...inputs, map: null, hr: null } };
   const closedEnd = moment.on + Math.floor(Math.max(0, moment.until - moment.on) / BLOCK_MS) * BLOCK_MS;
   if (closedEnd <= moment.on) return { view, inputs: { ...inputs, map: null, hr: null } };
-  const lowest = lowestRunning(view, moment.on, closedEnd);
+  const lowest = lowestRunning(pack, moment.on, closedEnd);
   return { view, inputs: { ...inputs, map: lowest.map, hr: lowest.hr } };
 }
