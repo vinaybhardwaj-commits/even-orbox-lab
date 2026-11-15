@@ -83,7 +83,9 @@ function getSessionId(caseId: string) {
 
 /** The surgeon note: the same agent by voice or by typing. `mode` can change at any point; the session goes on. */
 export type SurgeonMode = { mode: "voice" | "type"; overlay?: boolean };
-type Props = { pack: CasePack; onSigned?: () => void; onSeek?: (ms: number) => void; surgeon?: SurgeonMode };
+/** The server turned this session into a form (the model is down or gave no verdict): the reply is not stored; its words and field come back for the field's box. */
+export type FormSwitch = { say: string | null; words: string; slot: string | null };
+type Props = { pack: CasePack; onSigned?: () => void; onSeek?: (ms: number) => void; onForm?: (found: FormSwitch) => void; surgeon?: SurgeonMode };
 type Turn = { who: "agent" | "you"; text: string };
 const ALL_DONE = "Every field has a value. Save the note when you are ready.";
 type FieldView = { id: string; status: "note" | "proposal" | "open" }[];
@@ -95,7 +97,7 @@ export default function NoteAgent(props: Props) {
   return <Agent key={`${props.pack.manifest.case_id}:${resolved.sheet.id}`} {...props} sheet={resolved.sheet} noteCase={resolved.noteCase} />;
 }
 
-function Agent({ pack, sheet, noteCase, onSigned, onSeek, surgeon }: Props & { sheet: BeatSheet; noteCase: string }) {
+function Agent({ pack, sheet, noteCase, onSigned, onSeek, onForm, surgeon }: Props & { sheet: BeatSheet; noteCase: string }) {
   const caseId = pack.manifest.case_id;
   const layout = bySlot(sheet);
   const facts = useMemo(() => surgeonFacts(pack.manifest, pack.meta), [pack.manifest, pack.meta]);
@@ -254,7 +256,14 @@ function Agent({ pack, sheet, noteCase, onSigned, onSeek, surgeon }: Props & { s
         say?: string | null;
         error?: string;
         fields?: FieldView;
+        mode?: string;
+        words?: string;
+        slot?: string;
       };
+      if (response.status === 409 && data.mode === "form" && onForm) {
+        onForm({ say: data.say ?? null, words: data.words ?? clean, slot: data.slot ?? null });
+        return false;
+      }
       if (!response.ok || !data.state) throw new Error(data.error ?? "This pause could not be committed.");
       if (surgeon) setTurns((all) => [...all, { who: "you", text: clean }]);
       say(data.say);
@@ -269,7 +278,7 @@ function Agent({ pack, sheet, noteCase, onSigned, onSeek, surgeon }: Props & { s
       setError(reason instanceof Error ? reason.message : "This pause could not be committed.");
       return false;
     }
-  }, [speakGap, caseId, surgeon, say]);
+  }, [speakGap, caseId, surgeon, say, onForm]);
 
   // Pauses run one at a time so the server always merges against the state the
   // previous pause returned. A pause spoken while one is still in flight is

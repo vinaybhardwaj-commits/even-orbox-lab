@@ -36,9 +36,9 @@ import {
   type NoteLineEx,
 } from "@/lib/note-agent/extras";
 import { classifyReply } from "@/lib/note-agent/reply";
-import { askModel, classifierName, isAnswer as judgeAnswer, isRequest, isStall, modelAnswer, modelRoute, rulesAnswer, termHits as elementHits } from "@/lib/note-agent/answer";
-import { isFiller, openProposals } from "@/lib/note-agent/extras";
-import { acceptOne, acceptProposals, classGuard, complicationsQuestion, fieldName, filmCandidates, fieldStates, isGuardWordText, nextFieldQuestion, noTwinLine, openingLine, plainUnits, pointerTail, preload, readBackLine, recordCandidates, replyClass, resolveSurgeonSheet, shapeOf, surgeonFacts, trimFiller, twinOf, withOverlay, withTwin, fieldOfSlot, type Guard, type Overlay, type SurgeonFacts } from "@/lib/note-agent/surgeon";
+import { askModel, classifierName, isAnswer as judgeAnswer, modelAnswer, modelRoute, rulesAnswer } from "@/lib/note-agent/answer";
+import { openProposals } from "@/lib/note-agent/extras";
+import { acceptOne, acceptProposals, classGuard, complicationsQuestion, fieldName, filmCandidates, fieldStates, isGuardWordText, nextFieldQuestion, openingLine, pointerContent, preload, recordCandidates, replyClass, resolveSurgeonSheet, shapeOf, surgeonFacts, twinOf, withOverlay, withTwin, fieldOfSlot, type Guard, type Overlay, type SurgeonFacts } from "@/lib/note-agent/surgeon";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { NoteSeed } from "@/lib/case-types";
@@ -65,55 +65,84 @@ const MAX_COMMITS = 200;
  * with neither, a service restart starts every note again from its pack. Every write is made against the version it read; a stale write is
  * refused and redone from the fresh note, so a signature cannot be undone by a concurrent write.
  */
-// ---- G-7 (b): the typed model call. It returns a class; the stored text is always the surgeon's own words. ---------------------------------------------------
+// ---- The model, S-1 step 3: one typed call per reply. It returns a class; the stored text is always the surgeon's own words. -------------------------------------
 
 const REPLY_CLASSES = ["answer", "pointer", "accept", "none", "not_an_answer"] as const;
 type ModelClass = (typeof REPLY_CLASSES)[number];
 const CLASS_SYSTEM = [
-  "You sort one reply of a surgeon who is dictating an operation note. The note agent asked a question about one field of the note. Return the class of the reply as JSON, {\"class\":\"<class>\"}, and nothing else.",
+  "You sort one reply of a surgeon who is dictating an operation note. The note agent asked a question about one field of the note. Return the class of the reply as JSON, {\"class\":\"<class>\"}, and nothing else: no explanation before or after it.",
   "Classes:",
-  "answer: the reply itself states the content of that field: a fact, a finding, a name, a value, or a short phrase that names the thing asked for.",
-  "pointer: the reply points to an earlier text (\"same again\", \"as we planned\") and holds no content of its own.",
-  "accept: the reply agrees or confirms (\"fine by me\", \"that works\", \"haan\", \"yes, correct\") and holds no content of its own.",
-  "none: the reply says there is nothing for this field (\"none\", \"no, nothing given\", \"nahi\"), with or without filler.",
-  "not_an_answer: anything else: filler, a stall (\"one second\"), a remark about the talk itself, chatter, a request, or words that state nothing for this field.",
+  "answer: the reply itself states the content of that field: a fact, a finding, a name, a value, a plan, or a short phrase that names the thing asked for. A reply that begins with the word same, no or none and goes on to state content is an answer (\"no change to the medications\", \"same day discharge\", \"none of the screws were loose\").",
+  "pointer: the whole reply points to an earlier text (\"same again\", \"as we planned\") and holds no content of its own.",
+  "accept: the whole reply agrees or confirms (\"fine by me\", \"that works\", \"haan ji\", \"yes yes\") and holds no content of its own.",
+  "none: the whole reply says there is nothing for this field (\"none\", \"no, nothing given\", \"nahi\"), with or without filler.",
+  "not_an_answer: anything else: filler, a stall (\"one second\"), a remark about the talk itself, chatter, a request or an order to someone, a reply that names the field but states nothing about it (\"ask the anaesthesia team\", \"no idea about the drain\", \"I will check the implants later\"), or words that state nothing for this field.",
   "A reply that mixes agreement or chatter with no content is accept or not_an_answer, never answer. When in doubt choose not_an_answer. Replies may be in English, Hindi or mixed. Never rewrite the reply.",
   "Examples:",
   "Field: Drains. Question: Was a drain left? Reply: \"one drain in the left flank\" -> {\"class\":\"answer\"}",
+  "Field: Post-operative plan. Question: What is the plan? Reply: \"no change to the medications\" -> {\"class\":\"answer\"}",
   "Field: Findings. Question: What were the findings? Reply: \"as we planned\" -> {\"class\":\"pointer\"}",
   "Field: Implants. Question: Any implant? Reply: \"that works for me\" -> {\"class\":\"accept\"}",
   "Field: Specimens. Question: Was a specimen sent? Reply: \"no, nothing was sent\" -> {\"class\":\"none\"}",
+  "Field: Type of anaesthesia. Question: What anaesthesia was used? Reply: \"ask the anaesthesia team\" -> {\"class\":\"not_an_answer\"}",
   "Field: Steps. Question: What were the main steps? Reply: \"good question, let me think\" -> {\"class\":\"not_an_answer\"}",
 ].join("\n");
-const MODEL_CLASS_MS = 2500;
+const MODEL_CLASS_MS = 8000;
 
-/** The class of one reply, or null when there is no model, it is slow, it errs or its answer is not one of the five classes. */
-async function modelClass(field: string, question: string, reply: string): Promise<ModelClass | null> {
-  if (!modelRoute()) return null;
+/** One try at the class of one reply: null when the call fails, is slow or its answer is not one of the five classes. */
+async function modelClassOnce(field: string, question: string, reply: string): Promise<ModelClass | null> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), MODEL_CLASS_MS);
   try {
-    const raw = await askModel(CLASS_SYSTEM, `Field: ${field}\nQuestion: ${question}\nReply: ${JSON.stringify(reply)}`, controller.signal, { maxTokens: 40 });
-    const found = /["']?class["']?\s*:\s*["']?([a-z_]+)/i.exec(raw)?.[1]?.toLowerCase();
+    const raw = await askModel(CLASS_SYSTEM, `Field: ${field}\nQuestion: ${question}\nReply: ${JSON.stringify(reply)}`, controller.signal, { maxTokens: 200 });
+    const found = [...raw.matchAll(/["']?class["']?\s*:\s*["']?([a-z_]+)/gi)].at(-1)?.[1]?.toLowerCase();
+    if (!found && process.env.ORBOX_SURGEON_DEV === "1") console.error("note class call: unreadable:", JSON.stringify(raw).slice(0, 120));
     return REPLY_CLASSES.find((name) => name === found) ?? null;
-  } catch {
+  } catch (error) {
+    if (process.env.ORBOX_SURGEON_DEV === "1") console.error("note class call:", error instanceof Error ? error.message : error);
     return null;
   } finally {
     clearTimeout(timer);
   }
 }
 
-/** What one session has done with the waiting field and not yet stored: the read-back awaiting a yes, the read-backs made, the stalls waited out. Lost on a restart: the field then simply asks again. */
-type Side = { slot: string; stalls: number; readBacks: number; rb: string | null };
+/** The class of one reply: one try and one retry. Null: no verdict (S-1 step 6). */
+async function modelClass(field: string, question: string, reply: string): Promise<ModelClass | null> {
+  return (await modelClassOnce(field, question, reply)) ?? (await modelClassOnce(field, question, reply));
+}
+
+/** The health test of the model route: one tiny call (one retry), kept for a minute when it passes and for 15 seconds when it fails. A route that is absent or fails puts every session in form mode (S-2). */
+let health: { at: number; up: boolean } | null = null;
+async function modelUp(): Promise<boolean> {
+  if (!modelRoute()) return false;
+  if (health && Date.now() - health.at < (health.up ? 60_000 : 15_000)) return health.up;
+  let up = false;
+  for (let attempt = 0; attempt < 2 && !up; attempt += 1) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 8000);
+    try {
+      up = (await askModel("Return {\"ok\":true} and nothing else.", "ping", controller.signal, { maxTokens: 20, caller: "orbox-note-health" })).length > 0;
+    } catch {
+      up = false;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+  health = { at: Date.now(), up };
+  return up;
+}
+
+/** Sessions that went to form mode after the model gave no verdict (step 6), and the stalls waited out for the waiting field. Lost on a restart: a restart asks the health test again. */
+const formSessions = new Set<string>();
+type Side = { slot: string; stalls: number };
 const sides = new Map<string, Side>();
-/** Typed words may be a short reply; at three words or fewer a model "answer" may be read back too (NOTE_READBACK_SHORT=1). */
-const readBackShort = () => process.env.NOTE_READBACK_SHORT === "1";
+const FORM_LINE = "The model is not answering. Type the note.";
 
 const sessionKey = (context: Context, sessionId: string) => (context.simulated ? `${context.storeKey}:${sessionId}` : context.storeKey);
 const bad = (error: string, status = 400) => Response.json({ error }, { status });
 
 type RequestBody = {
-  action?: "commit" | "sign" | "pick" | "insert" | "edit" | "remove" | "ask" | "dismiss" | "open" | "finish";
+  action?: "commit" | "sign" | "pick" | "insert" | "edit" | "remove" | "set" | "ask" | "dismiss" | "open" | "finish";
   /** The surgeon's note agent: the sheet has a place for every field and the questions follow the field list. */
   surgeon?: boolean;
   /** Typed chat asks the next question after every reply; voice asks only after an answer. */
@@ -255,7 +284,9 @@ export async function GET(request: Request) {
     throw error;
   }
   const view = stored ? viewFor(stored.state, asksOf(stored, sessionId)) : startFor(context);
+  const form = params.get("surgeon") === "1" && (formSessions.has(`${sessionKey(context, sessionId)}|${sessionId}`) || !(await modelUp()));
   return Response.json({
+    form,
     // This session's view: its own waiting question and question count.
     state: view,
     ...surgeonView(context, view),
@@ -283,7 +314,7 @@ export async function POST(request: Request) {
   if (body.caseId != null && typeof body.caseId !== "string") return bad("caseId must be text");
   if (body.text != null && typeof body.text !== "string") return bad("text must be text");
   if (body.expectedText != null && typeof body.expectedText !== "string") return bad("expectedText must be text");
-  if (body.action != null && !["commit", "sign", "pick", "insert", "edit", "remove", "ask", "dismiss", "open", "finish"].includes(body.action)) return bad("Unknown action");
+  if (body.action != null && !["commit", "sign", "pick", "insert", "edit", "remove", "set", "ask", "dismiss", "open", "finish"].includes(body.action)) return bad("Unknown action");
   if (body.action === "edit" && typeof body.expectedText !== "string") return bad("expectedText is required to edit a sentence");
   if (body.slot != null && typeof body.slot !== "string") return bad("slot must be text");
   if (body.candidateId != null && typeof body.candidateId !== "string") return bad("candidateId must be text");
@@ -335,6 +366,12 @@ async function applyOnce(body: RequestBody, sessionId: string, context: Context)
   /** The next question of the field list (surgeon mode) or of the sheet's own rules. */
   const upNext = (state: NoteAgentState) => (surgeon ? nextFieldQuestion(machineSheet, state, withUnplaced(context.candidates, state), surgeon.facts) : nextQuestion(machineSheet, state, withUnplaced(context.candidates, state)));
 
+  /** This session is a form (S-2): the model is down (no route, or the health test fails), or it gave no verdict for a reply (step 6). */
+  const sideKey = `${key}|${sessionId}`;
+  const inForm = async () => Boolean(surgeon) && (formSessions.has(sideKey) || !(await modelUp()));
+  /** The reply action of a form session: 409, mode "form", nothing stored. After a step 6 failure it carries the one line and the reply's words for the field's box. */
+  const formRefusal = (state: NoteAgentState, failed: { say: string; words: string; slot: string } | null) => Response.json({ error: body.mode === "voice" ? "Voice needs the model. Type the note." : "Type the note in the fields.", mode: "form", state, say: failed?.say ?? null, ...(failed ? { words: failed.words, slot: failed.slot } : {}), ...surgeonView(context, state) }, { status: 409 });
+
   /** The words of a question. Complications with a Hospital OT note line waiting: the line is read out, to accept or to answer. */
   const questionLine = (slot: BeatSlot | null | undefined, state: NoteAgentState): string | null => {
     if (!slot?.mouth.say) return null;
@@ -350,10 +387,12 @@ async function applyOnce(body: RequestBody, sessionId: string, context: Context)
     // The record goes in the note first; then the first question. A question already waiting is repeated, not counted again.
     let opened = preload(machineSheet, baseState, surgeon.records);
     const waiting = opened.pendingQuestionSlot ? machineSheet.slots.find((slot) => slot.id === opened.pendingQuestionSlot) : null;
-    const question = waiting ?? upNext(opened);
+    // A form session asks nothing: the fields are filled by typing.
+    const form = await inForm();
+    const question = form ? null : (waiting ?? upNext(opened));
     if (question && question !== waiting) opened = markAsked(opened, question);
     if (opened !== baseState && !(await persist(opened, priorText))) return null;
-    return Response.json({ state: opened, say: questionLine(question, opened), mode: "keyword", ...surgeonView(context, opened) });
+    return Response.json({ state: opened, say: questionLine(question, opened), mode: form ? "form" : "keyword", ...surgeonView(context, opened) });
   }
 
   if (body.action === "pick") {
@@ -369,7 +408,7 @@ async function applyOnce(body: RequestBody, sessionId: string, context: Context)
     const picked: NoteAgentState = { ...baseState, picks: { ...baseState.picks, [body.slot]: option.index } };
     picked.draftNote = layoutDraft(machineSheet, picked);
     if (!(await persist(picked, priorText, 0, true))) return null;
-    return Response.json({ state: picked, say: null, mode: "keyword" });
+    return Response.json({ state: picked, say: null, mode: "keyword", ...surgeonView(context, picked) });
   }
 
   if (body.action === "sign" || body.action === "finish") {
@@ -393,6 +432,30 @@ async function applyOnce(body: RequestBody, sessionId: string, context: Context)
 
   const slotQuestions = bySlot(machineSheet) && machineSheet.id !== LAP_SHEET_ID;
 
+  if (body.action === "set") {
+    // A form field saved as typed: the text replaces what the field holds. Only the listed reply words alone are refused.
+    if (!surgeon) return bad("set is for the surgeon note");
+    const slotId = body.slot;
+    const slot = machineSheet.slots.find((item) => item.id === slotId);
+    const typedText = (body.text ?? "").replace(/\s+/g, " ").trim();
+    if (!slot || !fieldOfSlot(slot.id)) return bad("That field is not in this note");
+    if (!typedText || typedText.length > 600) return bad("A sentence needs 1 to 600 characters");
+    if (isGuardWordText(typedText)) return bad("State the words of the sentence");
+    try {
+      let next = baseState;
+      for (const line of withIds(baseState).lines.filter((item) => item.slot === slot.id)) next = removeLine(machineSheet, next, (line as NoteLineEx).id ?? "");
+      const waitingSlot = next.pendingQuestionSlot;
+      next = answerQuestion(machineSheet, { ...next, pendingQuestionSlot: slot.id }, typedText);
+      next = { ...next, pendingQuestionSlot: waitingSlot === slot.id ? null : waitingSlot };
+      if (!(await persist(next, priorText, 1))) return null;
+      return Response.json({ state: next, say: null, mode: "keyword", ...surgeonView(context, next) });
+    } catch (error) {
+      if (error instanceof NoteStaleError) return bad(error.message, 409);
+      if (error instanceof NoteEditError) return bad(error.message);
+      throw error;
+    }
+  }
+
   if (body.action === "insert" || body.action === "edit" || body.action === "remove") {
     try {
       let edited: NoteAgentState;
@@ -408,7 +471,7 @@ async function applyOnce(body: RequestBody, sessionId: string, context: Context)
         edited = removeLine(machineSheet, baseState, body.lineId ?? "");
       }
       if (!(await persist(edited, priorText, 0, true))) return null;
-      return Response.json({ state: edited, say: null, mode: "keyword" });
+      return Response.json({ state: edited, say: null, mode: "keyword", ...surgeonView(context, edited) });
     } catch (error) {
       if (error instanceof NoteStaleError) return bad(error.message, 409);
       if (error instanceof NoteEditError) return bad(error.message);
@@ -426,6 +489,7 @@ async function applyOnce(body: RequestBody, sessionId: string, context: Context)
   if (body.action === "ask") {
     // The button opens with the first question the record cannot answer. A question already waiting is repeated, not counted again.
     if (!slotQuestions) return Response.json({ state: baseState, say: null, mode: "keyword" });
+    if (surgeon && (await inForm())) return Response.json({ state: baseState, say: null, mode: "form", ...surgeonView(context, baseState) });
     const waiting = baseState.pendingQuestionSlot ? machineSheet.slots.find((slot) => slot.id === baseState.pendingQuestionSlot) : null;
     if (waiting?.mouth.say) return Response.json({ state: baseState, say: questionLine(waiting, baseState), mode: "keyword" });
     const question = upNext(baseState);
@@ -439,87 +503,66 @@ async function applyOnce(body: RequestBody, sessionId: string, context: Context)
   if (!latestCommit) return bad("A committed speech segment is required");
   // The cap is per session (per person), not per case.
   if (mine.commits >= MAX_COMMITS) return bad("Too many lines in this session", 413);
-  // G-7: a reply to a waiting question of the Surgeon note becomes a field's text only by a closed shape, a model verdict, a read-back or a pointer with content.
+  // The Surgeon note: a reply to a waiting question becomes a field's text in the ways of S-1 only, in this order:
+  //  1. the whole reply is one listed phrase (a pointer, an acceptance, a none word, a stall)   2. the whole reply is a strict format (times, blood loss, red cells, counts)
+  //  4. a pointer with content, for a field with a held twin   3. one typed model verdict (the stored text is always the surgeon's whole reply)
+  // The model gives no verdict after one retry (step 6): the reply is not stored, its words go back to the input box, and the session is a form (S-2).
+  if (surgeon && (await inForm())) return formRefusal(baseState, null);
   const guarded = surgeon && baseState.pendingQuestionSlot ? machineSheet.slots.find((item) => item.id === baseState.pendingQuestionSlot) : null;
   if (surgeon && guarded) {
-    const sideKey = `${key}|${sessionId}`;
     const prior = sides.get(sideKey);
-    const side: Side = prior && prior.slot === guarded.id ? prior : { slot: guarded.id, stalls: 0, readBacks: 0, rb: null };
+    const side: Side = prior && prior.slot === guarded.id ? prior : { slot: guarded.id, stalls: 0 };
     const candidates = withUnplaced(context.candidates, baseState);
     const held = { twin: twinOf(machineSheet, baseState, surgeon.facts, guarded.id), proposal: (openProposals(candidates, baseState).bySlot[guarded.id] ?? []).length > 0 };
     const field = fieldOfSlot(guarded.id);
     const fieldId = field?.id ?? guarded.id;
     const name = fieldName(guarded);
     const question = guarded.mouth.say ?? guarded.open_q ?? name;
-    const words = (text: string) => text.split(/\s+/).filter(Boolean).length;
-    /** A stall: a short request for time or a put-off, with none of the field's own words. */
-    const stalls = (text: string) => words(text) <= 10 && (isFiller(text) || ((isStall(text) || isRequest(text)) && elementHits(guarded, text) === 0));
     let verdict: ModelClass | null = null;
+    let path: "fast" | "strict" | "pointer" | "model" = "fast";
 
-    type Outcome = { t: "store"; text: string; lead?: string } | { t: "accept" } | { t: "state"; say: string } | { t: "wait" } | { t: "readback"; text: string; lead?: string } | { t: "left" };
+    type Outcome = { t: "store"; text: string } | { t: "accept" } | { t: "state"; say: string } | { t: "wait" } | { t: "left" } | { t: "form" };
     const fromGuard = (guard: Guard): Outcome => (guard.act === "store" ? { t: "store", text: guard.text } : guard.act === "accept" ? { t: "accept" } : guard.act === "ask" ? { t: "state", say: guard.say } : { t: "left" });
-    /** (a), (b) then (c) for words with content. `null` means the words are no answer (the model said so, or it said a listed class). */
-    const content = async (text: string, bare: boolean): Promise<Outcome | { t: "class"; cls: Exclude<ModelClass, "answer"> }> => {
-      const own = plainUnits(trimFiller(text).replace(/\s+/g, " ").trim());
-      if (stalls(text)) return { t: "wait" };
-      const shaped = shapeOf(fieldId, text);
-      if (shaped) return { t: "store", text: shaped };
-      if (modelRoute()) {
-        verdict = await modelClass(name, question, bare ? text : own);
-        if (verdict === "answer") return words(own) <= 3 && readBackShort() ? { t: "readback", text: own } : { t: "store", text: own };
-        if (verdict) return { t: "class", cls: verdict };
-      }
-      return { t: "readback", text: own };
-    };
     const decide = async (): Promise<Outcome> => {
-      // A read-back is waiting for a yes: a listed acceptance stores it, new words with content replace it and are read back once, anything else leaves the field empty.
-      if (side.rb !== null) {
-        const cls = replyClass(latestCommit);
-        if (cls === "accept") return { t: "store", text: side.rb };
-        if (cls === "content" && stalls(latestCommit)) return { t: "wait" };
-        if (cls === "content") {
-          const shaped = shapeOf(fieldId, latestCommit);
-          if (shaped) return { t: "store", text: shaped };
-          if (side.readBacks < 2) return { t: "readback", text: plainUnits(trimFiller(latestCommit).replace(/\s+/g, " ").trim()) };
-        }
-        return { t: "left" };
-      }
       const cls = replyClass(latestCommit);
+      if (cls === "stall") return { t: "wait" };
       if (cls !== "content") return fromGuard(classGuard(guarded, cls, held, latestCommit));
-      const tail = pointerTail(latestCommit);
-      if (tail !== null) {
-        // (d) A pointer with words after it: the words go through (a), (b) or (c); the held twin goes before them.
-        const bare = fromGuard(classGuard(guarded, "pointer", held));
-        const got = tail ? await content(tail, true) : null;
-        if (!got || got.t === "class" || got.t === "wait" || got.t === "state" || got.t === "left" || got.t === "accept") return bare;
-        const lead = held.twin ? undefined : noTwinLine(name);
-        const joined = held.twin ? withTwin(held.twin, got.text) : got.text;
-        return got.t === "store" ? { t: "store", text: joined, lead } : { t: "readback", text: joined, lead };
+      path = "strict";
+      const shaped = shapeOf(fieldId, latestCommit);
+      if (shaped) return { t: "store", text: shaped };
+      const tail = held.twin ? pointerContent(latestCommit) : null;
+      if (tail !== null && held.twin) {
+        path = "pointer";
+        return tail ? { t: "store", text: withTwin(held.twin, tail) } : fromGuard(classGuard(guarded, "pointer", held));
       }
-      const got = await content(latestCommit, false);
-      if (got.t !== "class") return got;
-      return fromGuard(classGuard(guarded, got.cls === "not_an_answer" ? "empty" : got.cls, held, latestCommit));
+      path = "model";
+      verdict = await modelClass(name, question, latestCommit);
+      if (!verdict) return { t: "form" };
+      if (verdict === "answer") return { t: "store", text: latestCommit.replace(/\s+/g, " ").trim() };
+      return fromGuard(classGuard(guarded, verdict === "not_an_answer" ? "empty" : verdict, held, latestCommit, "model"));
     };
 
     const outcome = await decide();
+    if (outcome.t === "form") {
+      formSessions.add(sideKey);
+      sides.delete(sideKey);
+      return formRefusal(baseState, { say: FORM_LINE, words: latestCommit, slot: guarded.id });
+    }
     const leave = (): NoteAgentState => ({ ...baseState, pendingQuestionSlot: null, askedTimes: undefined, slots: { ...baseState.slots, [guarded.id]: "left" } });
-    const reply = (state: NoteAgentState, say: string | null) => Response.json({ state, say, mode: "keyword", ...(process.env.ORBOX_SURGEON_DEV === "1" && verdict ? { verdict } : {}), ...surgeonView(context, state) });
-    const closeWith = async (done: NoteAgentState, lead?: string) => {
+    const reply = (state: NoteAgentState, say: string | null) => Response.json({ state, say, mode: "keyword", ...(process.env.ORBOX_SURGEON_DEV === "1" ? { path, ...(verdict ? { verdict } : {}) } : {}), ...surgeonView(context, state) });
+    const closeWith = async (done: NoteAgentState) => {
       // The next question follows; the field's side state is over.
       const following = nextFieldQuestion(machineSheet, done, withUnplaced(context.candidates, done), surgeon.facts);
       if (following) done = markAsked(done, following);
       if (!(await persist(done, priorText, 1))) return null;
       sides.delete(sideKey);
-      return reply(done, [lead, questionLine(following, done)].filter(Boolean).join(" ") || null);
+      return reply(done, questionLine(following, done));
     };
-    if (outcome.t === "store") {
-      const done = answerQuestion(machineSheet, baseState, outcome.text);
-      return closeWith(done, outcome.lead ? `${outcome.lead} Saved: ${outcome.text.replace(/[.!?]+$/, "")}.` : undefined);
-    }
+    if (outcome.t === "store") return closeWith(answerQuestion(machineSheet, baseState, outcome.text));
     if (outcome.t === "accept") return closeWith(acceptOne(machineSheet, baseState, candidates, guarded.id));
     if (outcome.t === "left") return closeWith(leave());
     if (outcome.t === "state") {
-      // G-10: "State the <field name>." once; the next such reply leaves the field empty.
+      // "State the <field name>." once; the next such reply leaves the field empty.
       if ((baseState.askedTimes ?? 1) < 2) {
         const again: NoteAgentState = { ...baseState, askedTimes: 2 };
         if (!(await persist(again, priorText))) return null;
@@ -527,17 +570,11 @@ async function applyOnce(body: RequestBody, sessionId: string, context: Context)
       }
       return closeWith(leave());
     }
-    if (outcome.t === "wait") {
-      // G-9: the wait path two times for one field at most; then the field is left empty.
-      if (side.stalls >= 2) return closeWith(leave());
-      sides.set(sideKey, { ...side, stalls: side.stalls + 1 });
-      if (sides.size > 500) sides.delete(sides.keys().next().value as string);
-      return reply(baseState, typed ? (side.rb !== null ? readBackLine(name, side.rb) : question) : null);
-    }
-    // (c): read back once.
-    sides.set(sideKey, { ...side, readBacks: side.readBacks + 1, rb: outcome.text });
+    // A stall waits two times for one field at most; then the field is left empty. Typed chat hears the question once more at the first.
+    if (side.stalls >= 2) return closeWith(leave());
+    sides.set(sideKey, { ...side, stalls: side.stalls + 1 });
     if (sides.size > 500) sides.delete(sides.keys().next().value as string);
-    return reply(baseState, [outcome.lead, readBackLine(name, outcome.text)].filter(Boolean).join(" "));
+    return reply(baseState, typed && side.stalls === 0 ? question : null);
   }
   // Filler ("okay", "one second") is nothing for a note: dropped, and a waiting question keeps waiting.
   const pendingNow = machineSheet.slots.find((slot) => slot.id === baseState.pendingQuestionSlot);
@@ -565,7 +602,8 @@ async function applyOnce(body: RequestBody, sessionId: string, context: Context)
   let mode: "gateway" | "keyword" = "keyword";
 
   // A slot-by-slot note only holds sentences that were typed or said, so the model path is left to the lap sheet.
-  if (!bySlot(machineSheet) && (process.env.AI_GATEWAY_API_KEY || process.env.VERCEL_OIDC_TOKEN)) {
+  // Private cases never go to the gateway (A1).
+  if (!bySlot(machineSheet) && !process.env.ORBOX_PRIVATE_CASES_DIR && (process.env.AI_GATEWAY_API_KEY || process.env.VERCEL_OIDC_TOKEN)) {
     try {
       await generateText({
         model: "openai/gpt-5.6-sol-fast",

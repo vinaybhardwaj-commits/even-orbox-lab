@@ -231,27 +231,6 @@ export function nextFieldQuestion(sheet: BeatSheet, state: NoteAgentState, candi
   return null;
 }
 
-/** "None", "nil", "no one": the surgeon says the field has nothing. It is written as a line, so the field is closed. */
-export function noneAnswer(reply: string): boolean {
-  return /^\s*(?:no|none|nil|nothing|nobody|no one|not any|not applicable|n\/a|nahi|nahin)\b[\s.!,]*(?:given|used|sent|left|done|applicable)?[\s.!]*$/i.test(reply);
-}
-
-/** The words that say "the same as the pre-operative diagnosis". */
-const SAME_BARE = /^\s*(?:(?:it(?:'s| is)?|this is|that(?:'s| is)?|all)\s+)?(?:(?:the\s+)?same(?:\s+(?:thing|one|diagnosis))?|no\s+change|unchanged|(?:just\s+)?as\s+before|ditto)\s*[.!]*\s*$/i;
-/**
- * The head of a pointer reply ("same as pre-op", "no change", "as before"). It ends at the pointer's own words: whatever follows is the surgeon's
- * content, never part of the pointer (R101).
- */
-const POINTER_HEAD = /^\s*(?:(?:it(?:'s| is)?|this is|that(?:'s| is)?)\s+)?(?:(?:the\s+)?same(?:\s+(?:as|like))?(?:\s+(?:the\s+)?(?:pre[- ]?op(?:erative)?(?:\s+diagnosis)?|before|above|earlier|what i said|that|it|thing|one|diagnosis|usual))?|no\s+change|unchanged|(?:just\s+)?as\s+(?:before|usual|above)|like before|ditto)(?![\w'-])/i;
-
-/** The words after a pointer: "same as pre-op plus a dural tear" -> "a dural tear". Null when the reply is no pointer; "" when nothing follows it. */
-export function pointerTail(reply: string): string | null {
-  const head = POINTER_HEAD.exec(reply);
-  if (!head) return null;
-  const rest = reply.slice(head[0].length).replace(/^[\s,;:.\-\u2013]*(?:(?:along with|plus|with|but|and|except|also|including|however)\b[\s,;:.\-\u2013]*)?/i, "");
-  return trimFiller(rest).replace(/^[\s,;:.\-\u2013]+|[\s,;:\-\u2013]+$/g, "").replace(/[.!?]+$/, "").trim();
-}
-
 /** Leading and trailing courtesy and filler words come off ("um, none", "None, thanks."); the surgeon's own words stay. */
 export function trimFiller(reply: string): string {
   const word = "(?:um+|uh+|er+m?|ah+|oh+|hm+|well|so|please|thanks|thank you|sir|madam)";
@@ -263,23 +242,6 @@ export function trimFiller(reply: string): string {
 /** Plain units: "400 millilitres" is "400 mL". */
 const plainUnits = (reply: string) => reply.replace(/\b(\d+(?:\.\d+)?)\s*(?:millilit(?:re|er)s?|mls?|cc|ccs)\b/gi, "$1 mL");
 
-/**
- * The note line for an answer given to a question. The reply IS the answer to that field, in the surgeon's words: "none" gets the field's name,
- * "same as pre-op" copies the pre-operative diagnosis (`preop`), anything else is taken as given with its units written plainly.
- */
-export function answerText(slot: BeatSlot, reply: string, preop?: string | null): string | null {
-  if (noneAnswer(reply)) return `${fieldOfSlot(slot.id)?.label ?? slot.label ?? slot.id}: none.`;
-  if (isDiagnosisSlot(slot) && saysSame(reply)) return preop ?? null;
-  return plainUnits(reply);
-}
-
-/** A slot that holds a diagnosis (pre- or post-operative). */
-export const isDiagnosisSlot = (slot: BeatSlot) => /diagnosis/i.test(`${slot.id} ${slot.label ?? ""}`);
-/** True when the reply says "same as before" and the like: a pointer to the pre-operative diagnosis, never a diagnosis in itself. */
-export const saysSame = (reply: string) => SAME_BARE.test(reply) || pointerTail(reply) === "";
-/** Slots whose first plain reply is taken at once: the diagnosis and a quantity (blood loss, blood given, times, counts). */
-export const PLAIN_FIRST = /diagnosis|blood_loss|blood_given|transfusion|operation_times|counts/i;
-
 /** The pre-operative diagnosis the note holds (a line of its slot), else the PAC's. */
 export function preopDiagnosis(sheet: BeatSheet, state: NoteAgentState, facts: SurgeonFacts): string | null {
   const ids = ["pre_op_diagnosis", "indication_side", "indication_wound", "diagnosis"];
@@ -288,7 +250,7 @@ export function preopDiagnosis(sheet: BeatSheet, state: NoteAgentState, facts: S
   const diagnosisLike = (item: NoteLineEx) => !item.from && !/:\s*none\.?$/i.test(item.text) && !(operation && (norm(item.text).includes(operation) || operation.includes(norm(item.text))));
   const line = (state.lines as NoteLineEx[]).find((item) => ids.includes(item.slot) && sheet.slots.some((slot) => slot.id === item.slot) && diagnosisLike(item));
   const own = line?.text ?? facts.pac.diagnosis ?? null;
-  return own && !saysSame(own) ? own : null;
+  return own && replyClass(own) !== "pointer" ? own : null;
 }
 const norm = (text: string) => text.toLowerCase().replace(/[^a-z0-9 ]+/g, " ").replace(/\s+/g, " ").trim();
 
@@ -326,70 +288,22 @@ export function acceptProposals(sheet: BeatSheet, state: NoteAgentState, candida
   return next.length === lines.length ? state : relaid(sheet, { ...state, lines: next, slots });
 }
 
-// ---- One guard for every field: reply words are never a field's text ---------------------------------------------
+// ---- The reply path, step 1: the listed phrases. Anything else is not sorted here. --------------------------------------------------------------------------
 
-/** What a reply is, by its words alone: a pointer ("same"), an acceptance ("yes"), a none word, bare filler, or content. */
-export type ReplyClass = "pointer" | "accept" | "none" | "empty" | "content";
+/** What a whole reply is, when it is exactly one listed phrase (filler and courtesy words taken off first). Any other reply is "content": it goes to a strict format or to the model. */
+export type ReplyClass = "pointer" | "accept" | "none" | "stall" | "empty" | "content";
 
-const POINTER_PHRASES = ["it's the same", "that's the same", "same as before", "same as usual", "same as above", "same thing", "same one", "the same", "same", "no change", "unchanged", "as before", "as usual", "as above", "like before", "just as before", "ditto"];
+const POINTER_PHRASES = ["it's the same", "that's the same", "same as before", "same as usual", "same as above", "same as pre-op", "same as preop", "same as pre op", "same as pre-operative", "same as the pre-op", "same thing", "same one", "the same", "same", "no change", "unchanged", "as before", "as usual", "as above", "like before", "just as before", "ditto"];
 const ACCEPT_PHRASES = ["that's right", "that's correct", "that is right", "that is correct", "accept that", "accept it", "that one", "take it", "yes please", "accept", "yes", "yeah", "yep", "yup", "ok", "okay", "correct", "right", "fine", "confirmed", "sure", "alright", "go ahead"];
-const EMPTY_WORDS = ["hmm", "hm", "hmmm", "um", "umm", "uh", "er", "erm", "ah", "oh", "well", "so", "then", "please", "just", "and", "thanks", "thank you"];
 const NONE_PHRASES = ["not applicable", "not any", "not used", "skip it", "no one", "n/a", "nobody", "nothing", "none", "nope", "nil", "nahi", "nahin", "skip", "no"];
-const NONE_TAIL = ["given", "used", "sent", "left", "done", "applicable", "at all"];
+const STALL_PHRASES = ["one second", "one sec", "just a second", "a second", "wait", "hold on", "hang on", "one moment", "just a moment", "a moment", "give me a second", "give me a minute", "give me a moment", "ek minute", "ruko", "thodi der"];
+const LISTED: [ReplyClass, Set<string>][] = [["pointer", new Set(POINTER_PHRASES)], ["accept", new Set(ACCEPT_PHRASES)], ["none", new Set(NONE_PHRASES)], ["stall", new Set(STALL_PHRASES)]];
 const wordsOf = (reply: string) => reply.toLowerCase().replace(/[’]/g, "'").replace(/[^a-z0-9'/\s]/g, " ").replace(/\s+/g, " ").trim();
 
-/** Takes the longest phrase from the list at the front of the words; null when none fits. */
-function consume(words: string, list: string[]): string | null {
-  for (const phrase of list) if (words === phrase || words.startsWith(`${phrase} `)) return phrase;
-  return null;
-}
-
-/** True when the words are only none words ("no", "none", "no, none", "nil given"), with filler already taken out (G-8). */
-function onlyNone(words: string): boolean {
-  let rest = words;
-  let seen = false;
-  const nones = [...NONE_PHRASES].sort((a, b) => b.length - a.length);
-  while (rest) {
-    const n = consume(rest, nones);
-    const t = n ? null : consume(rest, NONE_TAIL);
-    const hit = n ?? t;
-    if (!hit) return false;
-    if (n) seen = true;
-    rest = rest.slice(hit.length).trim();
-  }
-  return seen;
-}
-
 export function replyClass(reply: string): ReplyClass {
-  const pure = pointerTail(reply) === "";
-  let rest = wordsOf(trimFiller(reply));
-  if (!rest) return "empty";
-  if (onlyNone(rest)) return "none";
-  if (SAME_BARE.test(reply) || pure) return "pointer";
-  rest = wordsOf(reply);
-  const found = { pointer: false, accept: false, empty: false };
-  const sorted = (list: string[]) => [...list].sort((a, b) => b.length - a.length);
-  const pointers = sorted(POINTER_PHRASES);
-  const accepts = sorted(ACCEPT_PHRASES);
-  const empties = sorted(EMPTY_WORDS);
-  const nones = sorted(NONE_PHRASES);
-  let none = false;
-  while (rest) {
-    const p = consume(rest, pointers);
-    const a = p ? null : consume(rest, accepts);
-    const e = p || a ? null : consume(rest, empties);
-    const n = p || a || e ? null : consume(rest, nones);
-    const hit = p ?? a ?? e ?? n;
-    if (!hit) return "content";
-    if (p) found.pointer = true;
-    else if (a) found.accept = true;
-    else if (n) none = true;
-    else found.empty = true;
-    rest = rest.slice(hit.length).trim();
-  }
-  // A mix of a none word with a pointer or an acceptance ("yes, none") says nothing sure: it is asked for.
-  if (none) return found.pointer || found.accept ? "empty" : "none";
-  return found.pointer ? "pointer" : found.accept ? "accept" : "empty";
+  const key = wordsOf(trimFiller(reply));
+  if (!key) return "empty";
+  return LISTED.find(([, set]) => set.has(key))?.[0] ?? "content";
 }
 
 /** The field a slot holds (the first field that asks or covers it). */
@@ -399,8 +313,10 @@ export function fieldOfSlot(slotId: string): Field | undefined {
 
 /** Fields where "none" is not an answer: asked again with "State the ...". */
 const CANNOT_BE_NONE = new Set(["operation", "preop", "postop_dx", "anaesthesia", "findings", "steps", "surgeon", "anaesthetist", "times"]);
-/** Fields where "none" is an answer and is stored as "None". */
+/** Fields where "none" is an answer and is stored as "<field name>: none.". */
 const CAN_BE_NONE = new Set(["complications", "implants", "drains", "specimens", "blood_given", "assistant", "blood_loss", "postop_orders"]);
+/** The whole reply that says the counts are correct. */
+const COUNTS_YES = new Set(["yes", "correct", "counts correct"]);
 
 /** "State the diagnosis." / "State the type of anaesthesia.": the field's name in the order. */
 export function stateLine(slot: BeatSlot): string {
@@ -425,8 +341,12 @@ export type Guard =
   /** Ask once "State the <field>."; the second reply of this kind leaves the field empty. */
   | { act: "ask"; say: string };
 
-/** What a listed class does for a field: a pointer copies the held twin, an acceptance takes the first proposal, anything else is asked for once. */
-export function classGuard(slot: BeatSlot, cls: Exclude<ReplyClass, "content">, held: { twin: string | null; proposal: boolean }, reply = ""): Guard {
+/**
+ * What a class does for a field: a pointer copies the held twin, an acceptance takes the first proposal, a none word is the none line where the field can be none,
+ * anything else is asked for once. `by` says who named the class: the listed phrases or the model. On the counts a model acceptance is the answer ("Counts correct.");
+ * a listed one is the answer only when the whole reply is "yes" or "correct".
+ */
+export function classGuard(slot: BeatSlot, cls: Exclude<ReplyClass, "content" | "stall">, held: { twin: string | null; proposal: boolean }, reply = "", by: "listed" | "model" = "listed"): Guard {
   const field = fieldOfSlot(slot.id);
   const ask: Guard = { act: "ask", say: stateLine(slot) };
   if (cls === "none") {
@@ -438,80 +358,44 @@ export function classGuard(slot: BeatSlot, cls: Exclude<ReplyClass, "content">, 
   if (cls === "pointer") return held.twin ? { act: "store", text: held.twin } : ask;
   if (cls === "accept") {
     if (held.proposal) return { act: "accept" };
-    // "Counts correct?" answered with an explicit yes or "correct" is the answer, written as a sentence. "Ok", "fine" and "go ahead" are not: the counts are never stated correct by a nod.
-    if (field?.id === "counts" && COUNTS_YES.test(wordsOf(reply))) return { act: "store", text: "Counts correct." };
+    if (field?.id === "counts" && (by === "model" || COUNTS_YES.has(wordsOf(trimFiller(reply))))) return { act: "store", text: "Counts correct." };
     return ask;
   }
   return ask;
 }
 
-/**
- * The listed words, the fast path: a reply made only of pointer, acceptance, none or filler words is never a field's text, typed or voice, with or without a model.
- * "No", "none", "nil", "nothing", "not used", "skip" are answers where the field can be none. Any other reply is "pass": it needs one of the ways of G-7.
- */
-export function guardReply(slot: BeatSlot, reply: string, held: { twin: string | null; proposal: boolean }): Guard {
-  const cls = replyClass(reply);
-  return cls === "content" ? { act: "pass" } : classGuard(slot, cls, held, reply);
-}
+// ---- Step 2: a strict format. Only these four fields, and only when the WHOLE reply is the format. -----------------------------------------------------------
 
-// ---- G-7 (a): a closed shape. One row per field that has one. ---------------------------------------------------------------------------------------
+const CLOCK = "(?:(?:[01]?\\d|2[0-3])[:.][0-5]\\d(?:\\s*(?:am|pm))?|(?:1[0-2]|0?[1-9])\\s*(?:am|pm))";
+const TIMES = new RegExp(`^${CLOCK}(?:\\s*(?:to|-|\\u2013|till|until|and)\\s*${CLOCK})?$`, "i");
+const VOLUME = /^\d+(?:\.\d+)?\s*(?:ml|mls|millilit(?:re|er)s?|cc|ccs|l|litres?|liters?)$/i;
+const UNITS = /^\d{1,2}\s*(?:units?|bags?)(?:\s+of\s+(?:blood|red cells?))?$/i;
 
-/** An explicit yes for the counts: "yes", "yeah", "correct", "confirmed", "that is correct". */
-const COUNTS_YES = /\b(?:yes|yeah|yep|yup|correct|confirmed)\b/;
-const NUMBER_WORD = "one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve";
-const CLOCK_TIME = /\b(?:[01]?\d|2[0-3])[:.][0-5]\d\b|\b(?:[01]?\d|2[0-3])[0-5]\d\s*(?:hrs|hours|h)\b|\b(?:1[0-2]|0?[1-9])\s*(?:am|pm|a\.m\.?|p\.m\.?)(?!\w)/i;
-const VOLUME = new RegExp(`^(?:[a-z]+\\s+){0,4}(?:\\d+(?:\\.\\d+)?|(?:${NUMBER_WORD}|fifty|hundred)(?:\\s+hundred)?)\\s*(?:ml|mls|millilit(?:re|er)s?|cc|ccs|l|litres?|liters?)(?:\\s+(?:approximately|approx|roughly|total|in all|or so))?$`, "i");
-const COUNT_OF_BLOOD = new RegExp(`^(?:[a-z]+\\s+){0,3}(?:\\d+|${NUMBER_WORD})\\s*(?:units?|bags?|pints?|prbcs?)(?:\\s+(?:of\\s+)?(?:blood|red cells?|prbc|packed cells?))?(?:\\s+(?:given|transfused|used))?$|^(?:\\d{1,2}|${NUMBER_WORD})$`, "i");
-const COUNTS_OK = /^(?:the\s+)?counts?\s+(?:are\s+|were\s+|is\s+|was\s+)?(?:all\s+)?(?:correct|complete|tallied|matched|ok|okay|right|fine)$/i;
-const COUNTS_NOT = /^(?:the\s+)?counts?\s+(?:are\s+|were\s+|is\s+|was\s+)?(?:not\s+(?:correct|tallied|matched|right)|incorrect|short|off)$/i;
-const ANAESTHESIA_KIND = /\b(?:general|ga|spinal|epidural|regional|local|sedation|sedated|tiva|cse|mac|block|lma|ett|topical|monitored anaesthesia care|anesthesia|anaesthesia)\b/i;
-const TITLE = new Set(["dr", "doctor", "prof", "professor", "mr", "mrs", "ms", "sister", "sr", "nurse"]);
-const JOIN = new Set(["and", "&", "with", "aur", "plus"]);
-const NEGATION_NOUN: Record<string, RegExp> = {
-  drains: /drain/i, implants: /implant|prosthe|hardware/i, specimens: /specimen|histo|sample|tissue/i, blood_given: /blood|unit|transfus|red cell|prbc/i,
-  complications: /complication/i, assistant: /assist/i, blood_loss: /blood loss|bleed/i, postop_orders: /order|plan|instruction/i,
-};
-
-/** A person's name: a title and a name, or two or more capitalised words. A single capitalised word is not taken as a name. */
-function isName(reply: string): boolean {
-  const tokens = reply.replace(/[.,;:!?]+/g, " ").split(/\s+/).filter(Boolean);
-  if (!tokens.length || tokens.length > 7) return false;
-  const titled = tokens.some((token) => TITLE.has(token.toLowerCase()));
-  const names = tokens.filter((token) => !TITLE.has(token.toLowerCase()) && !JOIN.has(token.toLowerCase()));
-  if (!names.length || !names.every((token) => /^\p{Lu}[\p{L}'-]{1,}$/u.test(token) && replyClass(token) === "content")) return false;
-  return titled || names.length >= 2;
-}
-
-/** The text a field stores when the reply has the closed shape of that field, else null. Counts is written as a sentence; every other field stores the surgeon's own words. */
+/** The text a field stores when the whole reply has the strict format of that field, else null. Counts is written as a sentence; the others keep the surgeon's words. */
 export function shapeOf(fieldId: string, reply: string): string | null {
-  const own = plainUnits(trimFiller(reply).replace(/\s+/g, " ").trim());
-  if (!own || own.split(/\s+/).length > 14) return null;
-  const bare = own.replace(/[.!?]+$/, "").trim();
-  const negation = NEGATION_NOUN[fieldId];
-  if (negation && /^(?:no|nil|nothing|not any|none)\b/i.test(bare) && negation.test(bare) && bare.split(/\s+/).length <= 5 && !/\b(?:but|except|apart|other than|only)\b/i.test(bare)) return own;
+  const own = plainUnits(trimFiller(reply).replace(/\s+/g, " ").trim().replace(/[.!?]+$/, ""));
+  if (!own) return null;
   switch (fieldId) {
-    case "times": return CLOCK_TIME.test(bare) ? own : null;
-    case "blood_loss": return VOLUME.test(bare) || /^(?:blood loss\s+)?(?:minimal|negligible|insignificant|trivial)$/i.test(bare) ? own : null;
-    case "blood_given": return COUNT_OF_BLOOD.test(bare) ? own : null;
-    case "counts": return COUNTS_OK.test(bare) ? "Counts correct." : COUNTS_NOT.test(bare) ? "Counts not correct." : null;
-    case "anaesthesia": return ANAESTHESIA_KIND.test(bare) ? own : null;
-    case "surgeon":
-    case "assistant":
-    case "anaesthetist": return isName(bare) ? own : null;
+    case "times": return TIMES.test(own) ? own : null;
+    case "blood_loss": return VOLUME.test(own) ? own : null;
+    case "blood_given": return UNITS.test(own) ? own : null;
+    case "counts": return COUNTS_YES.has(wordsOf(own)) ? "Counts correct." : null;
     default: return null;
   }
 }
 
-// ---- G-7 (c): the read-back, and the lines of (d) ------------------------------------------------------------------------------------------------------
+// ---- Step 4: a pointer with content, for a field with a held twin. -------------------------------------------------------------------------------------------
 
-/** "Write "<reply>" as <field name>? Say yes, or state it again." The surgeon's own words, read back once before they are stored. */
-export function readBackLine(fieldLabel: string, text: string): string {
-  return `Write "${text.replace(/\s+/g, " ").trim()}" as ${fieldLabel}? Say yes, or state it again.`;
+const POINTER_JOIN = /^(?:same as|as per|like)\s+(?:the\s+)?(?:pre[- ]?op(?:erative)?(?:\s+diagnosis)?|before|planned|booked|above)\s*(?:,\s*|\s+(?=(?:plus|with|and|but|except|also)\b))(\S[\s\S]*)$/i;
+
+/** "same as pre-op plus a dural tear" -> "a dural tear". Null: the reply is not that shape. "": nothing but filler or a listed phrase follows, so it is the bare pointer. "but" and "except" stay in the words. */
+export function pointerContent(reply: string): string | null {
+  const rest = POINTER_JOIN.exec(reply.trim())?.[1];
+  if (rest === undefined) return null;
+  const words = trimFiller(rest.replace(/^(?:plus|with|and|also)\s+/i, "")).replace(/[.!?]+$/, "").trim();
+  return replyClass(words) === "content" ? words : "";
 }
-export const READBACK_READOUT = /^(?:No earlier text is held for [^.]{1,80}\. )?Write "[^"]{1,600}" as [^?]{1,80}\? Say yes, or state it again\.$/;
-/** "No earlier text is held for <field>. Saved: <text>." with the next question after it. */
-export const SAVED_READOUT = /^No earlier text is held for [^.]{1,80}\. Saved: [^\n]{1,900}$/;
-export const noTwinLine = (fieldLabel: string) => `No earlier text is held for ${fieldLabel}.`;
+
 /** The held twin and the words after the pointer, as one text: "<twin>, <the words after the pointer>". */
 export const withTwin = (twin: string, tail: string) => `${twin.trim().replace(/[.!?]+$/, "")}, ${tail.trim()}`;
 export const fieldName = (slot: BeatSlot) => fieldOfSlot(slot.id)?.label ?? slot.label ?? slot.id;
@@ -534,5 +418,5 @@ export function acceptOne(sheet: BeatSheet, state: NoteAgentState, candidates: C
   return relaid(sheet, { ...state, lines: next, slots: { ...state.slots, [slotId]: "heard" }, pendingQuestionSlot: null, askedTimes: undefined });
 }
 
-/** True when a sentence a field holds is nothing but reply words (a pointer, an acceptance or filler). */
-export const isGuardWordText = (text: string) => replyClass(text) !== "content" && replyClass(text) !== "none";
+/** True when a sentence a field holds is nothing but listed reply words (a pointer, an acceptance, a stall or filler). */
+export const isGuardWordText = (text: string) => { const cls = replyClass(text); return cls !== "content" && cls !== "none"; };

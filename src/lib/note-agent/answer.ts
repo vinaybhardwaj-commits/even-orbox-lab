@@ -193,7 +193,8 @@ function parseVerdict(raw: string): AnswerVerdict | null {
 export function modelRoute(): "pool" | "gateway" | null {
   if (process.env.NOTE_ANSWER_MODEL_OFF === "1") return null;
   if (process.env.LLM_POOL_URL?.trim() && (process.env.LLM_POOL_TOKEN?.trim() || process.env.LLM_POOL_TOKEN_FILE?.trim())) return "pool";
-  if (process.env.AI_GATEWAY_API_KEY || process.env.VERCEL_OIDC_TOKEN) return "gateway";
+  // A private case never goes to the AI gateway: the pool is its only route.
+  if (!process.env.ORBOX_PRIVATE_CASES_DIR && (process.env.AI_GATEWAY_API_KEY || process.env.VERCEL_OIDC_TOKEN)) return "gateway";
   return null;
 }
 

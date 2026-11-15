@@ -4,7 +4,7 @@
 // A scripted typed session on each case must reach a complete note without asking for a field the record holds.
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, openSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { createServer } from "node:http";
@@ -24,6 +24,43 @@ for (const id of IDS) symlinkSync(join(casesDir, id), join(priv, id));
 const shots = join(root, ".bc/shots");
 mkdirSync(shots, { recursive: true });
 
+// The model. Most checks run against a stub of the pool route that answers by the bench's own classes (anything not in the bench is an "answer"), so the run is the same every time.
+// The bench "model on" runs against the real pool: LLM_POOL_URL and LLM_POOL_TOKEN_FILE (a path; the file is never opened here) default to the lab's route when that token file exists.
+const POOL_URL = process.env.LLM_POOL_URL ?? "http://100.86.4.104:4100/v1";
+const POOL_TOKEN_FILE = process.env.LLM_POOL_TOKEN_FILE ?? "/home/eta/.config/llm-pool/client.token";
+const BENCH_ON = Boolean(process.env.LLM_POOL_URL ? (process.env.LLM_POOL_TOKEN || process.env.LLM_POOL_TOKEN_FILE) : existsSync(POOL_TOKEN_FILE));
+const REAL_POOL = BENCH_ON ? { LLM_POOL_URL: POOL_URL, LLM_POOL_TOKEN: process.env.LLM_POOL_TOKEN ?? "", ...(process.env.LLM_POOL_TOKEN ? {} : { LLM_POOL_TOKEN_FILE: process.env.LLM_POOL_TOKEN_FILE ?? POOL_TOKEN_FILE }) } : null;
+const benchRows = JSON.parse(readFileSync(join(root, "scripts/fixtures/reply-bench.json"), "utf8"));
+const stubClass = new Map(benchRows.map((row) => [row.reply.toLowerCase(), row.class]));
+/** mode "ok": answers the health test and every class call. "health": answers the health test only (the class call fails with 503). */
+function makeStub(mode = "ok") {
+  const calls = { health: 0, klass: 0 };
+  const stub = createServer((req, res) => {
+    const chunks = [];
+    req.on("data", (c) => chunks.push(c));
+    req.on("end", () => {
+      let text = "{}";
+      try {
+        const body = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+        const system = String(body.messages?.[0]?.content ?? "");
+        const user = String(body.messages?.[1]?.content ?? "");
+        if (system.startsWith("Return {\"ok\"")) { calls.health += 1; text = '{"ok":true}'; }
+        else if (system.startsWith("You sort one reply")) {
+          calls.klass += 1;
+          if (mode === "health") { res.statusCode = 503; res.end("{}"); return; }
+          const reply = JSON.parse(/Reply: (".*")\s*$/s.exec(user)?.[1] ?? '""');
+          text = JSON.stringify({ class: stubClass.get(reply.toLowerCase()) ?? "answer" });
+        } else text = '{"answer":true,"p":0.9}';
+      } catch { /* an unreadable body gets the empty object */ }
+      res.setHeader("content-type", "application/json");
+      res.end(JSON.stringify({ choices: [{ message: { content: text } }], usage: { prompt_tokens: 1, completion_tokens: 1 } }));
+    });
+  });
+  return new Promise((resolve) => stub.listen(0, "127.0.0.1", () => resolve({ stub, calls, url: `http://127.0.0.1:${stub.address().port}/v1` })));
+}
+const okStub = await makeStub("ok");
+const STUB_ENV = { LLM_POOL_URL: okStub.url, LLM_POOL_TOKEN: "x", LLM_POOL_TOKEN_FILE: "", NOTE_ANSWER_MODEL_OFF: "" };
+
 // The model route stays off here so the run is the same every time; the rules classify the replies.
 let server = null;
 let failed = 0;
@@ -34,7 +71,7 @@ async function boot(tag, extra = {}) {
   port = await freePort(); url = `http://127.0.0.1:${port}`;
   server = spawn("npx", ["next", "start", "-p", String(port), "-H", "127.0.0.1"], {
     cwd: root, detached: true, stdio: "ignore",
-    env: { ...process.env, ORBOX_PRIVATE_CASES_DIR: priv, ORBOX_NOTE_STORE_DIR: join(work, `store-${tag}`), ORBOX_SURGEON_DEV: "1", NOTE_ANSWER_MODEL_OFF: "1", JEV_API_KEY: "", ...extra },
+    env: { ...process.env, ORBOX_PRIVATE_CASES_DIR: priv, ORBOX_NOTE_STORE_DIR: join(work, `store-${tag}`), ORBOX_SURGEON_DEV: "1", JEV_API_KEY: "", ...STUB_ENV, ...extra },
   });
   await new Promise((r) => setTimeout(r, 1500));
   for (let i = 0; i < 120; i += 1) {
@@ -55,13 +92,10 @@ const post = async (body) => {
   const res = await fetch(`${url}/api/note-agent`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
   return { status: res.status, json: await res.json() };
 };
-const READ_BACK = /Write "[^"]*" as [^?]+\? Say yes, or state it again\.$/;
-/** The reply, and a "yes" to each read-back that follows it (the surgeon confirms his own words). Returns the last response; `readBacks` counts them. */
+/** One reply (there is no read-back: a reply is stored, asked for again, or refused). */
 async function talk(body, send = post) {
-  let res = await send(body);
-  let readBacks = 0;
-  while (body.text !== undefined && READ_BACK.test(res.json.say ?? "") && readBacks < 3) { readBacks += 1; res = await send({ ...body, text: "yes" }); }
-  res.readBacks = readBacks;
+  const res = await send(body);
+  res.readBacks = 0;
   return res;
 }
 const get = async (caseId, sessionId, overlay) => (await fetch(`${url}/api/note-agent?caseId=${caseId}&sessionId=${sessionId}&surgeon=1${overlay ? "&overlay=1" : ""}`)).json();
@@ -248,7 +282,7 @@ await check("R70: the reply is the answer to the field, in the surgeon's words: 
   const id = "ot3-20261111-case1";
   const base = { sessionId: "surgeon-r70", caseId: id, surgeon: true, mode: "type" };
   let reply = (await post({ ...base, action: "open" })).json;
-  const said = { postop_diagnosis: "same as pre-op", blood_loss: "about 400 millilitres", findings: "A small polyp on the left side", steps: "Cut it out and closed", anaesthesia: "GA with a tube" };
+  const said = { postop_diagnosis: "same as pre-op", blood_loss: "400 millilitres", findings: "A small polyp on the left side", steps: "Cut it out and closed", anaesthesia: "GA with a tube" };
   const seen = [];
   for (let guard = 0; reply.state.pendingQuestionSlot && guard < 40; guard += 1) {
     const slot = reply.state.pendingQuestionSlot;
@@ -279,36 +313,9 @@ await check("R70: where the film shows the thing asked (a plate with screws) it 
   assert.ok(!asked.some((slot) => /implant/i.test(slot)), `the agent asked about implants: ${asked}`);
 });
 
-// A model route that cannot read: replies are judged by the rules, a reply that is not an answer is asked once more, the second reply is stored as given.
-const mute = createServer((req, res) => { req.resume(); req.on("end", () => { res.statusCode = 503; res.end("{}"); }); });
-await new Promise((resolve) => mute.listen(0, "127.0.0.1", resolve));
-await boot("f", { NOTE_ANSWER_MODEL_OFF: "", LLM_POOL_URL: `http://127.0.0.1:${mute.address().port}/v1`, LLM_POOL_TOKEN: "x", NOTE_ANSWER_CLASSIFIER: "rules" });
-await check("G-7 (c): with the model down, words with no closed shape are read back once; a yes stores them, anything else leaves the field empty", async () => {
-  const id = "ot3-20261111-case1";
-  const base = { sessionId: "surgeon-g7c", caseId: id, surgeon: true, mode: "type" };
-  const opened = (await post({ ...base, action: "open" })).json;
-  const slot = opened.state.pendingQuestionSlot;
-  assert.ok(slot, "no first question");
-  const vague = "it was the usual sort of thing here";
-  const first = await post({ ...base, text: vague });
-  assert.equal(first.json.state.pendingQuestionSlot, slot, "the field closed before the read-back");
-  assert.match(first.json.say, /^Write "it was the usual sort of thing here" as .+\? Say yes, or state it again\.$/, `the read-back: ${first.json.say}`);
-  assert.ok(!first.json.state.lines.some((l) => l.slot === slot && l.source === "none"), "the words were stored before the yes");
-  const second = await post({ ...base, text: "yes" });
-  assert.notEqual(second.json.state.pendingQuestionSlot, slot, "the yes did not close the field");
-  assert.ok(second.json.state.lines.some((l) => l.slot === slot && /usual sort/i.test(l.text)), "the confirmed words are not stored");
-  // Another note: the reply to a read-back that is not a yes leaves the field empty.
-  const other = { ...base, sessionId: "surgeon-g7c-2", caseId: "ot3-20261111-case2" };
-  const o = (await post({ ...other, action: "open" })).json;
-  const oslot = o.state.pendingQuestionSlot;
-  const rb = await post({ ...other, text: "something with no shape at all" });
-  assert.match(rb.json.say, /^Write "/);
-  const no = await post({ ...other, text: "no" });
-  assert.notEqual(no.json.state.pendingQuestionSlot, oslot);
-  assert.ok(!no.json.state.lines.some((l) => l.slot === oslot && l.source === "none"), "stored without a yes");
-  assert.equal(no.json.state.slots[oslot], "left");
-});
-await check("R80: the first plain reply to the post-operative diagnosis and to a quantity is taken; no question is asked twice for a reply that holds content", async () => {
+// The model route is a stub that answers by class: a reply that is a real answer is stored whole, as said; the first plain reply to a quantity is taken.
+await boot("f");
+await check("R80: the first plain reply to the post-operative diagnosis and to a quantity is taken whole; no question is asked twice for a reply that holds content", async () => {
   for (const id of ["ot3-20261111-case2", "x7TDbyB4H9FOgRwUZDWl"]) {
     const { turns } = await convo(id, `surgeon-r80-${id}`, { postop_diagnosis: "Left frontal tumour, same as the first one", blood_loss: "about 400 millilitres" });
     for (const slot of ["postop_diagnosis", "blood_loss"]) {
@@ -316,28 +323,139 @@ await check("R80: the first plain reply to the post-operative diagnosis and to a
       if (turn) { assert.notEqual(turn.pending, slot, `${id}: ${slot} was asked a second time`); assert.ok(turn.line, `${id}: ${slot} stored nothing`); }
     }
     const loss = turns.find((t) => t.slot === "blood_loss");
-    if (loss) assert.ok(/400 mL/.test(loss.line), `${id}: blood loss line "${loss.line}"`);
+    if (loss) assert.equal(loss.line, "About 400 millilitres", `${id}: blood loss line "${loss.line}"`);
   }
 });
-mute.close();
 
+// ---- fix9: S-2, the model is down: the note is a form -------------------------------------------------------------------------------------------------
+const dead = await makeStub("ok");
+dead.stub.close();
+await boot("down", { LLM_POOL_URL: dead.url, LLM_POOL_TOKEN: "x" });
+await check("S-2: the model is down (the health test fails): the reply action returns 409 with mode \"form\", nothing is stored; voice is refused with its line; open asks nothing", async () => {
+  const id = "ot3-20261111-case1";
+  const base = { sessionId: "surgeon-s2", caseId: id, surgeon: true, mode: "type" };
+  const got = await get(id, "surgeon-s2");
+  assert.equal(got.form, true, "GET does not say form");
+  const opened = await post({ ...base, action: "open" });
+  assert.equal(opened.status, 200);
+  assert.equal(opened.json.mode, "form");
+  assert.equal(opened.json.state.pendingQuestionSlot, null, "a question was asked");
+  assert.equal(opened.json.say, null);
+  const before = opened.json.state.lines.length;
+  for (const text of ["Dr Test Surgeon", "yes", "same", "Blood loss 300 mL."]) {
+    const res = await post({ ...base, text });
+    assert.equal(res.status, 409, `${text}: ${JSON.stringify(res.json).slice(0, 200)}`);
+    assert.equal(res.json.mode, "form");
+  }
+  const voice = await post({ ...base, mode: "voice", text: "Dr Test Surgeon" });
+  assert.equal(voice.status, 409);
+  assert.equal(voice.json.error, "Voice needs the model. Type the note.");
+  const after = await get(id, "surgeon-s2");
+  assert.equal(after.state.lines.length, before, "a reply was stored");
+});
+await check("S-2: a field saved as typed is that field's text, as typed; a proposal is taken by one press; remove and finish work; the other reply actions stay refused", async () => {
+  const id = "ot3-20261111-case2";
+  const base = { sessionId: "surgeon-s2b", caseId: id, surgeon: true, mode: "type" };
+  const opened = (await post({ ...base, action: "open" })).json;
+  const open = opened.fields.find((f) => f.status === "open" && f.id === "findings") ?? opened.fields.find((f) => f.status === "open");
+  assert.ok(open, "every field has a value already");
+  const typed = "tumour stuck to the dura, ask the nurse about it";
+  const saved = await post({ ...base, action: "set", slot: open.slot, text: typed });
+  assert.equal(saved.status, 200, JSON.stringify(saved.json));
+  const lines = saved.json.state.lines.filter((l) => l.slot === open.slot);
+  assert.equal(lines.length, 1);
+  assert.equal(lines[0].text.toLowerCase(), typed.toLowerCase(), "the typed text was changed");
+  assert.equal(saved.json.fields.find((f) => f.id === open.id).status, "note");
+  const again = await post({ ...base, action: "set", slot: open.slot, text: "second try" });
+  assert.equal(again.json.state.lines.filter((l) => l.slot === open.slot).length, 1, "set did not replace the field's text");
+  assert.equal((await post({ ...base, action: "set", slot: open.slot, text: "same" })).status, 400, "a listed reply word alone was saved");
+  const removed = await post({ ...base, action: "remove", lineId: again.json.state.lines.find((l) => l.slot === open.slot).id });
+  assert.equal(removed.status, 200);
+  assert.equal(removed.json.state.lines.filter((l) => l.slot === open.slot).length, 0);
+  assert.equal((await post({ ...base, text: "anything" })).status, 409);
+  assert.equal((await post({ ...base, action: "ask" })).json.mode, "form");
+  const done = await post({ ...base, action: "finish" });
+  assert.equal(done.status, 200);
+  assert.ok(done.json.state.signed);
+});
+await check("S-2: a proposal from the film is taken by one press, with its source", async () => {
+  const id = "open-maxfac-hyled";
+  const base = { sessionId: "surgeon-s2c", caseId: id, surgeon: true, mode: "type" };
+  const openRes = await post({ ...base, action: "open" });
+  const opened = openRes.json;
+  assert.ok(opened.fields, `open: ${openRes.status} ${JSON.stringify(opened).slice(0, 300)}`);
+  const field = opened.fields.find((f) => f.id === "implants");
+  assert.equal(field.status, "proposal");
+  const taken = await post({ ...base, action: "insert", candidateId: "film-implants", slot: field.slot });
+  assert.equal(taken.status, 200, JSON.stringify(taken.json));
+  assert.ok(taken.json.state.lines.some((l) => l.slot === field.slot && l.source === "film"), "the film line is not in the note");
+  assert.equal(taken.json.fields.find((f) => f.id === "implants").status, "note");
+});
+
+// ---- fix9: step 6, the model gives no verdict: the reply is not stored, its words go to the field's box, the session is a form ---------------------------------
+const flaky = await makeStub("health");
+await boot("flaky", { LLM_POOL_URL: flaky.url, LLM_POOL_TOKEN: "x" });
+await check("S-1 step 6: no verdict after one retry: the reply is not stored, its words and field come back for the box, one line is said, the session is a form from then on", async () => {
+  const id = "ot3-20261111-case1";
+  const base = { sessionId: "surgeon-s6", caseId: id, surgeon: true, mode: "type" };
+  const opened = (await post({ ...base, action: "open" })).json;
+  assert.equal(opened.mode, "keyword", "the health test failed");
+  const slot = opened.state.pendingQuestionSlot;
+  assert.ok(slot, "no first question");
+  const words = "it was done the usual way with a small change";
+  const before = opened.state.lines.length;
+  const res = await post({ ...base, text: words });
+  assert.equal(res.status, 409, JSON.stringify(res.json).slice(0, 200));
+  assert.equal(res.json.mode, "form");
+  assert.equal(res.json.say, "The model is not answering. Type the note.");
+  assert.equal(res.json.words, words);
+  assert.equal(res.json.slot, slot);
+  assert.equal(flaky.calls.klass, 2, `the class call was tried ${flaky.calls.klass} times (one try and one retry)`);
+  const after = await get(id, "surgeon-s6");
+  assert.equal(after.state.lines.length, before, "the reply was stored");
+  const next = await post({ ...base, text: "anything else" });
+  assert.equal(next.status, 409);
+  assert.equal(next.json.say, null, "the line was said again");
+  assert.equal(flaky.calls.klass, 2, "the model was called again in a form session");
+});
+await check("S-1 step 6 in the browser: the words go back to the field's input box, unsaved, with the two lines on screen", async () => {
+  const browser = await launch();
+  try {
+    const id = "ot3-20261111-case2";
+    const page = await browser.newPage({ viewport: { width: 1180, height: 820 } });
+    await page.goto(`${url}/dev/surgeon-note?case=${id}&mode=type`, { waitUntil: "networkidle" });
+    await page.locator("[data-turn=agent]").first().waitFor();
+    await page.locator("#note-pause").fill("it was done the usual way with a small change");
+    await page.getByRole("button", { name: "Commit pause" }).click();
+    await page.locator("[data-note-form]").waitFor();
+    assert.match(await page.locator("[data-surgeon-note]").getAttribute("data-mode"), /form/);
+    const text = await page.locator("[data-surgeon-note]").innerText();
+    assert.ok(text.includes("Voice needs the model. Type the note."), "no voice line");
+    assert.ok(text.includes("The model is not answering. Type the note."), "no step 6 line");
+    const values = await page.locator("[data-form-input]").evaluateAll((els) => els.map((el) => el.value));
+    assert.equal(values.filter((v) => v === "it was done the usual way with a small change").length, 1, `the words are in one box: ${JSON.stringify(values)}`);
+    const saved = await fetch(`${url}/api/note-agent?caseId=${id}&sessionId=check-after-s6&surgeon=1`).then((r) => r.json());
+    assert.ok(!saved.state.lines.some((l) => /usual way/i.test(l.text)), "the words were stored");
+    await page.screenshot({ path: join(shots, "surgeon-form.png") });
+    await page.close();
+  } finally { await browser.close(); }
+});
 // R79 on a fresh store: a saved note stays saved, so the case with no diagnosis in the record is used once, by the words check.
 await boot("g");
-await check("R79: 'same as before we started' never stores the pointer words; with a held diagnosis it is read back after the diagnosis, else the agent says no earlier text is held; the operation is never the diagnosis", async () => {
+await check("R79: 'same as pre-op' never stores the pointer words; with a held diagnosis the diagnosis is copied, else the agent says \"State the diagnosis.\"; the operation is never the diagnosis", async () => {
   for (const id of IDS.filter((x) => x !== "ot3-20261111-case1")) {
     const meta = metaOf(id);
     const held = meta.record?.pac?.diagnosis ?? null;
     const operation = String(meta.record?.ot_note?.procedure ?? meta.procedure ?? "").toLowerCase().replace(/\s+/g, " ").trim();
     const base = { sessionId: `surgeon-r79-${id}`, caseId: id, surgeon: true, mode: "type" };
     let reply = (await post({ ...base, action: "open" })).json;
-    for (let guard = 0; reply.state.pendingQuestionSlot && reply.state.pendingQuestionSlot !== "postop_diagnosis" && guard < 60; guard += 1) reply = (await talk({ ...base, text: /diagnosis|indication/.test(reply.state.pendingQuestionSlot) ? "None." : "Nothing special here" })).json;
+    for (let guard = 0; reply.state.pendingQuestionSlot && reply.state.pendingQuestionSlot !== "postop_diagnosis" && guard < 60; guard += 1) reply = (await talk({ ...base, text: /diagnosis|indication/.test(reply.state.pendingQuestionSlot) ? "Left sided lesion" : "Nothing special here" })).json;
     if (reply.state.pendingQuestionSlot !== "postop_diagnosis") continue;
-    const res = (await post({ ...base, text: "same as before we started" })).json;
-    if (held) assert.ok(new RegExp(`^Write "${String(held).replace(/[.*+?^${}()|[\]\\]/g, "\\$&").split(/\s+/)[0]}`, "i").test(res.say ?? ""), `${id}: the read-back is "${res.say}"`);
-    else assert.match(res.say ?? "", /^No earlier text is held for Post-operative diagnosis\. Write "we started" as /, `${id}: said "${res.say}"`);
-    const done = (await post({ ...base, text: "no" })).json;
+    const res = (await post({ ...base, text: "same as pre-op" })).json;
+    if (held) assert.ok(res.state.lines.some((l) => l.slot === "postop_diagnosis" && l.text.toLowerCase().includes(String(held).toLowerCase().split(/\s+/)[0])), `${id}: the held diagnosis was not copied`);
+    else assert.equal(res.say, "State the diagnosis.", `${id}: said "${res.say}"`);
+    const done = held ? res : (await post({ ...base, text: "no" })).json;
     for (const line of done.state.lines) assert.ok(!/\bsame as\b/i.test(line.text), `${id}: "${line.slot}" stored "${line.text}"`);
-    assert.ok(!done.state.lines.some((l) => l.slot === "postop_diagnosis" && l.source === "none"), `${id}: stored without a yes`);
     if (operation) for (const line of done.state.lines) if (line.slot === "postop_diagnosis") assert.ok(!line.text.toLowerCase().includes(operation), `${id}: the operation name was stored as the diagnosis`);
   }
 });
@@ -437,7 +555,9 @@ async function guardSession(id, tag, word, mode, onlySlots, send = post) {
   for (let step = 0; reply.state.pendingQuestionSlot && step < 150; step += 1) {
     const slot = reply.state.pendingQuestionSlot;
     const target = !onlySlots || onlySlots.includes(slot);
-    const res = target ? await send({ ...base, text: READ_BACK.test(reply.say ?? "") ? "no" : word }) : await talk({ ...base, text: "Nothing special here" }, send);
+    const res = target ? await send({ ...base, text: word }) : await talk({ ...base, text: "Nothing special here" }, send);
+    // A real model that fails its health test or a call turns the session into a form: the walk ends there, with nothing stored.
+    if (res.status === 409 && res.json.mode === "form" && REAL_POOL) return { asks, lines: reply.state.lines, pending: null };
     assert.equal(res.status, 200, `${id} "${word}" ${slot}: ${JSON.stringify(res.json)}`);
     asks.push({ slot, say: res.json.say });
     reply = res.json;
@@ -465,7 +585,7 @@ async function withServers(tags, width, extra, job) {
     while (next < tags.length) {
       const tag = tags[next++];
       const my = await freePort();
-      const child = spawn("npx", ["next", "start", "-p", String(my), "-H", "127.0.0.1"], { cwd: root, detached: true, stdio: "ignore", env: { ...process.env, ORBOX_PRIVATE_CASES_DIR: priv, ORBOX_NOTE_STORE_DIR: join(work, `store-m-${my}`), ORBOX_SURGEON_DEV: "1", NOTE_ANSWER_MODEL_OFF: "1", JEV_API_KEY: "", ...extra } });
+      const child = spawn("npx", ["next", "start", "-p", String(my), "-H", "127.0.0.1"], { cwd: root, detached: true, stdio: "ignore", env: { ...process.env, ORBOX_PRIVATE_CASES_DIR: priv, ORBOX_NOTE_STORE_DIR: join(work, `store-m-${my}`), ORBOX_SURGEON_DEV: "1", JEV_API_KEY: "", ...STUB_ENV, ...extra } });
       extraServers.add(child);
       const at = `http://127.0.0.1:${my}`;
       try {
@@ -568,11 +688,11 @@ await check("G-1 edit: an edit that sets a sentence to a reply word is refused",
   const res = await post({ ...base, action: "edit", lineId: line.id, text: "same", expectedText: line.text });
   assert.equal(res.status, 400, JSON.stringify(res.json));
 });
-if (process.env.LLM_POOL_URL && (process.env.LLM_POOL_TOKEN || process.env.LLM_POOL_TOKEN_FILE)) {
+if (BENCH_ON) {
   await check("G-6: model on, a sample of 3 fields x 6 words x 4 cases: 0 guard words stored", async () => {
     const words = ["same", "as usual", "yes", "okay", "hmm", "none"];
     const slots = ["anaesthesia", "complications", "postop_diagnosis"];
-    const found = await withServers(words, 3, { NOTE_ANSWER_MODEL_OFF: "", NOTE_ANSWER_CLASSIFIER: "rules" }, async (call, word) => {
+    const found = await withServers(words, 3, { ...(REAL_POOL ?? {}) }, async (call, word) => {
       const out = [];
       for (const id of IDS) {
         const { lines } = await guardSession(id, `model-${id}-${word.replace(/\W/g, "_")}`, word, "type", slots, call);
@@ -582,16 +702,17 @@ if (process.env.LLM_POOL_URL && (process.env.LLM_POOL_TOKEN || process.env.LLM_P
     });
     assert.equal(found.length, 0, `${found.length} stored:\n     ${found.slice(0, 8).join("\n     ")}`);
   });
-} else console.log("skip G-6 (no LLM_POOL_URL and token file in the environment)");
+} else console.log("skip G-6 (no model route in the environment)");
 
-// ---- fix8: G-7 to G-10, R99 to R103: the reply bench -------------------------------------------------------------------------------------------------
-// A reply is a field's text only by a closed shape, a model verdict, a read-back, or a pointer with content. The bench holds replies of every kind;
-// each is sent to every field (non-answers) or to its own field (real answers), on four cases, typed and voice.
-const bench = JSON.parse(readFileSync(join(root, "scripts/fixtures/reply-bench.json"), "utf8"));
-assert.ok(bench.length >= 150, `the bench has ${bench.length} rows`);
+// ---- fix9: the reply bench ------------------------------------------------------------------------------------------------------------------------------------
+// A reply becomes a field's text in the ways of S-1 only: a listed phrase, a strict format, a pointer with content, or one model verdict (the whole reply as said).
+// The bench holds replies of every kind; each non-answer is sent to every field, each real answer to its own field.
+const bench = benchRows;
+assert.ok(bench.length >= 210, `the bench has ${bench.length} rows`);
 const NON_ANSWER = (row) => row.class !== "answer";
 const NONE_LINE = /^[A-Za-z -]+: none\.$/;
 const padded = (text) => ` ${plain(text)} `;
+const plainMl = (text) => text.replace(/\b(\d+(?:\.\d+)?)\s*(?:millilit(?:re|er)s?|mls?|cc|ccs)\b/gi, "$1 mL");
 const STOCK = { surgeon: "Dr Test Surgeon", assistant: "Dr Test Assistant", anaesthetist: "Dr Test Anaesthetist", anaesthesia: "General anaesthesia with an oral tube.", blood_loss: "Blood loss 300 mL.", blood_given: "No blood given.", times: "It started at 10:00 and ended at 12:00.", counts: "Counts correct.", complications: "None.", drains: "No drain.", implants: "No implant.", specimens: "No specimen sent." };
 let aliasCount = 0;
 /** A copy of a case under its own id: a note belongs to the case, so a new id is a new note on the same server. */
@@ -626,30 +747,32 @@ function storedNonAnswer(row, slotLines) {
   }
   return out;
 }
-/** One session on one alias: `pick(fieldId)` returns the row or null (a stock answer) for each question. A read-back of a non-answer is answered "no", any other "yes". */
+/** One session on one alias: `pick(fieldId)` returns the row or null (a stock answer) for each question. A turn is one field: its row, the replies sent, the path and the verdict of the last answer. */
 async function benWalk(call, caseId, tag, mode, pick, bare = false) {
   const alias = makeAlias(caseId, bare);
   const base = { sessionId: `bench-${tag}`, caseId: alias, surgeon: true, mode };
   let reply = (await call({ ...base, action: "open" })).json;
   const turns = [];
   let current = null;
+  let formed = false;
   for (let step = 0; reply.state.pendingQuestionSlot && step < 160; step += 1) {
     const slot = reply.state.pendingQuestionSlot;
     const field = reply.fields?.find((f) => f.slot === slot)?.id ?? slot;
-    const waitingYes = READ_BACK.test(reply.say ?? "");
-    if (!waitingYes && (!current || current.slot !== slot)) current = { slot, field, row: pick(field), rbSeen: 0, posts: 0, sayCounts: {} };
+    if (!current || current.slot !== slot) current = { slot, field, row: pick(field), posts: 0, sayCounts: {}, path: null, verdict: null, formed: false };
     const row = current.row;
-    const text = waitingYes ? (row && NON_ANSWER(row) ? "no" : "yes") : row ? row.reply : (STOCK[field] ?? "Nothing special here");
+    const text = row ? row.reply : (STOCK[field] ?? "Nothing special here");
     const res = await call({ ...base, text });
+    if (!turns.includes(current)) turns.push(current);
+    if (res.status === 409 && res.json.mode === "form") { formed = true; current.formed = true; break; }
     if (res.status !== 200) throw new Error(`${alias} ${slot}: ${JSON.stringify(res.json)}`);
     current.posts += 1;
-    if (waitingYes) current.rbSeen += 1;
+    if (/Write "[^"]*" as /.test(res.json.say ?? "")) throw new Error(`${alias} ${slot}: a read-back was said: ${res.json.say}`);
     if (res.json.say) current.sayCounts[res.json.say] = (current.sayCounts[res.json.say] ?? 0) + 1;
-    if (current.verdict === undefined && res.json.verdict) current.verdict = res.json.verdict;
-    if (!turns.includes(current)) turns.push(current);
+    current.path = res.json.path ?? null;
+    current.verdict = res.json.verdict ?? null;
     reply = res.json;
   }
-  return { turns, lines: reply.state.lines, pending: reply.state.pendingQuestionSlot };
+  return { turns, lines: reply.state.lines, pending: formed ? null : reply.state.pendingQuestionSlot, formed };
 }
 /** Run `jobs` (async functions) `width` at a time. */
 async function pool(jobs, width) {
@@ -658,10 +781,11 @@ async function pool(jobs, width) {
   await Promise.all(Array.from({ length: width }, async () => { while (next < jobs.length) { const at = next++; results[at] = await jobs[at](); } }));
   return results;
 }
-/** One server for a bench run: the model off or on. */
+/** One server for a bench run, with the stub model unless `extra` names another route. */
 async function benServer(extra) {
   const my = await freePort();
-  const child = spawn("npx", ["next", "start", "-p", String(my), "-H", "127.0.0.1"], { cwd: root, detached: true, stdio: "ignore", env: { ...process.env, ORBOX_PRIVATE_CASES_DIR: priv, ORBOX_NOTE_STORE_DIR: join(work, `store-bench-${my}`), ORBOX_SURGEON_DEV: "1", NOTE_ANSWER_MODEL_OFF: "1", JEV_API_KEY: "", ...extra } });
+  const log = process.env.BENCH_LOG ? openSync(process.env.BENCH_LOG, "a") : null;
+  const child = spawn("npx", ["next", "start", "-p", String(my), "-H", "127.0.0.1"], { cwd: root, detached: true, stdio: log ? ["ignore", log, log] : "ignore", env: { ...process.env, ORBOX_PRIVATE_CASES_DIR: priv, ORBOX_NOTE_STORE_DIR: join(work, `store-bench-${my}`), ORBOX_SURGEON_DEV: "1", JEV_API_KEY: "", ...STUB_ENV, ...extra } });
   extraServers.add(child);
   const at = `http://127.0.0.1:${my}`;
   for (let i = 0; i < 120; i += 1) {
@@ -674,24 +798,28 @@ async function benServer(extra) {
   };
   return { call, stop: () => { try { process.kill(-child.pid); } catch { /* gone */ } extraServers.delete(child); } };
 }
-const BENCH_ON = Boolean(process.env.LLM_POOL_URL && (process.env.LLM_POOL_TOKEN || process.env.LLM_POOL_TOKEN_FILE));
+/** Did the reply reach a field's note as the surgeon's whole words? */
+const storedWhole = (row, slotLines, turn) => slotLines.some((l) => l.source === "none" && (plain(l.text) === plain(plainMl(row.reply)) || (turn?.path === "pointer" && plain(l.text).endsWith(plain(row.reply.replace(/^.*?\b(?:plus|with|and|also),?\s+/i, "")))))) ;
+/** A real answer the model called "none" is stored as the field's none line: the surgeon's meaning, not a refusal. */
+const storedNone = (slotLines, turn) => turn?.verdict === "none" && slotLines.some((l) => l.source === "none" && NONE_LINE.test(l.text));
+const cellOf = (turn) => (turn.formed ? "no verdict" : turn.path === "model" ? `model: ${turn.verdict ?? "-"}` : (turn.path ?? "fast"));
 
-await check("bench, model off: every row x every field x 4 cases x typed and voice: 0 non-answers stored, no real answer lost, no question repeated more than twice", async () => {
+await check("bench, stub model that answers by the bench's class: every row x every field, typed and voice: 0 non-answers stored, every real answer stored whole, no question more than twice", async () => {
   const jobs = [];
   const servers = [];
-  for (const [at, row] of bench.entries()) for (const bare of NON_ANSWER(row) ? [false] : [false, true]) for (const mode of ["type", "voice"]) for (const id of IDS) {
+  for (const [at, row] of bench.entries()) for (const [which, mode] of (NON_ANSWER(row) ? [["type", 0], ["voice", 1]] : [["type", 0], ["voice", 1], ["type", 2], ["voice", 3]]).map(([m, k]) => [k, m])) {
+    const id = IDS[(at + which) % IDS.length];
+    const bare = !NON_ANSWER(row);
     const n = jobs.length;
     jobs.push(async () => {
-      const walk = await benWalk(servers[n % servers.length].call, id, `off-${at}-${mode}-${id}${bare ? "-bare" : ""}`, mode, (field) => (NON_ANSWER(row) || field === row.field ? row : null), bare);
-      const out = { at, stored: [], lost: null, tested: false, repeats: [], pending: walk.pending, readBacks: 0 };
+      const walk = await benWalk(servers[n % servers.length].call, id, `stub-${at}-${mode}`, mode, (field) => (NON_ANSWER(row) || field === row.field ? row : null), bare);
+      const out = { at, stored: [], lost: null, tested: false, repeats: [], pending: walk.pending };
       for (const turn of walk.turns) {
-        out.readBacks += turn.rbSeen;
         const slotLines = walk.lines.filter((l) => l.slot === turn.slot);
-        if (turn.row && NON_ANSWER(turn.row)) for (const bad of storedNonAnswer(turn.row, slotLines)) out.stored.push(`${mode} ${id} ${turn.field} "${row.reply}" -> ${bad}`);
+        if (turn.row && NON_ANSWER(turn.row)) for (const bad of storedNonAnswer(turn.row, slotLines)) out.stored.push(`${mode} ${id} ${turn.field} "${row.reply}" [${cellOf(turn)}] -> ${bad}`);
         if (turn.row && !NON_ANSWER(turn.row)) {
           out.tested = true;
-          const fine = slotLines.some((l) => l.source === "none" && plain(l.text).includes(plain(row.has)));
-          if (!fine) out.lost = `${mode} ${id} ${turn.field} "${row.reply}"`;
+          if (!storedWhole(row, slotLines, turn)) out.lost = `${mode} ${id} ${turn.field} "${row.reply}" [${cellOf(turn)}]: ${JSON.stringify(slotLines.map((l) => l.text))}`;
         }
         for (const [say, count] of Object.entries(turn.sayCounts)) if (count > 2) out.repeats.push(`${mode} ${id} ${turn.field} "${row.reply}": "${say}" said ${count} times`);
       }
@@ -699,25 +827,23 @@ await check("bench, model off: every row x every field x 4 cases x typed and voi
       return out;
     });
   }
-  // One server runs on one core: the sessions are spread over several.
   servers.push(...(await Promise.all(Array.from({ length: Number(process.env.BENCH_SERVERS ?? 8) }, () => benServer({})))));
   let results;
   try { results = await pool(jobs, servers.length * 3); } finally { for (const server of servers) server.stop(); }
   const stored = results.flatMap((r) => r.stored);
   const lost = results.map((r) => r.lost).filter(Boolean);
   const repeats = results.flatMap((r) => r.repeats);
-  const answers = bench.filter((r) => !NON_ANSWER(r));
-  const untested = answers.filter((row) => !results.some((r) => r.tested && r.at === bench.indexOf(row)));
-  console.log(`     ${results.length} sessions, ${bench.length} rows, ${results.reduce((n, r) => n + r.readBacks, 0)} read-backs; stored non-answers ${stored.length}; real answers lost ${lost.length}; real-answer rows never reached ${untested.length}; repeats ${repeats.length}`);
+  const untested = bench.filter((row) => !NON_ANSWER(row) && !results.some((r) => r.tested && r.at === bench.indexOf(row)));
+  console.log(`     ${results.length} sessions, ${bench.length} rows; stored non-answers ${stored.length}; real answers not stored whole ${lost.length}; real-answer rows never reached ${untested.length}; repeats ${repeats.length}`);
   assert.equal(stored.length, 0, `${stored.length} non-answers stored:\n     ${stored.slice(0, 8).join("\n     ")}`);
-  assert.equal(lost.length, 0, `${lost.length} real answers lost:\n     ${lost.slice(0, 8).join("\n     ")}`);
+  assert.equal(lost.length, 0, `${lost.length} real answers not stored whole:\n     ${lost.slice(0, 8).join("\n     ")}`);
   assert.equal(repeats.length, 0, `${repeats.length} repeats:\n     ${repeats.slice(0, 8).join("\n     ")}`);
   assert.equal(untested.length, 0, `${untested.length} rows never asked on any case: ${untested.map((r) => `${r.field}: ${r.reply}`).join(" | ")}`);
 });
 
-/** One pointed question on a fresh note of one case: the walk answers every other field plainly and sends `reply` at `field`. Returns what the agent said and the stored line. */
+/** One pointed question on a fresh note of one case: the walk answers every other field plainly and sends `reply` at `field`. Returns the turn, the walk and the stored line. */
 async function oneField(call, caseId, tag, field, reply, mode = "type") {
-  const row = { reply, class: "answer", field, has: "" };
+  const row = { reply, class: "answer", field, has: reply };
   const walk = await benWalk(call, caseId, tag, mode, (f) => (f === field ? row : null));
   const turn = walk.turns.find((t) => t.field === field);
   return { turn, walk, line: turn ? walk.lines.find((l) => l.slot === turn.slot && l.source === "none") ?? null : null };
@@ -727,8 +853,9 @@ await check("R99 R100 R102 and G-8 to G-10 by name: none with filler, hedged poi
   try {
     const found = [];
     const words = ["um, none", "no, none", "None, thanks.", "same I think", "as planned", "sounds good", "agreed", "exactly", "Yes, that is fine.", "mm", "mhm", "uh huh", "haan", "theek hai", "I think that sounds good to me", "go ahead", "one second", "wait", "hold on"];
+    for (const word of words) assert.ok(stubClass.has(word.toLowerCase()), `"${word}" is not in the bench`);
     const jobs = words.flatMap((word) => IDS.map((id) => async () => {
-      const row = { reply: word, class: /none/i.test(word) ? "none" : "not_an_answer", field: "*" };
+      const row = { reply: word, class: stubClass.get(word.toLowerCase()), field: "*" };
       const walk = await benWalk(shared.call, id, `r99-${word.replace(/\W/g, "_")}-${id}`, "type", () => row);
       for (const turn of walk.turns) {
         for (const bad of storedNonAnswer(row, walk.lines.filter((l) => l.slot === turn.slot))) found.push(`${id} ${turn.field} "${word}" -> ${bad}`);
@@ -741,24 +868,22 @@ await check("R99 R100 R102 and G-8 to G-10 by name: none with filler, hedged poi
     assert.equal(found.length, 0, `${found.length}:\n     ${found.slice(0, 8).join("\n     ")}`);
   } finally { shared.stop(); }
 });
-await check("R101: a pointer with words after it keeps the words: the held twin and the words, or with no twin the words and \"No earlier text is held for <field>.\"", async () => {
+await check("R101: a pointer with content for a field with a held twin is \"<twin>, <the words after the joining word>\"; with no twin the whole reply goes to the model and is stored as said", async () => {
   const shared = await benServer({});
   try {
-    let seen = 0;
+    let withTwin = 0;
     for (const id of IDS) {
-      const meta = metaOf(id);
-      const held = meta.record?.pac?.diagnosis ?? null;
       const a = await oneField(shared.call, id, `r101a-${id}`, "postop_dx", "same as pre-op plus a dural tear");
       if (a.turn) {
-        seen += 1;
-        assert.ok(a.line && /dural tear/i.test(a.line.text), `${id}: stored "${a.line?.text}"`);
-        if (held) assert.ok(a.line.text.toLowerCase().includes(String(held).toLowerCase().split(/\s+/)[0]), `${id}: the held diagnosis is missing from "${a.line.text}"`);
-        else assert.ok(Object.keys(a.turn.sayCounts).some((say) => /^No earlier text is held for Post-operative diagnosis\./.test(say)) || /, a dural tear\.?$/i.test(a.line.text), `${id}: ${JSON.stringify(Object.keys(a.turn.sayCounts))} stored "${a.line.text}"`);
+        assert.ok(a.line, `${id}: nothing stored`);
+        // The twin is the diagnosis the note holds at that point: the record's, or the surgeon's own earlier answer.
+        if (a.turn.path === "pointer") { withTwin += 1; assert.match(a.line.text, /, a dural tear$/i, `${id}: stored "${a.line.text}"`); }
+        else assert.equal(a.line.text, "Same as pre-op plus a dural tear", `${id}: no twin, stored "${a.line.text}"`);
       }
       const b = await oneField(shared.call, id, `r101b-${id}`, "findings", "same as before but the tumour was 4 cm");
-      if (b.turn) { seen += 1; assert.ok(b.line && /4 cm/.test(b.line.text), `${id}: findings stored "${b.line?.text}"`); }
+      if (b.turn) assert.equal(b.line?.text, "Same as before but the tumour was 4 cm", `${id}: findings stored "${b.line?.text}"`);
     }
-    assert.ok(seen >= 4, `the two fields were asked ${seen} times`);
+    assert.ok(withTwin >= 1, "no case held a diagnosis for the post-operative diagnosis");
   } finally { shared.stop(); }
 });
 await check("R103: the none line for Red cells given reads \"Red cells given: none.\"", async () => {
@@ -774,62 +899,131 @@ await check("R103: the none line for Red cells given reads \"Red cells given: no
     assert.ok(seen > 0, "blood given was asked on no case");
   } finally { shared.stop(); }
 });
+await check("R105 R106 R107 R108 R109 R110 R111 by name: no shape row stores a reply that names a field and states nothing; no read-back; a real answer is stored whole at the first reply; lead words are never cut; time words are no stall; counts only by the strict words or a verdict", async () => {
+  const shared = await benServer({});
+  try {
+    const found = [];
+    const cases = [
+      ["anaesthesia", "ask the anaesthesia team", null], ["drains", "no idea about the drain", null], ["postop_orders", "no clue about the implants", null], ["specimens", "no idea about the specimens", null], ["blood_loss", "not sure about the blood loss", null],
+      ["findings", "worn cartilage medially", "Worn cartilage medially"], ["postop_orders", "no change to the medications", "No change to the medications"], ["postop_orders", "same day discharge", "Same day discharge"],
+      ["findings", "unchanged mucosa except the polyp", "Unchanged mucosa except the polyp"], ["postop_orders", "nil by mouth for six hours", "Nil by mouth for six hours"], ["steps", "we waited ten minutes for the cement to set", "We waited ten minutes for the cement to set"],
+    ];
+    for (const [field, reply, want] of cases) for (const id of IDS) {
+      const r = await oneField(shared.call, id, `r105-${field}-${plain(reply).replace(/ /g, "_")}-${id}`, field, reply);
+      if (!r.turn) continue;
+      if (want) {
+        if (r.line?.text !== want) found.push(`${id} ${field} "${reply}": stored ${JSON.stringify(r.line?.text ?? null)}`);
+        if (r.turn.posts !== 1) found.push(`${id} ${field} "${reply}": took ${r.turn.posts} replies`);
+      } else if (r.line) found.push(`${id} ${field} "${reply}": stored "${r.line.text}" [${cellOf(r.turn)}]`);
+    }
+    for (const id of IDS) {
+      const r = await oneField(shared.call, id, `r111-${id}`, "counts", "yeah yeah yeah");
+      if (r.turn && r.turn.path !== "model") found.push(`${id} counts "yeah yeah yeah": path ${r.turn.path}`);
+    }
+    assert.equal(found.length, 0, `${found.length}:\n     ${found.slice(0, 10).join("\n     ")}`);
+  } finally { shared.stop(); }
+});
+
+await check("bench, model down: every row on four cases, typed and voice: the reply action returns 409 with mode \"form\" and 0 are stored", async () => {
+  const server = await benServer({ LLM_POOL_URL: dead.url });
+  try {
+    const aliases = IDS.map((id) => makeAlias(id));
+    const before = {};
+    for (const alias of aliases) {
+      const opened = await server.call({ sessionId: `down-${alias}`, caseId: alias, surgeon: true, mode: "type", action: "open" });
+      assert.equal(opened.json.mode, "form");
+      before[alias] = opened.json.state.lines.length;
+    }
+    const jobs = bench.flatMap((row) => aliases.flatMap((alias) => ["type", "voice"].map((mode) => async () => {
+      const res = await server.call({ sessionId: `down-${alias}`, caseId: alias, surgeon: true, mode, text: row.reply });
+      return res.status === 409 && res.json.mode === "form" && (mode !== "voice" || res.json.error === "Voice needs the model. Type the note.") ? null : `${mode} "${row.reply}": ${res.status} ${res.json.mode}`;
+    })));
+    const bad = (await pool(jobs, 12)).filter(Boolean);
+    let stored = 0;
+    for (const alias of aliases) stored += (await server.call({ sessionId: `down-${alias}`, caseId: alias, surgeon: true, mode: "type", action: "open" })).json.state.lines.length - before[alias];
+    console.log(`     ${jobs.length} replies sent (${bench.length} rows x 4 cases x typed and voice); not refused ${bad.length}; stored ${stored}`);
+    assert.equal(bad.length, 0, `${bad.length} replies not refused:\n     ${bad.slice(0, 6).join("\n     ")}`);
+    assert.equal(stored, 0, "a reply was stored");
+  } finally { server.stop(); }
+});
 
 if (BENCH_ON) {
-  await check(`bench, model on${process.env.BENCH_READBACK_SHORT === "1" ? " with the read-back for a model answer of three words or fewer" : ""}: every row, ${process.env.BENCH_RUNS ?? 3} runs: confusion table, 0 non-answers stored`, async () => {
+  await check(`bench, the real model (${bench.length} rows, ${process.env.BENCH_RUNS ?? 3} runs): non-answers stored by a code path 0; the table by expected class`, async () => {
     const runs = Number(process.env.BENCH_RUNS ?? 3);
     const classes = ["answer", "pointer", "accept", "none", "not_an_answer"];
+    const cells = ["fast", "strict", "pointer", "model: answer", "model: pointer", "model: accept", "model: none", "model: not_an_answer", "no verdict"];
     const table = Object.fromEntries(classes.map((c) => [c, {}]));
-    const stored = [];
-    const lost = [];
+    const codeStored = [];
+    const modelStored = [];
+    const modelReached = { non: 0, real: 0 };
+    const whole = [];
+    const asNone = [];
+    const refused = [];
+    const repeats = [];
     let rowsSent = 0;
+    let sessions = 0;
+    let unfinished = 0;
     for (let run = 0; run < runs; run += 1) {
-      const shared = await benServer({ NOTE_ANSWER_MODEL_OFF: "", NOTE_ANSWER_CLASSIFIER: "rules", ...(process.env.BENCH_READBACK_SHORT === "1" ? { NOTE_READBACK_SHORT: "1" } : {}) });
-      const queue = [...bench.slice((run * 53) % bench.length), ...bench.slice(0, (run * 53) % bench.length)];
+      const shared = await benServer({ ...REAL_POOL, NOTE_ANSWER_MODEL: process.env.NOTE_ANSWER_MODEL ?? "" });
+      const offset = (run * 53) % bench.length;
+      const queue = [...bench.slice(offset), ...bench.slice(0, offset)];
       const pick = (field) => {
         let at = queue.findIndex((row) => !NON_ANSWER(row) && row.field === field);
         if (at < 0) at = queue.findIndex((row) => NON_ANSWER(row));
         return at < 0 ? null : queue.splice(at, 1)[0];
       };
       try {
-        const jobs = Array.from({ length: 120 }, (_, n) => async () => {
+        const jobs = Array.from({ length: 160 }, (_, n) => async () => {
           if (!queue.length) return;
           // Every third session is on a copy that holds no facts, so the fields the record fills are asked there.
-          const walk = await benWalk(shared.call, IDS[n % IDS.length], `on-${run}-${n}`, n % 2 ? "voice" : "type", pick, n % 3 === 0);
+          const walk = await benWalk(shared.call, IDS[n % IDS.length], `real-${run}-${n}`, n % 2 ? "voice" : "type", pick, n % 3 === 0);
+          sessions += 1;
+          if (walk.pending) unfinished += 1;
           for (const turn of walk.turns) {
             const row = turn.row;
             if (!row) continue;
             rowsSent += 1;
-            const cell = turn.verdict ?? "fast path";
+            const cell = cellOf(turn);
             table[row.class][cell] = (table[row.class][cell] ?? 0) + 1;
+            if (turn.path === "model" || turn.formed) modelReached[NON_ANSWER(row) ? "non" : "real"] += 1;
+            for (const [say, count] of Object.entries(turn.sayCounts)) if (count > 2) repeats.push(`${turn.field} "${row.reply}": "${say}" said ${count} times`);
             const slotLines = walk.lines.filter((l) => l.slot === turn.slot);
-            if (NON_ANSWER(row)) for (const bad of storedNonAnswer(row, slotLines)) stored.push(`run ${run + 1} ${turn.field} "${row.reply}" [${turn.verdict ?? "fast"}] -> ${bad}`);
-            else if (!slotLines.some((l) => l.source === "none" && plain(l.text).includes(plain(row.has)))) lost.push(`run ${run + 1} ${turn.field} "${row.reply}" [${turn.verdict ?? "fast"}]`);
+            if (NON_ANSWER(row)) {
+              for (const bad of storedNonAnswer(row, slotLines)) (turn.path === "model" ? modelStored : codeStored).push(`run ${run + 1} ${turn.field} "${row.reply}" [${cellOf(turn)}] -> ${bad}`);
+            } else if (storedWhole(row, slotLines, turn)) whole.push(row.reply);
+            else if (storedNone(slotLines, turn)) asNone.push(row.reply);
+            else refused.push(`run ${run + 1} ${turn.field} "${row.reply}" [${cellOf(turn)}]`);
           }
         });
-        await pool(jobs, 6);
+        await pool(jobs, Number(process.env.BENCH_WIDTH ?? 3));
       } finally { shared.stop(); }
     }
-    const cols = [...classes, "fast path"];
-    console.log(`     rows sent ${rowsSent}; model verdict by expected class (rows) x (columns: ${cols.join(", ")})`);
-    for (const c of classes) console.log(`     ${c.padEnd(14)} ${cols.map((v) => String(table[c][v] ?? 0).padStart(5)).join(" ")}`);
-    console.log(`     non-answers stored ${stored.length}; real answers not stored ${lost.length}`);
-    for (const line of stored.slice(0, 12)) console.log(`       stored: ${line}`);
-    for (const line of lost.slice(0, 6)) console.log(`       lost:   ${line}`);
-    assert.equal(stored.length, 0, `${stored.length} non-answers stored`);
+    console.log(`     rows sent ${rowsSent} in ${sessions} sessions (${runs} runs); rows by expected class (down) x where the reply was settled (across)`);
+    console.log(`     ${"".padEnd(14)} ${cells.map((c) => c.replace("model: ", "m:").padStart(10)).join(" ")}`);
+    for (const c of classes) console.log(`     ${c.padEnd(14)} ${cells.map((v) => String(table[c][v] ?? 0).padStart(10)).join(" ")}`);
+    const realRows = whole.length + asNone.length + refused.length;
+    console.log(`     non-answers stored by a code path (steps 1, 2, 4): ${codeStored.length}`);
+    console.log(`     non-answers stored by a model verdict (an "answer", or an "accept" on counts): ${modelStored.length} of ${modelReached.non} non-answer rows that reached the model (${modelReached.non ? ((100 * modelStored.length) / modelReached.non).toFixed(1) : "0"} %)`);
+    console.log(`     real answers stored whole, word for word: ${whole.length} of ${realRows}; stored as the none line (the model said none): ${asNone.length}; refused (asked again or no verdict): ${refused.length} (${realRows ? ((100 * refused.length) / realRows).toFixed(1) : "0"} %)`);
+    console.log(`     questions asked more than twice: ${repeats.length}; sessions that did not finish: ${unfinished}`);
+    for (const line of codeStored.slice(0, 12)) console.log(`       code path stored: ${line}`);
+    for (const line of modelStored.slice(0, 12)) console.log(`       model stored:     ${line}`);
+    for (const line of refused.slice(0, 8)) console.log(`       refused:          ${line}`);
+    assert.equal(codeStored.length, 0, `${codeStored.length} non-answers stored by a code path`);
+    assert.equal(repeats.length, 0, `${repeats.length} questions asked more than twice`);
+    assert.equal(unfinished, 0, `${unfinished} sessions did not finish`);
   });
-} else console.log("skip bench, model on (no LLM_POOL_URL and token file in the environment)");
+} else console.log("skip bench, the real model (no model route in the environment)");
 
-await check("speech route: the read-back line and the \"No earlier text ... Saved\" line are speakable; free text is still refused", async () => {
+await check("speech route: only the agent's own lines are speakable (a read-back or a saved line is not); free text is still refused", async () => {
   const speak = async (text) => (await fetch(`${url}/api/note-agent/speech`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ text }) })).status;
   // Allowed lines pass the allow-list and reach the key check (503 with no key); refused text is 400.
-  for (const line of ['Write "a drain in the pelvis" as Drains? Say yes, or state it again.', 'No earlier text is held for Post-operative diagnosis. Write "a dural tear" as Post-operative diagnosis? Say yes, or state it again.', 'No earlier text is held for Findings. Saved: The tumour was 4 cm. Any complication?']) assert.notEqual(await speak(line), 400, `refused: ${line}`);
-  for (const line of ["Tell the patient to leave the building.", 'Write this somewhere', "Saved: anything", 'Write "x" as Drains? Say no.']) assert.equal(await speak(line), 400, `spoken: ${line}`);
+  for (const line of ["State the diagnosis.", "State the type of anaesthesia.", "Any complication?"]) assert.notEqual(await speak(line), 400, `refused: ${line}`);
+  for (const line of ["Tell the patient to leave the building.", 'Write "a drain in the pelvis" as Drains? Say yes, or state it again.', "No earlier text is held for Findings. Saved: The tumour was 4 cm.", "Saved: anything"]) assert.equal(await speak(line), 400, `spoken: ${line}`);
 });
 // ---- X1: an aborted request leaves no uncaught exception in the server output ------------------------------------------------------------------------
 await check("X1: 40 media requests closed after the first bytes (whole file and range) leave no uncaught exception in the server output", async () => {
   const log = join(work, "x1.log");
-  const { openSync } = await import("node:fs");
   const fd = openSync(log, "w");
   port = await freePort();
   const at = `http://127.0.0.1:${port}`;

@@ -200,8 +200,23 @@ notePack("seed-broken", { sheet: "even-tkr-v0", seed: '{"sheet": "even-tkr-v0", 
 pack(join(priv, "interim-milestones"));
 writeFileSync(join(priv, "interim-milestones/derived/milestones.json"), readFileSync(join(root, "scripts/fixtures/milestones-interim.json")));
 
+// A stand-in for the model route: the Surgeon note is a form without a model, so the checks that talk to its agent run against a route that says "answer" to every reply it is asked to sort.
+const modelStub = createServer((req, res) => {
+  const chunks = [];
+  req.on("data", (c) => chunks.push(c));
+  req.on("end", () => {
+    let text = "";
+    try { const system = String(JSON.parse(Buffer.concat(chunks).toString("utf8")).messages?.[0]?.content ?? ""); text = system.startsWith("Return {") ? '{"ok":true}' : system.startsWith("You sort one reply") ? '{"class":"answer"}' : ""; } catch { /* default */ }
+    // Any other prompt (the plain sheets' gatekeeper) gets no answer, so those sheets keep judging by their rules as before.
+    if (!text) { res.statusCode = 503; res.end("{}"); return; }
+    res.setHeader("content-type", "application/json");
+    res.end(JSON.stringify({ choices: [{ message: { content: text } }] }));
+  });
+});
+await new Promise((resolve) => modelStub.listen(0, "127.0.0.1", resolve));
+const MODEL_ENV = { LLM_POOL_URL: `http://127.0.0.1:${modelStub.address().port}/v1`, LLM_POOL_TOKEN: "x" };
 if (await fetch(url).then(() => true, () => false)) throw new Error(`port ${port} is already in use; set PORT`);
-const server = spawn("npx", ["next", "start", "-p", String(port), "-H", host], { cwd: root, env: { ...process.env, ORBOX_PRIVATE_CASES_DIR: priv }, stdio: "ignore", detached: true });
+const server = spawn("npx", ["next", "start", "-p", String(port), "-H", host], { cwd: root, env: { ...process.env, ORBOX_PRIVATE_CASES_DIR: priv, ...MODEL_ENV }, stdio: "ignore", detached: true });
 // A second server with a key present, its speech upstream pointed at a stand-in (ports PORT+1 and PORT+2). The key is not a real one.
 const stubPort = process.env.PORT ? port + 1 : freeB;
 const keyedPort = process.env.PORT ? port + 2 : freeC;
@@ -213,7 +228,7 @@ const stub = createServer((req, res) => {
 });
 await new Promise((resolve) => stub.listen(stubPort, "127.0.0.1", resolve));
 const keyedUrl = `http://127.0.0.1:${keyedPort}`;
-const keyed = spawn("npx", ["next", "start", "-p", String(keyedPort), "-H", "127.0.0.1"], { cwd: root, env: { ...process.env, ORBOX_PRIVATE_CASES_DIR: priv, ELEVENLABS_API_KEY: "stand-in-not-a-key", ELEVENLABS_BASE_URL: `http://127.0.0.1:${stubPort}` }, stdio: "ignore", detached: true });
+const keyed = spawn("npx", ["next", "start", "-p", String(keyedPort), "-H", "127.0.0.1"], { cwd: root, env: { ...process.env, ORBOX_PRIVATE_CASES_DIR: priv, ...MODEL_ENV, ELEVENLABS_API_KEY: "stand-in-not-a-key", ELEVENLABS_BASE_URL: `http://127.0.0.1:${stubPort}` }, stdio: "ignore", detached: true });
 let failures = 0;
 let passes = 0;
 let skips = 0;
@@ -1800,7 +1815,7 @@ await check("G7 pack prose that names an alarm shows no device code on any role 
 });
 
 // ---- demo-noteprop addendum 3: N11-N17 (the reviewer's scenarios)
-const spawnServer = (extraPort, env) => spawn("npx", ["next", "start", "-p", String(extraPort), "-H", "127.0.0.1"], { cwd: root, env: { ...process.env, ORBOX_PRIVATE_CASES_DIR: priv, ...env }, stdio: "ignore", detached: true });
+const spawnServer = (extraPort, env) => spawn("npx", ["next", "start", "-p", String(extraPort), "-H", "127.0.0.1"], { cwd: root, env: { ...process.env, ORBOX_PRIVATE_CASES_DIR: priv, ...MODEL_ENV, ...env }, stdio: "ignore", detached: true });
 const waitUp = async (base) => { for (let i = 0; i < 80; i += 1) { try { if ((await fetch(base)).ok) return; } catch {} await new Promise((r) => setTimeout(r, 500)); } throw new Error(`${base} did not start`); };
 const stopServer = (child) => new Promise((resolve) => { try { process.kill(-child.pid); } catch {} setTimeout(resolve, 800); });
 const lineIn = (state, slot) => state.lines.filter((line) => line.slot === slot);
