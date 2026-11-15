@@ -16,9 +16,9 @@ const COLOUR = { hr: "#68d391", abp: "#ef6262", spo2: "#66d9ef", etco2: "#fcd34d
 const Head = ({ children }: { children: ReactNode }) => <h2 className="mb-1 shrink-0 font-mono text-[9px] font-bold uppercase tracking-[0.14em] text-zinc-500">{children}</h2>;
 
 /** One large number of the monitor: its name and unit on the left, the value, 28 px, in the colour of its trace. */
-function Reading({ id, label, unit, colour, value, sub }: { id: string; label: string; unit: string; colour: string; value: string | null; sub?: string | null }) {
+function Reading({ id, label, unit, colour, value, sub, height = 34 }: { id: string; label: string; unit: string; colour: string; value: string | null; sub?: string | null; height?: number }) {
   return (
-    <div data-number={id} className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-1 border-b border-zinc-800 px-2" style={{ height: 34 }}>
+    <div data-number={id} className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-1 border-b border-zinc-800 px-2" style={{ height }}>
       <div className="min-w-0 leading-tight"><p className="truncate font-mono text-[9px] font-bold uppercase tracking-wide" style={{ color: colour }}>{label} <span className="font-normal text-zinc-500">{unit}</span></p>{sub && <p className="truncate font-mono text-[10px] text-zinc-400" data-number-sub>{sub}</p>}</div>
       <p data-value className="text-right font-mono font-bold leading-none tabular-nums" style={{ color: colour, fontSize: 28 }}>{value}</p>
     </div>
@@ -27,29 +27,41 @@ function Reading({ id, label, unit, colour, value, sub }: { id: string; label: s
 
 export type MonitorChannels = { hr: boolean; pressure: boolean; cuff: boolean; spo2: boolean; etco2: boolean; rr: boolean; pi: boolean };
 
-/** Column A: the numbers of the monitor at the cursor and the ten seconds of waves that end there. */
-export function MonitorColumn({ pack, monitor, channels, cursor, playing, waves, facts, showUnder65, notes = [] }: { pack: CasePack; monitor: Monitor; channels: MonitorChannels; cursor: number; playing: boolean; waves: boolean; facts: HandoverFacts; showUnder65: boolean; notes?: string[] }) {
+/**
+ * Column A: the numbers of the monitor at the cursor, under them the lowest MAP, the lowest heart rate and the minutes under 65 (full-size rows), and the waves.
+ * `maxH` is the height the screen leaves. When it is short the waves give way first: they drop to two traces, to one, to none; the numbers and the rows never.
+ */
+export function MonitorColumn({ pack, monitor, channels, cursor, playing, waves, facts, showUnder65, notes = [], maxH = 322 }: { pack: CasePack; monitor: Monitor; channels: MonitorChannels; cursor: number; playing: boolean; waves: boolean; facts: HandoverFacts; showUnder65: boolean; notes?: string[]; maxH?: number }) {
   const pressure = monitor.sys !== null && monitor.dia !== null ? `${monitor.sys}/${monitor.dia}` : monitor.cuff ? `${monitor.cuff.sys}/${monitor.cuff.dia}` : null;
   const sub = monitor.map !== null ? `MAP ${monitor.map}` : monitor.cuff ? `MAP ${monitor.cuff.map}` : null;
+  const count = [channels.hr, channels.pressure || channels.cuff, channels.spo2, channels.etco2, channels.rr, channels.pi].filter(Boolean).length;
+  const rowH = maxH < 300 ? 30 : 34;
+  const z4 = facts.z4;
+  const rows = z4 ? [z4.lowestMap, z4.lowestHr, showUnder65 && z4.minutesUnder65 ? 1 : null].filter(Boolean).length : 0;
+  const underRows = rows * 15 + (rows ? 6 : 0) + notes.length * 12;
+  const content = maxH - 22;
+  const topH = Math.min(288, Math.max(count * rowH, content - underRows));
+  const waveMax = topH - 32;
+  const showWaves = waves && waveMax >= 64;
   const numbers = (
-    <div data-numbers className={waves ? "flex w-[196px] shrink-0 flex-col border-l border-zinc-800" : "flex min-w-0 flex-1 flex-col"}>
-      {channels.hr && <Reading id="hr" label="Heart rate" unit="/min" colour={COLOUR.hr} value={monitor.hr !== null ? String(monitor.hr) : null} />}
-      {(channels.pressure || channels.cuff) && <Reading id="pressure" label={monitor.sys === null && monitor.cuff ? `NIBP ${Math.max(1, Math.round(monitor.cuff.ageMs / 60000))} min` : "ABP"} unit="" colour={COLOUR.abp} value={pressure} sub={sub} />}
-      {channels.spo2 && <Reading id="spo2" label="SpO₂" unit="%" colour={COLOUR.spo2} value={monitor.spo2 !== null ? String(monitor.spo2) : null} />}
-      {channels.etco2 && <Reading id="etco2" label="EtCO₂" unit="mmHg" colour={COLOUR.etco2} value={monitor.etco2 !== null ? String(monitor.etco2) : null} />}
-      {channels.rr && <Reading id="rr" label="Resp. rate" unit="/min" colour={COLOUR.rr} value={monitor.rr !== null ? String(monitor.rr) : null} />}
-      {channels.pi && <Reading id="pi" label="PI" unit="" colour={COLOUR.pi} value={monitor.pi !== null ? String(monitor.pi) : null} />}
-      <SoFar facts={facts} showUnder65={showUnder65} />
-      {notes.map((line) => <p key={line} data-row={/^Lines/.test(line) ? "lines" : /^Blood loss/.test(line) ? "blood-loss" : /^Red cells/.test(line) ? "blood" : "airway"} className="mt-auto px-2 font-mono text-[9px] leading-[11px] text-zinc-400">{line}</p>)}
+    <div data-numbers className={showWaves ? "flex w-[196px] shrink-0 flex-col border-l border-zinc-800" : "flex min-w-0 flex-1 flex-col"}>
+      {channels.hr && <Reading height={rowH} id="hr" label="Heart rate" unit="/min" colour={COLOUR.hr} value={monitor.hr !== null ? String(monitor.hr) : null} />}
+      {(channels.pressure || channels.cuff) && <Reading height={rowH} id="pressure" label={monitor.sys === null && monitor.cuff ? `NIBP ${Math.max(1, Math.round(monitor.cuff.ageMs / 60000))} min` : "ABP"} unit="" colour={COLOUR.abp} value={pressure} sub={sub} />}
+      {channels.spo2 && <Reading height={rowH} id="spo2" label="SpO₂" unit="%" colour={COLOUR.spo2} value={monitor.spo2 !== null ? String(monitor.spo2) : null} />}
+      {channels.etco2 && <Reading height={rowH} id="etco2" label="EtCO₂" unit="mmHg" colour={COLOUR.etco2} value={monitor.etco2 !== null ? String(monitor.etco2) : null} />}
+      {channels.rr && <Reading height={rowH} id="rr" label="Resp. rate" unit="/min" colour={COLOUR.rr} value={monitor.rr !== null ? String(monitor.rr) : null} />}
+      {channels.pi && <Reading height={rowH} id="pi" label="PI" unit="" colour={COLOUR.pi} value={monitor.pi !== null ? String(monitor.pi) : null} />}
     </div>
   );
   return (
-    <section data-zone="monitor" className="flex min-h-0 min-w-0 max-h-[322px] flex-col border border-zinc-700 bg-[#090b0c] px-2 py-1 text-zinc-200">
+    <section data-zone="monitor" className="flex min-h-0 min-w-0 flex-col border border-zinc-700 bg-[#090b0c] px-2 py-1 text-zinc-200" style={{ maxHeight: maxH }}>
       <Head>Monitor</Head>
-      <div className="flex min-h-0 min-w-0 flex-1">
-        {waves && <div className="min-w-0 flex-1"><WaveStrip caseId={pack.manifest.case_id} playhead={cursor} playing={playing} /></div>}
+      <div className="flex min-w-0" style={showWaves ? { height: topH } : undefined}>
+        {showWaves && <div className="min-w-[184px] flex-1 overflow-hidden [&_[data-wave-box]]:max-h-[var(--wave-max)]" style={{ ["--wave-max" as string]: `${waveMax}px` }}><WaveStrip caseId={pack.manifest.case_id} playhead={cursor} playing={playing} /></div>}
         {numbers}
       </div>
+      <SoFar facts={facts} showUnder65={showUnder65} />
+      {notes.map((line) => <p key={line} data-row={/^Lines/.test(line) ? "lines" : /^Blood loss/.test(line) ? "blood-loss" : /^Red cells/.test(line) ? "blood" : "airway"} className="px-2 font-mono text-[9px] leading-[11px] text-zinc-400">{line}</p>)}
     </section>
   );
 }
@@ -60,17 +72,17 @@ export function SoFar({ facts, showUnder65 }: { facts: HandoverFacts; showUnder6
   const { z4 } = facts;
   if (!z4 || !(z4.lowestMap || z4.lowestHr || (showUnder65 && z4.minutesUnder65))) return null;
   return (
-    <div data-z4="so-far" className="mt-auto border-t border-zinc-800 px-2 pt-1 text-[12px] leading-[15px] text-zinc-300">
-      {z4.lowestMap && <p data-z4="lowest-map" className="font-semibold">Lowest MAP <span className="text-[9px] font-normal text-zinc-500">(5-minute median)</span> <b className="text-zinc-50">{z4.lowestMap.value} mmHg</b> at {clock(z4.lowestMap.t)}</p>}
-      {z4.lowestHr && <p data-z4="lowest-rate" className="font-semibold">Lowest heart rate <span className="text-[9px] font-normal text-zinc-500">(5-minute median)</span> <b className="text-zinc-50">{z4.lowestHr.value} per minute</b> at {clock(z4.lowestHr.t)}</p>}
-      {showUnder65 && z4.minutesUnder65 !== null && z4.minutesUnder65 > 0 && <p data-z4="under-65" className="font-semibold">MAP under 65 for <b className="text-zinc-50">{z4.minutesUnder65} min</b></p>}
+    <div data-z4="so-far" className="border-t border-zinc-800 px-2 pt-1 text-[12px] leading-[15px] text-zinc-300">
+      {z4.lowestMap && <p data-z4="lowest-map" className="font-semibold">Lowest MAP <span className="text-[9px] font-normal text-zinc-500">(5-minute median)</span> <b className="whitespace-nowrap text-zinc-50">{z4.lowestMap.value} mmHg</b> at {clock(z4.lowestMap.t)}</p>}
+      {z4.lowestHr && <p data-z4="lowest-rate" className="font-semibold">Lowest heart rate <span className="text-[9px] font-normal text-zinc-500">(5-minute median)</span> <b className="whitespace-nowrap text-zinc-50">{z4.lowestHr.value} per minute</b> at {clock(z4.lowestHr.t)}</p>}
+      {showUnder65 && z4.minutesUnder65 !== null && z4.minutesUnder65 > 0 && <p data-z4="under-65" className="font-semibold">MAP under 65 for <b className="whitespace-nowrap text-zinc-50">{z4.minutesUnder65} min</b></p>}
     </div>
   );
 }
 
 const split = (value: string) => { const match = /^(-?[\d.]+)\s*(.*)$/.exec(value); return match ? { number: match[1], unit: match[2] } : { number: value, unit: "" }; };
 
-function TileGrid({ tiles, small = false }: { tiles: { label: string; value: string }[]; small?: boolean }) {
+function TileGrid({ tiles, small = false, compact = false }: { tiles: { label: string; value: string }[]; small?: boolean; compact?: boolean }) {
   if (small) {
     // The last settings of a ventilator that is off: small and grey, never live numbers.
     return (
@@ -80,11 +92,11 @@ function TileGrid({ tiles, small = false }: { tiles: { label: string; value: str
     );
   }
   return (
-    <div className="grid grid-cols-2 gap-x-2">
+    <div className={`grid gap-x-2 ${compact ? "grid-cols-3" : "grid-cols-2"}`}>
       {tiles.map((tile) => {
         const value = tile.label === "Mode" ? { number: tile.value, unit: "" } : split(tile.value);
         return (
-          <div key={tile.label} data-tile={tile.label} className="min-w-0 border-b border-zinc-800 py-0.5">
+          <div key={tile.label} data-tile={tile.label} className={`min-w-0 border-b border-zinc-800 py-0.5 ${compact && tile.label === "Mode" ? "col-span-3" : ""}`}>
             <p className="truncate font-mono text-[9px] uppercase tracking-wide text-zinc-500">{tile.label}</p>
             <p className="flex items-baseline gap-1 truncate font-mono font-bold leading-tight" style={{ color: COLOUR.vent, fontSize: tile.label === "Mode" ? 22 : 28 }}>{value.number}{value.unit && <span className="text-[9px] font-normal normal-case text-zinc-500">{value.unit}</span>}</p>
           </div>
@@ -95,11 +107,11 @@ function TileGrid({ tiles, small = false }: { tiles: { label: string; value: str
 }
 
 /** Column B: the ventilator at the cursor (or since when it is off) and the airway the PAC holds. */
-export function AirwayColumn({ facts }: { facts: HandoverFacts }) {
+export function AirwayColumn({ facts, maxH = 322, compact = false }: { facts: HandoverFacts; maxH?: number; compact?: boolean }) {
   const { z3, z2 } = facts;
   const tiles = (z3?.off ? z3.off.tiles : z3?.tiles ?? []).filter((tile) => tile.label !== "EtCO₂");
   return (
-    <section data-zone="airway" data-z3 className="flex min-h-0 min-w-0 max-h-[322px] flex-col border border-zinc-700 bg-[#0c0f10] px-2 py-1.5 text-zinc-200">
+    <section data-zone="airway" data-z3 className="flex min-h-0 min-w-0 flex-col border border-zinc-700 bg-[#0c0f10] px-2 py-1.5 text-zinc-200" style={{ maxHeight: maxH }}>
       <Head>Airway and ventilator</Head>
       <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden pr-1" data-scroll>
         {z3?.off ? (
@@ -110,7 +122,7 @@ export function AirwayColumn({ facts }: { facts: HandoverFacts }) {
             </div>
             <TileGrid tiles={tiles} small />
           </div>
-        ) : tiles.length > 0 && <TileGrid tiles={tiles} />}
+        ) : tiles.length > 0 && <TileGrid tiles={tiles} compact={compact} />}
         {z2.airway && <p data-row="airway" className="mt-1 text-[11px] leading-snug"><span className="text-zinc-500">Airway before surgery </span><span className="font-medium text-zinc-100">{z2.airway}</span></p>}
       </div>
     </section>
@@ -118,10 +130,10 @@ export function AirwayColumn({ facts }: { facts: HandoverFacts }) {
 }
 
 /** Column C: what was given and lost up to the cursor, in totals; then the last three items, each with its source. */
-export function GivenColumn({ given, clock }: { given: GivenView; clock: (t: number) => string }) {
+export function GivenColumn({ given, clock, maxH = 322 }: { given: GivenView; clock: (t: number) => string; maxH?: number }) {
   const held = given.rows.length > 0 || given.last.length > 0 || given.lines.length > 0 || given.position !== null || given.labs !== null;
   return (
-    <section data-zone="given" data-z5 className="flex min-h-0 min-w-0 max-h-[322px] flex-col border border-zinc-700 bg-[#0c0f10] px-2 py-1.5 text-zinc-200">
+    <section data-zone="given" data-z5 className="flex min-h-0 min-w-0 flex-col border border-zinc-700 bg-[#0c0f10] px-2 py-1.5 text-zinc-200" style={{ maxHeight: maxH }}>
       <Head>Given and lost so far</Head>
       <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden pr-1 text-[11px] leading-snug" data-scroll>
         {given.rows.map((row, i) => (
@@ -162,9 +174,9 @@ function FilmFrame({ pack, now, onOpen }: { pack: CasePack; now: number; onOpen:
 }
 
 /** Column D: what was said, what happened and which alarm is on within 3 minutes up to the cursor, and the film at that time. */
-export function AroundColumn({ pack, around, now, clock, onOpenFilm }: { pack: CasePack; around: Around; now: number; clock: (t: number) => string; onOpenFilm: (t: number) => void }) {
+export function AroundColumn({ pack, around, now, clock, onOpenFilm, maxH = 322 }: { pack: CasePack; around: Around; now: number; clock: (t: number) => string; onOpenFilm: (t: number) => void; maxH?: number }) {
   return (
-    <section data-zone="around" className="flex min-h-0 min-w-0 max-h-[322px] flex-col border border-zinc-700 bg-[#0c0f10] px-2 py-1.5 text-zinc-200">
+    <section data-zone="around" className="flex min-h-0 min-w-0 flex-col border border-zinc-700 bg-[#0c0f10] px-2 py-1.5 text-zinc-200" style={{ maxHeight: maxH }}>
       <Head>Around this time</Head>
       <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden pr-1 text-[11px] leading-snug" data-scroll>
         <FilmFrame pack={pack} now={now} onOpen={() => onOpenFilm(now)} />
@@ -183,16 +195,18 @@ export function AroundColumn({ pack, around, now, clock, onOpenFilm }: { pack: C
 }
 
 /** Column for the time after theatre, in the place of the monitor: where the patient is, the latest progress note, the orders and the moves. */
-export function WardColumn({ facts, notes = [] }: { facts: HandoverFacts; notes?: string[] }) {
+export function WardColumn({ facts, notes = [], maxH = 322 }: { facts: HandoverFacts; notes?: string[]; maxH?: number }) {
   const { z1, z8, course } = facts;
   const note = course.find((row) => row.kind === "Progress note");
   const moves = course.filter((row) => row.kind === "Move");
   const sets = z8.orders;
   return (
-    <section data-zone="ward" className="flex min-h-0 min-w-0 max-h-[322px] flex-col border border-zinc-700 bg-[#0c0f10] px-2 py-1.5 text-zinc-200">
+    <section data-zone="ward" className="flex min-h-0 min-w-0 flex-col border border-zinc-700 bg-[#0c0f10] px-2 py-1.5 text-zinc-200" style={{ maxHeight: maxH }}>
       <Head>On the ward</Head>
       <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden pr-1 text-[12px] leading-snug" data-scroll>
         {z1.where && <p data-row="where" className="mb-1"><span className="text-zinc-500">Now in </span><span className="text-[15px] font-bold text-zinc-50">{z1.where}</span>{z1.whereSince && <span className="text-zinc-400"> since {z1.whereSince}</span>}</p>}
+        <SoFar facts={facts} showUnder65 />
+        {notes.map((line) => <p key={line} data-row={/^Lines/.test(line) ? "lines" : /^Blood loss/.test(line) ? "blood-loss" : /^Red cells/.test(line) ? "blood" : "airway"} className="py-0.5 text-[12px] font-semibold text-zinc-200">{line}</p>)}
         {note && (
           <div data-row="progress-note" className="mb-1 border-t border-zinc-800 pt-1">
             <p className="font-mono text-[9px] uppercase tracking-wide text-zinc-500">Latest progress note, {note.at}{note.by ? `, ${note.by}` : ""}</p>
@@ -209,8 +223,6 @@ export function WardColumn({ facts, notes = [] }: { facts: HandoverFacts; notes?
             ))}
           </div>
         )}
-        <SoFar facts={facts} showUnder65 />
-        {notes.map((line) => <p key={line} data-row={/^Lines/.test(line) ? "lines" : /^Blood loss/.test(line) ? "blood-loss" : /^Red cells/.test(line) ? "blood" : "airway"} className="py-0.5 text-[12px] font-semibold text-zinc-200">{line}</p>)}
         {moves.length > 0 && (
           <div data-row="moves" className="border-t border-zinc-800 pt-1">
             <p className="font-mono text-[9px] uppercase tracking-wide text-zinc-500">Moves</p>

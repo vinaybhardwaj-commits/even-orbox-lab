@@ -309,8 +309,8 @@ function logPlan(id, dir, meta, rows, endS) {
     urine(3600, 40); urine(7200, 110); urine(10800, 190); urine(12600, 240);
   } else if (id === "sim-lap-chole") {
     // Laparoscopic cholecystectomy, 73-year-old, 67 minutes in the pack. The pack opens in surgery: no induction, no relaxant for intubation, no intubation, no first antibiotic.
-    // One technique item at the start says the anaesthetic began before this record; only items that fit inside the pack follow.
-    add(0, "technique", "general", { text: "Started before this record" });
+    // One technique item at the start; only items that fit inside the pack follow.
+    add(0, "technique", "general");
     crystal(30, 500);
     crystal(2100, 500);
     bolus(2400, "relaxant", "atracurium", 10, "mg");
@@ -321,7 +321,7 @@ function logPlan(id, dir, meta, rows, endS) {
     add(3840, "airway", "extubation");
   } else if (id === "track-a") {
     // Monitor export of 90 minutes, no speech and no film; the pack opens in surgery (as the lap case): same rule.
-    add(0, "technique", "general", { text: "Started before this record" });
+    add(0, "technique", "general");
     crystal(30, 500);
     crystal(2700, 500);
     bolus(3000, "relaxant", "atracurium", 10, "mg");

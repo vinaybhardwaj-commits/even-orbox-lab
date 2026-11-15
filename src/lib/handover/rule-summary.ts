@@ -45,12 +45,15 @@ export function ruleSummary(facts: HandoverFacts, clock: (t: number) => string, 
   const out: (string | null)[] = [];
 
   // 1. Patient and operation: always the first sentence. A long operation is cut at a word boundary, never dropped; a pack with no operation says who and how long the monitor ran.
-  const sex = /^(?:m|male|man)$/i.test(z1.sex ?? "") ? "man" : /^(?:f|female|woman)$/i.test(z1.sex ?? "") ? "woman" : "patient";
+  // Under 16 a boy or a girl, from 16 a man or a woman.
+  const child = z1.age !== null && z1.age < 16;
+  const sex = /^(?:m|male|man|boy)$/i.test(z1.sex ?? "") ? (child ? "boy" : "man") : /^(?:f|female|woman|girl)$/i.test(z1.sex ?? "") ? (child ? "girl" : "woman") : "patient";
   const who = z1.age !== null ? `${z1.age}-year-old ${sex}` : z1.sex && sex !== "patient" ? sex : "";
   const operation = aboutRecord.test(z1.operation) ? "" : plain(z1.operation).split(/\s+/).slice(0, 12).join(" ");
   const place = z1.where ? `now in ${z1.where}` : "";
   const opDate = `${operation}${operation && context.date ? ` on ${context.date}` : ""}`;
-  const minutes = z1.minutes !== null ? `${z1.minutes} minutes on the table` : z1.monitorMinutes !== null ? `${z1.monitorMinutes} minutes of monitor record` : "";
+  // A pack with no table-on time says the same words: its minutes run from the first monitor row.
+  const minutes = z1.minutes !== null ? `${z1.minutes} minutes on the table` : z1.monitorMinutes !== null ? `${z1.monitorMinutes} minutes on the table` : "";
   const label = !who && !operation && z1.patient && z1.patient.length <= 24 ? z1.patient : "";
   const first = after
     ? fitAll([who || label, opDate, place].filter(Boolean)) ?? fitAll([who || label, operation, place].filter(Boolean)) ?? fitAll([who || label, place].filter(Boolean)) ?? fit([who || label, opDate].filter(Boolean))
@@ -70,11 +73,13 @@ export function ruleSummary(facts: HandoverFacts, clock: (t: number) => string, 
   const loss = row("blood-loss");
   const cells = row("blood");
   const circulation = [
-    !after && context.mapNow != null && z4?.lowestMap ? `MAP ${context.mapNow} now` : "",
+    !after && context.mapNow != null ? `MAP ${context.mapNow} now` : "",
     z4?.lowestMap ? `${after || context.mapNow == null ? "Lowest MAP" : "lowest"} ${z4.lowestMap.value} at ${clock(z4.lowestMap.t)}` : "",
     loss ? `blood loss ${loss}` : "",
     cells ? `${cells.replace(/\bunits?\b/, (m) => (m === "unit" ? "unit" : "units"))} of red cells${after ? "" : " given"}` : "",
   ].filter(Boolean);
+  // A sentence of MAP alone is too short to stand: it says what it is.
+  if (circulation.length === 1 && /^MAP \d+ now$/.test(circulation[0])) circulation[0] = `The MAP is ${context.mapNow} now`;
   if (circulation.length) out.push(fit(circulation));
 
   // 4. What to watch and the plan.

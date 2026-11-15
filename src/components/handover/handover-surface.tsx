@@ -45,6 +45,7 @@ export function HandoverSurface({ pack, now, onSeek, extras = null, showDraft = 
   }, [view.from, view.to]);
 
   // Reads the saved note (its blood loss) and the wave index (a central line, the waves) of the open case.
+  const rootRef = useRef<HTMLDivElement>(null);
   const [saved, setSaved] = useState<{ forCase: string; note: SavedNote } | null>(null);
   const [index, setIndex] = useState<{ forCase: string; cvpAt: number | null; waves: boolean } | null>(null);
   const real = pack.manifest.flag === "real";
@@ -125,6 +126,25 @@ export function HandoverSurface({ pack, now, onSeek, extras = null, showDraft = 
   };
 
   const opDate = useMemo(() => stampOf(pack, domain.on)?.split(" ").slice(0, 2).join(" ") ?? null, [pack, domain.on]);
+  // The height the state row may have above the fold: what the root shows, less what lies above the timeline and the least the timeline keeps (45 % of the viewport).
+  // When it is short the waves give way first (Monitor column), then the tiles of the ventilator tighten; the numbers are never given up.
+  const [avail, setAvail] = useState<number | null>(null);
+  const watchHeld = facts.z7.lines.length > 0;
+  useEffect(() => {
+    const root = rootRef.current;
+    if (!root) return;
+    const measure = () => {
+      const tl = root.querySelector<HTMLElement>('[data-zone="timeline"]');
+      if (!tl) return;
+      const top = tl.getBoundingClientRect().top - root.getBoundingClientRect().top + root.scrollTop;
+      setAvail(Math.max(170, Math.floor(root.clientHeight - top - (parseFloat(getComputedStyle(tl).minHeight) || 0) - 8)));
+    };
+    const watch = new ResizeObserver(measure);
+    watch.observe(root);
+    for (const element of root.querySelectorAll('[data-fold] > :not([data-state-row])')) watch.observe(element);
+    return () => watch.disconnect();
+  }, [watchHeld, scale]);
+  const maxH = avail ?? 400;
   const closed = facts.z1.discharge !== null;
   const ended = facts.moment.ended;
   const [lines, setLines] = useState<string[]>([]);
@@ -150,23 +170,23 @@ export function HandoverSurface({ pack, now, onSeek, extras = null, showDraft = 
 
   return (
     <ClockContext.Provider value={pack.manifest.clock.t0}>
-      <div data-handover data-case={caseId} data-now={Math.round(at)} data-cursor-now={Math.round(cursor)} tabIndex={-1} onKeyDown={onKey} className="box-border h-full w-full min-w-[1100px] overflow-y-auto overflow-x-hidden bg-zinc-100 p-1 text-zinc-900 outline-none">
+      <div ref={rootRef} data-handover data-case={caseId} data-now={Math.round(at)} data-cursor-now={Math.round(cursor)} tabIndex={-1} onKeyDown={onKey} className="box-border h-full w-full min-w-[1100px] overflow-y-auto overflow-x-hidden bg-zinc-100 p-1 text-zinc-900 outline-none">
         <div className="flex min-h-full flex-col gap-1" data-fold>
           <PatientBar pack={pack} facts={facts} />
           {warning.length > 0 && <WatchStrip lines={warning} />}
           <TimelineView pack={pack} bloodMarks={bloodMarkList} samples={samples} domain={domain} jumps={jumps} cursor={cursor} scale={scale} onScale={changeScale} onCursor={(t) => { setPlaying(false); setCursor(t); }} onJump={jump} playing={playing} onPlay={togglePlay} onOpenFilm={(t) => onOpenFilm?.(t)} />
           {columns > 0 && (
-            <div data-state-row className="grid shrink-0 gap-1" style={{ gridTemplateColumns: [showMonitor ? `minmax(0, ${waves ? 1.7 : 1.1}fr)` : "", showWard ? "minmax(0, 1.3fr)" : "", showAirway ? "minmax(0, 1fr)" : "", showGiven ? "minmax(0, 1.05fr)" : "", showAround ? "minmax(0, 1fr)" : ""].filter(Boolean).join(" "), alignItems: "start" }}>
-              {showMonitor && <MonitorColumn pack={pack} monitor={facts.z3?.off ? { ...monitor, etco2: null } : monitor} channels={channels} cursor={cursor} playing={playing} waves={waves} facts={facts} showUnder65={!t3} notes={notes} />}
-              {showWard && <WardColumn facts={facts} notes={notes} />}
-              {showAirway && <AirwayColumn facts={facts} />}
-              {showGiven && <GivenColumn given={given} clock={clock} />}
-              {showAround && <AroundColumn pack={pack} around={around} now={at} clock={clock} onOpenFilm={(t) => onOpenFilm?.(t)} />}
+            <div data-state-row className="grid shrink-0 gap-1" style={{ gridTemplateColumns: [showMonitor ? `minmax(0, ${waves ? 1.7 : 1.1}fr)` : "", showWard ? "minmax(0, 1.3fr)" : "", showAirway ? `minmax(0, ${maxH < 300 ? 1.3 : 1}fr)` : "", showGiven ? "minmax(0, 1.05fr)" : "", showAround ? "minmax(0, 1fr)" : ""].filter(Boolean).join(" "), alignItems: "start" }}>
+              {showMonitor && <MonitorColumn pack={pack} monitor={facts.z3?.off ? { ...monitor, etco2: null } : monitor} channels={channels} cursor={cursor} playing={playing} waves={waves} facts={facts} showUnder65={!t3} notes={notes} maxH={maxH} />}
+              {showWard && <WardColumn facts={facts} notes={notes} maxH={maxH} />}
+              {showAirway && <AirwayColumn facts={facts} maxH={maxH} compact={maxH < 300} />}
+              {showGiven && <GivenColumn given={given} clock={clock} maxH={maxH} />}
+              {showAround && <AroundColumn pack={pack} around={around} now={at} clock={clock} onOpenFilm={(t) => onOpenFilm?.(t)} maxH={maxH} />}
             </div>
           )}
         </div>
         <div className="mt-1.5 flex flex-col gap-1.5" data-below>
-          <Summary facts={facts} given={given} clock={clock} mapNow={monitorAt(samples, at).map} date={opDate} />
+          <Summary facts={facts} given={given} clock={clock} mapNow={(() => { const m = monitorAt(samples, at); return m.map ?? m.cuff?.map ?? null; })()} date={opDate} />
           <div className="grid grid-cols-12 gap-1.5">
             <Before facts={facts} />
             <Plan facts={facts} ordersInWard={showWard} lines={lines} closed={closed} draftLine={draftLine} onDraft={setDraftLine} onAdd={(value) => { setLines((held) => [...held, value]); setDraftLine(""); }} ended={ended} />
@@ -194,7 +214,7 @@ function PatientBar({ pack, facts }: { pack: CasePack; facts: HandoverFacts }) {
       <p className="shrink-0 text-[11px] text-zinc-700">
         {z1.nowAt && <span className="font-mono" data-z1="now-at">{z1.nowAt}</span>}
         {z1.minutes !== null && <>{z1.nowAt ? ", " : ""}<span data-z1="minutes">{z1.minutes} min on the table</span></>}
-        {z1.minutes === null && z1.monitorMinutes !== null && <>{z1.nowAt ? ", " : ""}<span data-z1="minutes">{z1.monitorMinutes} min of monitor record</span></>}
+        {z1.minutes === null && z1.monitorMinutes !== null && <>{z1.nowAt ? ", " : ""}<span data-z1="minutes">{z1.monitorMinutes} min on the table</span></>}
         {z8.destination && !moment.after && <>, <span data-z1="destination">{z8.destinationLabel} {z8.destination}</span></>}
       </p>
       {z1.discharge && <p data-z1="discharge" className="basis-full text-[11px] font-semibold">The patient was discharged at {z1.discharge}. This note is closed.</p>}

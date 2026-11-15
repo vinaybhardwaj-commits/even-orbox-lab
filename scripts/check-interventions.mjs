@@ -77,7 +77,7 @@ export function checkPack(dir) {
   if (["sim-lap-chole", "track-a"].includes(id)) {
     for (const it of items) if (["induction_agent", "intubation", "antibiotic"].includes(it.entry) || (it.entry === "relaxant" && Date.parse(it.t) - clk.t0ms < 20 * 60000)) bad.push(`${it.id}: ${it.entry} in a pack that opens in surgery`);
     const technique = items.filter((it) => it.group === "technique");
-    if (technique.length !== 1 || Date.parse(technique[0].t) !== clk.t0ms || !/before this record/i.test(technique[0].text ?? "")) bad.push("the pack needs one technique item at its start that says the anaesthetic began before this record");
+    if (technique.length !== 1 || Date.parse(technique[0].t) !== clk.t0ms) bad.push("the pack needs one technique item at its start");
   }
   for (const w of recWanted) if (!items.some((it) => it.source === "record" && it.ref === w.ref && it.group === w.group && it.entry === w.entry)) bad.push(`record field ${w.ref} has no item`);
   const counts = {};

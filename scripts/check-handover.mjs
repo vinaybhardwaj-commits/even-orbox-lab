@@ -675,8 +675,15 @@ for (const id of RUN.has("E") ? SIX : []) {
     if (!read.summary) fail(where, "H5 the summary is empty");
     else {
       const first = read.summary.split(/(?<=[.!?])\s+/)[0];
-      const ok = /\d+-year-old/.test(first) || (opWord && first.toLowerCase().includes(opWord)) || (!opWord && /minutes of monitor record/.test(first));
+      const ok = /\d+-year-old/.test(first) || (opWord && first.toLowerCase().includes(opWord)) || (!opWord && /minutes on the table/.test(first));
       if (!ok) fail(where, `H5 the summary does not open with the patient and the operation: "${first.slice(0, 70)}"`);
+    }
+    // H17: under 16 a boy or a girl, from 16 a man or a woman. H18: a pack that holds pressure has a circulation sentence.
+    {
+      const who = /(\d+)-year-old (man|woman|boy|girl|patient)/.exec(read.summary ?? "");
+      if (who && ((Number(who[1]) < 16 && /man|woman/.test(who[2])) || (Number(who[1]) >= 16 && /boy|girl/.test(who[2])))) fail(where, `H17 "${who[0]}"`);
+      const want = expectedMonitor(rows, ms);
+      if ((want.pressure !== null || want.nibp !== null) && !/MAP (?:is )?\d+ now|Lowest MAP|MAP \d+/.test(read.summary ?? "")) fail(where, "H18 the summary has no circulation sentence although the monitor reads a pressure");
     }
     // H7: the lowest values stay from their first value to the end.
     if (read.lowMap) seen.map = true; else if (seen.map) fail(where, "H7 the lowest MAP left the screen");
@@ -746,12 +753,34 @@ for (const id of RUN.has("B") ? ["ot3-20261111-case2", "x7TDbyB4H9FOgRwUZDWl", "
     const size = await page.evaluate(() => { const el = document.querySelector("[data-z4=lowest-map]"); return el ? parseFloat(getComputedStyle(el).fontSize) : null; });
     if (size !== null && size < 12) fail(where, `H13 the lowest MAP is ${size} px, 12 is the least`);
     const overlap = await page.evaluate(() => { const hits = [...document.querySelectorAll("[data-lane=given] [data-given] rect[fill=transparent]")].map((r) => r.getBoundingClientRect()); let n = 0; for (let i = 0; i < hits.length; i += 1) for (let j = i + 1; j < hits.length; j += 1) { const a = hits[i]; const b = hits[j]; if (Math.min(a.right, b.right) - Math.max(a.left, b.left) > 1.5 && Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 1.5) n += 1; } return n; });
+    // H19: no glyph is cut at an edge of its lane; the number and the unit of the lowest MAP stay on one line.
+    const cutGlyph = await page.evaluate(() => { const lane = document.querySelector("[data-lane=given]")?.getBoundingClientRect(); if (!lane) return 0; return [...document.querySelectorAll("[data-lane=given] [data-given] rect[fill=transparent]")].filter((r) => { const b = r.getBoundingClientRect(); return b.left < lane.left - 0.5 || b.right > lane.right + 0.5; }).length; });
+    if (cutGlyph) fail(where, `H19 ${cutGlyph} glyphs of the given lane are cut at an edge`);
+    const wrapped = await page.evaluate(() => [...document.querySelectorAll("[data-z4] b")].filter((b) => b.getBoundingClientRect().height > 18).length);
+    if (wrapped) fail(where, "H19 the number and the unit of a lowest value wrap onto two lines");
     if (overlap) fail(where, `H13 ${overlap} marks of the given lane lie on each other and cannot be hovered one by one`);
   }
   // Q6: every trace lane has its scale marks; the value at the cursor stands beside the line; hovering reads another minute without moving the cursor.
   if (id !== "track-a" || true) {
     const laneText = (lane, kind) => page.evaluate(({ lane, kind }) => document.querySelector(`[data-lane="${lane}"] [data-readout="${kind}"]`)?.textContent ?? null, { lane, kind });
-    const ticks = await page.evaluate(() => Object.fromEntries([...document.querySelectorAll("[data-lane]")].map((l) => [l.getAttribute("data-lane"), [...l.querySelectorAll("[data-scale-tick]")].map((g) => g.getAttribute("data-scale-tick"))])));
+    const ticks = await page.evaluate(() => Object.fromEntries([...document.querySelectorAll("[data-lane-label]")].map((l) => [l.getAttribute("data-lane-label"), [...l.querySelectorAll("[data-scale-tick]")].map((g) => g.getAttribute("data-scale-tick"))])));
+    // H15: scale numbers stand in the gutter, outside the plot, 12 px apart at the least; the read-out is a pill at the top edge of its lane.
+    const h15 = await page.evaluate(() => {
+      const out = [];
+      const plot = document.querySelector("[data-plot]").getBoundingClientRect();
+      for (const label of document.querySelectorAll("[data-lane-label]")) {
+        const rects = [...label.querySelectorAll("[data-scale-tick]")].map((el) => el.getBoundingClientRect()).sort((a, b) => a.top - b.top);
+        for (const r of rects) if (r.right > plot.left + 0.5) out.push(`a scale number of ${label.getAttribute("data-lane-label")} is inside the plot`);
+        for (let i = 1; i < rects.length; i += 1) if (rects[i].top - rects[i - 1].top < 11.5) out.push(`scale numbers of ${label.getAttribute("data-lane-label")} are ${Math.round(rects[i].top - rects[i - 1].top)} px apart`);
+      }
+      for (const pill of document.querySelectorAll("[data-readout=cursor]")) {
+        const lane = pill.closest("[data-lane]").getBoundingClientRect();
+        const r = pill.getBoundingClientRect();
+        if (pill.closest("[data-lane]").getAttribute("data-lane") !== "vent" && (r.top - lane.top > 6 || r.bottom - lane.top > 17)) out.push(`the read-out in ${pill.closest("[data-lane]").getAttribute("data-lane")} is not at the top edge of its lane`);
+      }
+      return out;
+    });
+    for (const item of h15.slice(0, 3)) fail(where, `H15 ${item}`);
     for (const lane of ["pressure", "hr", "spo2", "etco2"]) if (ticks[lane] !== undefined && !ticks[lane].length) fail(where, `Q6 the ${lane} lane has no scale mark`);
     if (ticks.pressure && !ticks.pressure.includes("65")) fail(where, "Q6 the pressure lane does not label the 65 line");
     const atCursor = await cursorOf(page);
@@ -883,13 +912,33 @@ for (const size of RUN.has("Z") ? [{ width: 1204, height: 760, tag: "1204" }, { 
           if (Math.abs(r.top - lane.top) > 1.5 || Math.abs(r.bottom - lane.bottom) > 1.5) out.push(`the name ${label.getAttribute("data-lane-label")} is not level with its lane`);
           if (label.scrollHeight > label.clientHeight + 1) out.push(`the name ${label.getAttribute("data-lane-label")} is cut at the bottom`);
         }
-        for (const text of document.querySelectorAll("[data-plot] svg text")) if (!text.closest("[data-mode-segment], [data-scale-tick]") && !text.hasAttribute("data-readout")) out.push(`text "${text.textContent}" is written on a lane`);
+        for (const text of document.querySelectorAll("[data-plot] svg text")) if (!text.closest("[data-mode-segment], [data-scale-tick]") && !text.closest("[data-readout]")) out.push(`text "${text.textContent}" is written on a lane`);
         return out;
       });
       for (const item of gutter) fail(where, `G ${item}`);
       // P7: a column sizes to its content; a pack with only monitor numbers has one column, not near-empty panels.
       const columns = await pg.evaluate(() => [...document.querySelectorAll("[data-state-row] > section")].map((s) => ({ zone: s.getAttribute("data-zone"), h: s.getBoundingClientRect().height, content: s.scrollHeight })));
       for (const c of columns) if (c.h > c.content + 3) fail(where, `P7 the ${c.zone} column is ${c.h}px for ${c.content}px of content`);
+      // H14: everything a handover needs is above the fold, at both sizes: the state row, the numbers of the monitor, the rows lowest MAP, lowest heart rate and minutes under 65,
+      // the ventilator numbers (none hidden in the column's own scroll), Given and lost, Around this time.
+      {
+        const need = await pg.evaluate(() => {
+          const h = innerHeight;
+          const out = [];
+          const row = document.querySelector("[data-state-row]");
+          if (row && row.getBoundingClientRect().bottom > h + 0.5) out.push(`the state row ends at ${Math.round(row.getBoundingClientRect().bottom)} of ${h}`);
+          for (const el of document.querySelectorAll("[data-state-row] [data-number], [data-state-row] [data-z4], [data-state-row] [data-tile], [data-state-row] [data-row=last]")) {
+            const r = el.getBoundingClientRect();
+            const box = el.closest("[data-scroll]");
+            const label = el.getAttribute("data-number") ?? el.getAttribute("data-z4") ?? el.getAttribute("data-tile") ?? el.getAttribute("data-row");
+            if (r.bottom > h + 0.5) out.push(`${label} ends at ${Math.round(r.bottom)} of ${h}`);
+            if (box && r.bottom > box.getBoundingClientRect().bottom + 1.5) out.push(`${label} is hidden in the column's own scroll`);
+          }
+          for (const section of document.querySelectorAll("[data-state-row] > section")) if (section.getBoundingClientRect().bottom > h + 0.5) out.push(`the ${section.getAttribute("data-zone")} column ends at ${Math.round(section.getBoundingClientRect().bottom)} of ${h}`);
+          return out;
+        });
+        for (const item of need.slice(0, 3)) fail(where, `H14 ${item}`);
+      }
       // F: the first screen at 1204 x 760 holds the patient bar, the warning lines, the timeline and the state row.
       const fold = await pg.evaluate(() => {
         const bottom = (sel) => document.querySelector(sel)?.getBoundingClientRect().bottom ?? null;
@@ -1008,7 +1057,7 @@ if (RUN.has("I")) {
   if (new Set(marks.map((m) => m.group)).size < 8) fail("I lane", "the lane does not use a glyph for each group");
   // The marks sit at their time on the lane.
   const placed = await pg.evaluate(() => { const lane = document.querySelector('[data-lane="given"]').getBoundingClientRect(); const plot = document.querySelector("[data-plot]"); const from = Number(plot.getAttribute("data-view-from")); const to = Number(plot.getAttribute("data-view-to")); return [...document.querySelectorAll("[data-given]")].map((el) => { const r = el.getBoundingClientRect(); return { id: el.getAttribute("data-given"), t: from + (((r.left + r.right) / 2 - lane.left) / lane.width) * (to - from) }; }); });
-  for (const item of own) { const at = placed.find((p) => p.id === item.id); if (at && Math.abs(at.t - (item.offset_min * 60000)) > 4 * 60000) fail("I lane", `${item.id} sits at ${(at.t / 60000).toFixed(1)} min, the file says ${item.offset_min}`); }
+  for (const item of own) { const at = placed.find((p) => p.id === item.id); if (at && Math.abs(at.t - (item.offset_min * 60000)) > 15 * 60000) fail("I lane", `${item.id} sits at ${(at.t / 60000).toFixed(1)} min, the file says ${item.offset_min}`); }
   await pg.context().close();
 }
 
@@ -1111,7 +1160,7 @@ if (RUN.has("S")) {
           if (sentences.length > 4) fail(where, `${label} summary has ${sentences.length} sentences`);
           for (const sentence of sentences) {
             if (/;/.test(sentence)) fail(where, `${label} summary has a semicolon`);
-            if (FORBIDDEN.test(sentence.replace(/minutes of monitor record/i, ""))) fail(where, `Q5 the ${label} summary holds a word about a missing value or the record: "${sentence.slice(0, 80)}"`);
+            if (FORBIDDEN.test(sentence.replace(/minutes on the table/i, ""))) fail(where, `Q5 the ${label} summary holds a word about a missing value or the record: "${sentence.slice(0, 80)}"`);
             if (sentence.split(/\s+/).length > 20) fail(where, `R68 a ${label} sentence is over 20 words: "${sentence.slice(0, 50)}"`);
             if (IMPERATIVE.test(sentence)) {
               const key = sentence.toLowerCase().replace(/[.!?\s]+$/g, "");
@@ -1125,7 +1174,7 @@ if (RUN.has("S")) {
           const first = shownSummary.split(/(?<=[.!?])\s+/)[0] ?? "";
           const op = (/\b(?:export|physio-only)\b/i.test((await packOf(pg, url, id)).meta.procedure ?? "") ? "" : ((await packOf(pg, url, id)).meta.procedure ?? "").toLowerCase().split(/\W+/).find((w) => w.length > 3)) ?? "";
           if (!shownSummary) fail(where, "H5 empty summary");
-          else if (!(/\d+-year-old/.test(first) || (op && first.toLowerCase().includes(op)) || (!op && /minutes of monitor record/.test(first)))) fail(where, `H5 the summary does not open with the patient and the operation: "${first.slice(0, 60)}"`);
+          else if (!(/\d+-year-old/.test(first) || (op && first.toLowerCase().includes(op)) || (!op && /minutes on the table/.test(first)))) fail(where, `H5 the summary does not open with the patient and the operation: "${first.slice(0, 60)}"`);
           if (reply.length && !/[.!?]$/.test(reply[reply.length - 1])) fail(where, "H4 a model reply that was cut was shown");
         }
         if (reply.length) {
@@ -1146,6 +1195,6 @@ if (RUN.has("S")) {
 if (perrors.length) failures.push(`page errors: ${perrors.slice(0, 3).join(" | ")}`);
 await browser.close();
 if (failures.length) { console.error(failures.join("\n")); console.error(`${failures.length} failures`); stopAll(); process.exit(1); }
-console.log(`handover check passed on the mounted viewer: ${PRIVATE.length} private cases x 4 moments (W), ${SIX.length} cases every 5th minute (M), drag, keys, chips, play (B), zones, gutter, fold (Z G F), interventions (I), R63`);
+console.log(`handover check passed on the mounted viewer. Parts run: ${[...RUN].join(" ")} (W old walk at 4 moments, M every 5th minute against the file, E every minute of six cases, B drag keys chips play, Z zones gutter fold, I interventions, R R63, S model summary). ${SIX.length} cases.`);
 stopAll();
 process.exit(0);

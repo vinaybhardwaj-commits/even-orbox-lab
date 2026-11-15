@@ -592,7 +592,7 @@ function FilmPlayer({
         ))}
       </div>}
       {timelineOnly && transport}
-      <WaveStrip caseId={caseId} playhead={playhead} playing={playing} />
+      {pack.hasWaves && <WaveStrip caseId={caseId} playhead={playhead} playing={playing} />}
       <BlendedTimeline pack={pack} playhead={playhead} onSeek={onSeek} tall={timelineOnly} speechView={speechView} />
       {timelineOnly || pack.transcript?.length ? <TranscriptPane pack={pack} playhead={playhead} onSeek={onSeek} view={speechView} onView={setSpeechView} /> : null}
       <div className="hidden items-center gap-3 border-t border-zinc-800 px-4 py-2 font-mono text-[9px] uppercase tracking-widest text-zinc-600 sm:flex">

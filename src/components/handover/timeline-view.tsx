@@ -48,24 +48,53 @@ export type Read = { x: number; t: number; kind: "cursor" | "hover"; m: Monitor;
 const ReadContext = createContext<Read[]>([]);
 const useReads = () => useContext(ReadContext);
 
-/** A faint scale mark at the left edge of a lane: its number, on a dark patch so a trace behind it stays readable. */
-function ScaleTick({ y, label, colour = "#a1a1aa" }: { y: number; label: string; colour?: string }) {
+/** Scale numbers stand in the right edge of the gutter, outside the plot: no trace crosses them. A mark is dropped when it would lie closer than 12 px to one kept. */
+export type ScaleMark = { v: number; label: string; colour: string };
+function GutterScale({ lo, hi, marks }: { lo: number; hi: number; marks: ScaleMark[] }) {
+  const [ref, box] = useBox<HTMLDivElement>();
+  const y = (v: number) => 3 + (box.h - 6) * (1 - (v - lo) / Math.max(1e-6, hi - lo));
+  const kept: { y: number; mark: ScaleMark }[] = [];
+  for (const mark of marks) {
+    if (mark.v < lo || mark.v > hi) continue;
+    const at = y(mark.v);
+    if (kept.every((item) => Math.abs(item.y - at) >= 12) && at >= 5 && at <= box.h - 5) kept.push({ y: at, mark });
+  }
   return (
-    <g data-scale-tick={label}>
-      <line x1="0" x2="100%" y1={y} y2={y} stroke={colour} strokeOpacity=".16" strokeDasharray="2 4" />
-      <rect x="1" y={y - 5.5} width={label.length * 5.4 + 4} height="11" fill="#0a0c0d" fillOpacity=".7" />
-      <text x="3" y={y + 3} fontSize="9" fontFamily="ui-monospace, monospace" fill={colour} fillOpacity=".85">{label}</text>
+    <div ref={ref} className="pointer-events-none absolute inset-y-0 right-0 w-8">
+      {box.h > 0 && kept.map((item) => <span key={item.mark.label} data-scale-tick={item.mark.label} className="absolute right-1 font-mono text-[9px] leading-none" style={{ top: item.y - 4.5, color: item.mark.colour }}>{item.mark.label}</span>)}
+    </div>
+  );
+}
+
+/** The usual marks of a lane that fall inside its range; a lane whose range holds none gets two of its own. */
+function marksOf(lo: number, hi: number, usual: number[], colour: string): ScaleMark[] {
+  const span = hi - lo;
+  const fitting = usual.filter((v) => v > lo + span * 0.06 && v < hi - span * 0.04 || v === hi);
+  const values = fitting.length ? fitting : [Math.round(lo + span * 0.25), Math.round(hi - span * 0.25)];
+  return values.map((v) => ({ v, label: String(v), colour }));
+}
+
+/** The value of a lane at a read: a small dark pill at the top edge of the lane, on the side of the cursor that has more room, so it never covers the trace it reads. */
+function ReadPill({ read, width, text, colour, top = 1 }: { read: Read; width: number; text: string; colour: string; top?: number }) {
+  const w = text.length * 6.5 + 10;
+  const x = read.x < width / 2 ? Math.min(width - w - 2, read.x + 5) : Math.max(2, read.x - 5 - w);
+  const y = top + (read.kind === "hover" ? 15 : 0);
+  return (
+    <g data-readout={read.kind}>
+      <rect x={x} y={y} width={w} height="13" rx="2" fill="#0a0c0d" fillOpacity=".94" stroke={colour} strokeOpacity=".7" />
+      <text x={x + 5} y={y + 10} fontSize="11" fontWeight="700" fontFamily="ui-monospace, monospace" fill={colour} fillOpacity={read.kind === "hover" ? 0.85 : 1}>{text}</text>
     </g>
   );
 }
 
-/** The value of a lane at a read: beside the line, in the lane's colour. Left of the line near the right edge. */
-function ReadValue({ read, y, width, height, text, colour }: { read: Read; y: number; width: number; height: number; text: string; colour: string }) {
-  // Before the line, where the lane is not dimmed; after it only near the left edge.
-  const left = read.x > text.length * 6.2 + 30 + 14 || read.x > width - text.length * 6.2 - 14;
-  return (
-    <text data-readout={read.kind} x={left ? read.x - 5 : read.x + 5} y={Math.min(height - 3, Math.max(10, y + 3))} textAnchor={left ? "end" : "start"} fontSize="11" fontWeight="700" fontFamily="ui-monospace, monospace" fill={colour} fillOpacity={read.kind === "hover" ? 0.8 : 1} stroke="#0a0c0d" strokeWidth="3" paintOrder="stroke">{text}</text>
-  );
+/** The range of a line lane, from the data of the whole case. */
+function lineRange(rows: PhysioSample[], field: "hr" | "spo2" | "etco2", minSpan: number, top?: number, floor?: number): [number, number] {
+  const [lo0, hi0] = valueRange(rows.map((row) => row[field]), minSpan);
+  return [floor !== undefined ? Math.min(lo0, floor) : lo0, top !== undefined ? Math.max(hi0, top) : hi0];
+}
+function pressureRange(rows: PhysioSample[]): [number, number] {
+  const [lo0, hi0] = valueRange(rows.flatMap((row) => [row.sys, row.dia, row.nibp_sys, row.nibp_dia]), 60);
+  return [Math.min(lo0, 50), Math.max(hi0, 90)];
 }
 const useAxis = () => useContext(AxisContext) as Axis;
 type Box = { w: number; h: number };
@@ -96,25 +125,19 @@ const gapLimit = (rows: PhysioSample[]) => {
 
 // ---- the lanes -------------------------------------------------------------------------------------------------------
 
-function LineLane({ box, view, rows, field, colour, minSpan, top, floor, ticks }: { box: Box; view: View; rows: PhysioSample[]; field: "hr" | "spo2" | "etco2"; colour: string; minSpan: number; top?: number; floor?: number; ticks: number[] }) {
+function LineLane({ box, view, rows, field, colour, minSpan, top, floor }: { box: Box; view: View; rows: PhysioSample[]; field: "hr" | "spo2" | "etco2"; colour: string; minSpan: number; top?: number; floor?: number }) {
   const ax = useAxis();
   const reads = useReads();
   const drawn = useMemo(() => {
     const seen = windowSamples(rows, view.from, view.to);
-    const [lo0, hi0] = valueRange(rows.map((row) => row[field]), minSpan);
-    const lo = floor !== undefined ? Math.min(lo0, floor) : lo0;
-    const hi = top !== undefined ? Math.max(hi0, top) : hi0;
+    const [lo, hi] = lineRange(rows, field, minSpan, top, floor);
     const y = (value: number) => 3 + (box.h - 6) * (1 - (value - lo) / Math.max(1e-6, hi - lo));
-    return { path: tracePath(seen, field, (t, value) => [ax.x(t), y(value)]), lo, hi, y };
+    return { path: tracePath(seen, field, (t, value) => [ax.x(t), y(value)]) };
   }, [rows, view.from, view.to, ax, box.h, field, minSpan, top, floor]);
-  const fitting = ticks.filter((value) => value > drawn.lo + (drawn.hi - drawn.lo) * 0.06 && value < drawn.hi - (drawn.hi - drawn.lo) * 0.04 || value === drawn.hi);
-  // A lane whose range holds none of the usual marks gets two of its own.
-  const marks = fitting.length ? fitting : [Math.round(drawn.lo + (drawn.hi - drawn.lo) * 0.25), Math.round(drawn.hi - (drawn.hi - drawn.lo) * 0.25)];
   return (
     <svg width={box.w} height={box.h} className="block">
-      {marks.slice(0, 3).map((value) => <ScaleTick key={value} y={drawn.y(value)} label={String(value)} colour={colour} />)}
       <path d={drawn.path} fill="none" stroke={colour} strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" data-trace={field} />
-      {reads.map((read) => (read.m[field] !== null ? <ReadValue key={read.kind} read={read} y={drawn.y(read.m[field] as number)} width={box.w} height={box.h} text={String(read.m[field])} colour={colour} /> : null))}
+      {reads.map((read) => (read.m[field] !== null ? <ReadPill key={read.kind} read={read} width={box.w} text={String(read.m[field])} colour={colour} /> : null))}
     </svg>
   );
 }
@@ -125,9 +148,7 @@ function PressureLane({ box, view, pack, rows }: { box: Box; view: View; pack: C
   const { from, to } = view;
   const drawn = useMemo(() => {
     const seen = windowSamples(rows, from, to);
-    const [lo0, hi0] = valueRange(rows.flatMap((row) => [row.sys, row.dia, row.nibp_sys, row.nibp_dia]), 60);
-    const lo = Math.min(lo0, 50);
-    const hi = Math.max(hi0, 90);
+    const [lo, hi] = pressureRange(rows);
     const x = (t: number) => ax.x(t);
     const y = (value: number) => 3 + (box.h - 6) * (1 - (value - lo) / Math.max(1e-6, hi - lo));
     const limit = gapLimit(rows);
@@ -162,8 +183,6 @@ function PressureLane({ box, view, pack, rows }: { box: Box; view: View; pack: C
     <svg width={box.w} height={box.h} className="block" data-pressure>
       {drawn.under.map((item, i) => <rect key={i} x={item.x0} y="0" width={Math.max(1, item.x1 - item.x0)} height={box.h} fill="#ef4444" fillOpacity=".2" data-under-65 />)}
       <line x1="0" x2={box.w} y1={drawn.y65} y2={drawn.y65} stroke="#ef4444" strokeOpacity=".7" strokeDasharray="4 3" strokeWidth="1" />
-      {[50, 100, 150].filter((value) => value > drawn.lo + (drawn.hi - drawn.lo) * 0.05 && value < drawn.hi - (drawn.hi - drawn.lo) * 0.04 && Math.abs(drawn.y(value) - drawn.y65) > 12).map((value) => <ScaleTick key={value} y={drawn.y(value)} label={String(value)} colour="#fca5a5" />)}
-      <ScaleTick y={drawn.y65} label="65" colour="#ef4444" />
       <path d={drawn.band} fill={COLOUR.abp} fillOpacity=".22" />
       <path d={drawn.sys} fill="none" stroke={COLOUR.abp} strokeWidth="1" strokeOpacity=".8" />
       <path d={drawn.dia} fill="none" stroke={COLOUR.abp} strokeWidth="1" strokeOpacity=".8" />
@@ -172,7 +191,7 @@ function PressureLane({ box, view, pack, rows }: { box: Box; view: View; pack: C
         const sys = read.m.sys ?? read.m.cuff?.sys ?? null;
         const dia = read.m.dia ?? read.m.cuff?.dia ?? null;
         const map = read.m.map ?? read.m.cuff?.map ?? null;
-        return sys !== null && dia !== null ? <ReadValue key={read.kind} read={read} y={drawn.y(sys)} width={box.w} height={box.h} text={`${sys}/${dia}${map !== null ? ` (${map})` : ""}`} colour="#fecaca" /> : null;
+        return sys !== null && dia !== null ? <ReadPill key={read.kind} read={read} width={box.w} text={`${sys}/${dia}${map !== null ? ` (${map})` : ""}`} colour="#fecaca" /> : null;
       })}
       {drawn.cuffs.map((item) => (
         <g key={item.t} stroke="#fca5a5" fill="#fca5a5" data-cuff={item.t}>
@@ -236,7 +255,7 @@ function VentLane({ box, view, pack }: { box: Box; view: View; pack: CasePack })
       ))}
       <path d={drawn.peep} fill="none" stroke={COLOUR.peep} strokeWidth="1.3" data-trace="peep" />
       <path d={drawn.fio2} fill="none" stroke={COLOUR.fio2} strokeWidth="1.5" data-trace="fio2" />
-      {reads.map((read) => (read.mode || read.fio2 !== null ? <ReadValue key={read.kind} read={read} y={drawn.bandH + 12} width={box.w} height={box.h} text={[read.mode, read.fio2 !== null ? `FiO₂ ${read.fio2} %` : ""].filter(Boolean).join(" ")} colour={COLOUR.fio2} /> : null))}
+      {reads.map((read) => (read.mode || read.fio2 !== null ? <ReadPill key={read.kind} read={read} width={box.w} top={drawn.bandH + 1} text={[read.mode, read.fio2 !== null ? `FiO₂ ${read.fio2} %` : ""].filter(Boolean).join(" ")} colour={COLOUR.fio2} /> : null))}
     </svg>
   );
 }
@@ -262,7 +281,8 @@ function GivenLane({ box, view, marks, onSeek }: { box: Box; view: View; marks: 
   const ax = useAxis();
   const stamp = useStamp();
   const shown = marks.filter((mark) => mark.t >= view.from && mark.t <= view.to);
-  const xs = shown.map((mark) => ax.x(mark.t));
+  // The first and the last glyph are inset by half a glyph: none is cut at an edge of the lane.
+  const xs = shown.map((mark) => Math.min(box.w - 7, Math.max(7, ax.x(mark.t))));
   const rowCount = box.h >= 34 ? 3 : box.h >= 24 ? 2 : 1;
   const places = fan(xs, rowCount);
   const rowH = (box.h - 4) / rowCount;
@@ -369,7 +389,7 @@ export type TimelineProps = {
 };
 
 /** A lane: its name in the fixed column on the left, its drawing to the right. Both columns take the same height. */
-type LaneSpec = { id: string; label: string; unit?: string; weight: number; min: number; draw: (box: Box) => ReactNode };
+type LaneSpec = { id: string; label: string; unit?: string; weight: number; min: number; draw: (box: Box) => ReactNode; scale?: { lo: number; hi: number; marks: ScaleMark[] } };
 
 function PlotLane({ spec }: { spec: LaneSpec }) {
   const [ref, box] = useBox<HTMLDivElement>();
@@ -399,10 +419,13 @@ export function TimelineView({ pack, bloodMarks, samples, domain, jumps, cursor,
   const x = (t: number) => ax.x(t);
 
   const lanes: LaneSpec[] = [];
-  if (channels.pressure || channels.cuff) lanes.push({ id: "pressure", label: "Pressure", unit: "mmHg", weight: 3, min: 72, draw: (box) => <PressureLane box={box} view={view} pack={pack} rows={rows} /> });
-  if (channels.hr) lanes.push({ id: "hr", label: "Heart rate", unit: "/min", weight: 1.4, min: 36, draw: (box) => <LineLane box={box} view={view} rows={rows} field="hr" colour={COLOUR.hr} minSpan={30} ticks={[50, 100]} /> });
-  if (channels.spo2) lanes.push({ id: "spo2", label: "SpO₂", unit: "%", weight: 1.2, min: 36, draw: (box) => <LineLane box={box} view={view} rows={rows} field="spo2" colour={COLOUR.spo2} minSpan={8} top={100} ticks={[90, 100]} /> });
-  if (channels.etco2) lanes.push({ id: "etco2", label: "EtCO₂", unit: "mmHg", weight: 1.2, min: 36, draw: (box) => <LineLane box={box} view={view} rows={rows} field="etco2" colour={COLOUR.etco2} minSpan={20} ticks={[20, 40]} /> });
+  if (channels.pressure || channels.cuff) {
+    const [lo, hi] = pressureRange(rows);
+    lanes.push({ id: "pressure", label: "Pressure", unit: "mmHg", weight: 3, min: 72, draw: (box) => <PressureLane box={box} view={view} pack={pack} rows={rows} />, scale: { lo, hi, marks: [{ v: 65, label: "65", colour: "#ef4444" }, ...marksOf(lo, hi, [100, 150, 50], "#fca5a5")] } });
+  }
+  if (channels.hr) { const [lo, hi] = lineRange(rows, "hr", 30); lanes.push({ id: "hr", label: "Heart rate", unit: "/min", weight: 1.4, min: 36, draw: (box) => <LineLane box={box} view={view} rows={rows} field="hr" colour={COLOUR.hr} minSpan={30} />, scale: { lo, hi, marks: marksOf(lo, hi, [100, 50], COLOUR.hr) } }); }
+  if (channels.spo2) { const [lo, hi] = lineRange(rows, "spo2", 8, 100); lanes.push({ id: "spo2", label: "SpO₂", unit: "%", weight: 1.2, min: 36, draw: (box) => <LineLane box={box} view={view} rows={rows} field="spo2" colour={COLOUR.spo2} minSpan={8} top={100} />, scale: { lo, hi, marks: marksOf(lo, hi, [100, 90], COLOUR.spo2) } }); }
+  if (channels.etco2) { const [lo, hi] = lineRange(rows, "etco2", 20); lanes.push({ id: "etco2", label: "EtCO₂", unit: "mmHg", weight: 1.2, min: 36, draw: (box) => <LineLane box={box} view={view} rows={rows} field="etco2" colour={COLOUR.etco2} minSpan={20} />, scale: { lo, hi, marks: marksOf(lo, hi, [40, 20], COLOUR.etco2) } }); }
   if (hasVentilator(pack.physio)) lanes.push({ id: "vent", label: "Ventilator", weight: 1.9, min: 28, draw: (box) => <VentLane box={box} view={view} pack={pack} /> });
   if (given.some((mark) => inView(mark.t))) lanes.push({ id: "given", label: "Given and lost", weight: 1.3, min: 22, draw: (box) => <GivenLane box={box} view={view} marks={given} onSeek={onCursor} /> });
   const alarms = pack.alarms.filter((alarm) => alarm.t_start >= domain.from && alarm.t_start <= domain.to);
@@ -448,7 +471,7 @@ export function TimelineView({ pack, bloodMarks, samples, domain, jumps, cursor,
   return (
     <AxisContext.Provider value={ax}>
     <ReadContext.Provider value={reads}>
-    <section data-zone="timeline" data-scale={scale} className="flex flex-1 basis-0 flex-col overflow-hidden border border-zinc-700 bg-[#0a0c0d] text-zinc-200" style={{ minHeight: "max(45dvh, 362px)" }}>
+    <section data-zone="timeline" data-scale={scale} className="flex flex-1 basis-0 flex-col overflow-hidden border border-zinc-700 bg-[#0a0c0d] text-zinc-200" style={{ minHeight: `max(45dvh, ${25 + PHASE_H + AXIS_H + lanes.reduce((sum, lane) => sum + lane.min + 1, 0) + 4}px)` }}>
       <div className="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-zinc-800 px-2 py-px" data-timeline-bar>
         <span className="mr-1 font-mono text-[9px] font-bold uppercase tracking-[0.14em] text-zinc-500">Timeline</span>
         {jumps.map((jump) => (
@@ -469,8 +492,9 @@ export function TimelineView({ pack, bloodMarks, samples, domain, jumps, cursor,
           <div style={{ height: PHASE_H }} className="flex shrink-0 items-center px-2 font-mono text-[9px] font-bold uppercase tracking-wider text-zinc-500">Phase</div>
           <div style={{ height: AXIS_H }} className="flex shrink-0 items-center px-2 font-mono text-[9px] font-bold uppercase tracking-wider text-zinc-500">Clock</div>
           {lanes.map((lane) => (
-            <div key={lane.id} data-lane-label={lane.id} className="flex min-h-0 items-center gap-1 overflow-hidden whitespace-nowrap border-t border-zinc-800/80 px-2 text-[10px] font-semibold leading-none text-zinc-300" style={{ flex: `${lane.weight} 1 0`, minHeight: lane.min }}>
+            <div key={lane.id} data-lane-label={lane.id} className="relative flex min-h-0 items-center gap-1 overflow-hidden whitespace-nowrap border-t border-zinc-800/80 px-2 text-[10px] font-semibold leading-none text-zinc-300" style={{ flex: `${lane.weight} 1 0`, minHeight: lane.min }}>
               <span>{lane.label}</span>{lane.unit && <span className="font-normal text-zinc-500">{lane.unit}</span>}
+              {lane.scale && <GutterScale lo={lane.scale.lo} hi={lane.scale.hi} marks={lane.scale.marks} />}
             </div>
           ))}
         </div>
