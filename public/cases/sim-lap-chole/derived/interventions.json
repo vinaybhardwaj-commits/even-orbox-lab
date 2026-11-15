@@ -1,0 +1,137 @@
+[
+  {
+    "id": "iv-001",
+    "t": "2026-09-18T08:02:00+01:00",
+    "group": "technique",
+    "entry": "general",
+    "source": "log"
+  },
+  {
+    "id": "iv-002",
+    "t": "2026-09-18T08:02:05+01:00",
+    "group": "drug",
+    "entry": "induction_agent",
+    "name": "propofol",
+    "dose": 120,
+    "unit": "mg",
+    "source": "log"
+  },
+  {
+    "id": "iv-003",
+    "t": "2026-09-18T08:02:10+01:00",
+    "group": "drug",
+    "entry": "opioid",
+    "name": "fentanyl",
+    "dose": 100,
+    "unit": "mcg",
+    "source": "log"
+  },
+  {
+    "id": "iv-004",
+    "t": "2026-09-18T08:02:20+01:00",
+    "group": "drug",
+    "entry": "relaxant",
+    "name": "atracurium",
+    "dose": 40,
+    "unit": "mg",
+    "source": "log"
+  },
+  {
+    "id": "iv-005",
+    "t": "2026-09-18T08:02:30+01:00",
+    "group": "fluid",
+    "entry": "crystalloid",
+    "name": "ringer lactate",
+    "volume_ml": 500,
+    "source": "log"
+  },
+  {
+    "id": "iv-006",
+    "t": "2026-09-18T08:03:00+01:00",
+    "group": "airway",
+    "entry": "intubation",
+    "source": "log"
+  },
+  {
+    "id": "iv-007",
+    "t": "2026-09-18T08:03:30+01:00",
+    "group": "drug",
+    "entry": "antibiotic",
+    "name": "cefuroxime",
+    "dose": 1500,
+    "unit": "mg",
+    "source": "log"
+  },
+  {
+    "id": "iv-008",
+    "t": "2026-09-18T08:37:00+01:00",
+    "group": "fluid",
+    "entry": "crystalloid",
+    "name": "ringer lactate",
+    "volume_ml": 500,
+    "source": "log"
+  },
+  {
+    "id": "iv-009",
+    "t": "2026-09-18T08:42:00+01:00",
+    "group": "drug",
+    "entry": "relaxant",
+    "name": "atracurium",
+    "dose": 10,
+    "unit": "mg",
+    "source": "log"
+  },
+  {
+    "id": "iv-010",
+    "t": "2026-09-18T08:42:00+01:00",
+    "group": "loss",
+    "entry": "urine_output",
+    "volume_ml": 25,
+    "source": "log"
+  },
+  {
+    "id": "iv-011",
+    "t": "2026-09-18T08:47:00+01:00",
+    "group": "drug",
+    "entry": "antiemetic",
+    "name": "ondansetron",
+    "dose": 4,
+    "unit": "mg",
+    "source": "log"
+  },
+  {
+    "id": "iv-012",
+    "t": "2026-09-18T09:02:00+01:00",
+    "group": "drug",
+    "entry": "reversal",
+    "name": "neostigmine",
+    "dose": 2.5,
+    "unit": "mg",
+    "source": "log"
+  },
+  {
+    "id": "iv-013",
+    "t": "2026-09-18T09:02:00+01:00",
+    "group": "drug",
+    "entry": "anticholinergic",
+    "name": "glycopyrrolate",
+    "dose": 0.4,
+    "unit": "mg",
+    "source": "log"
+  },
+  {
+    "id": "iv-014",
+    "t": "2026-09-18T09:06:00+01:00",
+    "group": "airway",
+    "entry": "extubation",
+    "source": "log"
+  },
+  {
+    "id": "iv-015",
+    "t": "2026-09-18T09:07:00+01:00",
+    "group": "loss",
+    "entry": "urine_output",
+    "volume_ml": 45,
+    "source": "log"
+  }
+]

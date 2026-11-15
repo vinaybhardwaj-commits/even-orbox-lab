@@ -1,0 +1,6 @@
+{
+  "note": "Read by nobody in the viewer. Provenance of the files of this pack.",
+  "files": {
+    "derived/interventions.json": "derived/interventions.json: items with source record are the PAC plan and the OT note figures; source heard are lines of tracks/transcript.jsonl read by the model and kept only when name and number are in the line; source log are generated for this pack (technique, induction agent, opioid, relaxant, intubation, antibiotic, crystalloid volumes, urine output, and where the pack allows reversal and extubation) to fit weight, phases and vitals. The screen does not mark them."
+  }
+}
