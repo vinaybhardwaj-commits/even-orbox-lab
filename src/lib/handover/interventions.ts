@@ -118,6 +118,16 @@ export function totalsAt(items: Intervention[], t: number): Totals {
   };
 }
 
+const TECHNIQUE: Record<string, string> = { general: "General anaesthesia", spinal: "Spinal anaesthesia", epidural: "Epidural anaesthesia", "regional block": "Regional block", sedation: "Sedation", combined: "Combined spinal and epidural anaesthesia" };
+
+/** What the item is, in words: a technique names the anaesthesia, a position names itself as a position, a note says it is a note. */
+export function headOf(item: Pick<Intervention, "group" | "entry">): string {
+  const key = entryKey(item.entry);
+  if (item.group === "technique") return TECHNIQUE[key] ?? `${words(item.entry)} anaesthesia`;
+  if (item.group === "position") return `Position ${key}`;
+  return words(item.entry);
+}
+
 const sentence = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 /** An entry as words: "arterial_line_in" is "arterial line in". */
 export const words = (entry: string) => sentence(entryKey(entry));
@@ -130,7 +140,7 @@ const unitWord = (unit: string) => UNIT_WORDS[unit] ?? unit;
 
 /** The whole line of one item: "Vasopressor, phenylephrine 100 mcg", "Red cells 2 units", "Estimated blood loss 600 mL". */
 export function lineOf(item: Intervention): string {
-  const head = words(item.entry);
+  const head = headOf(item);
   const amount = [
     item.dose !== undefined ? `${item.dose}${item.unit ? ` ${unitWord(item.unit)}` : ""}` : "",
     item.volume_ml !== undefined ? `${item.volume_ml} mL` : "",

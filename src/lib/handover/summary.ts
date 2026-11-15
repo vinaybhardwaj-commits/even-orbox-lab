@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import * as answer from "@/lib/note-agent/answer";
 import { checkedSentences, isSummaryText, SUMMARY_CODE, SUMMARY_RULES } from "@/lib/summary-rules";
+import { refusal } from "./summary-guard";
 
 // The role summary: at most four sentences, written by the model from the zone facts. Every figure in it must be a figure of the facts.
 
@@ -28,11 +29,19 @@ const noSemicolon = (sentence: string): string[] => {
 };
 
 /** The sentences of the model text that pass: one to four, words only, short, active, no hedge word, no semicolon, every figure one of the facts' figures, no zero. */
-export const checkSummary = (raw: string, facts: unknown): string[] => checkedSentences(raw, JSON.stringify(facts), 12).flatMap(noSemicolon).slice(0, MAX_SENTENCES);
+export const checkSummary = (raw: string, facts: unknown): string[] => {
+  const kept = checkedSentences(raw, JSON.stringify(facts), 12).flatMap(noSemicolon).slice(0, MAX_SENTENCES);
+  const fired = (facts as { watch_and_plan?: { warning_lines?: unknown } } | null)?.watch_and_plan?.warning_lines;
+  // A summary that talks of a missing value, of the record, or gives an instruction no fired warning line gave is refused as a whole: the screen then reads the rule summary.
+  return refusal(kept, Array.isArray(fired) ? fired.filter((line): line is string => typeof line === "string") : []) === null ? kept : [];
+};
 
 const SYSTEM = [
   "You speak a handover from one anaesthetist to the next doctor, from a JSON of facts about one operation, as of one moment.",
-  "Write four short sentences at most, in this order: 1 the patient and the operation. 2 airway and breathing. 3 circulation, blood loss and what was given. 4 what to watch and the plan.",
+  "Speak as a doctor speaks to the next doctor: four sentences at most, in this order, numbers only where they matter, no list of settings.",
+  "In theatre: 1 '<age>-year-old <man or woman>, <operation>, <N> minutes on the table.' 2 'On the ventilator, <mode>, FiO₂ <n> %, EtCO₂ <n>.' 3 'MAP <now> now, lowest <n> at <HH:MM>, blood loss <n> mL, <n> units of red cells given.' 4 '<what to watch>, for <destination>.'",
+  "After theatre: 1 '<age>-year-old <man or woman>, <operation> on <date>, now in <ward and bed>.' 2 'Off the ventilator since <HH:MM>.' 3 'Lowest MAP <n> at <HH:MM>, blood loss <n> mL, <n> units of red cells.' 4 '<what to watch>.' State no ventilator value after theatre.",
+  "Leave out every part the facts do not hold, with its words. Do not copy the pattern when a fact is missing; do not invent one. Never say that a value is missing, none, unknown or not available, and never mention the record. Give no instruction and no advice except the sentences of warning_lines, word for word; when warning_lines is not in the facts, give none.",
   "Plain words, active voice (the doer is the subject), at most 20 words each. One fact per sentence. No semicolon.",
   "Use only facts in the JSON. State every figure with its unit and time exactly as the JSON gives it. Times are clock times such as 19:22, written as given. Never add a figure, a name or a diagnosis, and never write zero.",
   "Write the lowest pressure as: Lowest MAP (5-minute median) 64.5 mmHg at 19:22. Write the chance of unplanned ICU admission in its own sentence, never in a sentence with the Surgical Apgar Score.",
@@ -40,7 +49,7 @@ const SYSTEM = [
   "Speak about the patient only. Never write about the record, the data, the export, the pack or what is missing.",
   "Never write: may, might, possibly, consider, appears, suggests. Skip a fact the JSON does not hold, and skip its sentence. Never write zero for a missing value.",
   "Reader anaesthetist: lead each part with what the next anaesthetist must do. Reader intensivist: lead each part with what the patient needs in the ICU in the first hour.",
-  "When the facts hold no ventilator values, state none. Output the sentences only, as plain text.",
+  "Output the sentences only, as plain text.",
 ].join(" ");
 
 async function ask(prompt: string, signal: AbortSignal): Promise<string | null> {
@@ -62,7 +71,7 @@ export async function summaryFor(caseId: string, reader: Reader, facts: unknown)
   try {
     const held = JSON.parse(await readFile(file, "utf8")) as { sentences?: unknown; code?: unknown; rules?: unknown };
     // A stored summary counts only when this code and these rules wrote it, and it is words.
-    if (held.code === SUMMARY_CODE && held.rules === SUMMARY_RULES && isSummaryText(held.sentences)) return held.sentences;
+    if (held.code === SUMMARY_CODE && held.rules === SUMMARY_RULES && isSummaryText(held.sentences) && checkSummary(held.sentences.join(" "), facts).length === held.sentences.length) return held.sentences;
   } catch { /* not cached */ }
   if (!answer.modelRoute()) return [];
   const controller = new AbortController();

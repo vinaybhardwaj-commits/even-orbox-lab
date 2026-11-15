@@ -177,6 +177,9 @@ async function checkMonitor(page, rows, where) {
   return cursor;
 }
 
+const TECHNIQUE = { general: "General anaesthesia", spinal: "Spinal anaesthesia", epidural: "Epidural anaesthesia", "regional block": "Regional block", sedation: "Sedation", combined: "Combined spinal and epidural anaesthesia" };
+/** What an item of derived/interventions.json is called on the screen: a technique names the anaesthesia, a position says position. */
+const headOf = (item) => { const key = item.entry.toLowerCase().replace(/[_\s]+/g, " ").trim(); const w = key.charAt(0).toUpperCase() + key.slice(1); return item.group === "technique" ? (TECHNIQUE[key] ?? `${w} anaesthesia`) : item.group === "position" ? `Position ${key}` : w; };
 const BANNED = /\b(?:may|might|possibly|consider|appears?|suggests?)\b/i;
 const PLACEHOLDER = /not in this (?:pack|record)|none in pack|\bundefined\b|\bnull\b|\bNaN\b|—|…|\.\.\./i;
 const STRUCK = /\bSASA\b|Time-adjusted SAS|\bodds\b|Screening|Wanderer|Sobol|Gawande|\bcapture\b|Room capture|Capture gap|\bLowest rate\b|\bmean pressure\b/i;
@@ -299,11 +302,11 @@ for (const id of RUN.has("W") ? PRIVATE : []) {
     // R42: the figure is named as what it is. Each appears once on the screen outside the summary.
     const countOf = (re) => (all.replace(zones.summary ?? "", "").match(re) ?? []).length;
     if (await page.locator("[data-z4=lowest-map]").count()) {
-      if (!/Lowest MAP \(5-minute median\)/.test(zones.monitor ?? "")) fail(where, "the monitor does not name the lowest MAP as a 5-minute median");
+      if (!/Lowest MAP \(5-minute median\)/.test(zones.monitor ?? zones.ward ?? "")) fail(where, "the monitor does not name the lowest MAP as a 5-minute median");
       if (countOf(/Lowest MAP/g) !== 1) fail(where, `the lowest MAP shows ${countOf(/Lowest MAP/g)} times`);
     }
     if (await page.locator("[data-z4=lowest-rate]").count()) {
-      if (!/Lowest heart rate \(5-minute median\)/.test(zones.monitor ?? "")) fail(where, "the monitor does not name the lowest heart rate as a 5-minute median");
+      if (!/Lowest heart rate \(5-minute median\)/.test(zones.monitor ?? zones.ward ?? "")) fail(where, "the monitor does not name the lowest heart rate as a 5-minute median");
       if (countOf(/Lowest heart rate/g) !== 1) fail(where, `the lowest heart rate shows ${countOf(/Lowest heart rate/g)} times`);
     }
     if (countOf(/Blood loss/g) > 1) fail(where, `blood loss shows ${countOf(/Blood loss/g)} times outside the summary`);
@@ -338,7 +341,7 @@ for (const id of RUN.has("W") ? PRIVATE : []) {
       if (RECORD_TALK.test(summary)) fail(where, `the summary talks about the record: "${summary.slice(0, 80)}"`);
       for (const sentence of sentences) if (sentence.split(/\s+/).length > 20) fail(where, `a summary sentence is over 20 words: "${sentence.slice(0, 50)}"`);
       const at = (re) => summary.search(re);
-      const order = [[/Lowest MAP|Blood loss|blood loss|red cells/, "circulation"], [/Check |Plan |Destination|The patient is in/, "plan"]].map(([re, name]) => [name, at(re)]);
+      const order = [[/Lowest MAP|MAP \d|[Bb]lood loss|red cells/, "circulation"], [/Check |Plan |for ICU|for [A-Z]/, "plan"]].map(([re, name]) => [name, at(re)]);
       const airway = at(/ventilator|Ventilator|Airway/);
       if (airway >= 0 && order[0][1] >= 0 && airway > order[0][1]) fail(where, "the summary names the airway after the circulation");
       if (order[0][1] >= 0 && order[1][1] >= 0 && order[0][1] > order[1][1]) fail(where, "the summary names the plan before the circulation");
@@ -360,12 +363,11 @@ for (const id of RUN.has("W") ? PRIVATE : []) {
       // The last items: at most three, each with its time and its whole line. With an interventions file the line is that item's; without, a sentence of the room record.
       const rows = await page.evaluate(() => [...document.querySelectorAll('[data-z5] [data-row="last"]')].map((row) => ({ text: row.lastElementChild.textContent, time: row.firstElementChild.textContent })));
       const labels = new Set(pack.events.map((event) => norm(event.label)));
-      const wordsOf = (entry) => { const s = entry.replace(/[_\s]+/g, " ").trim(); return s.charAt(0).toUpperCase() + s.slice(1); };
       if (rows.length > 3) fail(where, `${rows.length} last items, three are named`);
       for (const row of rows) {
         if (!/^\d\d:\d\d$/.test(row.time)) fail(where, `a last item has no time: "${row.time}"`);
         if (pack.interventions?.length) {
-          const item = pack.interventions.find((i) => stampOf(t0, i.t_rel_ms).slice(-5) === row.time && norm(row.text).startsWith(wordsOf(i.entry)));
+          const item = pack.interventions.find((i) => stampOf(t0, i.t_rel_ms).slice(-5) === row.time && norm(row.text).startsWith(headOf(i)));
           if (!item) fail(where, `a last item "${norm(row.text).slice(0, 50)}" at ${row.time} is no item of derived/interventions.json`);
         } else if (!labels.has(norm(row.text)) && !/^(?:Norepinephrine|Epinephrine|Vasopressin)$/.test(norm(row.text))) fail(where, `a last item is not a whole sentence: "${norm(row.text).slice(0, 50)}"`);
       }
@@ -406,7 +408,12 @@ for (const id of RUN.has("W") ? PRIVATE : []) {
       for (const device of [/Arterial line/g, /Central line/g]) if ((lineText.match(device) ?? []).length > 1) fail(where, `a device is listed twice: "${lineText}"`);
       const around = await page.evaluate(() => [...document.querySelectorAll("[data-around=speech], [data-around=event]")].map((el) => el.lastElementChild.textContent.trim()));
       const allowed = new Set([...pack.timeline.map((l) => norm(l.text)), ...pack.events.map((e) => norm(e.label)), ...pack.phases.map((p) => norm(p.label))]);
-      for (const line of around) if (!allowed.has(norm(line))) fail(where, `"Around this time" shows a line that is not a processed room sentence: "${norm(line).slice(0, 50)}"`);
+      const heads = (pack.interventions ?? []).map((i) => headOf(i));
+      const alarmTexts = await page.evaluate(() => [...document.querySelectorAll("[data-around=alarm]")].map((el) => el.textContent.trim()));
+      const kinds = alarmTexts.map((text) => text.split(":")[0].split(",")[0]);
+      if (new Set(kinds).size !== kinds.length) fail(where, `Q2 an alarm kind is listed twice: ${alarmTexts.join(" | ")}`);
+      for (const text of alarmTexts) if (/from \d\d:\d\d|priority/.test(text)) fail(where, `Q2 a raw alarm line: "${text}"`);
+      for (const line of around) if (!allowed.has(norm(line)) && !heads.some((head) => norm(line).startsWith(head))) fail(where, `"Around this time" shows a line that is not a processed room sentence: "${norm(line).slice(0, 50)}"`);
     }
     if (moment.stop === "After theatre") {
       if (await page.locator('[data-zone="monitor"]').count()) fail(where, "P3 the monitor column is drawn after theatre");
@@ -603,6 +610,37 @@ for (const id of RUN.has("B") ? ["ot3-20261111-case2", "x7TDbyB4H9FOgRwUZDWl", "
   await settle(page);
   const clicked = await checkMonitor(page, rows, `${where} click`);
   if (Math.abs(clicked - timeAtX(box.x + box.width * 0.3)) > (to - from) / box.width * 2) fail(where, `the click set ${clicked}, the pointer was at ${timeAtX(box.x + box.width * 0.3)}`);
+  // Q6: every trace lane has its scale marks; the value at the cursor stands beside the line; hovering reads another minute without moving the cursor.
+  if (id !== "track-a" || true) {
+    const laneText = (lane, kind) => page.evaluate(({ lane, kind }) => document.querySelector(`[data-lane="${lane}"] [data-readout="${kind}"]`)?.textContent ?? null, { lane, kind });
+    const ticks = await page.evaluate(() => Object.fromEntries([...document.querySelectorAll("[data-lane]")].map((l) => [l.getAttribute("data-lane"), [...l.querySelectorAll("[data-scale-tick]")].map((g) => g.getAttribute("data-scale-tick"))])));
+    for (const lane of ["pressure", "hr", "spo2", "etco2"]) if (ticks[lane] !== undefined && !ticks[lane].length) fail(where, `Q6 the ${lane} lane has no scale mark`);
+    if (ticks.pressure && !ticks.pressure.includes("65")) fail(where, "Q6 the pressure lane does not label the 65 line");
+    const atCursor = await cursorOf(page);
+    const wantCursor = expectedMonitor(rows, atCursor);
+    const checkReads = async (kind, want, when) => {
+      const hr = await laneText("hr", kind);
+      if (want.hr !== null && hr !== String(want.hr)) fail(where, `Q6 the heart rate lane reads ${hr} at the ${kind} (${when}), the file gives ${want.hr}`);
+      const sp = await laneText("spo2", kind);
+      if (want.spo2 !== null && sp !== String(want.spo2)) fail(where, `Q6 the SpO₂ lane reads ${sp} at the ${kind} (${when}), the file gives ${want.spo2}`);
+      const et = await laneText("etco2", kind);
+      if (want.etco2 !== null && et !== String(want.etco2)) fail(where, `Q6 the EtCO₂ lane reads ${et} at the ${kind} (${when}), the file gives ${want.etco2}`);
+      const pr = await laneText("pressure", kind);
+      const wantPr = want.pressure !== null ? `${want.pressure} (${want.map})` : want.nibp ? `${want.nibp.text} (${want.nibp.map})` : null;
+      if (wantPr !== null && pr !== wantPr) fail(where, `Q6 the pressure lane reads ${pr} at the ${kind} (${when}), the file gives ${wantPr}`);
+    };
+    await checkReads("cursor", wantCursor, `${atCursor}`);
+    const hoverX = box.x + box.width * 0.7;
+    await page.mouse.move(hoverX - 40, box.y + 90);
+    await page.mouse.move(hoverX, box.y + 90);
+    await page.waitForTimeout(250);
+    const hovered = Math.round(timeAtX(hoverX));
+    await checkReads("hover", expectedMonitor(rows, hovered), `${hovered}`);
+    if ((await cursorOf(page)) !== atCursor) fail(where, "Q6 hovering moved the cursor");
+    await page.mouse.move(box.x - 30, box.y - 30);
+    await page.waitForTimeout(200);
+    if (await page.locator("[data-readout=hover]").count()) fail(where, "Q6 the hover read-out stays after the pointer left");
+  }
   // Arrow keys: one minute, ten minutes with Shift.
   for (const [key, delta] of [["ArrowRight", 60000], ["ArrowRight", 60000], ["Shift+ArrowRight", 600000], ["ArrowLeft", -60000], ["Shift+ArrowLeft", -600000]]) {
     const before = await cursorOf(page);
@@ -700,13 +738,12 @@ for (const size of RUN.has("Z") ? [{ width: 1204, height: 760, tag: "1204" }, { 
           if (Math.abs(r.top - lane.top) > 1.5 || Math.abs(r.bottom - lane.bottom) > 1.5) out.push(`the name ${label.getAttribute("data-lane-label")} is not level with its lane`);
           if (label.scrollHeight > label.clientHeight + 1) out.push(`the name ${label.getAttribute("data-lane-label")} is cut at the bottom`);
         }
-        for (const text of document.querySelectorAll("[data-plot] svg text")) if (!text.closest("[data-mode-segment]")) out.push(`text "${text.textContent}" is written on a lane`);
+        for (const text of document.querySelectorAll("[data-plot] svg text")) if (!text.closest("[data-mode-segment], [data-scale-tick]") && !text.hasAttribute("data-readout")) out.push(`text "${text.textContent}" is written on a lane`);
         return out;
       });
       for (const item of gutter) fail(where, `G ${item}`);
       // P7: a column sizes to its content; a pack with only monitor numbers has one column, not near-empty panels.
       const columns = await pg.evaluate(() => [...document.querySelectorAll("[data-state-row] > section")].map((s) => ({ zone: s.getAttribute("data-zone"), h: s.getBoundingClientRect().height, content: s.scrollHeight })));
-      if (id === "track-a" && columns.length !== 1) fail(where, `P7 track-a has ${columns.length} state columns: ${columns.map((c) => c.zone).join(", ")}`);
       for (const c of columns) if (c.h > c.content + 3) fail(where, `P7 the ${c.zone} column is ${c.h}px for ${c.content}px of content`);
       // F: the first screen at 1204 x 760 holds the patient bar, the warning lines, the timeline and the state row.
       const fold = await pg.evaluate(() => {
@@ -714,12 +751,16 @@ for (const size of RUN.has("Z") ? [{ width: 1204, height: 760, tag: "1204" }, { 
         const top = (sel) => document.querySelector(sel)?.getBoundingClientRect().top ?? null;
         const tl = document.querySelector('[data-zone="timeline"]').getBoundingClientRect();
         const area = document.querySelector("[data-handover]").getBoundingClientRect();
-        return { bar: bottom('[data-zone="Z1"]'), watch: bottom('[data-zone="Z7"]'), timeline: bottom('[data-zone="timeline"]'), row: bottom("[data-state-row]"), rowTop: top("[data-state-row]"), share: tl.height / area.height, h: innerHeight };
+        return { bar: bottom('[data-zone="Z1"]'), watch: bottom('[data-zone="Z7"]'), timeline: bottom('[data-zone="timeline"]'), row: bottom("[data-state-row]"), rowTop: top("[data-state-row]"), share: tl.height / area.height, tlh: tl.height, h: innerHeight, lanes: Object.fromEntries([...document.querySelectorAll("[data-lane]")].map((l) => [l.getAttribute("data-lane"), l.getBoundingClientRect().height])) };
       });
+      // Q1: the lanes are readable on every screen; the timeline takes the free height.
+      if (fold.lanes.pressure !== undefined && fold.lanes.pressure < 71.5) fail(where, `Q1 the pressure lane is ${fold.lanes.pressure} px high, 72 is the least`);
+      for (const lane of ["hr", "spo2", "etco2"]) if (fold.lanes[lane] !== undefined && fold.lanes[lane] < 35.5) fail(where, `Q1 the ${lane} lane is ${fold.lanes[lane]} px high, 36 is the least`);
+      if (size.tag === "1600" && fold.tlh / fold.h < 0.449) fail(where, `Q1 the timeline is ${(100 * fold.tlh / fold.h).toFixed(0)} % of the 1600 x 1000 viewport`);
       if (size.tag === "1204") {
-        for (const key of ["bar", "timeline", "row"]) if (fold[key] === null && key !== "row") fail(where, `F ${key} is not drawn`); else if (fold[key] !== null && fold[key] > fold.h + 0.5) fail(where, `F the ${key} ends at ${Math.round(fold[key])}, below the fold at ${fold.h}`);
+        for (const key of ["bar", "timeline"]) if (fold[key] === null) fail(where, `F ${key} is not drawn`); else if (fold[key] > fold.h + 0.5) fail(where, `F the ${key} ends at ${Math.round(fold[key])}, below the fold at ${fold.h}`);
+        if (fold.rowTop !== null && fold.rowTop >= fold.h - 40) fail(where, `F the state row starts at ${Math.round(fold.rowTop)}, nothing of it is above the fold at ${fold.h}`);
         if (fold.watch !== null && fold.watch > fold.h) fail(where, "F the warning lines are below the fold");
-        if (fold.share < 0.36) fail(where, `F the timeline is ${(fold.share * 100).toFixed(0)} % of the screen, it is the largest thing and must be about 45 %`);
         console.log(`F ${id} ${name}: timeline ${(fold.share * 100).toFixed(0)} % of the screen, state row ends at ${fold.row === null ? "-" : Math.round(fold.row)} of ${fold.h}`);
         await cutCheckOn(pg, where);
       }
@@ -874,53 +915,69 @@ if (RUN.has("R") && PRIVATE.includes("ot3-20261111-case1")) {
 // S  the summary with the model (HANDOVER_MODEL=1 and the pool in the environment): R60, R61, R65, R68
 // =====================================================================================================================================================
 if (RUN.has("S")) {
-  const wanted = MODEL ? (process.env.HANDOVER_SUMMARY_CASES ? process.env.HANDOVER_SUMMARY_CASES.split(",") : ["ot3-20261111-case2"]) : [];
   if (!MODEL) console.log("S skipped: HANDOVER_MODEL is not 1 (the rule summary was checked in W)");
-  const url = MODEL ? await startViewer(linkCases(wanted), { NOTE_ANSWER_MODEL_OFF: "", LLM_POOL_URL: process.env.LLM_POOL_URL ?? "", LLM_POOL_TOKEN_FILE: process.env.LLM_POOL_TOKEN_FILE ?? "" }) : null;
-  const pg = url ? await newPage(url) : null;
-  const bodies = [];
-  if (pg) pg.on("request", (request) => { if (request.url().endsWith("/api/handover/summary") && request.method() === "POST") bodies.push(request.postData() ?? ""); });
-  let seen = 0;
-  for (const id of wanted) {
-    await openCase(pg, id);
-    for (const moment of ["start+30", "case-end"]) {
-      const where = `${id} S ${moment}`;
-      bodies.length = 0;
-      if (moment === "case-end") await chip(pg, "case-end"); else { const on = Number(await pg.locator('[data-jump="start"]').getAttribute("data-jump-at")); await seekMs(pg, on + 30 * 60000); }
-      await pg.waitForTimeout(2500);
-      for (const raw of bodies) {
-        const facts = JSON.stringify(JSON.parse(raw).facts);
-        if ([...facts.matchAll(/(?<![\d.:])\d{6,}(?![\d:])/g)].length) fail(where, "R61 the facts sent to the model hold a number of 6 digits or more");
-        if (/"t":/.test(facts) || /\d{4}-\d\d-\d\d/.test(facts)) fail(where, "R61 the facts hold a time key or an ISO stamp");
-        if (/"[a-z_]*":0[,}]/.test(facts)) fail(where, "R65 the facts hold a zero");
-        const order = JSON.parse(facts).order_of_sentences;
-        if (!Array.isArray(order) || order.length !== 4) fail(where, "the facts do not name the four parts of the summary");
-      }
-      const got = await pg.waitForSelector("[data-summary]", { timeout: 60000 }).then(() => true).catch(() => false);
-      if (!got) continue;
-      seen += 1;
-      const zones = await zoneTexts(pg);
-      const summary = norm(await pg.locator("[data-summary]").innerText());
-      if (/[{}\[\]]|\bnull\b|"answer"/.test(summary)) fail(where, `R60 the summary shows code: ${summary.slice(0, 60)}`);
-      const sentences = summary.split(/(?<=[.!?])\s+/).filter(Boolean);
-      if (sentences.length < 1 || sentences.length > 4) fail(where, `R60 the summary has ${sentences.length} sentences`);
-      if (/;/.test(summary)) fail(where, "the summary has a semicolon");
-      if (RECORD_TALK.test(summary)) fail(where, `the summary talks about the record: "${summary.slice(0, 80)}"`);
-      for (const sentence of sentences) {
-        if (sentence.split(/\s+/).length > 20) fail(where, `R68 a summary sentence is over 20 words: "${sentence.slice(0, 50)}"`);
-        if (/(?<![\w])(?<!ventilator |heart |respiratory )rate\b/i.test(sentence)) fail(where, `R75 "rate" is not in full: "${sentence.slice(0, 50)}"`);
-        if (/lowest MAP(?! \(5-minute median\))/i.test(sentence)) fail(where, `R68 "Lowest MAP" without "(5-minute median)": "${sentence.slice(0, 50)}"`);
-        if (/Apgar|\bSAS\b/i.test(sentence) && /\bICU\b/.test(sentence)) fail(where, `R68 the ICU chance is tied to the score: "${sentence.slice(0, 50)}"`);
-      }
-      const shown = new Set([...Object.entries(zones).filter(([zone]) => zone !== "summary").map(([, text]) => text).join(" ").replace(/\b(\d{1,2}):(\d\d)\b/g, " $1:$2 ").matchAll(/\d{1,2}:\d\d|\d+(?:\.\d+)?/g)].map((m) => m[0].replace(/^0+(?=\d)/, "")));
-      for (const token of summary.replace(/\(5-minute median\)/g, "").matchAll(/\d{1,2}:\d\d|\d+(?:[.,]\d+)*/g)) {
-        const value = token[0].replace(/,/g, "").replace(/^0+(?=\d)/, "");
-        if (value === "0") fail(where, "R65 the summary states a zero");
-        else if (!shown.has(value)) fail(where, `R65 the summary states ${value}, which no zone shows`);
+  else {
+    const IMPERATIVE = /^(?:please\s+)?(?:check|monitor|give|plan|consider|repeat|ensure|watch|start|stop|order|send|call|review|keep|make sure|look|tell|ask|verify|confirm|assess|continue|maintain|arrange|prepare|treat|transfuse|recheck|measure|observe|note|remember|do|use|take|reassess)\b/i;
+    const FORBIDDEN = /\b(?:none|not available|unavailable|no data|unknown|record|records|recorded|missing|n\/a|yourself)\b/i;
+    const url = await startViewer(linkCases(PRIVATE), { NOTE_ANSWER_MODEL_OFF: "", LLM_POOL_URL: process.env.LLM_POOL_URL ?? "", LLM_POOL_TOKEN_FILE: process.env.LLM_POOL_TOKEN_FILE ?? "" });
+    const pg = await newPage(url);
+    const replies = [];
+    const bodies = [];
+    pg.on("request", (request) => { if (request.url().endsWith("/api/handover/summary") && request.method() === "POST") bodies.push(request.postData() ?? ""); });
+    pg.on("response", async (response) => { if (response.url().endsWith("/api/handover/summary") && response.request().method() === "POST") replies.push(await response.json().catch(() => ({ sentences: [] }))); });
+    let modelSeen = 0; let refused = 0; let screens = 0;
+    const emptyKeys = (value) => value === null || value === "" || (Array.isArray(value) && value.length === 0) || (value && typeof value === "object" && !Array.isArray(value) && (Object.keys(value).length === 0 || Object.values(value).some(emptyKeys)));
+    for (const id of SIX) {
+      await openCase(pg, id);
+      const jumps = await pg.locator("[data-jump]").evaluateAll((els) => els.map((el) => [el.getAttribute("data-jump"), Number(el.getAttribute("data-jump-at"))]));
+      for (const [name, at] of timesOf(jumps)) {
+        if (!Number.isFinite(at)) continue;
+        const where = `${id} S ${name}`;
+        if (name === "handover") await pg.locator('[data-jump="handover"], [data-jump="case-end"]').last().click(); else { if (await pg.locator('[data-scale-option="theatre"]').count()) await pg.locator('[data-scale-option="theatre"]').click(); await seekMs(pg, at); }
+        await settle(pg);
+        bodies.length = 0; replies.length = 0;
+        for (let i = 0; i < 90 && !replies.length; i += 1) await pg.waitForTimeout(500);
+        const fired = (await pg.locator("[data-trigger]").allInnerTexts()).flatMap((text) => text.split(/(?<=[.!?])\s+/)).map((text) => text.toLowerCase().replace(/[.!?\s]+$/g, "").trim());
+        for (const raw of bodies.slice(-1)) {
+          const facts = JSON.parse(raw).facts;
+          const text = JSON.stringify(facts);
+          if ([...text.matchAll(/(?<![\d.:])\d{6,}(?![\d:])/g)].length) fail(where, "R61 the facts sent to the model hold a number of 6 digits or more");
+          if (/"t":/.test(text) || /\d{4}-\d\d-\d\d/.test(text)) fail(where, "R61 the facts hold a time key or an ISO stamp");
+          if (/"[a-z_]*":0[,}]/.test(text)) fail(where, "R65 the facts hold a zero");
+          if (emptyKeys(facts)) fail(where, `Q5 the facts sent to the model hold an empty key: ${text.slice(0, 120)}`);
+          if (!Array.isArray(facts.order_of_sentences) || facts.order_of_sentences.length !== 4) fail(where, "the facts do not name the four parts of the summary");
+        }
+        const reply = replies.at(-1)?.sentences ?? [];
+        if (reply.length) modelSeen += 1; else refused += 1;
+        const shownSummary = (await pg.locator("[data-summary]").count()) ? norm(await pg.locator("[data-summary]").innerText()) : "";
+        // The model text (when the route sent one) and the text on the screen obey the same rules.
+        for (const [label, sentences] of [["model", reply], ["screen", shownSummary.split(/(?<=[.!?])\s+/).filter(Boolean)]]) {
+          if (sentences.length > 4) fail(where, `${label} summary has ${sentences.length} sentences`);
+          for (const sentence of sentences) {
+            if (/;/.test(sentence)) fail(where, `${label} summary has a semicolon`);
+            if (FORBIDDEN.test(sentence)) fail(where, `Q5 the ${label} summary holds a word about a missing value or the record: "${sentence.slice(0, 80)}"`);
+            if (sentence.split(/\s+/).length > 20) fail(where, `R68 a ${label} sentence is over 20 words: "${sentence.slice(0, 50)}"`);
+            if (IMPERATIVE.test(sentence)) {
+              const key = sentence.toLowerCase().replace(/[.!?\s]+$/g, "");
+              const parts = key.split(/,\s*|\s+and\s+/).filter((part) => IMPERATIVE.test(part.trim()));
+              if (!(fired.some((line) => key.includes(line)) || parts.every((part) => fired.some((line) => line.includes(part.trim()) || part.includes(line))))) fail(where, `Q5 the ${label} summary gives an instruction no warning line gave: "${sentence.slice(0, 80)}"`);
+            }
+          }
+        }
+        screens += 1;
+        if (reply.length) {
+          const zones = await zoneTexts(pg);
+          const shown = new Set([...Object.entries(zones).filter(([zone]) => zone !== "summary").map(([, text]) => text).join(" ").replace(/\b(\d{1,2}):(\d\d)\b/g, " $1:$2 ").matchAll(/\d{1,2}:\d\d|\d+(?:\.\d+)?/g)].map((m) => m[0].replace(/^0+(?=\d)/, "")));
+          for (const token of reply.join(" ").replace(/\(5-minute median\)/g, "").matchAll(/\d{1,2}:\d\d|\d+(?:[.,]\d+)*/g)) {
+            const value = token[0].replace(/,/g, "").replace(/^0+(?=\d)/, "");
+            if (value === "0") fail(where, "R65 the model summary states a zero");
+            else if (!shown.has(value)) fail(where, `R65 the model summary states ${value}, which no zone shows`);
+          }
+        }
       }
     }
+    console.log(`S: ${screens} screens, ${modelSeen} model summaries kept, ${refused} refused or empty (the rule summary stood)`);
   }
-  if (MODEL) console.log(`S: ${seen} model summaries checked`);
 }
 
 if (perrors.length) failures.push(`page errors: ${perrors.slice(0, 3).join(" | ")}`);

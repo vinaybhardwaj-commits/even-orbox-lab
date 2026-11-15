@@ -1,12 +1,13 @@
-import type { CasePack, PhysioSample } from "@/lib/case-types";
+import type { AlarmSpan, CasePack, PhysioSample } from "@/lib/case-types";
 import { MAX_VITAL_AGE_MS } from "@/lib/physio";
 import { afterTheatreMs, caseStartMs } from "@/lib/record-v2";
 import { cleanRows } from "@/lib/vitals";
 import { isMilestoneEcho } from "@/lib/milestones";
 import { hasKinds, isClinical } from "@/lib/transcript";
-import { inputsAt, momentOf } from "./asof";
+import { inputsAt, momentOf, packAsOf } from "./asof";
+import { isAlarmEcho } from "@/lib/vent";
 import { courseOf } from "./record";
-import { entryKey, type Intervention, type InterventionGroup } from "./interventions";
+import { entryKey, lineOf, type Intervention, type InterventionGroup } from "./interventions";
 
 // The data of the Handover timeline and of the state at the cursor. Pure functions of the pack: the screen only draws them.
 
@@ -176,26 +177,52 @@ export function spokenLines(pack: CasePack) {
 }
 
 export type Around = {
-  /** The processed room sentences (derived timeline), never the raw transcript. */
-  speech: { id: string; t: number; text: string }[];
+  /** The processed room sentences (derived timeline), never the raw transcript. `earlier` is set when the sentence is older than the window. */
+  speech: { id: string; t: number; text: string; earlier: boolean }[];
+  /** Events of the room record and items of the interventions file within the window. */
   events: { id: string; t: number; text: string }[];
-  alarms: { id: string; label: string; priority: string | null; t: number }[];
+  /** One line for each kind of alarm; a single alarm only when it lasted 60 s or more or is active at the cursor. */
+  alarms: { id: string; text: string; priority: string | null }[];
 };
 
-/** What was said (the processed room sentences), what happened and which alarm is on within 3 minutes up to the cursor. Nothing later than the cursor; no alarm once the monitor is off (after the table is empty). */
+const ALARM_LONG_MS = 60000;
+/** "Arterial mean high" and "Arterial systolic high" are one kind: arterial pressure high. */
+const alarmKind = (label: string) => label.replace(/\balarm\b/i, "").replace(/,.*$/, "").replace(/\b(?:arterial) (?:mean|systolic|diastolic)\b/i, "Arterial pressure").trim();
+const seconds = (ms: number) => `${Math.max(1, Math.round(ms / 1000))} s`;
+
+/**
+ * What was said (the processed room sentences), what happened and which alarms ran, up to the cursor. Nothing later than the cursor.
+ * 1 room sentences within 3 minutes, or the last one before the cursor with its time. 2 events and interventions within 3 minutes.
+ * 3 alarms of the window, one line for each kind; no alarm once the table is empty.
+ */
 export function aroundAt(pack: CasePack, now: number): Around {
   const from = now - SPOKEN_WINDOW_MS;
   const left = momentOf(pack, now).left;
+  const view = packAsOf(pack, now);
+  const echo = (event: CasePack["events"][number]) => isAlarmEcho(pack.alarms ?? [], event) || /priority, from \d\d:\d\d/i.test(event.label);
   const events = [
     ...pack.phases.filter((phase) => phase.t_start <= now && phase.t_start >= from && phase.t_start > 0).map((phase) => ({ id: phase.id, t: phase.t_start, text: phase.label })),
-    ...pack.events.filter((event) => event.t_start <= now && event.t_start >= from && isAroundEvent(pack, event)).map((event) => ({ id: event.id, t: event.t_start, text: event.label })),
+    ...pack.events.filter((event) => event.t_start <= now && event.t_start >= from && isAroundEvent(pack, event) && !echo(event)).map((event) => ({ id: event.id, t: event.t_start, text: event.label })),
+    ...(view.interventions ?? []).filter((item) => item.t_rel_ms <= now && item.t_rel_ms >= from).map((item) => ({ id: item.id, t: item.t_rel_ms, text: lineOf(item) })),
   ].sort((a, b) => a.t - b.t);
   const seen = new Set(events.map((event) => event.text.trim().toLowerCase()));
-  return {
-    speech: pack.timeline.filter((line) => line.t_start <= now && line.t_start >= from && !seen.has(line.text.trim().toLowerCase())).slice(-5).map((line) => ({ id: line.id, t: line.t_start, text: line.text })),
-    events,
-    alarms: now > left ? [] : pack.alarms.filter((alarm) => alarm.t_start <= now && (alarm.t_end >= now || alarm.still_active)).map((alarm) => ({ id: alarm.id, label: alarm.label, priority: alarm.priority && alarm.priority !== "none" ? alarm.priority : null, t: alarm.t_start })),
-  };
+  const said = pack.timeline.filter((line) => line.t_start <= now && !seen.has(line.text.trim().toLowerCase()) && !/priority, from \d\d:\d\d/i.test(line.text));
+  const inWindow = said.filter((line) => line.t_start >= from).slice(-5).map((line) => ({ id: line.id, t: line.t_start, text: line.text, earlier: false }));
+  const last = said[said.length - 1];
+  const speech = inWindow.length || !last || now > left ? inWindow : [{ id: last.id, t: last.t_start, text: last.text, earlier: true }];
+  const alarms: Around["alarms"] = [];
+  if (now <= left) {
+    const kinds = new Map<string, AlarmSpan[]>();
+    for (const alarm of pack.alarms) if (alarm.t_start <= now && (alarm.t_end >= from || alarm.still_active)) kinds.set(alarmKind(alarm.label), [...(kinds.get(alarmKind(alarm.label)) ?? []), alarm]);
+    for (const [kind, list] of kinds) {
+      const priority = list.find((alarm) => alarm.priority === "high")?.priority ?? list.find((alarm) => alarm.priority === "medium")?.priority ?? list[0].priority ?? null;
+      const longest = Math.max(...list.map((alarm) => Math.min(alarm.t_end, now) - alarm.t_start));
+      const active = list.some((alarm) => alarm.t_end >= now || alarm.still_active);
+      if (list.length > 1) alarms.push({ id: kind, text: `${kind}: ${list.length} alarms, longest ${seconds(longest)}${active ? ", on now" : ""}`, priority: priority && priority !== "none" ? priority : null });
+      else if (active || longest >= ALARM_LONG_MS) alarms.push({ id: kind, text: `${kind}${active ? ", on now" : `, ${seconds(longest)}`}`, priority: priority && priority !== "none" ? priority : null });
+    }
+  }
+  return { speech, events, alarms };
 }
 
 /** The film at a time: the file and the second in it. Null when the pack holds no film there. */

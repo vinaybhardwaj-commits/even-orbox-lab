@@ -55,7 +55,7 @@ export function MonitorColumn({ pack, monitor, channels, cursor, playing, waves,
 }
 
 /** The running extremes up to the cursor, under the numbers of the monitor: each appears here and nowhere else. The minutes under 65 are left out when the warning line states them. */
-function SoFar({ facts, showUnder65 }: { facts: HandoverFacts; showUnder65: boolean }) {
+export function SoFar({ facts, showUnder65 }: { facts: HandoverFacts; showUnder65: boolean }) {
   const clock = useStamp();
   const { z4 } = facts;
   if (!z4 || !(z4.lowestMap || z4.lowestHr || (showUnder65 && z4.minutesUnder65))) return null;
@@ -168,14 +168,14 @@ export function AroundColumn({ pack, around, now, clock, onOpenFilm }: { pack: C
       <Head>Around this time</Head>
       <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden pr-1 text-[11px] leading-snug" data-scroll>
         <FilmFrame pack={pack} now={now} onOpen={() => onOpenFilm(now)} />
-        {around.alarms.map((alarm) => (
-          <p key={alarm.id} data-around="alarm" className="mt-1 flex gap-1.5"><span className={`mt-1 size-2 shrink-0 rounded-full ${alarm.priority === "high" ? "bg-red-500" : alarm.priority === "medium" ? "bg-amber-400" : "bg-sky-400"}`} /><span className="min-w-0 flex-1 break-words font-semibold text-rose-200">{alarm.label}</span></p>
+        {around.speech.map((line) => (
+          <p key={line.id} data-around="speech" className="mt-0.5 flex gap-1.5"><span className="w-10 shrink-0 font-mono text-emerald-300">{clock(line.t)}</span><span className="min-w-0 flex-1 break-words text-zinc-100">{line.text}</span></p>
         ))}
         {around.events.map((event) => (
-          <p key={event.id} data-around="event" className="mt-0.5 flex gap-1.5"><span className="w-10 shrink-0 font-mono text-zinc-400">{clock(event.t)}</span><span className="min-w-0 flex-1 break-words text-zinc-100">{event.text}</span></p>
+          <p key={event.id} data-around="event" className="mt-0.5 flex gap-1.5"><span className="w-10 shrink-0 font-mono text-zinc-400">{clock(event.t)}</span><span className="min-w-0 flex-1 break-words text-zinc-300">{event.text}</span></p>
         ))}
-        {around.speech.map((line) => (
-          <p key={line.id} data-around="speech" className="mt-0.5 flex gap-1.5"><span className="w-10 shrink-0 font-mono text-emerald-300">{clock(line.t)}</span><span className="min-w-0 flex-1 break-words text-zinc-300">{line.text}</span></p>
+        {around.alarms.map((alarm) => (
+          <p key={alarm.id} data-around="alarm" className="mt-0.5 flex gap-1.5"><span className={`mt-1 size-2 shrink-0 rounded-full ${alarm.priority === "high" ? "bg-red-500" : alarm.priority === "medium" ? "bg-amber-400" : "bg-sky-400"}`} /><span className="min-w-0 flex-1 break-words font-semibold text-rose-200">{alarm.text}</span></p>
         ))}
       </div>
     </section>
@@ -209,6 +209,7 @@ export function WardColumn({ facts }: { facts: HandoverFacts }) {
             ))}
           </div>
         )}
+        <SoFar facts={facts} showUnder65 />
         {moves.length > 0 && (
           <div data-row="moves" className="border-t border-zinc-800 pt-1">
             <p className="font-mono text-[9px] uppercase tracking-wide text-zinc-500">Moves</p>

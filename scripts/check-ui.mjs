@@ -642,7 +642,7 @@ await check("M2 Handover: one time cursor; the chips Case end and Handover reach
     assert.ok(!/Surgical Apgar|SASA|Wanderer/.test(await page.locator("[data-handover]").innerText()), `${item.id}: no score before the case ends`);
   }
 });
-await check("M3 Handover at 1204x760: no scroll of the page, the patient bar, the timeline and the state row above the fold, on every case at the start and at case end", async () => {
+await check("M3 Handover at 1204x760: no scroll of the page, the patient bar and the timeline above the fold, on every case at the start and at case end", async () => {
   const small = await browser.newContext({ viewport: { width: 1204, height: 760 } });
   const p = await small.newPage();
   for (const item of riskPacks) {
@@ -655,7 +655,7 @@ await check("M3 Handover at 1204x760: no scroll of the page, the patient bar, th
       await p.waitForTimeout(900);
       const size = await p.evaluate(() => ({ page: [document.documentElement.scrollWidth, document.documentElement.scrollHeight, innerWidth, innerHeight], row: document.querySelector("[data-state-row]")?.getBoundingClientRect().bottom ?? 0, timeline: document.querySelector('[data-zone="timeline"]').getBoundingClientRect().bottom }));
       assert.ok(size.page[0] <= size.page[2] && size.page[1] <= size.page[3], `${item.id} ${stop}: page ${size.page.join("/")}`);
-      assert.ok(size.row <= size.page[3] && size.timeline <= size.page[3], `${item.id} ${stop}: the timeline or the state row is below the fold`);
+      assert.ok(size.timeline <= size.page[3], `${item.id} ${stop}: the timeline is below the fold`);
     }
   }
   await small.close();

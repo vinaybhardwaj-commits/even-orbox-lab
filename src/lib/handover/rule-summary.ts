@@ -1,4 +1,4 @@
-import { HEDGE, isSummaryText, MAP_PHRASE, shorten } from "../summary-rules";
+import { HEDGE, isSummaryText, shorten } from "../summary-rules";
 import type { HandoverFacts } from "./facts";
 import type { GivenView } from "./given";
 
@@ -14,6 +14,12 @@ const plain = (text: string) => text.replace(/[.;:\s]+$/, "").replace(/[.;]\s+/g
 /** What the screen shows about the record or the data is not said about the patient. */
 const aboutRecord = /\b(?:export|physio-only|monitor capture|record|data)\b/i;
 
+/** All the parts in one sentence of 20 words or fewer, or null. */
+function fitAll(parts: string[]): string | null {
+  const sentence = `${upper(parts.map(plain).join(", "))}.`;
+  return parts.length && wordCount(sentence) <= 20 ? sentence : null;
+}
+
 /** The longest sentence of 20 words or fewer from the parts: the last parts fall away one at a time. Null when even the first part is too long. */
 function fit(parts: string[]): string | null {
   for (let n = parts.length; n >= 1; n -= 1) {
@@ -23,40 +29,57 @@ function fit(parts: string[]): string | null {
   return null;
 }
 
+export type SummaryContext = { /** The mean pressure on the monitor at the cursor. */ mapNow?: number | null; /** The day of the operation, "11 Nov". */ date?: string | null };
+
 /**
- * The summary with no model: sentences built from the facts, in the order of the model summary.
- * 1 patient and operation. 2 airway and breathing. 3 circulation, blood loss and what was given. 4 what to watch and the plan.
- * A fact the screen does not hold gives no sentence. No semicolon; every sentence is 20 words or fewer; at most four sentences.
+ * The summary with no model, as a doctor says it. In theatre:
+ * "34-year-old man, <operation>, 90 minutes on the table. On the ventilator, VCV, FiO₂ 52 %, EtCO₂ 26. MAP 81 now, lowest 60 at 19:22, blood loss 1200 mL, 2 units of red cells given. Check haemoglobin, for ICU."
+ * After theatre: "<age>-year-old woman, <operation> on <date>, now in <ward and bed>. Off the ventilator since 21:35. Lowest MAP 60 at 19:22, blood loss 1800 mL, 2 units of red cells. Check haemoglobin."
+ * A fact the screen does not hold leaves its words out. No semicolon; every sentence is 20 words or fewer; four sentences at most.
  */
-export function ruleSummary(facts: HandoverFacts, clock: (t: number) => string, given: GivenView | null = null): string[] {
+export function ruleSummary(facts: HandoverFacts, clock: (t: number) => string, given: GivenView | null = null, context: SummaryContext = {}): string[] {
   const { z1, z2, z3, z4, z7, z8 } = facts;
+  const after = facts.course.length > 0;
   const row = (id: string) => given?.rows.find((item) => item.id === id)?.value ?? null;
+  const tile = (label: string) => (z3?.off ? z3.off.tiles : z3?.tiles ?? []).find((item) => item.label === label)?.value ?? null;
   const out: (string | null)[] = [];
 
   // 1. Patient and operation.
-  const who = [z1.age !== null ? `${z1.age} years` : "", z1.sex && z1.sex.length > 1 ? lower(z1.sex) : ""].filter(Boolean).join(", ");
-  out.push(fit([aboutRecord.test(z1.operation) ? "" : z1.operation, who, z1.minutes !== null ? `${z1.minutes} minutes on the table` : ""].filter(Boolean)));
+  const sex = /^(?:m|male|man)$/i.test(z1.sex ?? "") ? "man" : /^(?:f|female|woman)$/i.test(z1.sex ?? "") ? "woman" : "patient";
+  const who = z1.age !== null ? `${z1.age}-year-old ${sex}` : z1.sex ? "" : "";
+  const operation = aboutRecord.test(z1.operation) ? "" : z1.operation;
+  const place = z1.where ? `now in ${z1.where}` : "";
+  const opDate = `${operation}${operation && context.date ? ` on ${context.date}` : ""}`;
+  // After theatre the place stays and the operation gives way when the sentence is too long.
+  out.push(after
+    ? fitAll([who, opDate, place].filter(Boolean)) ?? fitAll([who, operation, place].filter(Boolean)) ?? fitAll([who, place].filter(Boolean)) ?? fit([who, opDate].filter(Boolean))
+    : fit([who, operation, z1.minutes !== null ? `${z1.minutes} minutes on the table` : ""].filter(Boolean)));
 
-  // 2. Airway and breathing: off the machine, else the values on the machine, else the airway of the PAC.
-  const values = (tiles: { label: string; value: string }[]) => tiles.filter((tile) => tile.label !== "EtCO₂").slice(0, 4).map((tile) => `${tile.label} ${tile.value}`);
-  if (z3?.off) out.push(fit([`The patient is off the ventilator since ${z3.off.sinceClock}`, z2.airway ? `airway before surgery ${plain(z2.airway)}` : ""].filter(Boolean)));
-  else if (z3?.tiles.length) out.push(fit([`Ventilator now ${values(z3.tiles).join(", ")}`]) ?? fit(values(z3.tiles).slice(0, 3)));
-  else if (z2.airway) out.push(fit([`Airway before surgery ${plain(z2.airway)}`]));
+  // 2. Airway and breathing.
+  if (z3?.off) out.push(fit([`Off the ventilator since ${z3.off.sinceClock}`]));
+  else if (z3?.tiles.length) {
+    const mode = tile("Mode");
+    const fio2 = tile("FiO₂");
+    const etco2 = tile("EtCO₂");
+    out.push(fit([`On the ventilator${mode ? `, ${mode}` : ""}`, fio2 ? `FiO₂ ${fio2.replace(/\s*%$/, "")} %` : "", etco2 ? `EtCO₂ ${etco2.replace(/\s*mmHg$/, "")}` : ""].filter(Boolean)));
+  } else if (z2.airway) out.push(fit([`Airway before surgery ${plain(z2.airway)}`]));
 
   // 3. Circulation, blood loss and what was given.
+  const loss = row("blood-loss");
+  const cells = row("blood");
   const circulation = [
-    z4?.lowestMap ? `Lowest MAP ${MAP_PHRASE} ${z4.lowestMap.value} mmHg at ${clock(z4.lowestMap.t)}` : "",
-    row("blood-loss") ? `blood loss ${row("blood-loss")}` : "",
-    row("blood") ? `red cells given ${row("blood")}` : "",
-    row("vasopressor") ? `${row("vasopressor")} vasopressor ${row("vasopressor") === "1" ? "bolus" : "boluses"}` : "",
+    !after && context.mapNow != null && z4?.lowestMap ? `MAP ${context.mapNow} now` : "",
+    z4?.lowestMap ? `${after || context.mapNow == null ? "Lowest MAP" : "lowest"} ${z4.lowestMap.value} at ${clock(z4.lowestMap.t)}` : "",
+    loss ? `blood loss ${loss}` : "",
+    cells ? `${cells.replace(/\bunits?\b/, (m) => (m === "unit" ? "unit" : "units"))} of red cells${after ? "" : " given"}` : "",
   ].filter(Boolean);
   if (circulation.length) out.push(fit(circulation));
 
-  // 4. What to watch and the plan, in one sentence: the action of each warning line, then where the patient is or goes.
+  // 4. What to watch and the plan.
   const actions = z7.lines.map((item) => plain(item.line.split(/(?<=[.!?])\s+/).pop() ?? "")).filter(Boolean);
-  const place = z1.where ? `now in ${z1.where}${z1.whereSince ? ` since ${z1.whereSince}` : ""}` : z8.destination ? `destination ${z8.destination}` : "";
   const watch = actions.map((action, i) => (i === 0 ? action : lower(action))).join(" and ");
-  const fourth = fit([watch, place].filter(Boolean));
+  const plan = !after && z8.destination ? `for ${z8.destination}` : "";
+  const fourth = fit([watch, plan].filter(Boolean));
   if (fourth) out.push(fourth);
 
   return out.filter((sentence): sentence is string => Boolean(sentence)).flatMap(shorten).filter((sentence) => !HEDGE.test(sentence) && !sentence.includes(";") && isSummaryText([sentence])).slice(0, MAX_SUMMARY);

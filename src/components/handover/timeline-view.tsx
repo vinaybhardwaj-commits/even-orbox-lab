@@ -3,14 +3,14 @@
 import { createContext, useContext, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode, type RefObject } from "react";
 import type { CasePack, PhysioSample } from "@/lib/case-types";
 import { roomClock } from "@/lib/milestones";
-import { tracePath } from "@/lib/physio";
-import { hasVentilator, modeRuns } from "@/lib/vent";
+import { latestVital, tracePath } from "@/lib/physio";
+import { hasVentilator, modeAt, modeRuns } from "@/lib/vent";
 import { mapSeries } from "@/lib/handover/asof";
 import { stampOf, ventMarks } from "@/lib/handover/facts";
 import { courseOf } from "@/lib/handover/record";
 import { recordV2 } from "@/lib/record-v2";
 import { lineOf, sourceWord, type InterventionGroup } from "@/lib/handover/interventions";
-import { axisOf, channelsOf, clockTicks, type Axis, eventMarks, filmBars, lastAtOrBefore, spokenLines, type Domain, type GivenMark, type Jump } from "@/lib/handover/timeline";
+import { axisOf, channelsOf, clockTicks, monitorAt, type Axis, type Monitor, eventMarks, filmBars, lastAtOrBefore, spokenLines, type Domain, type GivenMark, type Jump } from "@/lib/handover/timeline";
 import { AlarmLane } from "@/components/timeline/alarm-lane";
 import { useStamp } from "@/components/timeline/clock";
 import { valueRange, windowSamples } from "@/components/timeline/trace-window";
@@ -43,6 +43,30 @@ function useBox<T extends HTMLElement>(): [RefObject<T | null>, { w: number; h: 
 
 type View = { from: number; to: number };
 const AxisContext = createContext<Axis | null>(null);
+/** What the lanes read out: the values at the cursor and, while the pointer is over the timeline, at the hovered time. */
+export type Read = { x: number; t: number; kind: "cursor" | "hover"; m: Monitor; mode: string | null; fio2: number | null };
+const ReadContext = createContext<Read[]>([]);
+const useReads = () => useContext(ReadContext);
+
+/** A faint scale mark at the left edge of a lane: its number, on a dark patch so a trace behind it stays readable. */
+function ScaleTick({ y, label, colour = "#a1a1aa" }: { y: number; label: string; colour?: string }) {
+  return (
+    <g data-scale-tick={label}>
+      <line x1="0" x2="100%" y1={y} y2={y} stroke={colour} strokeOpacity=".16" strokeDasharray="2 4" />
+      <rect x="1" y={y - 5.5} width={label.length * 5.4 + 4} height="11" fill="#0a0c0d" fillOpacity=".7" />
+      <text x="3" y={y + 3} fontSize="9" fontFamily="ui-monospace, monospace" fill={colour} fillOpacity=".85">{label}</text>
+    </g>
+  );
+}
+
+/** The value of a lane at a read: beside the line, in the lane's colour. Left of the line near the right edge. */
+function ReadValue({ read, y, width, height, text, colour }: { read: Read; y: number; width: number; height: number; text: string; colour: string }) {
+  // Before the line, where the lane is not dimmed; after it only near the left edge.
+  const left = read.x > text.length * 6.2 + 30 + 14 || read.x > width - text.length * 6.2 - 14;
+  return (
+    <text data-readout={read.kind} x={left ? read.x - 5 : read.x + 5} y={Math.min(height - 3, Math.max(10, y + 3))} textAnchor={left ? "end" : "start"} fontSize="11" fontWeight="700" fontFamily="ui-monospace, monospace" fill={colour} fillOpacity={read.kind === "hover" ? 0.8 : 1} stroke="#0a0c0d" strokeWidth="3" paintOrder="stroke">{text}</text>
+  );
+}
 const useAxis = () => useContext(AxisContext) as Axis;
 type Box = { w: number; h: number };
 
@@ -72,21 +96,32 @@ const gapLimit = (rows: PhysioSample[]) => {
 
 // ---- the lanes -------------------------------------------------------------------------------------------------------
 
-function LineLane({ box, view, rows, field, colour, minSpan, top, floor }: { box: Box; view: View; rows: PhysioSample[]; field: "hr" | "spo2" | "etco2"; colour: string; minSpan: number; top?: number; floor?: number }) {
+function LineLane({ box, view, rows, field, colour, minSpan, top, floor, ticks }: { box: Box; view: View; rows: PhysioSample[]; field: "hr" | "spo2" | "etco2"; colour: string; minSpan: number; top?: number; floor?: number; ticks: number[] }) {
   const ax = useAxis();
-  const path = useMemo(() => {
+  const reads = useReads();
+  const drawn = useMemo(() => {
     const seen = windowSamples(rows, view.from, view.to);
     const [lo0, hi0] = valueRange(rows.map((row) => row[field]), minSpan);
     const lo = floor !== undefined ? Math.min(lo0, floor) : lo0;
     const hi = top !== undefined ? Math.max(hi0, top) : hi0;
     const y = (value: number) => 3 + (box.h - 6) * (1 - (value - lo) / Math.max(1e-6, hi - lo));
-    return tracePath(seen, field, (t, value) => [ax.x(t), y(value)]);
+    return { path: tracePath(seen, field, (t, value) => [ax.x(t), y(value)]), lo, hi, y };
   }, [rows, view.from, view.to, ax, box.h, field, minSpan, top, floor]);
-  return <svg width={box.w} height={box.h} className="block"><path d={path} fill="none" stroke={colour} strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" data-trace={field} /></svg>;
+  const fitting = ticks.filter((value) => value > drawn.lo + (drawn.hi - drawn.lo) * 0.06 && value < drawn.hi - (drawn.hi - drawn.lo) * 0.04 || value === drawn.hi);
+  // A lane whose range holds none of the usual marks gets two of its own.
+  const marks = fitting.length ? fitting : [Math.round(drawn.lo + (drawn.hi - drawn.lo) * 0.25), Math.round(drawn.hi - (drawn.hi - drawn.lo) * 0.25)];
+  return (
+    <svg width={box.w} height={box.h} className="block">
+      {marks.slice(0, 3).map((value) => <ScaleTick key={value} y={drawn.y(value)} label={String(value)} colour={colour} />)}
+      <path d={drawn.path} fill="none" stroke={colour} strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" data-trace={field} />
+      {reads.map((read) => (read.m[field] !== null ? <ReadValue key={read.kind} read={read} y={drawn.y(read.m[field] as number)} width={box.w} height={box.h} text={String(read.m[field])} colour={colour} /> : null))}
+    </svg>
+  );
 }
 
 function PressureLane({ box, view, pack, rows }: { box: Box; view: View; pack: CasePack; rows: PhysioSample[] }) {
   const ax = useAxis();
+  const reads = useReads();
   const { from, to } = view;
   const drawn = useMemo(() => {
     const seen = windowSamples(rows, from, to);
@@ -121,16 +156,24 @@ function PressureLane({ box, view, pack, rows }: { box: Box; view: View; pack: C
       under.push({ x0: x(Math.max(reading.t, from)), x1: x(Math.min(end, to)) });
     });
     const cuffs = seen.filter((row) => row.nibp_sys !== null && row.nibp_dia !== null && row.t >= from && row.t <= to).map((row) => ({ t: row.t, x: x(row.t), sys: y(row.nibp_sys as number), dia: y(row.nibp_dia as number) }));
-    return { band, sys: point("sys"), dia: point("dia"), map: point("abp_map"), under, cuffs, y65: y(65) };
+    return { band, sys: point("sys"), dia: point("dia"), map: point("abp_map"), under, cuffs, y65: y(65), y, lo, hi };
   }, [rows, pack.physio, from, to, ax, box.h]);
   return (
     <svg width={box.w} height={box.h} className="block" data-pressure>
       {drawn.under.map((item, i) => <rect key={i} x={item.x0} y="0" width={Math.max(1, item.x1 - item.x0)} height={box.h} fill="#ef4444" fillOpacity=".2" data-under-65 />)}
       <line x1="0" x2={box.w} y1={drawn.y65} y2={drawn.y65} stroke="#ef4444" strokeOpacity=".7" strokeDasharray="4 3" strokeWidth="1" />
+      {[50, 100, 150].filter((value) => value > drawn.lo + (drawn.hi - drawn.lo) * 0.05 && value < drawn.hi - (drawn.hi - drawn.lo) * 0.04 && Math.abs(drawn.y(value) - drawn.y65) > 12).map((value) => <ScaleTick key={value} y={drawn.y(value)} label={String(value)} colour="#fca5a5" />)}
+      <ScaleTick y={drawn.y65} label="65" colour="#ef4444" />
       <path d={drawn.band} fill={COLOUR.abp} fillOpacity=".22" />
       <path d={drawn.sys} fill="none" stroke={COLOUR.abp} strokeWidth="1" strokeOpacity=".8" />
       <path d={drawn.dia} fill="none" stroke={COLOUR.abp} strokeWidth="1" strokeOpacity=".8" />
       <path d={drawn.map} fill="none" stroke="#fecaca" strokeWidth="1.6" strokeLinecap="round" data-trace="map" />
+      {reads.map((read) => {
+        const sys = read.m.sys ?? read.m.cuff?.sys ?? null;
+        const dia = read.m.dia ?? read.m.cuff?.dia ?? null;
+        const map = read.m.map ?? read.m.cuff?.map ?? null;
+        return sys !== null && dia !== null ? <ReadValue key={read.kind} read={read} y={drawn.y(sys)} width={box.w} height={box.h} text={`${sys}/${dia}${map !== null ? ` (${map})` : ""}`} colour="#fecaca" /> : null;
+      })}
       {drawn.cuffs.map((item) => (
         <g key={item.t} stroke="#fca5a5" fill="#fca5a5" data-cuff={item.t}>
           <line x1={item.x} x2={item.x} y1={item.sys} y2={item.dia} strokeWidth="1" strokeOpacity=".6" />
@@ -143,6 +186,7 @@ function PressureLane({ box, view, pack, rows }: { box: Box; view: View; pack: C
 }
 
 function VentLane({ box, view, pack }: { box: Box; view: View; pack: CasePack }) {
+  const reads = useReads();
   const ax = useAxis();
   const drawn = useMemo(() => {
     const x = (t: number) => ax.x(t);
@@ -192,6 +236,7 @@ function VentLane({ box, view, pack }: { box: Box; view: View; pack: CasePack })
       ))}
       <path d={drawn.peep} fill="none" stroke={COLOUR.peep} strokeWidth="1.3" data-trace="peep" />
       <path d={drawn.fio2} fill="none" stroke={COLOUR.fio2} strokeWidth="1.5" data-trace="fio2" />
+      {reads.map((read) => (read.mode || read.fio2 !== null ? <ReadValue key={read.kind} read={read} y={drawn.bandH + 12} width={box.w} height={box.h} text={[read.mode, read.fio2 !== null ? `FiO₂ ${read.fio2} %` : ""].filter(Boolean).join(" ")} colour={COLOUR.fio2} /> : null))}
     </svg>
   );
 }
@@ -327,6 +372,7 @@ export function TimelineView({ pack, samples, domain, jumps, cursor, scale, onSc
   const stamp = useStamp();
   const view: View = scale === "stay" && domain.stay ? domain.stay : { from: domain.from, to: domain.to };
   const [plotRef, plot] = useBox<HTMLDivElement>();
+  const [hoverAt, setHoverAt] = useState<number | null>(null);
   const dragging = useRef(false);
   const channels = useMemo(() => channelsOf(samples), [samples]);
   const rows = useMemo(() => samples.map((row) => (row.hr === null && row.pulse !== null ? { ...row, hr: row.pulse } : row)), [samples]);
@@ -341,10 +387,10 @@ export function TimelineView({ pack, samples, domain, jumps, cursor, scale, onSc
   const x = (t: number) => ax.x(t);
 
   const lanes: LaneSpec[] = [];
-  if (channels.pressure || channels.cuff) lanes.push({ id: "pressure", label: "Pressure", unit: "mmHg", weight: 3, min: 34, draw: (box) => <PressureLane box={box} view={view} pack={pack} rows={rows} /> });
-  if (channels.hr) lanes.push({ id: "hr", label: "Heart rate", unit: "/min", weight: 1.4, min: 16, draw: (box) => <LineLane box={box} view={view} rows={rows} field="hr" colour={COLOUR.hr} minSpan={30} /> });
-  if (channels.spo2) lanes.push({ id: "spo2", label: "SpO₂", unit: "%", weight: 1.2, min: 16, draw: (box) => <LineLane box={box} view={view} rows={rows} field="spo2" colour={COLOUR.spo2} minSpan={8} top={100} /> });
-  if (channels.etco2) lanes.push({ id: "etco2", label: "EtCO₂", unit: "mmHg", weight: 1.2, min: 16, draw: (box) => <LineLane box={box} view={view} rows={rows} field="etco2" colour={COLOUR.etco2} minSpan={20} /> });
+  if (channels.pressure || channels.cuff) lanes.push({ id: "pressure", label: "Pressure", unit: "mmHg", weight: 3, min: 72, draw: (box) => <PressureLane box={box} view={view} pack={pack} rows={rows} /> });
+  if (channels.hr) lanes.push({ id: "hr", label: "Heart rate", unit: "/min", weight: 1.4, min: 36, draw: (box) => <LineLane box={box} view={view} rows={rows} field="hr" colour={COLOUR.hr} minSpan={30} ticks={[50, 100]} /> });
+  if (channels.spo2) lanes.push({ id: "spo2", label: "SpO₂", unit: "%", weight: 1.2, min: 36, draw: (box) => <LineLane box={box} view={view} rows={rows} field="spo2" colour={COLOUR.spo2} minSpan={8} top={100} ticks={[90, 100]} /> });
+  if (channels.etco2) lanes.push({ id: "etco2", label: "EtCO₂", unit: "mmHg", weight: 1.2, min: 36, draw: (box) => <LineLane box={box} view={view} rows={rows} field="etco2" colour={COLOUR.etco2} minSpan={20} ticks={[20, 40]} /> });
   if (hasVentilator(pack.physio)) lanes.push({ id: "vent", label: "Ventilator", weight: 1.9, min: 28, draw: (box) => <VentLane box={box} view={view} pack={pack} /> });
   if (given.some((mark) => inView(mark.t))) lanes.push({ id: "given", label: "Given and lost", weight: 1.3, min: 22, draw: (box) => <GivenLane box={box} view={view} marks={given} onSeek={onCursor} /> });
   const alarms = pack.alarms.filter((alarm) => alarm.t_start >= domain.from && alarm.t_start <= domain.to);
@@ -367,17 +413,21 @@ export function TimelineView({ pack, samples, domain, jumps, cursor, scale, onSc
     event.currentTarget.focus({ preventScroll: true });
     onCursor(timeAt(event.clientX));
   };
-  const move = (event: PointerEvent<HTMLDivElement>) => { if (dragging.current) onCursor(timeAt(event.clientX)); };
+  const move = (event: PointerEvent<HTMLDivElement>) => { if (dragging.current) onCursor(timeAt(event.clientX)); else { const at = timeAt(event.clientX); setHoverAt(at_in(at) ? at : null); } };
   const up = (event: PointerEvent<HTMLDivElement>) => { dragging.current = false; try { if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId); } catch { /* not held */ } };
 
   const cursorX = Math.min(plot.w, Math.max(0, x(cursor)));
+  const readAt = (at: number, kind: Read["kind"]): Read => ({ x: Math.min(plot.w, Math.max(0, x(at))), t: at, kind, m: monitorAt(samples, at), mode: modeAt(pack.physio, at), fio2: latestVital(pack.physio, at, "fio2") });
+  const reads: Read[] = at_in(cursor) ? [readAt(cursor, "cursor"), ...(hoverAt !== null && Math.abs(hoverAt - cursor) > 1000 ? [readAt(hoverAt, "hover")] : [])] : [];
+  function at_in(t: number) { return t >= domain.from - 1 && t <= domain.to + 60000; }
   const flag = scale === "stay" ? stampOf(pack, cursor) : roomClock(pack, cursor);
   const flagLeft = Math.min(Math.max(cursorX, 44), Math.max(44, plot.w - 44));
   const stays = domain.stay !== null;
 
   return (
     <AxisContext.Provider value={ax}>
-    <section data-zone="timeline" data-scale={scale} className="flex min-h-[260px] flex-1 basis-0 flex-col overflow-hidden border border-zinc-700 bg-[#0a0c0d] text-zinc-200" style={{ maxHeight: "46dvh" }}>
+    <ReadContext.Provider value={reads}>
+    <section data-zone="timeline" data-scale={scale} className="flex flex-1 basis-0 flex-col overflow-hidden border border-zinc-700 bg-[#0a0c0d] text-zinc-200" style={{ minHeight: "max(45dvh, 362px)" }}>
       <div className="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-zinc-800 px-2 py-px" data-timeline-bar>
         <span className="mr-1 font-mono text-[9px] font-bold uppercase tracking-[0.14em] text-zinc-500">Timeline</span>
         {jumps.map((jump) => (
@@ -420,6 +470,7 @@ export function TimelineView({ pack, samples, domain, jumps, cursor, scale, onSc
           onPointerMove={move}
           onPointerUp={up}
           onPointerCancel={up}
+          onPointerLeave={() => setHoverAt(null)}
           className="relative flex min-h-full min-w-0 flex-1 cursor-col-resize touch-none select-none flex-col outline-none focus-visible:ring-1 focus-visible:ring-sky-400"
         >
           <div style={{ height: PHASE_H }} className="relative shrink-0 overflow-hidden" data-phase-band>
@@ -446,6 +497,7 @@ export function TimelineView({ pack, samples, domain, jumps, cursor, scale, onSc
               {ticks.map((tick) => <line key={tick.t} x1={x(tick.t)} x2={x(tick.t)} y1={PHASE_H + AXIS_H} y2={plot.h} stroke="#fff" strokeOpacity=".07" />)}
               <rect x={cursorX} y={PHASE_H} width={Math.max(0, plot.w - cursorX)} height={Math.max(0, plot.h - PHASE_H)} fill="#05080a" fillOpacity=".55" data-after-cursor />
               {ax.breaks.map((b) => <g key={b} data-axis-break><rect x={b - 3} y={PHASE_H} width="6" height={Math.max(0, plot.h - PHASE_H)} fill="#0a0c0d" /><path d={`M${b - 5} ${PHASE_H + AXIS_H} l10 -6 M${b - 5} ${PHASE_H + AXIS_H - 5} l10 -6`} stroke="#a1a1aa" strokeWidth="1.5" /></g>)}
+              {hoverAt !== null && Math.abs(hoverAt - cursor) > 1000 && <line x1={x(hoverAt)} x2={x(hoverAt)} y1={PHASE_H + AXIS_H} y2={plot.h} stroke="#f8fafc" strokeOpacity=".4" strokeDasharray="3 3" data-hover-line />}
               <line x1={cursorX} x2={cursorX} y1="0" y2={plot.h} stroke="#f8fafc" strokeWidth="1.5" data-cursor-line />
             </svg>
             <span data-cursor-flag className="absolute top-0 -translate-x-1/2 whitespace-nowrap rounded-sm bg-sky-400 px-1.5 font-mono text-[10px] font-bold leading-[16px] text-zinc-950" style={{ left: flagLeft, marginTop: PHASE_H }}>{flag}</span>
@@ -453,6 +505,7 @@ export function TimelineView({ pack, samples, domain, jumps, cursor, scale, onSc
         </div>
       </div>
     </section>
+    </ReadContext.Provider>
     </AxisContext.Provider>
   );
 }
