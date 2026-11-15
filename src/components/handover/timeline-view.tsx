@@ -75,41 +75,48 @@ function marksOf(lo: number, hi: number, usual: number[], colour: string): Scale
 }
 
 /**
- * The value of a lane at a read: a small dark pill at an edge of the lane, never on a trace of its lane.
- * First choice: the side of the cursor that has more room, and the top edge when the trace at the cursor lies in the lower half of the lane, the bottom edge when it lies
- * in the upper half. The first of the four places (two sides, two edges; the top one over the band when `bandTop` is given) that holds no point of a trace is taken;
- * when every place holds some, the one with the fewest. `points` are the vertices of the traces in lane pixels; `focus` the height of the trace at the cursor.
+ * The values of a lane at its reads (the cursor first, then the hovered time): a small dark pill for each, at an edge of the lane, never on a trace of the lane,
+ * never cut at the edge, and the hover pill never on the cursor pill. For each pill: first choice is the side of the cursor with more room, and the top edge when
+ * the trace at the cursor lies in the lower half of the lane, the bottom edge when it lies in the upper half. The first of the places (two sides and then further
+ * off, two edges, and the top of a mode band when `bandTop` is given) that holds no point of a trace is taken; when every place holds some, the one with the fewest.
+ * `points` are the vertices of the traces in lane pixels, in order of x; `focus` the height of the trace at the read.
  */
-function ReadPill({ read, width, height, text, colour, top = 1, bandTop, points = [], focus = null }: { read: Read; width: number; height: number; text: string; colour: string; top?: number; bandTop?: number; points?: [number, number][]; focus?: number | null }) {
-  const w = text.length * 6.5 + 10;
+type PillItem = { read: Read; text: string; focus: number | null };
+function ReadPills({ items, width, height, colour, top = 1, bandTop, points }: { items: PillItem[]; width: number; height: number; colour: string; top?: number; bandTop?: number; points: [number, number][] }) {
   const h = 13;
-  // Places beside the cursor, nearest first; the side with more room first. A trace that crosses the near places lets the pill stand further off, never on it.
-  const offsets = [5, 29, 53, 77, 101];
-  const rights = offsets.map((d) => Math.min(width - w - 2, read.x + d));
-  const lefts = offsets.map((d) => Math.max(2, read.x - d - w));
-  const sides = [...new Set(read.x < width / 2 ? [rights[0], lefts[0], ...rights.slice(1), ...lefts.slice(1)] : [lefts[0], rights[0], ...lefts.slice(1), ...rights.slice(1)])];
-  const step = read.kind === "hover" ? 15 : 0;
-  const yTop = top + step;
-  const yBottom = Math.max(yTop, height - h - 1 - step);
-  const edges = focus !== null && focus < height / 2 ? [yBottom, yTop] : [yTop, yBottom];
-  if (bandTop !== undefined) edges.push(bandTop + step);
-  // `points` are in order of x: only those under the pill's width are looked at.
-  const hits = (x0: number, y0: number) => {
+  const taken: { x: number; y: number; w: number }[] = [];
+  const hits = (x0: number, y0: number, w: number) => {
     let lo = 0;
     let hi = points.length;
     while (lo < hi) { const mid = (lo + hi) >> 1; if (points[mid][0] < x0 - 1) lo = mid + 1; else hi = mid; }
     let n = 0;
     for (let i = lo; i < points.length && points[i][0] <= x0 + w + 1; i += 1) if (points[i][1] >= y0 - 1 && points[i][1] <= y0 + h + 1) n += 1;
+    for (const other of taken) if (x0 < other.x + other.w + 2 && x0 + w + 2 > other.x && y0 < other.y + h + 2 && y0 + h + 2 > other.y) n += 1000;
     return n;
   };
-  const tries = sides.flatMap((x0) => edges.map((y0) => ({ x: x0, y: y0, n: hits(x0, y0) })));
-  const best = tries.find((item) => item.n === 0) ?? tries.reduce((low, item) => (item.n < low.n ? item : low));
-  const { x, y } = best;
   return (
-    <g data-readout={read.kind} data-place={y === yTop ? "top" : y === yBottom ? "bottom" : "band"}>
-      <rect x={x} y={y} width={w} height={h} rx="2" fill="#0a0c0d" fillOpacity=".94" stroke={colour} strokeOpacity=".7" />
-      <text x={x + 5} y={y + 10} fontSize="11" fontWeight="700" fontFamily="ui-monospace, monospace" fill={colour} fillOpacity={read.kind === "hover" ? 0.85 : 1}>{text}</text>
-    </g>
+    <>
+      {items.map(({ read, text, focus }) => {
+        const w = text.length * 6.5 + 10;
+        // Places beside the read, nearest first; the side with more room first. A trace that crosses the near places lets the pill stand further off, never on it.
+        const offsets = [5, 29, 53, 77, 101];
+        const rights = offsets.map((d) => Math.min(width - w - 2, read.x + d));
+        const lefts = offsets.map((d) => Math.max(2, read.x - d - w));
+        const sides = [...new Set(read.x < width / 2 ? [rights[0], lefts[0], ...rights.slice(1), ...lefts.slice(1)] : [lefts[0], rights[0], ...lefts.slice(1), ...rights.slice(1)])];
+        const yBottom = Math.max(top, height - h - 1);
+        const edges = focus !== null && focus < height / 2 ? [yBottom, top] : [top, yBottom];
+        if (bandTop !== undefined) edges.push(bandTop);
+        const tries = sides.flatMap((x0) => edges.map((y0) => ({ x: x0, y: y0, n: hits(x0, y0, w) })));
+        const best = tries.find((item) => item.n === 0) ?? tries.reduce((low, item) => (item.n < low.n ? item : low));
+        taken.push({ x: best.x, y: best.y, w });
+        return (
+          <g key={read.kind} data-readout={read.kind} data-place={best.y === top ? "top" : best.y === yBottom ? "bottom" : "band"}>
+            <rect x={best.x} y={best.y} width={w} height={h} rx="2" fill="#0a0c0d" fillOpacity=".94" stroke={colour} strokeOpacity=".7" />
+            <text x={best.x + 5} y={best.y + 10} fontSize="11" fontWeight="700" fontFamily="ui-monospace, monospace" fill={colour} fillOpacity={read.kind === "hover" ? 0.85 : 1}>{text}</text>
+          </g>
+        );
+      })}
+    </>
   );
 }
 
@@ -164,7 +171,7 @@ function LineLane({ box, view, rows, field, colour, minSpan, top, floor }: { box
   return (
     <svg width={box.w} height={box.h} className="block">
       <path d={drawn.path} fill="none" stroke={colour} strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" data-trace={field} />
-      {reads.map((read) => (read.m[field] !== null ? <ReadPill key={read.kind} read={read} width={box.w} height={box.h} points={drawn.points} focus={drawn.y(read.m[field] as number)} text={String(read.m[field])} colour={colour} /> : null))}
+      <ReadPills items={reads.filter((read) => read.m[field] !== null).map((read) => ({ read, text: String(read.m[field]), focus: drawn.y(read.m[field] as number) }))} width={box.w} height={box.h} points={drawn.points} colour={colour} />
     </svg>
   );
 }
@@ -216,12 +223,12 @@ function PressureLane({ box, view, pack, rows, adult }: { box: Box; view: View; 
       <path d={drawn.sys} fill="none" stroke={COLOUR.abp} strokeWidth="1" strokeOpacity=".8" />
       <path d={drawn.dia} fill="none" stroke={COLOUR.abp} strokeWidth="1" strokeOpacity=".8" />
       <path d={drawn.map} fill="none" stroke="#fecaca" strokeWidth="1.6" strokeLinecap="round" data-trace="map" />
-      {reads.map((read) => {
+      <ReadPills width={box.w} height={box.h} points={drawn.points} colour="#fecaca" items={reads.flatMap((read) => {
         const sys = read.m.sys ?? read.m.cuff?.sys ?? null;
         const dia = read.m.dia ?? read.m.cuff?.dia ?? null;
         const map = read.m.map ?? read.m.cuff?.map ?? null;
-        return sys !== null && dia !== null ? <ReadPill key={read.kind} read={read} width={box.w} height={box.h} points={drawn.points} focus={drawn.y(map ?? (sys + 2 * dia) / 3)} text={`${sys}/${dia}${map !== null ? ` (${map})` : ""}`} colour="#fecaca" /> : null;
-      })}
+        return sys !== null && dia !== null ? [{ read, text: `${sys}/${dia}${map !== null ? ` (${map})` : ""}`, focus: drawn.y(map ?? (sys + 2 * dia) / 3) }] : [];
+      })} />
       {drawn.cuffs.map((item) => (
         <g key={item.t} stroke="#fca5a5" fill="#fca5a5" data-cuff={item.t}>
           <line x1={item.x} x2={item.x} y1={item.sys} y2={item.dia} strokeWidth="1" strokeOpacity=".6" />
@@ -285,7 +292,7 @@ function VentLane({ box, view, pack }: { box: Box; view: View; pack: CasePack })
       ))}
       <path d={drawn.peep} fill="none" stroke={COLOUR.peep} strokeWidth="1.3" data-trace="peep" />
       <path d={drawn.fio2} fill="none" stroke={COLOUR.fio2} strokeWidth="1.5" data-trace="fio2" />
-      {reads.map((read) => (read.mode || read.fio2 !== null ? <ReadPill key={read.kind} read={read} width={box.w} height={box.h} points={drawn.points} focus={read.fio2 !== null ? drawn.yFio2(read.fio2) : null} top={drawn.bandH + 1} bandTop={0} text={[read.mode, read.fio2 !== null ? `FiO₂ ${read.fio2} %` : ""].filter(Boolean).join(" ")} colour={COLOUR.fio2} /> : null))}
+      <ReadPills width={box.w} height={box.h} points={drawn.points} colour={COLOUR.fio2} top={drawn.bandH + 1} bandTop={0} items={reads.filter((read) => read.mode || read.fio2 !== null).map((read) => ({ read, text: [read.mode, read.fio2 !== null ? `FiO₂ ${read.fio2} %` : ""].filter(Boolean).join(" "), focus: read.fio2 !== null ? drawn.yFio2(read.fio2) : null }))} />
     </svg>
   );
 }
@@ -404,6 +411,8 @@ export type TimelineProps = {
   pack: CasePack;
   /** Patient aged 16 or more: only then the 65 mmHg line, shading and mark are drawn. */
   adult?: boolean;
+  /** The patient is off the ventilator at the cursor: the EtCO₂ read-out of the lane shows no number (the trace stays as recorded). */
+  etco2Off?: boolean;
   /** Blood loss and red cells as the facts state them, one mark at each change. */
   bloodMarks: GivenMark[];
   /** The monitor rows with the bounds applied (cleanSamples). */
@@ -428,7 +437,7 @@ function PlotLane({ spec }: { spec: LaneSpec }) {
   return <div ref={ref} data-lane={spec.id} className="relative min-h-0 border-t border-zinc-800/80" style={{ flex: `${spec.weight} 1 0`, minHeight: spec.min }}>{box.w > 0 && spec.draw(box)}</div>;
 }
 
-export function TimelineView({ pack, adult = true, bloodMarks, samples, domain, jumps, cursor, scale, onScale, onCursor, onJump, playing, onPlay, onOpenFilm }: TimelineProps) {
+export function TimelineView({ pack, adult = true, etco2Off = false, bloodMarks, samples, domain, jumps, cursor, scale, onScale, onCursor, onJump, playing, onPlay, onOpenFilm }: TimelineProps) {
   const stamp = useStamp();
   const view: View = scale === "stay" && domain.stay ? domain.stay : { from: domain.from, to: domain.to };
   const [plotRef, plot] = useBox<HTMLDivElement>();
@@ -494,7 +503,8 @@ export function TimelineView({ pack, adult = true, bloodMarks, samples, domain, 
 
   const cursorX = Math.min(plot.w, Math.max(0, x(cursor)));
   const readAt = (at: number, kind: Read["kind"]): Read => ({ x: Math.min(plot.w, Math.max(0, x(at))), t: at, kind, m: monitorAt(samples, at), mode: modeAt(pack.physio, at), fio2: latestVital(pack.physio, at, "fio2") });
-  const reads: Read[] = at_in(cursor) ? [readAt(cursor, "cursor"), ...(hoverAt !== null && Math.abs(hoverAt - cursor) > 1000 ? [readAt(hoverAt, "hover")] : [])] : [];
+  const cursorRead = readAt(cursor, "cursor");
+  const reads: Read[] = at_in(cursor) ? [etco2Off ? { ...cursorRead, m: { ...cursorRead.m, etco2: null } } : cursorRead, ...(hoverAt !== null && Math.abs(hoverAt - cursor) > 1000 ? [readAt(hoverAt, "hover")] : [])] : [];
   function at_in(t: number) { return t >= domain.from - 1 && t <= domain.to + 60000; }
   const flag = scale === "stay" ? stampOf(pack, cursor) : roomClock(pack, cursor);
   const flagLeft = Math.min(Math.max(cursorX, 44), Math.max(44, plot.w - 44));

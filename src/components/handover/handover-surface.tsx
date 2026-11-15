@@ -179,7 +179,7 @@ export function HandoverSurface({ pack, now, onSeek, extras = null, showDraft = 
         <div className="flex min-h-full flex-col gap-1" data-fold>
           <PatientBar pack={pack} facts={facts} />
           {warning.length > 0 && <WatchStrip lines={warning} />}
-          <TimelineView adult={!child} pack={pack} bloodMarks={bloodMarkList} samples={samples} domain={domain} jumps={jumps} cursor={cursor} scale={scale} onScale={changeScale} onCursor={(t) => { setPlaying(false); setCursor(t); }} onJump={jump} playing={playing} onPlay={togglePlay} onOpenFilm={(t) => onOpenFilm?.(t)} />
+          <TimelineView adult={!child} etco2Off={Boolean(facts.z3?.off)} pack={pack} bloodMarks={bloodMarkList} samples={samples} domain={domain} jumps={jumps} cursor={cursor} scale={scale} onScale={changeScale} onCursor={(t) => { setPlaying(false); setCursor(t); }} onJump={jump} playing={playing} onPlay={togglePlay} onOpenFilm={(t) => onOpenFilm?.(t)} />
           {columns > 0 && (
             <div data-state-row className="grid shrink-0 gap-1" style={{ gridTemplateColumns: [showMonitor ? `minmax(0, ${waves ? 1.7 : 1.1}fr)` : "", showWard ? "minmax(0, 1.3fr)" : "", showAirway ? `minmax(0, ${maxH < 300 ? 1.3 : 1}fr)` : "", showGiven ? "minmax(0, 1.05fr)" : "", showAround ? "minmax(0, 1fr)" : ""].filter(Boolean).join(" "), alignItems: "start" }}>
               {showMonitor && <MonitorColumn pack={pack} monitor={facts.z3?.off ? { ...monitor, etco2: null } : monitor} old={facts.z3?.off ? { ...oldNumbers, etco2: undefined } : oldNumbers} channels={channels} cursor={cursor} playing={playing} waves={waves} waveChannels={waveChannels} facts={facts} showUnder65={!t3 && !child} notes={notes} maxH={maxH} />}

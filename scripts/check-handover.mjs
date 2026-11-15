@@ -82,25 +82,27 @@ function readPhysio(id) {
 }
 /** The numbers the monitor column must show at `t`: the latest value of each, none older than 60 s; the cuff up to 15 minutes when no arterial pressure is read. Older numbers: `expectedOld`. */
 function expectedMonitor(rows, t) {
-  const out = { hr: null, pressure: null, map: null, nibp: null, spo2: null, etco2: null, rr: null, pi: null };
+  const out = { hr: null, hrFrom: "ecg", pressure: null, map: null, nibp: null, spo2: null, etco2: null, rr: null, pi: null };
   let last = -1;
   for (let i = 0; i < rows.length; i += 1) { if (rows[i].t <= t) last = i; else break; }
-  let pulse = null;
+  // H24c: a number with two sources is the freshest of the two; the ECG and the arterial line win when both are within 10 s of each other.
+  let ecg = null; let pulse = null; let art = null;
   for (let i = last; i >= 0; i -= 1) {
     const row = rows[i];
     const age = t - row.t;
-    if (out.nibp === null && row.cuff && age <= 15 * 60000) out.nibp = { text: `${row.cuff.sys}/${row.cuff.dia}`, map: row.cuff.map, min: Math.max(1, Math.round(age / 60000)) };
+    if (out.nibp === null && row.cuff && age <= 15 * 60000) out.nibp = { text: `${row.cuff.sys}/${row.cuff.dia}`, map: row.cuff.map, min: Math.max(1, Math.round(age / 60000)), age };
     if (age > 60000) { if (out.nibp !== null || age > 15 * 60000) break; continue; }
-    if (out.hr === null && row.hr !== null) out.hr = row.hr;
-    if (pulse === null && row.pulse !== null) pulse = row.pulse;
-    if (out.pressure === null && row.art) { out.pressure = `${row.art.sys}/${row.art.dia}`; out.map = row.art.map; }
+    if (ecg === null && row.hr !== null) ecg = { v: row.hr, age };
+    if (pulse === null && row.pulse !== null) pulse = { v: row.pulse, age };
+    if (art === null && row.art) art = { text: `${row.art.sys}/${row.art.dia}`, map: row.art.map, age };
     for (const key of ["spo2", "etco2", "rr", "pi"]) if (out[key] === null && row[key] !== null) out[key] = row[key];
   }
-  if (out.hr === null) out.hr = pulse;
-  if (out.pressure !== null) out.nibp = null;
+  if (ecg && pulse && ecg.age - pulse.age > 10000) { out.hr = pulse.v; out.hrFrom = "pulse"; }
+  else if (ecg) out.hr = ecg.v;
+  else if (pulse) { out.hr = pulse.v; out.hrFrom = "pulse"; }
+  if (art && !(out.nibp && art.age - out.nibp.age > 10000)) { out.pressure = art.text; out.map = art.map; out.nibp = null; }
   return out;
 }
-
 /** P10: the numbers with no fresh value at `t` and their last value of the last 30 minutes, with the age in minutes (at least 1). */
 function expectedOld(rows, t, fresh) {
   const out = {};
@@ -175,7 +177,7 @@ const shownMonitor = (page) => page.evaluate(() => {
   const sub = document.querySelector('[data-number="pressure"] [data-number-sub]')?.textContent ?? "";
   const ids = ["hr", "pressure", "spo2", "etco2", "rr", "pi"];
   return {
-    hr: read("hr"), pressure: read("pressure"), map: /MAP (\d+)/.exec(sub)?.[1] ?? null, nibpMin: /NIBP (\d+) min/.exec(label)?.[1] ?? null, spo2: read("spo2"), etco2: read("etco2"), rr: read("rr"), pi: read("pi"),
+    hrLabel: document.querySelector('[data-number="hr"] p')?.textContent?.replace(/\/min.*$/, "").trim() ?? null, hr: read("hr"), pressure: read("pressure"), map: /MAP (\d+)/.exec(sub)?.[1] ?? null, nibpMin: /NIBP (\d+) min/.exec(label)?.[1] ?? null, spo2: read("spo2"), etco2: read("etco2"), rr: read("rr"), pi: read("pi"),
     has: Object.fromEntries(ids.map((id) => [id, document.querySelector(`[data-number="${id}"]`) !== null])),
     // P10: a number older than its limit stands in grey with its age under the name.
     old: Object.fromEntries(ids.map((id) => { const el = document.querySelector(`[data-number="${id}"]`); return [id, el && el.hasAttribute("data-old") ? { ago: Number(/(\d+) min ago/.exec(el.querySelector("[data-number-sub]")?.textContent ?? "")?.[1] ?? NaN), cuff: /NIBP/.test(el.querySelector("p")?.textContent ?? "") } : null]; })),
@@ -212,7 +214,7 @@ async function checkMonitor(page, rows, where) {
     if (got.old[key].ago !== old.min) fail(where, `P10 old ${key} shows ${got.old[key].ago} min ago, the file gives ${old.min} at ${cursor}`);
     if (key === "pressure") { same(got.map, old.map, "old MAP"); if (got.old.pressure.cuff !== old.cuff) fail(where, `P10 old pressure is ${old.cuff ? "a cuff" : "arterial"} in the file at ${cursor}`); }
   }
-  if (got.has.hr && !got.old.hr) same(got.hr, want.hr, "heart rate");
+  if (got.has.hr && !got.old.hr) { same(got.hr, want.hr, "heart rate"); if (got.hrLabel !== (want.hrFrom === "pulse" ? "Pulse" : "Heart rate")) fail(where, `H24c the heart rate row is named "${got.hrLabel}" and the value comes from the ${want.hrFrom} at ${cursor}`); }
   if (got.has.pressure && !got.old.pressure) {
     if (want.pressure !== null) { same(got.pressure, want.pressure, "pressure"); same(got.map, want.map, "MAP"); }
     else if (want.nibp) { same(got.pressure, want.nibp.text, "cuff pressure"); same(got.map, want.nibp.map, "cuff MAP"); same(got.nibpMin, want.nibp.min, "cuff age"); }
@@ -258,6 +260,13 @@ const pillOverlaps = (page) => page.evaluate(() => {
       }
     }
     if (hits) out.push(`the ${pill.getAttribute("data-readout")} read-out in ${pill.closest("[data-lane]")?.getAttribute("data-lane")} covers its trace (${hits} segments)`);
+    // H24a: never cut at the edge of the lane, and the hover pill never on the cursor pill.
+    const laneH = Number(svg.getAttribute("height")); const laneW = Number(svg.getAttribute("width"));
+    if (box.y < -0.5 || box.y + box.h > laneH + 0.5 || box.x < -0.5 || box.x + box.w > laneW + 0.5) out.push(`the ${pill.getAttribute("data-readout")} read-out in ${pill.closest("[data-lane]")?.getAttribute("data-lane")} is cut at the edge of its lane`);
+    if (pill.getAttribute("data-readout") === "hover") {
+      const cursorPill = svg.querySelector("[data-readout=cursor] rect");
+      if (cursorPill) { const c = { x: Number(cursorPill.getAttribute("x")), y: Number(cursorPill.getAttribute("y")), w: Number(cursorPill.getAttribute("width")), h: Number(cursorPill.getAttribute("height")) }; if (box.x < c.x + c.w && box.x + box.w > c.x && box.y < c.y + c.h && box.y + box.h > c.y) out.push(`the hover read-out in ${pill.closest("[data-lane]")?.getAttribute("data-lane")} lies on the cursor read-out`); }
+    }
   }
   return out;
 });
@@ -813,6 +822,8 @@ for (const id of RUN.has("E") ? SIX : []) {
       if (holder && !covered) fail(where, "P10 a box of waves is drawn where no wave is recorded");
       if (holder && holder.height < 20) fail(where, `P10 an empty box of waves (${holder.height} px high)`);
     }
+    // P11: no EtCO₂ read-out on the lane while the patient is off the ventilator (the trace stays).
+    if ((await page.locator("[data-off-ventilator]").count()) > 0 && (await page.locator("[data-lane=etco2] [data-readout=cursor]").count())) fail(where, "P11 the EtCO₂ lane shows a read-out while the patient is off the ventilator");
     // H11: every number of the file is on the screen.
     await checkMonitor(page, rows, where);
     if (read.now !== ms) fail(where, `the facts are at ${read.now}, the cursor at ${ms}`);
@@ -944,6 +955,15 @@ for (const id of RUN.has("B") ? ["ot3-20261111-case2", "x7TDbyB4H9FOgRwUZDWl", "
     await page.mouse.move(box.x - 30, box.y - 30);
     await page.waitForTimeout(200);
     if (await page.locator("[data-readout=hover]").count()) fail(where, "Q6 the hover read-out stays after the pointer left");
+    // H24a: the hover pill follows the rule of the cursor pill: nine places across the plot, none on a trace, none cut, none on the cursor pill.
+    for (const frac of [0.08, 0.2, 0.32, 0.44, 0.56, 0.68, 0.8, 0.92]) {
+      await page.mouse.move(box.x + box.width * frac - 20, box.y + 90);
+      await page.mouse.move(box.x + box.width * frac, box.y + 90);
+      await page.waitForTimeout(120);
+      if (!(await page.locator("[data-readout=hover]").count())) continue;
+      for (const item of (await pillOverlaps(page)).slice(0, 2)) fail(where, `H24a hover at ${frac}: ${item}`);
+    }
+    await page.mouse.move(box.x - 30, box.y - 30);
   }
   // Arrow keys: one minute, ten minutes with Shift.
   for (const [key, delta] of [["ArrowRight", 60000], ["ArrowRight", 60000], ["Shift+ArrowRight", 600000], ["ArrowLeft", -60000], ["Shift+ArrowLeft", -600000]]) {
@@ -1065,6 +1085,18 @@ for (const size of RUN.has("Z") ? [{ width: 1204, height: 760, tag: "1204" }, { 
           for (const b of h22.buttons) if (!/^\d+ s$/.test(b.text) || b.cut) fail(where, `H22 a window button reads "${b.text}"${b.cut ? " and is cut" : ""}`);
         }
         for (const item of (await pillOverlaps(pg)).slice(0, 2)) fail(where, `H21 ${item}`);
+        // H24b: after Leads is pressed the box still holds whole traces only (the channels that are on are counted).
+        if (h22 && (await pg.locator("[data-wave-leads]").count())) {
+          await pg.locator("[data-wave-leads]").click();
+          await pg.waitForTimeout(300);
+          const on = await pg.evaluate(() => { const box = document.querySelector("[data-wave-box]"); return { height: box?.clientHeight ?? 0, rows: JSON.parse(box?.getAttribute("data-wave-rows") ?? "[]").map((r) => r.id) }; });
+          const idx = await (await pg.request.get(`${base}/api/cases/${id}/waves/index`)).json().catch(() => ({ channels: [] }));
+          const rh = { ecg: 64, pleth: 36, abp: 52, co2: 40, resp: 32, other: 36 };
+          let acc = 0; const ends = on.rows.map((rid) => (acc += rh[idx.channels.find((c) => c.id === rid)?.group] ?? 36));
+          if (on.rows.length < 3 || !ends.some((end) => Math.abs(end - on.height) <= 1)) fail(where, `H24b with Leads on the box is ${on.height} px high: it cuts a trace (${on.rows.length} channels on, whole traces end at ${ends.join(", ")})`);
+          await pg.locator("[data-wave-leads]").click();
+          await pg.waitForTimeout(200);
+        }
       }
       // G: a lane name stays in its column and its lane; nothing but the mode names is written on the lanes.
       const gutter = await pg.evaluate(() => {

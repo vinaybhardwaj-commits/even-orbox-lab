@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { CasePack } from "@/lib/case-types";
 import { WaveStrip } from "@/components/wave-strip";
-import { defaultChannels, type WaveChannel } from "@/lib/wave-types";
+import { defaultChannels, orderChannels, type WaveChannel } from "@/lib/wave-types";
 import { useStamp } from "@/components/timeline/clock";
 import { type HandoverFacts } from "@/lib/handover/facts";
 import type { GivenView } from "@/lib/handover/given";
@@ -61,12 +61,24 @@ export function MonitorColumn({ pack, monitor, old = {}, channels, cursor, playi
   const content = maxH - 22;
   const topH = Math.min(288, Math.max(count * rowH, content - underRows));
   // The waves: only where a wave is recorded at the cursor, and only whole traces (two, one or none) in the height that is left.
-  const strip = waves ? waveRowsFor(waveChannels, cursor, topH - WAVE_HEAD) : { shown: 0, height: 0 };
+  const holderRef = useRef<HTMLDivElement>(null);
+  const [leads, setLeads] = useState(false);
+  const strip = waves ? waveRowsFor(waveChannels, cursor, topH - WAVE_HEAD, leads) : { shown: 0, height: 0 };
   const showWaves = strip.shown > 0;
+  // The strip keeps its own Leads switch: follow it from its button, so the rows counted are the rows that are on.
+  useEffect(() => {
+    const holder = holderRef.current;
+    if (!holder) { setLeads(false); return; }
+    const read = () => setLeads(holder.querySelector("[data-wave-leads]")?.getAttribute("aria-pressed") === "true");
+    read();
+    const watch = new MutationObserver(read);
+    watch.observe(holder, { attributes: true, attributeFilter: ["aria-pressed"], subtree: true, childList: true });
+    return () => watch.disconnect();
+  }, [showWaves]);
   const pressureOld = old.pressure;
   const numbers = (
     <div data-numbers className={showWaves ? "flex w-[196px] shrink-0 flex-col border-l border-zinc-800" : "flex min-w-0 flex-1 flex-col"}>
-      {channels.hr && <Reading height={rowH} id="hr" label="Heart rate" unit="/min" colour={COLOUR.hr} value={monitor.hr !== null ? String(monitor.hr) : null} old={old.hr} />}
+      {channels.hr && <Reading height={rowH} id="hr" label={monitor.hr !== null && monitor.hrFrom === "pulse" ? "Pulse" : "Heart rate"} unit="/min" colour={COLOUR.hr} value={monitor.hr !== null ? String(monitor.hr) : null} old={old.hr} />}
       {(channels.pressure || channels.cuff) && <Reading height={rowH} id="pressure" label={monitor.sys === null && monitor.cuff ? `NIBP ${Math.max(1, Math.round(monitor.cuff.ageMs / 60000))} min` : pressureOld?.map !== undefined && old.cuff ? "NIBP" : "ABP"} unit="" colour={COLOUR.abp} value={pressure} sub={sub} old={pressureOld} />}
       {channels.spo2 && <Reading height={rowH} id="spo2" label="SpO₂" unit="%" colour={COLOUR.spo2} value={monitor.spo2 !== null ? String(monitor.spo2) : null} old={old.spo2} />}
       {channels.etco2 && <Reading height={rowH} id="etco2" label="EtCO₂" unit="mmHg" colour={COLOUR.etco2} value={monitor.etco2 !== null ? String(monitor.etco2) : null} old={old.etco2} />}
@@ -78,7 +90,7 @@ export function MonitorColumn({ pack, monitor, old = {}, channels, cursor, playi
     <section data-zone="monitor" className="flex min-h-0 min-w-0 flex-col border border-zinc-700 bg-[#090b0c] px-2 py-1 text-zinc-200" style={{ maxHeight: maxH }}>
       <Head>Monitor</Head>
       <div className="flex min-w-0" style={showWaves ? { height: topH } : undefined}>
-        {showWaves && <div data-wave-holder className="min-w-[184px] flex-1 overflow-hidden [&_[data-wave-box]]:overflow-hidden [&_[data-wave-box]]:max-h-[var(--wave-max)] [&_[data-wave-window-option]]:whitespace-nowrap [&_[data-wave-leads]]:whitespace-nowrap" style={{ ["--wave-max" as string]: `${strip.height}px` }}><WaveStrip caseId={pack.manifest.case_id} playhead={cursor} playing={playing} /></div>}
+        {showWaves && <div ref={holderRef} data-wave-holder className="min-w-[184px] flex-1 overflow-hidden [&_[data-wave-box]]:overflow-hidden [&_[data-wave-box]]:max-h-[var(--wave-max)] [&_[data-wave-window-option]]:whitespace-nowrap [&_[data-wave-leads]]:whitespace-nowrap" style={{ ["--wave-max" as string]: `${strip.height}px` }}><WaveStrip caseId={pack.manifest.case_id} playhead={cursor} playing={playing} /></div>}
         {numbers}
       </div>
       <SoFar facts={facts} showUnder65={showUnder65} />
@@ -92,8 +104,8 @@ const WAVE_ROW_H: Record<string, number> = { ecg: 64, pleth: 36, abp: 52, co2: 4
 const WAVE_HEAD = 33;
 
 /** How many whole traces of the strip fit in `room` px, and their height. None when no trace is recorded at the cursor. The 10 s window is the one the strip opens with. */
-function waveRowsFor(channels: WaveChannel[], cursor: number, room: number): { shown: number; height: number } {
-  const drawn = defaultChannels(channels).filter((channel) => channel.id !== "cvp" || (channel.t1_rel_ms > cursor - 10000 && channel.t0_rel_ms <= cursor));
+function waveRowsFor(channels: WaveChannel[], cursor: number, room: number, leads: boolean): { shown: number; height: number } {
+  const drawn = (leads ? orderChannels(channels) : defaultChannels(channels)).filter((channel) => channel.id !== "cvp" || (channel.t1_rel_ms > cursor - 10000 && channel.t0_rel_ms <= cursor));
   if (!drawn.some((channel) => channel.t0_rel_ms <= cursor && cursor < channel.t1_rel_ms)) return { shown: 0, height: 0 };
   let height = 0;
   let shown = 0;

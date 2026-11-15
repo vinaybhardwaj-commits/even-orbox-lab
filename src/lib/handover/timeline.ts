@@ -37,6 +37,8 @@ export function cleanSamples(physio: PhysioSample[]): PhysioSample[] {
 export type Monitor = {
   /** The heart rate of the ECG; the pulse of the probe when the row has no ECG rate. */
   hr: number | null;
+  /** Where the heart rate comes from: the ECG, or the pulse of the probe when that is fresher. */
+  hrFrom: "ecg" | "pulse";
   sys: number | null;
   dia: number | null;
   map: number | null;
@@ -60,28 +62,40 @@ export function lastAtOrBefore(rows: { t: number }[], t: number): number {
   return found;
 }
 
-/** The numbers of the monitor at `t`: the latest value of each, none older than 60 s (the cuff: 15 min). `rows` come from `cleanSamples`. */
+/** Two sources of one number are equally fresh when their ages differ by no more than this; then the ECG and the arterial line win. */
+export const SAME_FRESH_MS = 10000;
+
+/**
+ * The numbers of the monitor at `t`: the latest value of each, none older than 60 s (the cuff: 15 min). `rows` come from `cleanSamples`.
+ * A number with two sources (heart rate: ECG or probe pulse; pressure: arterial line or cuff) is the freshest of the two; the ECG and the arterial line win only
+ * when both are equally fresh (within 10 s of each other). `hrFrom` names the source the heart rate comes from.
+ */
 export function monitorAt(rows: PhysioSample[], t: number): Monitor {
-  const out: Monitor = { hr: null, sys: null, dia: null, map: null, cuff: null, spo2: null, etco2: null, rr: null, pi: null };
+  const out: Monitor = { hr: null, hrFrom: "ecg", sys: null, dia: null, map: null, cuff: null, spo2: null, etco2: null, rr: null, pi: null };
   const at = lastAtOrBefore(rows, t);
   if (at < 0) return out;
-  let pulse: number | null = null;
-  let pressure = false;
+  let ecg: { v: number; age: number } | null = null;
+  let pulse: { v: number; age: number } | null = null;
+  let art: { sys: number; dia: number; map: number; age: number } | null = null;
+  let cuff: { sys: number; dia: number; map: number; ageMs: number } | null = null;
   for (let i = at; i >= 0; i -= 1) {
     const row = rows[i];
     const age = t - row.t;
-    if (!out.cuff && row.nibp_sys !== null && row.nibp_dia !== null && age <= CUFF_AGE_MS) out.cuff = { sys: row.nibp_sys, dia: row.nibp_dia, map: row.nibp_map ?? mapOf(row.nibp_sys, row.nibp_dia), ageMs: age };
-    if (age > FRESH_MS) { if (out.cuff || age > CUFF_AGE_MS) break; continue; }
-    if (out.hr === null && row.hr !== null) out.hr = row.hr;
-    if (pulse === null && row.pulse !== null) pulse = row.pulse;
-    if (!pressure && row.sys !== null && row.dia !== null) { out.sys = row.sys; out.dia = row.dia; out.map = row.abp_map ?? mapOf(row.sys, row.dia); pressure = true; }
+    if (!cuff && row.nibp_sys !== null && row.nibp_dia !== null && age <= CUFF_AGE_MS) cuff = { sys: row.nibp_sys, dia: row.nibp_dia, map: row.nibp_map ?? mapOf(row.nibp_sys, row.nibp_dia), ageMs: age };
+    if (age > FRESH_MS) { if (cuff || age > CUFF_AGE_MS) break; continue; }
+    if (!ecg && row.hr !== null) ecg = { v: row.hr, age };
+    if (!pulse && row.pulse !== null) pulse = { v: row.pulse, age };
+    if (!art && row.sys !== null && row.dia !== null) art = { sys: row.sys, dia: row.dia, map: row.abp_map ?? mapOf(row.sys, row.dia), age };
     if (out.spo2 === null && row.spo2 !== null) out.spo2 = row.spo2;
     if (out.etco2 === null && row.etco2 !== null) out.etco2 = row.etco2;
     if (out.rr === null && row.rr !== null) out.rr = row.rr;
     if (out.pi === null && row.pi !== null) out.pi = row.pi;
   }
-  if (out.hr === null) out.hr = pulse;
-  if (pressure) out.cuff = null;
+  if (ecg && pulse && ecg.age - pulse.age > SAME_FRESH_MS) { out.hr = pulse.v; out.hrFrom = "pulse"; }
+  else if (ecg) out.hr = ecg.v;
+  else if (pulse) { out.hr = pulse.v; out.hrFrom = "pulse"; }
+  if (art && !(cuff && art.age - cuff.ageMs > SAME_FRESH_MS)) { out.sys = art.sys; out.dia = art.dia; out.map = art.map; }
+  else out.cuff = cuff;
   return out;
 }
 
