@@ -156,7 +156,7 @@ export async function opNoteChecks({ check, base, browser, root, casesDir, lib, 
         check(`ON1 ${id}: exactly one note card, in the state its sources give (${expected(id)})`, count === 1 && state === expected(id), `${count} ${state}`);
         const text = await page.locator("[data-op-note]").innerText();
         const isAi = state === "ai";
-        check(`ON2 ${id}: the AI line shows only in the AI state; a signed note never shows AI text`, text.includes(AI_LINE) === isAi && (await page.evaluate(() => document.body.innerText.includes("AI draft"))) === isAi);
+        check(`ON2 ${id}: the AI line shows only in the AI state; a signed note never shows AI text`, text.includes(AI_LINE) === isAi && ((await page.evaluate(() => (document.body.innerText.match(/AI draft/g) ?? []).length)) - (await page.locator("[data-note-switch]").count()) > 0) === isAi);
         const band = await page.locator("[data-op-note]").evaluate((el) => getComputedStyle(el).borderLeftWidth + "|" + getComputedStyle(el).backgroundColor);
         check(`ON2 ${id}: the amber band and the tinted ground show only in the AI state`, isAi ? parseFloat(band) >= 3 && !/rgb\(255, 255, 255\)$/.test(band.split("|")[1]) : parseFloat(band) < 2 && /rgb\(255, 255, 255\)$/.test(band.split("|")[1]), band);
         const order = await page.locator("[data-op-note] [data-note-section]").evaluateAll((els) => els.map((el) => el.getAttribute("data-note-section")));
@@ -317,6 +317,64 @@ export async function opNoteChecks({ check, base, browser, root, casesDir, lib, 
       check(`W15 ${id}: one fact once in the card (a drain is said once)`, all.filter((l) => /\bdrain\b/i.test(l.text) && !/^Not recorded/.test(l.text)).length <= 1, all.filter((l) => /\bdrain\b/i.test(l.text)).map((l) => l.text).join(" | "));
       if (id === "open-maxfac-hyled") check(`W15 ${id}: a case with film still has "Said in the room"`, all.some((l) => l.section === "room"));
     }
+  }
+  // R6: the two-part switch.
+  {
+    const context = await browser.newContext({ viewport: { width: 1204, height: 760 } });
+    const page = await context.newPage();
+    const errors = [];
+    page.on("pageerror", (e) => errors.push(String(e)));
+    const open = async (id, q = "") => {
+      await page.goto(`${base}/${q}`, { waitUntil: "networkidle" });
+      const first = await page.locator("#case-select option").first().getAttribute("value");
+      if (id !== first) await page.selectOption("#case-select", id);
+      await page.getByRole("button", { name: "Case history", exact: true }).click();
+      await page.waitForSelector("[data-op-note]", { timeout: 20000 });
+      await page.waitForTimeout(500);
+    };
+    const stateOf = () => page.locator("[data-op-note]").getAttribute("data-note-state");
+    for (const id of have) {
+      await open(id);
+      const hasSwitch = (await page.locator("[data-note-switch]").count()) === 1;
+      check(`R6 ${id}: the switch is ${expected(id) === "signed" ? "present (a doctor's note exists)" : "absent (only an AI draft)"}`, hasSwitch === (expected(id) === "signed"));
+      if (!hasSwitch) continue;
+      check(`R6 ${id}: the default is the doctor's note, marked as chosen`, (await stateOf()) === "signed" && (await page.locator("[data-note-switch-option=doctor]").getAttribute("aria-pressed")) === "true" && (await page.locator("[data-note-switch-option=ai]").getAttribute("aria-pressed")) === "false");
+      const before = await page.locator("[data-op-note] [data-note-section]").evaluateAll((els) => els.map((el) => el.textContent).join("|"));
+      await page.evaluate(() => { window.__film = document.querySelector("[data-history-film]"); window.__y = window.scrollY; });
+      await page.locator("[data-note-switch-option=ai]").click();
+      await page.waitForTimeout(300);
+      const amber = await page.locator("[data-op-note]").evaluate((el) => parseFloat(getComputedStyle(el).borderLeftWidth) >= 3);
+      check(`R6 ${id}: a click shows the AI state in place (amber band, the AI line, the switch marks AI draft)`, (await stateOf()) === "ai" && amber && (await page.locator("[data-note-state-line]").innerText()) === AI_LINE && (await page.locator("[data-note-switch-option=ai]").getAttribute("aria-pressed")) === "true");
+      check(`R6 ${id}: the address query follows the switch`, /[?&]note=ai\b/.test(page.url()));
+      check(`R6 ${id}: no reload: the film element is the same node and the scroll position is kept`, await page.evaluate(() => window.__film === document.querySelector("[data-history-film]") && Math.abs(window.__y - window.scrollY) < 2));
+      if (id === "ot3-20261111-case2") {
+        const aiBlood = await page.locator("[data-op-note] li").evaluateAll((els) => els.filter((el) => /^Blood loss/.test(el.querySelector("span")?.textContent ?? "")).map((el) => (el.querySelector("span:last-child")?.textContent ?? "").trim()));
+        check("R6 craniotomy: the AI draft shows the blood loss heard in the room", aiBlood.length > 0 && aiBlood.every((m) => m === "HEARD"), aiBlood.join());
+      }
+      await page.locator("[data-note-switch-option=doctor]").click();
+      await page.waitForTimeout(300);
+      const back = await page.locator("[data-op-note] [data-note-section]").evaluateAll((els) => els.map((el) => el.textContent).join("|"));
+      check(`R6 ${id}: a second click returns the doctor's note, as it was, and the query goes`, (await stateOf()) === "signed" && back === before && !/note=ai/.test(page.url()));
+      if (id === "ot3-20261111-case2") { await page.locator("[data-note-fold]").click(); check("R6 craniotomy: the doctor's note keeps its own figure (1800ML)", (await page.locator("[data-op-note]").innerText()).includes("1800ML")); }
+      await open(id, "?note=ai");
+      check(`R6 ${id}: ?note=ai opens the AI draft with the switch on AI draft`, (await stateOf()) === "ai" && (await page.locator("[data-note-switch-option=ai]").getAttribute("aria-pressed")) === "true");
+    }
+    if (have.includes("open-maxfac-hyled") && have.includes("ot3-20261111-case2")) {
+      await open("open-maxfac-hyled");
+      await page.locator("[data-note-switch-option=ai]").click();
+      await page.selectOption("#case-select", "ot3-20261111-case2");
+      await page.waitForTimeout(1500);
+      check("R6 another case starts at the doctor's note", (await stateOf()) === "signed");
+    }
+    // The hospital note: OT time on one line; the fold button only when something is behind it.
+    for (const id of have.filter((x) => expected(x) === "signed")) {
+      await open(id);
+      const m = meta(id);
+      const labels = await page.locator("[data-op-note] h3").allInnerTexts();
+      check(`R6 ${id}: "OT time" is one label with "<from> to <to>" on one line (no OT time from / OT time to)`, !labels.some((l) => /ot time (from|to)/i.test(l)) && (!m.record?.ot_note?.from || (labels.some((l) => /^ot time$/i.test(l)) && /\d{4} \d\d:\d\d\s*to \d{1,2} \w{3} \d{4} \d\d:\d\d/.test(await page.locator("[data-op-note]").evaluate((el) => { if (el.querySelector("[data-note-fold]")) el.querySelector("[data-note-fold]").click(); return el.innerText; })))), labels.join(","));
+    }
+    check("R6 no page error", errors.length === 0, errors[0]);
+    await context.close();
   }
   // ON9: case-end figures unchanged (the Handover at Case end).
   const FIGURES = {

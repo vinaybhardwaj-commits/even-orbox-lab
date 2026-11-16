@@ -11,21 +11,34 @@ export const FOLD_LINES = 12;
 export const AI_STATE_LINE = "AI draft · not written or signed by the surgeon";
 const POINTER = "Written under Do at this check-in";
 
-/** The operative note of the open case, read from the server (the signed note, the unsigned draft or the AI draft). Null until read, and when the case is unknown. */
-export function useOperativeNote(pack: CasePack): OpNote | null {
-  const [seen, setSeen] = useState<{ forCase: string; ai: boolean; note: OpNote | null } | null>(null);
+/** The two versions of the note of the open case, read from the server: the doctor's note (the signed note, the hospital note or our unsigned draft, else the AI draft) and the AI draft. `ai` is the same note when the case has only an AI draft. Null until read. */
+export function useOperativeNotes(pack: CasePack): { doctor: OpNote; ai: OpNote } | null {
+  const [seen, setSeen] = useState<{ forCase: string; doctor: OpNote; ai: OpNote } | null>(null);
   const caseId = pack.manifest.case_id;
-  // The page address ?note=ai shows the AI draft for a case that has a surgeon's note (the demo). No control on the screen.
-  const ai = typeof window !== "undefined" && /[?&]note=ai\b/.test(window.location.search);
   useEffect(() => {
     let active = true;
-    fetch(`/api/note-agent?opnote=1&caseId=${encodeURIComponent(caseId)}&sessionId=opnote${ai ? "&ai=1" : ""}`, { cache: "no-store" })
-      .then(async (response) => { const text = await response.text(); if (!response.ok) return null; try { return JSON.parse(text) as { note?: OpNote }; } catch { return null; } })
-      .then((body) => { if (active) setSeen({ forCase: caseId, ai, note: body?.note ?? null }); })
-      .catch(() => { if (active) setSeen({ forCase: caseId, ai, note: null }); });
+    const get = (ai: boolean) => fetch(`/api/note-agent?opnote=1&caseId=${encodeURIComponent(caseId)}&sessionId=opnote${ai ? "&ai=1" : ""}`, { cache: "no-store" })
+      .then(async (response) => { const text = await response.text(); if (!response.ok) return null; try { return (JSON.parse(text) as { note?: OpNote }).note ?? null; } catch { return null; } })
+      .catch(() => null);
+    void Promise.all([get(false), get(true)]).then(([doctor, ai]) => { if (active && doctor) setSeen({ forCase: caseId, doctor, ai: doctor.state === "ai" ? doctor : ai ?? doctor }); });
     return () => { active = false; };
-  }, [caseId, ai]);
-  return seen && seen.forCase === caseId && seen.ai === ai ? seen.note : null;
+  }, [caseId]);
+  return seen && seen.forCase === caseId ? seen : null;
+}
+
+/** The address query follows the switch so the view can be linked. */
+export function setNoteQuery(ai: boolean) {
+  if (typeof window === "undefined") return;
+  const url = new URL(window.location.href);
+  if (ai) url.searchParams.set("note", "ai"); else url.searchParams.delete("note");
+  window.history.replaceState(window.history.state, "", url);
+}
+/** ?note=ai in the address opens the AI draft once, when the page loads. */
+let addressUsed = false;
+export function addressAsksAi(): boolean {
+  if (addressUsed || typeof window === "undefined") return false;
+  addressUsed = true;
+  return /[?&]note=ai\b/.test(window.location.search);
 }
 
 const plain = (text: string) => text.toLowerCase().replace(/[.!?;\s]+$/g, "").replace(/\s+/g, " ").trim();
@@ -34,7 +47,7 @@ type Shown = { key: string; line: OpLine; pointer?: boolean };
 type Block = { section: OpSection; lines: Shown[] };
 
 /** The sections to draw: the post-operative orders only in the opened note; an order already written under "Do at this check-in" is one pointer line, never said twice. */
-export function noteBlocks(note: OpNote, orders: string[][], open: boolean): { blocks: Block[]; total: number; shown: number; more: boolean } {
+export function noteBlocks(note: OpNote, orders: string[][], open: boolean): { blocks: Block[]; total: number; shown: number; more: boolean; behind: number } {
   const written = new Set(orders.flat().map(plain));
   const all: Block[] = note.sections.map((section) => {
     const lines: Shown[] = [];
@@ -52,7 +65,7 @@ export function noteBlocks(note: OpNote, orders: string[][], open: boolean): { b
   const blocks = [...all, ...(notRecorded ? [notRecorded] : [])];
   const body = blocks.filter((block) => block.section.key !== "postop");
   const total = blocks.reduce((sum, block) => sum + block.lines.length, 0);
-  if (open) return { blocks, total, shown: total, more: false };
+  if (open) return { blocks, total, shown: total, more: false, behind: 0 };
   // Folded: a field is never cut in the middle; one that does not fit goes whole behind "Show whole note". The orders wait in the opened note.
   // A hospital note shows its Procedure field and the start of its Steps field (6 lines, then "more in the whole note") first, then the other fields in the form's order while they fit.
   const pick = new Map<Block, number>();
@@ -72,21 +85,30 @@ export function noteBlocks(note: OpNote, orders: string[][], open: boolean): { b
     }
   }
   const cut: Block[] = body.filter((block) => pick.has(block)).map((block) => ({ section: block.section, lines: block.lines.slice(0, pick.get(block)) }));
-  return { blocks: cut, total, shown: cut.reduce((sum, block) => sum + block.lines.length, 0), more };
+  const shown = cut.reduce((sum, block) => sum + block.lines.length, 0);
+  // Behind the fold: lines not shown, not counting a field of order pointers (it says nothing new).
+  const behind = blocks.reduce((sum, block) => sum + (block.lines.every((l) => l.pointer) ? 0 : block.lines.length), 0) - cut.reduce((sum, block) => sum + block.lines.length, 0);
+  return { blocks: cut, total, shown, more, behind: Math.max(0, behind) };
 }
 
 const MARK_TITLE: Record<NoteMark, string> = { PAC: "The pre-anaesthesia check", BOOKING: "The booking", "ROOM CLOCK": "The room clock", RECORD: "The record", MONITOR: "The monitor", HEARD: "Heard in the room", FILM: "Seen on the film", "OT NOTE": "The hospital OT note", "": "" };
 
-export function OpNoteCard({ pack, note, orders, onSeek }: { pack: CasePack; note: OpNote; orders: string[][]; onSeek?: (ms: number) => void }) {
+export function OpNoteCard({ pack, note, orders, onSeek, switcher }: { pack: CasePack; note: OpNote; orders: string[][]; onSeek?: (ms: number) => void; switcher?: { showAi: boolean; onChange: (ai: boolean) => void } }) {
   const [open, setOpen] = useState(false);
   const ai = note.state === "ai";
-  const { blocks, total, shown, more } = noteBlocks(note, orders, open);
-  const hidden = total - shown;
+  const { blocks, shown, total, more, behind } = noteBlocks(note, orders, open);
   const stamp = (line: OpLine) => roomClock(pack, line.t_ms ?? 0, line.source === "FILM" || line.source === "HEARD") ?? "";
   return (
     <section data-op-note data-note-state={note.state} data-note-origin={note.origin} className={`relative border border-zinc-300 ${ai ? "border-l-4 border-l-amber-500 bg-amber-50" : "bg-white"}`}>
       <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 border-b border-zinc-200 px-5 py-2.5">
         <h2 className="font-mono text-[10px] font-bold uppercase tracking-[0.2em] text-zinc-500">Operative note</h2>
+        {switcher && (
+          <div data-note-switch role="group" aria-label="Version of the operative note" className="flex gap-0.5 rounded-sm border border-zinc-300 bg-zinc-100 p-0.5">
+            {([["Doctor's note", false], ["AI draft", true]] as const).map(([label, value]) => (
+              <button key={label} type="button" data-note-switch-option={value ? "ai" : "doctor"} aria-pressed={switcher.showAi === value} onClick={() => switcher.onChange(value)} className={`rounded-[2px] px-2 py-0.5 text-[11px] font-semibold transition ${switcher.showAi === value ? (value ? "bg-amber-500 text-zinc-950" : "bg-zinc-900 text-white") : "text-zinc-500 hover:text-zinc-900"}`}>{label}</button>
+            ))}
+          </div>
+        )}
         <p data-note-state-line className={`text-xs ${ai ? "font-semibold text-amber-900" : "text-zinc-600"}`}>{note.stateLine}</p>
       </div>
       <div className="px-5 py-3">
@@ -109,7 +131,7 @@ export function OpNoteCard({ pack, note, orders, onSeek }: { pack: CasePack; not
             {more && !open && section.title === "Steps" && <p data-note-more className="py-0.5 text-xs text-zinc-500">… more in the whole note</p>}
           </div>
         ))}
-        {(hidden > 0 || open) && (
+        {(behind > 0 || open) && (
           <button type="button" data-note-fold onClick={() => setOpen((value) => !value)} className="mt-2 font-mono text-[11px] font-semibold text-sky-800 hover:underline">{open ? "Show less" : "Show whole note"}</button>
         )}
       </div>

@@ -94,3 +94,11 @@ Served by Claude Sonnet 5.5 (`global.anthropic.claude-sonnet-5-5`).
 - W14 (op-note-card.tsx `noteBlocks`): a field is never cut; hospital note folds as Procedure, Steps (6 lines then "… more in the whole note"), then fields in form order while they fit in 12 lines.
 - W15: heard "oxygen by mask" not drawn; a room line that a code line already states is dropped; request asks up to 10 film and up to 6 room lines (open facial now has "Said in the room"). AI files rebuilt (6 calls, 17k in, 7k out).
 - Checks: HISTORY_ONLY=opnote 222 passed, 0 failed. Whole run 1058 passed, 22 failed = the same 22 as the base. build and tsc clean. Shots `r5-*` incl. opened craniotomy and FESS notes (card only); r4 in old/. Not committed.
+
+## Round 6
+Served by Claude Sonnet 5.5 (`global.anthropic.claude-sonnet-5-5`).
+- Switch: op-note-card.tsx (`useOperativeNotes` reads both versions, the card draws "Doctor's note | AI draft" between the title and the state line); case-history-surface.tsx holds the choice per case (another case = doctor's note), `?note=ai` opens the AI draft once at page load, `replaceState` follows the switch. Absent on lap and Track A.
+- Chat and fold follow the version in view; the card is keyed on its state so the fold resets; the film is not touched (same node, same scroll: checked).
+- Hospital note: "OT time" is one label, "<from> to <to>" (compose.ts). "Show whole note" only when something other than order pointers is behind the fold.
+- Checks: R6 in opnote-checks.mjs (switch on the 4 cases, absent on 2; click, amber, AI line, HEARD blood loss on craniotomy; return with the same text and 1800ML; query; same film node; other case resets; no page error). HISTORY_ONLY=opnote 252 passed, 0 failed. Whole run 1088 passed, 22 failed = the same 22 as the base. build and tsc clean. ON2 now ignores the switch's own "AI draft" label.
+- Shots `r6-*` (open facial doctor and AI, craniotomy both, lap); r5 in old/. Not committed.

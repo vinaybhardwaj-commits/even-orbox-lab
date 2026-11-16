@@ -55,7 +55,7 @@ const asLines = (text: string | null | undefined, source: NoteMark, split = fals
 /** The fields of the hospital's OT note form, in the form's order, with the form's own labels. `extra`: a field of the raw note beside its text. */
 const FORM: { key: string; label: string; extra?: string }[] = [
   { key: "procedure", label: "Procedure" }, { key: "surgeon", label: "Surgeon" }, { key: "assistants", label: "Assistants" }, { key: "anaesthetist", label: "Anaesthetist" },
-  { key: "from", label: "OT time from" }, { key: "to", label: "OT time to" }, { key: "equipment", label: "Equipment" }, { key: "ebl", label: "Blood loss" }, { key: "blood_given", label: "Blood given" },
+  { key: "from", label: "OT time" }, { key: "equipment", label: "Equipment" }, { key: "ebl", label: "Blood loss" }, { key: "blood_given", label: "Blood given" },
   { key: "position", label: "Position" }, { key: "raw:scrubbing", label: "Skin preparation", extra: "scrubbing" }, { key: "raw:pat-a-drap", label: "Draping", extra: "pat-a-drap" },
   { key: "side", label: "Side" }, { key: "incision", label: "Incision" }, { key: "findings", label: "Findings" }, { key: "steps", label: "Steps" },
   { key: "drains", label: "Drains" }, { key: "specimens", label: "Specimens" }, { key: "implants", label: "Implants" }, { key: "complications", label: "Complications" }, { key: "post_op_orders", label: "Post-operative orders" },
@@ -94,6 +94,9 @@ function fromRecord(pack: CasePack, rawNote: string | null | undefined, rawField
       const typed = free.find((l) => !l.used && (/^(?:yes|no)$/i.test(l.text)) && mine[0] && l.text.toLowerCase() === mine[0].toLowerCase());
       if (typed) typed.used = true;
       texts = typed ? [typed.text] : mine;
+    } else if (key === "from") {
+      const [f, t] = [valueLines("from")[0], valueLines("to")[0]];
+      texts = f && t ? [`${f} to ${t}`] : f ? [f] : t ? [t] : [];
     } else texts = valueLines(key).map((text) => (key === "from" || key === "to" ? text : cover(text)));
     if (texts.length) out.push({ key: key === "post_op_orders" ? "postop" : "form", title: label, lines: texts.map(line) });
   }

@@ -12,7 +12,7 @@ import { isSummaryText, sentencesOf } from "@/lib/summary-rules";
 import { PART_LABELS, partsText, validateParts, type Numbered, type SummaryParts } from "@/lib/case-history/grounding";
 import { factText, ruleParts, summaryFacts } from "@/lib/case-history/summary";
 import { noteAsSources } from "@/lib/op-note/compose";
-import { OpNoteCard, useOperativeNote } from "./op-note-card";
+import { addressAsksAi, OpNoteCard, setNoteQuery, useOperativeNotes } from "./op-note-card";
 
 /** What a covering doctor asks first. */
 export const QUESTIONS = ["What was done?", "How much blood was lost and given?", "What should I watch for?", "Where is the patient now?", "What are the post-operative orders?", "What happened to the blood pressure?"];
@@ -94,7 +94,13 @@ export function CaseHistorySurface({ pack, now, onOpenClip, recommendations, ris
   const parts: SummaryParts = isSummaryText(sentencesOf(partsText(candidate))) ? candidate : {};
 
   // ---- Operative note: the card, and what the page does not say twice ---------------------------------------------------------------
-  const opNote = useOperativeNote(pack);
+  const notes = useOperativeNotes(pack);
+  // The choice lasts for the case in view; another case starts at the doctor's note. ?note=ai in the address opens the AI draft once, when the page loads.
+  const [aiCase, setAiCase] = useState<string | null>(() => (addressAsksAi() ? pack.manifest.case_id : null));
+  const showAi = aiCase === pack.manifest.case_id;
+  const switchable = Boolean(notes && notes.doctor.state !== "ai");
+  const opNote = notes ? (switchable && showAi ? notes.ai : notes.doctor) : null;
+  const chooseNote = (ai: boolean) => { setAiCase(ai ? pack.manifest.case_id : null); setNoteQuery(ai); };
   const orderLines = useMemo(() => history.orders.map((set) => set.lines), [history]);
   // The chat reads the note with its state: an AI draft says so in the label of each source.
   const chatHistory = useMemo(() => {
@@ -184,7 +190,7 @@ export function CaseHistorySurface({ pack, now, onOpenClip, recommendations, ris
   </section>
   );
 
-  const noteCard = opNote ? <OpNoteCard pack={pack} note={opNote} orders={orderLines} onSeek={film?.onSeek} /> : null;
+  const noteCard = opNote ? <OpNoteCard key={opNote.state} pack={pack} note={opNote} orders={orderLines} onSeek={film?.onSeek} switcher={switchable ? { showAi, onChange: chooseNote } : undefined} /> : null;
 
   return (
     <div className="space-y-3 bg-zinc-50 p-4 text-zinc-900" data-case-history>
