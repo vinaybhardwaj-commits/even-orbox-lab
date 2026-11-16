@@ -49,3 +49,15 @@ kept-00..11 (12 of 17 kept P-qwen), rejected-00..11 (12 of 790), N3-passed (only
 - PeskaVLP similarity on whole laparoscopic frames carries no usable signal about instrument names, actions or time. The failure is in the model's text side, not the rule: five rules and four crops all sit near 0.5.
 - Untested here: crops on the instrument tip, longer clip-level video input, fine-tuning, a different model. Not in the brief.
 - Gate v0 (badge on support) should not claim verification of film claims on this evidence.
+
+## Sanity on the model's own task (script `scripts/peska/bench_sanity.py`, run file `bench/sanity.json`)
+- Prompts: the repo has the 7 Cholec80 phase prompts in `SurgVLP/tests/class_prompt.txt` (used as read by `zero_shot.py`, same file in mini-copy and public). It has NO tool prompts; S2 uses our own 7 short tool sentences ("I use <tool> in the surgical field"), so S2 is not the published test. Pipeline = the package's: `surgvlp.tokenize` (max 77), 100 x cosine, softmax over the 7.
+- S1, every 1 frame/s frame, centre crop, top phase share (then next):
+  - 00-early-field (150 frames): clip and cut 34, calot dissection 17, retraction 15. Expected dissection/calot: wrong lead.
+  - 01-gb-off-bed (240): dissection 35, retraction 26, clean and coagulation 19, clip and cut 15. Expected lead: right.
+  - 02-stump-suture (420): clean and coagulation 42, clip and cut 35, retraction 15. Plausible (suture instead of clips).
+  - 03-empty-bed-out (450): clean and coagulation 28, retraction 28, packaging 17, clip and cut 17. Late phases lead: right.
+  Preparation is near 0 where it should be. Leads are broad (none above 42 %), so a coarse signal, not a sharp one.
+- S2 (our sentences): irrigator is top in every clip (36, 30, 88, 62 %); hook and grasper almost never top, though a grasper is on screen throughout (grasper mean p 0.00 to 0.03). Tool names are not read from frames.
+- S3, P-gem vs N1, first 8 words, R1 mean, circle crop: AUC 0.614 (n 140 / 240); the same cell with full sentences 0.592. Short sentences help by 0.02, the standard error is about 0.03. The best P-gem vs N1 cell in the whole table is 0.64 (R4 / R5), so P-gem carries a weak signal; P-qwen does not.
+- Verdict: the model works on its own task only at phase level (2 of 4 clips clearly right, 1 plausible, 1 wrong), and not at tool or sentence level. Long free sentences are not the main cause: cutting to 8 words moves AUC by 0.02. No sign of a text-path fault: same tokenizer, length and file handling as the repo's evaluation, and the bench scores match the scorer to 1e-8. Phase-level text ("I use ... in ... phase") is what it was trained on; the claims we feed are not.
