@@ -10,6 +10,8 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { launch } from "./ui-text.mjs";
+import { loadLib } from "./build-ai-opnote.mjs";
+import { opNoteChecks } from "./fixtures/opnote-checks.mjs";
 
 const root = process.cwd();
 const casesDir = process.env.HISTORY_CASES ?? join(homedir(), "eta-data/orbox-staging/demo-three/cases");
@@ -42,6 +44,8 @@ const check = (name, ok, detail = "") => { if (ok) passes += 1; else { failures 
 // ---- A stand-in model: reads the numbered sources, answers with the best one, or nothing ------------------------------------------------------
 const DULL = new Set(["patient", "what", "have", "does", "with", "that", "this", "from", "were", "which", "still", "after", "before", "where", "when", "about", "after"]);
 const words = (text) => new Set(text.toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length > 3 && !DULL.has(w)));
+/** What the stand-in model was asked, newest last (the note checks read the sources the chat gave it). */
+const modelPrompts = [];
 const standIn = createServer((req, res) => {
   let body = "";
   req.on("data", (c) => { body += c; });
@@ -50,6 +54,7 @@ const standIn = createServer((req, res) => {
     const { messages } = JSON.parse(body);
     const system = messages[0].content;
     const user = messages[1].content;
+    if (typeof user === "string") modelPrompts.push(user);
     let content;
     if (/summary at the top/.test(system)) {
       const lines = [...user.matchAll(/^\[\d+\] (.+)$/gm)].map((m) => m[1].trim());
@@ -95,6 +100,14 @@ const figuresOf = (text) => [...text.replace(/\[\d+(?:\s*,\s*\d+)*\]/g, " ").mat
 try {
   for (let i = 0; i < 60; i += 1) { try { if ((await fetch(`${base}/api/cases/${ids[0]}`)).ok) break; } catch {} await new Promise((r) => setTimeout(r, 500)); }
   const browser = await launch();
+  if (process.env.HISTORY_ONLY === "opnote") {
+    // Only the Operative note checks (D41): the quick run while the card is worked on.
+    await opNoteChecks({ check, base, browser, root, casesDir, lib: loadLib(), ids, modelPrompts: stub && !nomodel ? modelPrompts : null, oracleRead: null });
+    await browser.close();
+    console.log(`${passes} passed, ${failures} failed (Operative note checks only)`);
+    stop();
+    process.exit(failures ? 1 : 0);
+  }
   const context = await browser.newContext({ viewport: { width: 1180, height: 820 } });
 
   // The oracle: the Handover of the viewer at Case end (its risk figures and its rows), read as the doctor reads them.
@@ -807,6 +820,8 @@ try {
       }
     }
   }
+  // ---- D41: the Operative note ----------------------------------------------------------------------------------------------------------
+  await opNoteChecks({ check, base, browser, root, casesDir, lib: loadLib(), ids, modelPrompts: stub && !nomodel ? modelPrompts : null, oracleRead: null });
   await browser.close();
 } catch (error) {
   failures += 1;

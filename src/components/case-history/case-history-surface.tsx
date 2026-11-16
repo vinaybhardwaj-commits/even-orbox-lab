@@ -105,8 +105,12 @@ export function CaseHistorySurface({ pack, now, onOpenClip, recommendations, ris
     if (has("blood", /^Blood loss/)) hidden.add("ebl");
     if (has("blood", /^Red cells/)) hidden.add("rbc");
     if (has("drains", /^Drain/)) hidden.add("drain");
+    // Any other row that is a line of the card word for word.
+    const plain = (text: string) => text.toLowerCase().replace(/[.;!?\s]+$/g, "").replace(/\s+/g, " ").trim();
+    const said = new Set(opNote.sections.flatMap((section) => section.lines.map((line) => plain(line.text))));
+    for (const entry of history.timeline) if (said.has(plain(entry.text))) hidden.add(entry.id);
     return hidden;
-  }, [opNote]);
+  }, [opNote, history]);
   // The chat reads the note with its state: an AI draft says so in the label of each source.
   const chatHistory = useMemo(() => {
     if (!opNote || opNote.origin === "record") return history;
