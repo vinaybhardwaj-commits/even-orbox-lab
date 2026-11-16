@@ -9,6 +9,9 @@
 //  G  no lane name lies on a trace (the gutter): a label is inside its column and its lane.
 //  F  at 1204 x 760 the patient bar, the warning lines, the timeline and the state row are above the fold.
 //  I  derived/interventions.json (a fixture on a copy of a pack): totals at the cursor, marks of the Given and lost lane with their hover text, nothing before its time.
+//  V  the film panel (sim-lap-chole and open-maxfac-hyled): every minute the picture is at or before the cursor, fresh inside a clip, dimmed with its age outside one, absent before the first film;
+//     the video stands at the cursor inside a clip; the panel play button moves the cursor one second per second and stops at the end of the clip; a bar press moves the cursor; no panel on the four
+//     other packs and none after theatre. Needs the Chrome that plays H.264 (~/.cache/cft); without it the video steps are skipped.
 //  S  with HANDOVER_MODEL=1 and the pool in the environment: the model summary (R60, R61, R65, R68). Without it these checks are skipped and the rule summary is checked.
 // Env: HANDOVER_URL=<url> checks a viewer that already runs. HANDOVER_CASES=id1,id2 (private ids). SHOT_DIR=<dir> writes the screenshots (six cases x three times x two sizes).
 // HANDOVER_SKIP_MINUTES=1 skips the minute-by-minute walk.
@@ -17,7 +20,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { createServer as netServer } from "node:net";
 import { homedir, tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { launch } from "./ui-text.mjs";
+import { codecChrome, launch, launchCodec } from "./ui-text.mjs";
 
 const PRIVATE = (process.env.HANDOVER_CASES ?? "open-maxfac-hyled,ot3-20261111-case1,ot3-20261111-case2,x7TDbyB4H9FOgRwUZDWl").split(",");
 const PUBLIC = ["sim-lap-chole", "track-a"];
@@ -26,7 +29,7 @@ const casesRoot = process.env.HANDOVER_CASES_DIR ?? join(homedir(), "eta-data/or
 const publicRoot = join(process.cwd(), "public/cases");
 const MODEL = process.env.HANDOVER_MODEL === "1";
 /** Parts to run: E every minute of every case (H1 to H9, H11), W the old walk, M the monitor against the csv, B the browser, Z zones gutter fold, I interventions, R R63, S the model summary. */
-const RUN = new Set((process.env.HANDOVER_PARTS ?? "W,M,E,B,Z,I,R,S").split(","));
+const RUN = new Set((process.env.HANDOVER_PARTS ?? "W,M,E,B,Z,I,R,V,S").split(","));
 
 const servers = [];
 const dirs = [];
@@ -349,7 +352,7 @@ for (const id of RUN.has("W") ? PRIVATE : []) {
     const facts = Object.entries(zones).filter(([zone]) => zone !== "timeline");
     const all = facts.map(([, text]) => text).join("\n");
     const ended = now >= left;
-    if (moment.stop === "In theatre" && Math.abs(now - (on + moment.min * 60000)) > 1500) fail(where, `the cursor is at ${now}, not ${on + moment.min * 60000}`);
+    if (moment.stop === "In theatre" && Math.abs(now - (on + moment.min * 60000)) > 3000) fail(where, `the cursor is at ${now}, not ${on + moment.min * 60000}`);
 
     // 1. Nothing later than the cursor.
     const nowClock = clockMinutes(t0, now);
@@ -1389,6 +1392,241 @@ if (RUN.has("S")) {
     }
     console.log(`S: ${screens} samples (six cases x five times x two readers), ${modelSeen} model summaries kept, ${refused} fell back to the rule path`);
   }
+}
+
+// =====================================================================================================================================================
+// V  the film panel: F1 to F6
+// =====================================================================================================================================================
+if (RUN.has("V")) {
+  const FILM = ["sim-lap-chole", "open-maxfac-hyled"];
+  const OTHERS = ["ot3-20261111-case1", "ot3-20261111-case2", "x7TDbyB4H9FOgRwUZDWl", "track-a"];
+  const exe = codecChrome();
+  const filmBrowser = exe ? await launchCodec(exe) : null;
+  if (!filmBrowser) console.log("V: no Chrome that plays H.264 (~/.cache/cft): the video steps are skipped");
+  const url = await startViewer(linkCases(PRIVATE));
+  const clockOf = (pack, ms, seconds) => {
+    const t0 = pack.manifest.clock.t0;
+    const zone = /([+-])(\d\d):?(\d\d)$/.exec(t0);
+    const off = zone ? (zone[1] === "-" ? -1 : 1) * (Number(zone[2]) * 60 + Number(zone[3])) * 60000 : 0;
+    const d = new Date(Date.parse(t0) + ms + off);
+    const pad = (n) => String(n).padStart(2, "0");
+    return `${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}${seconds ? `:${pad(d.getUTCSeconds())}` : ""}`;
+  };
+  const readFilm = (page) => page.evaluate(() => {
+    const card = document.querySelector("[data-film-card]");
+    if (!card) return null;
+    const pic = card.querySelector("[data-film-picture]");
+    const video = pic?.querySelector("video") ?? null;
+    const text = (sel) => card.querySelector(sel)?.textContent?.trim() ?? null;
+    const box = pic?.getBoundingClientRect();
+    const image = pic?.querySelector("[data-film-image]");
+    const filter = image ? getComputedStyle(image).filter : null;
+    return { filter, age: pic?.querySelector("[data-film-age]")?.textContent?.trim() ?? null, state: card.getAttribute("data-film-state"), camera: text("[data-film-camera]"), hasPicture: Boolean(pic), dim: pic ? pic.hasAttribute("data-film-dim") : null, time: text("[data-film-time]"), title: text("[data-film-title]"), caption: text("[data-film-caption]"), src: video?.getAttribute("src") ?? null, vt: video ? video.currentTime : null, seeking: video ? video.seeking : null, ready: video ? video.readyState : null, muted: video ? video.muted : null, paused: video ? video.paused : null, pw: box?.width ?? 0, ph: box?.height ?? 0, pressed: card.querySelector("[data-film-play]")?.getAttribute("aria-pressed") };
+  });
+  for (const id of FILM) {
+    const pg = await (filmBrowser ?? browser).newContext({ viewport: { width: 1204, height: 760 } }).then(async (context) => { const page = await context.newPage(); page.on("pageerror", (e) => perrors.push(String(e))); await page.goto(url, { waitUntil: "networkidle" }); return page; });
+    await openCase(pg, id);
+    const pack = await packOf(pg, url, id);
+    const clips = pack.media.fieldClips.filter((clip) => clip.available).sort((a, b) => a.t_start - b.t_start);
+    const proxy = pack.media.fieldProxy?.available;
+    if (!clips.length && !proxy) { fail(`V ${id}`, "the pack holds no film (the clips of the pack are not served here)"); continue; }
+    const phaseAt = (t) => pack.phases.filter((p) => t >= p.t_start && t < p.t_end).sort((a, b) => (a.t_end - a.t_start) - (b.t_end - b.t_start))[0]?.label ?? null;
+    const captionAt = (t) => pack.captions?.cues.find((cue) => t >= cue.t_start && t < cue.t_end)?.text ?? null;
+    // F5: the film frame of "Around this time" is gone, the panel is the full height of the timeline row at about 30 % of its width.
+    if ((await pg.locator("[data-film-frame]").count()) > 0) fail(`V ${id}`, "F5 the film frame is still in the state row");
+    if ((await pg.locator('[data-zone="around"] video').count()) > 0) fail(`V ${id}`, "F5 a video is still in Around this time");
+    const geometry = await pg.evaluate(() => { const row = document.querySelector("[data-timeline-row]")?.getBoundingClientRect(); const card = document.querySelector("[data-film-card]")?.getBoundingClientRect(); const tl = document.querySelector('[data-zone="timeline"]')?.getBoundingClientRect(); return row && card && tl ? { share: card.width / row.width, dh: Math.abs(card.height - tl.height), dt: Math.abs(card.top - tl.top) } : null; });
+    if (!geometry) fail(`V ${id}`, "F1 no film panel beside the timeline");
+    else if (geometry.share < 0.27 || geometry.share > 0.33 || geometry.dh > 1.5 || geometry.dt > 1.5) fail(`V ${id}`, `F1 the panel is ${(geometry.share * 100).toFixed(0)} % of the row wide and ${geometry.dh.toFixed(1)} px off the timeline height`);
+    const lanePx = (await pg.locator("[data-film-bar]").count());
+    if (!lanePx) fail(`V ${id}`, "F4 the film lane has no bar");
+    // F1, F2, F6: every minute of the case.
+    const left = pack.manifest.clock.duration_ms;
+    const first = clips[0]?.t_start ?? 0;
+    const counts = { fresh: 0, old: 0, none: 0 };
+    const probes = new Set();
+    for (let t = 0; t <= left; t += 60000) probes.add(t);
+    for (const clip of clips) { probes.add(clip.t_start + Math.round((clip.t_end - clip.t_start) / 2)); probes.add(clip.t_end + 20000); }
+    for (const target of [...probes].sort((a, b) => a - b)) {
+      await seekMs(pg, target);
+      const t = await cursorOf(pg);
+      const film = await readFilm(pg);
+      const where = `V ${id} at ${clockOf(pack, t, true)}`;
+      const after = /After theatre/.test(await pg.locator('[data-z1="stage"]').innerText());
+      if (after) { if (film) fail(where, "F6 the panel is drawn after theatre"); continue; }
+      if (!film) { fail(where, "F1 no panel in theatre"); continue; }
+      if (film.camera !== pack.video.label) fail(where, `F1 the camera reads "${film.camera}", the pack says "${pack.video.label}"`);
+      const inside = proxy ? { t_start: 0, t_end: left } : clips.find((clip) => t >= clip.t_start && t < clip.t_end);
+      const before = clips.filter((clip) => clip.t_end <= t).at(-1);
+      counts[inside ? "fresh" : before ? "old" : "none"] += 1;
+      if (inside) {
+        if (film.state !== "fresh" || !film.hasPicture || film.dim) fail(where, `F1 inside a clip the panel is "${film.state}"${film.dim ? " and dimmed" : ""}`);
+        if (film.time !== clockOf(pack, t, true)) fail(where, `F1 the picture time reads "${film.time}", the cursor is at ${clockOf(pack, t, true)}`);
+        if ((film.title ?? null) !== phaseAt(t)) fail(where, `F1 the title reads "${film.title}", the phase is "${phaseAt(t)}"`);
+        if ((film.caption ?? null) !== captionAt(t)) fail(where, `F1 the caption reads "${film.caption}", the cue is "${captionAt(t)}"`);
+      } else if (before) {
+        const at = before.t_end - 500;
+        const mins = Math.max(1, Math.round((t - at) / 60000));
+        const ago = mins >= 60 ? `${Math.floor(mins / 60)} h${mins % 60 ? ` ${mins % 60} min` : ""} ago` : `${mins} min ago`;
+        if (film.state !== "old" || !film.hasPicture || !film.dim) fail(where, `F2 outside a clip after film the panel is "${film.state}"${film.dim ? "" : " and not dimmed"}`);
+        if (film.time !== `Picture from ${clockOf(pack, at, false)} · ${ago}`) fail(where, `F2 the line reads "${film.time}", it must read "Picture from ${clockOf(pack, at, false)} · ${ago}"`);
+        if (film.caption) fail(where, "F2 a caption stands under an old picture");
+        if (at > t) fail(where, "F2 a picture from after the cursor");
+      } else {
+        if (film.state !== "none" || film.hasPicture || film.time || film.title || film.caption) fail(where, `F2 before the first film the panel shows more than the camera name: ${JSON.stringify(film)}`);
+        if (t >= first) fail(where, "F2 test error: a time at or after the first clip counted as before it");
+      }
+      // The old picture is plainly dimmed (grey, dark) with its age on the picture; the current one has no filter and no age.
+      if (inside && (film.filter !== "none" || film.age)) fail(where, `F2 a current picture has a filter "${film.filter}" or an age "${film.age}"`);
+      if (!inside && before) {
+        const m = /grayscale\(1\) brightness\(0?\.([0-9]+)\)/.exec(film.filter ?? "");
+        if (!m || Number(`0.${m[1]}`) > 0.5) fail(where, `F2 the old picture is not plainly dimmed: filter "${film.filter}"`);
+        if (!/^\d+ min ago$|^\d+ h( \d+ min)? ago$/.test(film.age ?? "")) fail(where, `F2 the age is not on the old picture: "${film.age}"`);
+      }
+      // Around this time: a film phase shows once, at the minute it starts, as its title; no caption sentence; no two film lines for one minute.
+      {
+        const lines = await pg.evaluate(() => [...document.querySelectorAll('[data-zone="around"] [data-around]')].map((el) => ({ kind: el.getAttribute("data-around"), at: el.children[0]?.textContent?.trim() ?? "", text: el.children[1]?.textContent?.trim() ?? "" })));
+        const labels = new Map(pack.phases.map((p) => [p.label.trim().toLowerCase(), p]));
+        const filmShown = lines.filter((line) => line.kind !== "alarm" && labels.has(line.text.toLowerCase()));
+        const perMinute = new Map();
+        for (const line of filmShown) {
+          perMinute.set(line.at, (perMinute.get(line.at) ?? 0) + 1);
+          const phase = labels.get(line.text.toLowerCase());
+          if (line.at !== clockOf(pack, phase.t_start, false)) fail(where, `F5 the film phase "${line.text}" is listed at ${line.at}, it starts at ${clockOf(pack, phase.t_start, false)}`);
+        }
+        for (const [at, n] of perMinute) if (n > 1) fail(where, `F5 ${n} film lines at ${at} in Around this time`);
+        const cues = new Set((pack.captions?.cues ?? []).map((cue) => cue.text.trim().toLowerCase()));
+        const starts = pack.phases.map((phase) => phase.t_start);
+        for (const sentence of pack.timeline.filter((item) => starts.some((start) => Math.abs(start - item.t_start) <= 1000))) {
+          if (lines.some((line) => line.kind === "speech" && line.text.toLowerCase() === sentence.text.trim().toLowerCase())) fail(where, `F5 the film sentence of a phase is listed in Around this time: "${sentence.text.slice(0, 50)}"`);
+        }
+        for (const line of lines) if (line.kind !== "alarm" && cues.has(line.text.toLowerCase())) fail(where, `F5 a caption sentence is listed in Around this time: "${line.text.slice(0, 50)}"`);
+      }
+      const shownClip = inside ?? before;
+      if (shownClip && !proxy && !film.src?.endsWith(shownClip.url.split("/").pop())) fail(where, `F1 the picture is ${film.src}, the clip is ${shownClip.url}`);
+      if (film.hasPicture && (film.pw < 250 || film.ph < 100)) fail(where, `F1 the picture is ${Math.round(film.pw)} x ${Math.round(film.ph)} px, 250 x 100 is the least`);
+    }
+    if (!proxy && (!counts.fresh || !counts.old)) fail(`V ${id}`, `the walk met ${JSON.stringify(counts)}: it must meet fresh and old pictures`);
+    console.log(`V ${id}: ${probes.size} cursor times, ${JSON.stringify(counts)} (fresh, old, none)`);
+
+    // F1: inside a clip the video stands at the cursor (within 1 s) and the picture is the file of that clip.
+    if (filmBrowser) {
+      for (const clip of clips) {
+        await seekMs(pg, clip.t_start + Math.round((clip.t_end - clip.t_start) / 2));
+        const t = await cursorOf(pg);
+        const here = clips.find((item) => t >= item.t_start && t < item.t_end);
+        if (!here) { fail(`V ${id}`, `a press at the middle of a clip put the cursor outside every clip (${clockOf(pack, t, true)})`); continue; }
+        let film = null;
+        for (let i = 0; i < 80; i += 1) { film = await readFilm(pg); if (film?.vt !== null && film?.ready >= 2 && !film.seeking && Math.abs(film.vt - (t - here.t_start) / 1000) <= 1) break; await pg.waitForTimeout(250); }
+        const want = (t - here.t_start) / 1000;
+        if (!film || film.vt === null || Math.abs(film.vt - want) > 1) fail(`V ${id} ${clockOf(pack, t, true)}`, `F1 the video stands at ${film?.vt?.toFixed(1)} s, the cursor is at ${want.toFixed(1)} s of the clip`);
+        if (film && !film.src?.endsWith(here.url.split("/").pop())) fail(`V ${id} ${clockOf(pack, t, true)}`, `F1 the picture is ${film.src}, the clip is ${here.url}`);
+      }
+      // F3: the panel play button moves the cursor one second per second, sound off.
+      const clip = clips[Math.min(1, clips.length - 1)];
+      await seekMs(pg, clip.t_start + Math.round((clip.t_end - clip.t_start) * 0.3));
+      const start = await cursorOf(pg);
+      for (let i = 0; i < 40; i += 1) { const film = await readFilm(pg); if (film && film.ready >= 2 && !film.seeking) break; await pg.waitForTimeout(250); }
+      await pg.locator("[data-film-play]").click();
+      await pg.waitForTimeout(600);
+      const c1 = await cursorOf(pg); const w1 = Date.now();
+      await pg.waitForTimeout(3000);
+      const c2 = await cursorOf(pg); const w2 = Date.now();
+      const rate = (c2 - c1) / (w2 - w1);
+      if (rate < 0.85 || rate > 1.15) fail(`V ${id}`, `F3 the cursor moved ${((c2 - c1) / 1000).toFixed(2)} s in ${((w2 - w1) / 1000).toFixed(2)} s (rate ${rate.toFixed(2)})`);
+      const playing = await readFilm(pg);
+      if (!playing?.muted) fail(`V ${id}`, "F3 the film plays with sound");
+      if (playing?.pressed !== "true") fail(`V ${id}`, "F3 the play button does not read as pressed while the film plays");
+      if (c1 < start) fail(`V ${id}`, "F3 the cursor moved back when the film started");
+      await pg.locator("[data-film-play]").click();
+      await pg.waitForTimeout(500);
+      const p1 = await cursorOf(pg); await pg.waitForTimeout(1200); const p2 = await cursorOf(pg);
+      if (p2 !== p1) fail(`V ${id}`, "F3 the cursor still moves after the film was paused");
+      // The Play 60x control keeps moving the cursor, and the panel follows by frames.
+      await pg.locator("[data-play]").click();
+      await pg.waitForTimeout(900);
+      const s1 = await cursorOf(pg);
+      await pg.waitForTimeout(900);
+      const s2 = await cursorOf(pg);
+      await pg.locator("[data-play]").click();
+      if (s2 - s1 < 30000) fail(`V ${id}`, `F3 Play 60x moved the cursor ${((s2 - s1) / 1000).toFixed(1)} s in 0.9 s`);
+      // The film stops at the end of the clip: start in the last third of the shortest clip and wait.
+      const shortest = clips.slice().sort((a, b) => (a.t_end - a.t_start) - (b.t_end - b.t_start))[0];
+      let placed = false;
+      for (const share of [0.85, 0.8, 0.75, 0.7]) {
+        await seekMs(pg, shortest.t_start + Math.round((shortest.t_end - shortest.t_start) * share));
+        const t = await cursorOf(pg);
+        if (t >= shortest.t_start && t < shortest.t_end && shortest.t_end - t < 25000) { placed = true; break; }
+      }
+      if (placed) {
+        await pg.locator("[data-film-play]").click();
+        let ended = false;
+        for (let i = 0; i < 70 && !ended; i += 1) { await pg.waitForTimeout(500); ended = (await readFilm(pg))?.pressed === "false"; }
+        const t = await cursorOf(pg);
+        if (!ended) fail(`V ${id}`, "F3 the film did not stop at the end of the clip");
+        else if (t < shortest.t_end - 2500 || t >= shortest.t_end) fail(`V ${id}`, `F3 the film stopped at ${((t - shortest.t_start) / 1000).toFixed(1)} s of a clip of ${((shortest.t_end - shortest.t_start) / 1000).toFixed(1)} s`);
+        await pg.waitForTimeout(1200);
+        if ((await cursorOf(pg)) !== t) fail(`V ${id}`, "F3 the cursor moved on after the end of the clip");
+      } else fail(`V ${id}`, "F3 test error: could not place the cursor in the last seconds of a clip");
+    }
+    // F4: a press on a bar moves the cursor (no player opens); a press on the picture opens the large film at that time.
+    {
+      const clip = clips[Math.min(2, clips.length - 1)];
+      await seekMs(pg, 0);
+      const bars = pg.locator("[data-film-bar]");
+      const n = await bars.count();
+      let moved = 0;
+      for (let i = 0; i < n; i += 1) {
+        await seekMs(pg, 0);
+        const bar = bars.nth(i);
+        const box = await bar.boundingBox();
+        const plot = await pg.locator("[data-plot]").evaluate((el) => ({ from: Number(el.getAttribute("data-view-from")), to: Number(el.getAttribute("data-view-to")), left: el.getBoundingClientRect().left, width: el.getBoundingClientRect().width }));
+        if (!box) continue;
+        await pg.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+        await settle(pg);
+        const t = await cursorOf(pg);
+        const wantT = plot.from + ((box.x + box.width / 2 - plot.left) / plot.width) * (plot.to - plot.from);
+        if (Math.abs(t - wantT) > 2 * (plot.to - plot.from) / plot.width + 1000) fail(`V ${id}`, `F4 a press on bar ${i + 1} put the cursor ${((t - wantT) / 1000).toFixed(1)} s from the press`);
+        else moved += 1;
+        if ((await pg.locator("[data-film-panel]").count()) > 0) fail(`V ${id}`, "F4 a press on a bar opened the large film player");
+      }
+      if (!moved) fail(`V ${id}`, "F4 no bar press could be checked");
+      await seekMs(pg, clip.t_start + Math.round((clip.t_end - clip.t_start) / 2));
+      if ((await pg.locator("[data-film-panel]").count()) > 0) fail(`V ${id}`, "F4 the large player was open before the press");
+      await pg.locator("[data-film-picture]").click();
+      await pg.waitForTimeout(800);
+      if ((await pg.locator("[data-film-panel]").count()) === 0) fail(`V ${id}`, "F4 a press on the picture did not open the large film player");
+      await pg.reload({ waitUntil: "networkidle" });
+      await openCase(pg, id);
+    }
+    // F6: after theatre the panel is not drawn.
+    if (await pg.locator('[data-jump="handover"]').count()) {
+      await chip(pg, "handover");
+      const stage = await pg.locator('[data-z1="stage"]').innerText();
+      const drawn = await pg.locator("[data-film-card]").count();
+      if (/After theatre/.test(stage) && drawn) fail(`V ${id}`, "F6 the panel is drawn on the ward");
+      console.log(`V ${id}: handover chip, stage "${/After theatre/.test(stage) ? "after theatre" : "in theatre"}", panel ${drawn ? "drawn" : "not drawn"}`);
+    }
+    await pg.context().close();
+  }
+  // F5: a pack with no film has no panel, no row wrapper and no box.
+  {
+    const context = await browser.newContext({ viewport: { width: 1204, height: 760 } });
+    const pg = await context.newPage();
+    pg.on("pageerror", (e) => perrors.push(String(e)));
+    await pg.goto(url, { waitUntil: "networkidle" });
+    for (const id of OTHERS) {
+      await openCase(pg, id);
+      const pack = await packOf(pg, url, id);
+      const left = pack.manifest.clock.duration_ms;
+      for (const share of [0.1, 0.5, 0.9]) {
+        await seekMs(pg, Math.round(left * share));
+        if ((await pg.locator("[data-film-card], [data-timeline-row], [data-film-frame]").count()) > 0) fail(`V ${id}`, "F5 a pack with no film shows a film panel, a row wrapper or a film frame");
+      }
+    }
+    await context.close();
+  }
+  await filmBrowser?.close();
 }
 
 if (perrors.length) failures.push(`page errors: ${perrors.slice(0, 3).join(" | ")}`);

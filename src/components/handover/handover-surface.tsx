@@ -8,6 +8,7 @@ import { handoverFacts, stampOf, type HandoverFacts } from "@/lib/handover/facts
 import type { LiveExtras } from "@/lib/handover/feed";
 import { bloodMarks, givenAt, holdsGiven, type GivenView } from "@/lib/handover/given";
 import { aroundAt, channelsOf, cleanSamples, domainOf, filmBars, jumpsOf, monitorAt, oldAt, type Jump } from "@/lib/handover/timeline";
+import { filmPictureAt, nextClipAfter } from "@/lib/handover/film";
 import { aboutRecord, ruleSummary, SUMMARY_ORDER } from "@/lib/handover/rule-summary";
 import { isSummaryText } from "@/lib/summary-rules";
 import { refusal } from "@/lib/handover/summary-guard";
@@ -17,13 +18,15 @@ import { resolveNoteSheet } from "@/lib/note-agent";
 import { ClockContext } from "@/components/timeline/clock";
 import { AirwayColumn, AroundColumn, GivenColumn, MonitorColumn, WardColumn } from "./state-columns";
 import { cursorKey, TimelineView, type Scale } from "./timeline-view";
+import { FilmPanel } from "./film-panel";
 
 /**
  * Handover surface: ONE time cursor. A patient bar, the warning lines that fire at the cursor, the timeline of the whole case with the cursor on it,
  * the state of the patient at the cursor in four columns, and below them the handover summary, the PAC, the plan and the scores.
  * Props: `pack`; `now` (the time the cursor starts at, case ms; default the end of the case); `onSeek` (told of every move of the cursor);
  * `extras` (what the live board adds); `showDraft` (entries of triggers.ts that V has not ratified; the /dev route only);
- * `onOpenFilm(ms)` (the film frame and the film lane open the film at that time; without it the film is not offered).
+ * `onOpenFilm(ms)` (a press on the picture of the film panel opens the large film at that time; without it the picture is not a button).
+ * A pack that holds film has the film panel beside the timeline: the picture at the cursor, its time, the phase and the caption. A press on a bar of the film lane moves the cursor.
  * The surface fills its parent and scrolls inside it: the patient bar, the warning lines, the timeline and the state row are the first screen.
  */
 export function HandoverSurface({ pack, now, onSeek, extras = null, showDraft = false, onOpenFilm }: { pack: CasePack; now?: number; onSeek?: (ms: number) => void; extras?: LiveExtras | null; showDraft?: boolean; onOpenFilm?: (ms: number) => void }) {
@@ -36,10 +39,19 @@ export function HandoverSurface({ pack, now, onSeek, extras = null, showDraft = 
   const view = scale === "stay" && domain.stay ? domain.stay : { from: domain.from, to: domain.to };
   const [cursor, setCursorRaw] = useState(() => Math.min(domain.stay?.to ?? domain.to, Math.max(domain.stay?.from ?? domain.from, now ?? domain.left)));
   const [playing, setPlaying] = useState(false);
+  // The film panel plays the film at normal speed and the cursor follows it; any other move of the cursor stops it.
+  const [filmPlaying, setFilmPlaying] = useState(false);
   const told = useRef(onSeek);
   useEffect(() => { told.current = onSeek; });
   const setCursor = useCallback((t: number) => {
     // Whole milliseconds: a cursor placed by a pointer is the same time the keys and the chips would give.
+    const next = Math.round(Math.min(view.to, Math.max(view.from, t)));
+    setFilmPlaying(false);
+    setCursorRaw(next);
+    told.current?.(next);
+  }, [view.from, view.to]);
+  /** The film moves the cursor (1 s per second): the film keeps playing. */
+  const followFilm = useCallback((t: number) => {
     const next = Math.round(Math.min(view.to, Math.max(view.from, t)));
     setCursorRaw(next);
     told.current?.(next);
@@ -85,6 +97,22 @@ export function HandoverSurface({ pack, now, onSeek, extras = null, showDraft = 
   const given = useMemo(() => givenAt(pack, facts, at), [pack, facts, at]);
   const bloodMarkList = useMemo(() => bloodMarks(pack, { saved: savedNote, cvp: cvpAt !== null }), [pack, savedNote, cvpAt]);
   const around = useMemo(() => aroundAt(pack, at), [pack, at]);
+  // The film panel: the picture at the cursor itself (not the deferred time), so the picture never lags the cursor line.
+  const holdsFilm = useMemo(() => filmBars(pack).length > 0, [pack]);
+  const picture = useMemo(() => filmPictureAt(pack, cursor), [pack, cursor]);
+  // The film play button: from the picture under the cursor; where no film is, from the start of the next clip. A clip at its end plays again from its start.
+  const playFilm = () => {
+    if (filmPlaying) { setFilmPlaying(false); return; }
+    setPlaying(false);
+    if (picture.state === "fresh") {
+      if (picture.clip.t_end - cursor < 1500) followFilm(picture.clip.t_start);
+    } else {
+      const next = nextClipAfter(pack, cursor);
+      if (!next) return;
+      followFilm(next.t_start);
+    }
+    setFilmPlaying(true);
+  };
 
   // Play: the cursor runs at 60 times the speed of the clock, and stops at the end of the view.
   useEffect(() => {
@@ -98,16 +126,18 @@ export function HandoverSurface({ pack, now, onSeek, extras = null, showDraft = 
     }, 100);
     return () => window.clearInterval(timer);
   }, [playing, view.to]);
-  const togglePlay = () => { if (cursor >= view.to) setCursor(view.from); setPlaying((value) => !value); };
+  const togglePlay = () => { if (cursor >= view.to) setCursor(view.from); setFilmPlaying(false); setPlaying((value) => !value); };
 
   const jump = (item: Jump) => {
     if (item.t > domain.to + 1000 && domain.stay) setScale("stay");
     setPlaying(false);
+    setFilmPlaying(false);
     setCursorRaw(Math.round(item.t));
     told.current?.(Math.round(item.t));
   };
   const changeScale = (next: Scale) => {
     setScale(next);
+    setFilmPlaying(false);
     if (next === "theatre") setCursorRaw((held) => Math.min(domain.to, Math.max(domain.from, held)));
   };
 
@@ -159,7 +189,7 @@ export function HandoverSurface({ pack, now, onSeek, extras = null, showDraft = 
   const ventHeld = Boolean(facts.z3) && (!after || Boolean(facts.z3?.off));
   const showAirway = ventHeld;
   const aroundHeld = around.speech.length + around.events.length + around.alarms.length > 0;
-  const showAround = aroundHeld || (!after && filmBars(pack).length > 0);
+  const showAround = aroundHeld;
   // A column with one line joins its neighbour: the line goes under the numbers of the monitor (or, with no monitor, under the ward).
   const givenCount = given.rows.length + given.last.length + (given.lines.length ? 1 : 0) + (given.position ? 1 : 0) + (given.labs !== null ? 1 : 0);
   const givenThin = givenCount <= 1 && given.last.length === 0;
@@ -168,6 +198,7 @@ export function HandoverSurface({ pack, now, onSeek, extras = null, showDraft = 
     givenThin && givenCount === 1 ? (given.lines.length ? `Lines in place ${given.lines.join(", ")}` : given.position ? `Position ${given.position}` : given.rows.length ? `${given.rows[0].label} ${given.rows[0].value}` : "") : "",
     !ventHeld && facts.z2.airway ? `Airway before surgery ${facts.z2.airway}` : "",
   ].filter(Boolean);
+  const showFilm = holdsFilm && !after; // after theatre the panel is not drawn
   const columns = [showMonitor, showWard, showAirway, showGiven, showAround].filter(Boolean).length;
   const t3 = warning.some((item) => item.id === "T3");
   // The 65 mmHg limit is an adult limit: under 16 years no line, shading, mark or row of it.
@@ -179,14 +210,23 @@ export function HandoverSurface({ pack, now, onSeek, extras = null, showDraft = 
         <div className="flex min-h-full flex-col gap-1" data-fold>
           <PatientBar pack={pack} facts={facts} />
           {warning.length > 0 && <WatchStrip lines={warning} />}
-          <TimelineView adult={!child} etco2Off={Boolean(facts.z3?.off)} pack={pack} bloodMarks={bloodMarkList} samples={samples} domain={domain} jumps={jumps} cursor={cursor} scale={scale} onScale={changeScale} onCursor={(t) => { setPlaying(false); setCursor(t); }} onJump={jump} playing={playing} onPlay={togglePlay} onOpenFilm={(t) => onOpenFilm?.(t)} />
+          {(() => {
+            const timeline = <TimelineView adult={!child} etco2Off={Boolean(facts.z3?.off)} pack={pack} bloodMarks={bloodMarkList} samples={samples} domain={domain} jumps={jumps} cursor={cursor} scale={scale} onScale={changeScale} onCursor={(t) => { setPlaying(false); setCursor(t); }} onJump={jump} playing={playing} onPlay={togglePlay} onFilmBar={(t) => { setPlaying(false); setCursor(t); }} />;
+            // A pack that holds film: the timeline row is split, the timeline left and the film panel right (30 %). A pack with no film has the timeline alone.
+            return holdsFilm ? (
+              <div data-timeline-row className="flex min-h-0 flex-1 basis-0 gap-1">
+                {timeline}
+                {showFilm && <FilmPanel pack={pack} picture={picture} playing={filmPlaying} playable={picture.state === "fresh" || nextClipAfter(pack, cursor) !== null} onPlay={playFilm} onTick={followFilm} onEnd={() => setFilmPlaying(false)} onOpen={onOpenFilm} />}
+              </div>
+            ) : timeline;
+          })()}
           {columns > 0 && (
             <div data-state-row className="grid shrink-0 gap-1" style={{ gridTemplateColumns: [showMonitor ? `minmax(0, ${waves ? 1.7 : 1.1}fr)` : "", showWard ? "minmax(0, 1.3fr)" : "", showAirway ? `minmax(0, ${maxH < 300 ? 1.3 : 1}fr)` : "", showGiven ? "minmax(0, 1.05fr)" : "", showAround ? "minmax(0, 1fr)" : ""].filter(Boolean).join(" "), alignItems: "start" }}>
               {showMonitor && <MonitorColumn pack={pack} monitor={facts.z3?.off ? { ...monitor, etco2: null } : monitor} old={facts.z3?.off ? { ...oldNumbers, etco2: undefined } : oldNumbers} channels={channels} cursor={cursor} playing={playing} waves={waves} waveChannels={waveChannels} facts={facts} showUnder65={!t3 && !child} notes={notes} maxH={maxH} />}
               {showWard && <WardColumn facts={facts} notes={notes} maxH={maxH} />}
               {showAirway && <AirwayColumn facts={facts} maxH={maxH} compact={maxH < 300} />}
               {showGiven && <GivenColumn given={given} clock={clock} maxH={maxH} />}
-              {showAround && <AroundColumn pack={pack} around={around} now={at} clock={clock} onOpenFilm={(t) => onOpenFilm?.(t)} maxH={maxH} />}
+              {showAround && <AroundColumn around={around} clock={clock} maxH={maxH} />}
             </div>
           )}
         </div>
