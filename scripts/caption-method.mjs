@@ -127,11 +127,12 @@ export const SYSTEM_V1_LIST = [
   'Reply with JSON only: {"groups":[{"t_start_s":0,"t_end_s":5,"tools":["..."],"tissue":"...","camera":"inside the body","changed":"..."}]}',
 ].join("\n");
 
-export function buildListRequest({ facts, frames, windowSeconds, partLabel }) {
+const V1D_LINE = "A long flexible tube (white or clear) that is brought in through the side, placed, or left in place is a tube: say tube, and say whether it is being brought in, placed, or left in. Do not call it a hook or a needle with thread unless a hook-shaped metal end or a needle with thread is plainly visible.";
+export function buildListRequest({ facts, frames, windowSeconds, partLabel, variant = {} }) {
   const content = [{ text: `${partLabel ? partLabel + " " : ""}This window is ${windowSeconds.toFixed(0)} seconds long. ${frames.length} frames follow, each labelled with its window second.` }];
   for (const f of frames) { content.push({ text: `Second ${f.t}:` }); content.push({ image_b64: f.b64, format: "jpeg" }); }
   content.push({ text: "Write the list now. JSON only." });
-  return { system: SYSTEM_V1_LIST, content };
+  return { system: variant.v1d ? SYSTEM_V1_LIST + "\n" + V1D_LINE : SYSTEM_V1_LIST, content };
 }
 /** V1 stage 2: text only. The list (not the frames) is the evidence. */
 export function buildCuesFromListRequest({ facts, list, windowSeconds, stubOverride, withHistory = true, variant = {} }) {

@@ -11,7 +11,7 @@ const stem = (c) => String(c.file ?? c.id).replace(/\.mp4$/, "").replace(/^lc-/,
 
 // Words that name a cavity or organ outside the booked field. Word-start match on lower-case text.
 export const OUTSIDE = {
-  lap: ["mouth", "oral", "intraoral", "tooth", "teeth", "gum", "cheek", "face", "facial", "jaw", "mandib", "skull", "brain", "knee", "joint", "tibia", "femur", "spine", "appendix", "appendic", "uterus", "ovar", "bladder", "kidney", "thyroid", "chest", "thorac", "lung"],
+  lap: ["mouth", "oral", "intraoral", "tooth\\b", "teeth", "gum", "cheek", "face", "facial", "jawbone", "maxill", "mandib", "skull", "brain", "knee", "joint\\b", "tibia", "femur", "spine", "appendix", "appendic", "uterus", "ovar", "bladder", "kidney", "thyroid", "chest", "thorac", "lung"],
   blend: ["gallbladder", "liver", "abdom", "peritone", "laparoscop", "bowel", "colon", "stomach", "duoden", "cystic", "knee", "brain", "trocar", "pneumoperit", "omentum", "hepat"],
 };
 // Step classes (keyword -> class). A class names a kind of step; "generic" ones occur everywhere.

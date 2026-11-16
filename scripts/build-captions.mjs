@@ -20,7 +20,13 @@ export const DEFAULT_MODEL = "qwen.qwen3-vl-235b-a22b";
 const STAGING = join(homedir(), "eta-data/orbox-staging/film/captions-qwen");
 const PY = process.env.CAPTIONS_PY ?? join(homedir(), ".venvs/captions-qwen/bin/python");
 // Bedrock on-demand, ap-south-1, USD per token (aws.amazon.com/bedrock/pricing, read 16 Nov 2026).
-const PRICE = { in: 0.62 / 1e6, out: 3.13 / 1e6 };
+const PRICES = { // USD per token
+  "qwen.qwen3-vl-235b-a22b": { in: 0.62 / 1e6, out: 3.13 / 1e6, source: "aws.amazon.com/bedrock/pricing, ap-south-1, 16 Nov 2026" },
+  "claude-sonnet-5-5": { in: 3 / 1e6, out: 15 / 1e6, source: "pool price used by the old build-captions.mjs" },
+  "claude-opus-5-5": { in: 15 / 1e6, out: 75 / 1e6, source: "ASSUMED, not verified; chosen high so the spend limit errs safe" },
+};
+const PRICE = PRICES[flagEarly("--model", "qwen.qwen3-vl-235b-a22b")] ?? { in: 15 / 1e6, out: 75 / 1e6, source: "ASSUMED default for an unlisted model" };
+function flagEarly(n, d) { const i = process.argv.indexOf(n); return i >= 0 ? process.argv[i + 1] : d; }
 const CAP_USD = 40;
 const STOP_AT_USD = 38; // refuse a new call at or above this
 const MAX_BODY_BYTES = 2_400_000; // raw jpeg bytes per request; base64 makes it about 3.2 MB (measured limit: 90 frames pass, 100 fail)
@@ -74,7 +80,7 @@ async function callModel({ system, content, maxTokens }) {
     const res = await fetch(`${base}/chat/completions`, {
       method: "POST",
       headers: { "content-type": "application/json", authorization: `Bearer ${token}`, "x-llm-pool-caller": "orbox-captions-build" },
-      body: JSON.stringify({ model: MODEL, max_tokens: maxTokens, temperature: TEMP, messages: [{ role: "system", content: system }, { role: "user", content: parts }] }),
+      body: JSON.stringify({ model: MODEL, max_tokens: maxTokens, ...(MODEL.startsWith("claude") ? {} : { temperature: TEMP }), messages: [{ role: "system", content: system }, { role: "user", content: parts }] }),
     });
     if (!res.ok) { const e = new Error(`pool ${res.status} ${(await res.text()).slice(0, 300)}`); e.code = `pool_${res.status}`; throw e; }
     const d = await res.json();
@@ -123,7 +129,7 @@ if (!inputs.length) { console.error("no film in", flag("--tape") ?? mediaDir); p
 
 mkdirSync(RAW, { recursive: true });
 mkdirSync(join(OUT, "derived"), { recursive: true });
-const usage = { model: MODEL, route: ROUTE, region: ROUTE === "bedrock" ? "ap-south-1" : null, price_usd_per_token: PRICE, fps: FPS, max_frames: MAX_FRAMES, frame_width_px: FRAME_W, temperature: TEMP, with_history: WITH_HISTORY, variant: Object.keys(VARIANT), head_s: HEAD, stub_override: STUB, tag: TAG, date: new Date().toISOString(), calls: [] };
+const usage = { model: MODEL, route: ROUTE, region: ROUTE === "bedrock" ? "ap-south-1" : null, price_usd_per_token: PRICE, price_source: PRICE.source, fps: FPS, max_frames: MAX_FRAMES, frame_width_px: FRAME_W, temperature: TEMP, with_history: WITH_HISTORY, variant: Object.keys(VARIANT), head_s: HEAD, stub_override: STUB, tag: TAG, date: new Date().toISOString(), calls: [] };
 const track = { caseId: facts.caseId, source: "qwen3-vl film read (frames, no note)", model: MODEL, clips: [] };
 const claims = [];
 const sections = [];
@@ -175,7 +181,7 @@ for (const clip of inputs) {
         const { beats } = parseSections(r.text);
         addCues({ cues: beats.map((b) => ({ t_start_s: b.s, t_end_s: b.e, text: b.text })) });
       } else if (VARIANT.v1) { // two passes: list what is visible, then write cues from the list
-        const l1 = await call("v1-list", buildListRequest({ facts, frames: labelled, windowSeconds: wsec, partLabel: part }), 3500);
+        const l1 = await call("v1-list", buildListRequest({ facts, frames: labelled, windowSeconds: wsec, partLabel: part, variant: VARIANT }), 3500);
         const list = parseJson(l1.text);
         if (!list) { console.error(`${clip.id} w${k}: list reply was not JSON (raw kept)`); }
         else {
