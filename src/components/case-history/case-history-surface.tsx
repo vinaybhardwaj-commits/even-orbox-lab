@@ -100,7 +100,12 @@ export function CaseHistorySurface({ pack, now, onOpenClip, recommendations, ris
   const showAi = aiCase === pack.manifest.case_id;
   const switchable = Boolean(notes && notes.doctor.state !== "ai");
   const opNote = notes ? (switchable && showAi ? notes.ai : notes.doctor) : null;
-  const chooseNote = (ai: boolean) => { setAiCase(ai ? pack.manifest.case_id : null); setNoteQuery(ai); };
+  // Another case drops note=ai from the address.
+  useEffect(() => { if (!showAi) setNoteQuery(false); }, [pack.manifest.case_id]); // eslint-disable-line react-hooks/exhaustive-deps
+  const chooseNote = (ai: boolean) => { setAiCase(ai ? pack.manifest.case_id : null); };
+  // The address follows the choice after it is drawn (the page keeps its scroll).
+  const askedAi = useRef(false);
+  useEffect(() => { if (showAi || askedAi.current) { askedAi.current = showAi; setNoteQuery(showAi); } }, [showAi]);
   const orderLines = useMemo(() => history.orders.map((set) => set.lines), [history]);
   // The chat reads the note with its state: an AI draft says so in the label of each source.
   const chatHistory = useMemo(() => {
@@ -190,7 +195,7 @@ export function CaseHistorySurface({ pack, now, onOpenClip, recommendations, ris
   </section>
   );
 
-  const noteCard = opNote ? <OpNoteCard key={opNote.state} pack={pack} note={opNote} orders={orderLines} onSeek={film?.onSeek} switcher={switchable ? { showAi, onChange: chooseNote } : undefined} /> : null;
+  const noteCard = opNote ? <OpNoteCard pack={pack} note={opNote} orders={orderLines} onSeek={film?.onSeek} switcher={switchable ? { showAi, onChange: chooseNote } : undefined} /> : null;
 
   return (
     <div className="space-y-3 bg-zinc-50 p-4 text-zinc-900" data-case-history>

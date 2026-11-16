@@ -1,6 +1,6 @@
 import type { CaseEvent, CasePack, Citation } from "../case-types";
 import { patientWindowMs, processKind, roomClock } from "../milestones";
-import { bandWords, childWords, eblWords, headerAsa, medianWords, packAge, recordDrain, riskFor, SOURCE_NAME, type RiskContext } from "../risk";
+import { bandWords, childWords, eblWords, headerAsa, medianWords, packAge, rankedDrain, recordDrain, riskFor, SOURCE_NAME, type RiskContext } from "../risk";
 import { wandererFor } from "../wanderer";
 import { saidBloodLoss, recordFacts } from "../note-agent/extras";
 import { englishText, speakerPrefix } from "../transcript";
@@ -218,7 +218,7 @@ export function buildHistory(pack: CasePack, nowValue: NowValue, context: RiskCo
   const rateReads = rows.flatMap((row) => (row.hr != null ? [{ t: row.t, value: row.hr as number }] : (row.pulse != null ? [{ t: row.t, value: row.pulse as number }] : [])));
   const lowRate = rateReads.length ? rateReads.reduce((best, row) => (row.value < best.value ? row : best)) : null;
   if (lowRate) add({ id: "single-hr", kind: "theatre", group: "fields", label: "Lowest single reading of heart rate", text: `${lowRate.value} per minute at ${stamp(start + lowRate.t, true)}.`, sort: start + lowRate.t, at: start + lowRate.t, cite: momentCite(pack, "single-hr", lowRate.t, `Lowest single reading of heart rate ${lowRate.value}`) });
-  const drain = recordDrain(pack) ?? record.otNote?.drains;
+  const drain = rankedDrain(context.saved, recordDrain(pack) ?? record.otNote?.drains);
   if (drain) add({ id: "drain", kind: "record", group: "after", label: "Drain", text: drain, sort: end + 2, at: null, verbatim: true });
 
   // ---- Hospital OT note (text as written) ---------------------------------------------------------------------------

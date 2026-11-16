@@ -54,6 +54,7 @@ async function readStore(caseId: string, sessionId: string): Promise<SurgeonStor
     signed: state.signed === true,
     saved: state.signed === true || stored.touched === true || (stored.commits ?? 0) > 0,
     signedClock: state.signedClock ?? null,
+    signedAt: state.signedAt ?? null,
     lines: state.lines.map((line) => ({ slot: line.slot, text: line.text, value: line.value, source: line.source, t_rel_ms: line.t_rel_ms })),
     picks: state.picks,
   };

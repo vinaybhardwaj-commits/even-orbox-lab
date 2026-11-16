@@ -40,6 +40,8 @@ export type NoteAgentState = {
   signed: boolean;
   /** The room clock when the note was signed, "HH:MM". */
   signedClock?: string;
+  /** The wall-clock moment of signing, ISO (UTC). The note card shows it in IST. */
+  signedAt?: string;
 };
 
 export type BeatSlot = {

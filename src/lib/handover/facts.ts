@@ -3,8 +3,8 @@ import { hasVentilator, modeAt, modeRuns, type ModeRun } from "@/lib/vent";
 import { latestVital } from "@/lib/physio";
 import { isMilestoneEcho, roomClock } from "@/lib/milestones";
 import { cleanRows } from "@/lib/vitals";
-import { afterLine, bandWords, eblWords, headerAsa, icuPlanned, medianWords, packAge, riskFor, recordRbc, type Risk, type RiskContext } from "@/lib/risk";
-import { centralLineStated, givenBlood, givenDrug, labsSent, statementUnits, wandererFor, type Wanderer } from "@/lib/wanderer";
+import { afterLine, bandWords, eblWords, headerAsa, icuPlanned, medianWords, packAge, riskFor, type Risk, type RiskContext } from "@/lib/risk";
+import { centralLineStated, givenDrug, rankedBlood, labsSent, statementUnits, wandererFor, type Wanderer } from "@/lib/wanderer";
 import { recordV2, type RecordCourseEntry } from "../record-v2";
 import { courseOf, dischargedMs } from "./record";
 import { orderSets } from "../order-sets";
@@ -328,8 +328,7 @@ export function handoverFacts(pack: CasePack, now: number, context: FactsContext
     const name = key === "norepinephrine" ? "Norepinephrine" : key === "epinephrine" ? "Epinephrine" : "Vasopressin";
     return found ? [{ text: name, t: found.t }] : [];
   });
-  const recBlood = moment.ended ? recordRbc(pack) : null;
-  const bloodUnits = recBlood ? recBlood.units : givenBlood(units)?.value ?? null;
+  const bloodUnits = rankedBlood(pack, units, riskContext.saved, moment.ended)?.value ?? null;
   const labs = labsSent(units);
   const fluidEvents = pack.events.filter((event) => event.kind === "drugs/fluids" && event.t_start <= now).sort((a, b) => b.t_start - a.t_start);
   const z5: HandoverFacts["z5"] = {

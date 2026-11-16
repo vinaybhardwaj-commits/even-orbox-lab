@@ -1,5 +1,5 @@
 import type { CasePack } from "./case-types";
-import { ageOf, childAge, packAge, parseAsa, recordAsa, rankedSaved, recordRbc, serviceNamed, serviceOf, type RiskContext, type RiskSource } from "./risk";
+import { ageOf, childAge, packAge, parseAsa, recordAsa, rankFact, recordRbc, serviceNamed, serviceOf, type RiskContext, type RiskSource } from "./risk";
 import { patientWindowMs } from "./milestones";
 import { englishText } from "./transcript";
 import { cleanRows } from "./vitals";
@@ -121,12 +121,22 @@ const sentencesOf = (text: string) => text.split(/(?<=[.!?;])\s+|\n+/).map((part
 /** Every sentence the pack holds, by source in the order they are read: saved OT note, note seed, anaesthesia note, then speech. */
 export function statementUnits(pack: CasePack, context: RiskContext): Unit[] {
   const units: Unit[] = [];
-  for (const line of rankedSaved(pack, context.saved)?.lines ?? []) for (const text of sentencesOf(line.text)) units.push({ text, source: "surgeon_note", t: null });
+  // In the order of the rank, so the first sentence that states a fact is the highest source that states it: our signed note, the hospital's note, our unsigned draft, then the rest.
+  const savedUnits = (context.saved?.lines ?? []).flatMap((line) => sentencesOf(line.text).map((text) => ({ text, source: "surgeon_note" as const, t: null })));
+  if (context.saved?.signed) units.push(...savedUnits);
   for (const item of pack.noteSeed?.items ?? []) if (item.source === "ot_note") for (const text of sentencesOf(item.text)) units.push({ text, source: "ot_note", t: item.t_rel_ms });
+  if (!context.saved?.signed) units.push(...savedUnits);
   const anaesthesia = pack.meta.anaesthesia;
   if (anaesthesia && typeof anaesthesia === "object") for (const value of Object.values(anaesthesia)) for (const text of Array.isArray(value) ? value.map(String) : typeof value === "string" ? sentencesOf(value) : []) units.push({ text, source: "anaesthesia", t: null });
   for (const line of pack.transcript ?? []) if (line.kind !== "noise" && line.kind !== "social") for (const text of sentencesOf(englishText(line))) units.push({ text, source: "heard", t: line.t_rel_ms });
   return units;
+}
+
+/** Red cells given, ranked per fact: our signed note, the hospital record (from the case end on), then the sentences of the rest. */
+export function rankedBlood(pack: CasePack, units: Unit[], saved: RiskContext["saved"], ended: boolean): Found<number> | null {
+  const signed = saved?.signed ? givenBlood(units.filter((unit) => unit.source === "surgeon_note")) : null;
+  const rec = ended ? recordRbc(pack) : null;
+  return rankFact<Found<number>>({ signed, hospital: rec ? { value: rec.units, source: rec.source, t: null } : null, other: givenBlood(units) });
 }
 
 /** A clear statement (central line): the verb is there, no negation, condition or plan, and it is not a question. */
@@ -269,8 +279,7 @@ export function wandererFor(pack: CasePack, context: RiskContext = {}): Wanderer
 
   const units = statementUnits(pack, context);
   const drugs = { norepinephrine: givenDrug(units, "norepinephrine"), epinephrine: givenDrug(units, "epinephrine"), vasopressin: givenDrug(units, "vasopressin") };
-  const recordBlood = recordRbc(pack);
-  const blood: Found<number> | null = recordBlood ? { value: recordBlood.units, source: recordBlood.source, t: null } : givenBlood(units);
+  const blood: Found<number> | null = rankedBlood(pack, units, context.saved, true);
   const labs = labsSent(units);
   const stated = centralLineStated(units);
   const centralLine = context.cvp === true || stated !== null;

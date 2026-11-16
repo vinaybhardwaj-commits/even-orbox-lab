@@ -213,7 +213,7 @@ export async function loadSession(key: string, durable = true): Promise<StoredSe
   `;
   const row = rows[0];
   if (!row) return null;
-  const extra = (row.extra ?? {}) as { lines?: unknown; picks?: unknown; commits?: unknown; nextLineId?: unknown; asks?: unknown; unplaced?: unknown; touched?: unknown; signedClock?: unknown };
+  const extra = (row.extra ?? {}) as { lines?: unknown; picks?: unknown; commits?: unknown; nextLineId?: unknown; asks?: unknown; unplaced?: unknown; touched?: unknown; signedClock?: unknown; signedAt?: unknown };
   return {
     state: {
       caseId: String(row.case_id),
@@ -229,6 +229,7 @@ export async function loadSession(key: string, durable = true): Promise<StoredSe
       ...(Array.isArray(extra.unplaced) ? { unplaced: extra.unplaced as NonNullable<NoteAgentState["unplaced"]> } : {}),
       signed: Boolean(row.signed),
       ...(typeof extra.signedClock === "string" && extra.signedClock ? { signedClock: extra.signedClock } : {}),
+      ...(typeof extra.signedAt === "string" && extra.signedAt ? { signedAt: extra.signedAt } : {}),
     },
     committedText: String(row.committed_text),
     commits: Number.isFinite(Number(extra.commits)) ? Number(extra.commits) : 0,
@@ -259,7 +260,7 @@ export async function saveSession(key: string, session: StoredSession, expected:
   }
   await ensureTable();
   const { state } = next;
-  const extra = JSON.stringify({ lines: state.lines, picks: state.picks, commits: next.commits, touched: next.touched === true, nextLineId: state.nextLineId, asks: next.asks ?? {}, unplaced: state.unplaced ?? [], signedClock: state.signedClock ?? null });
+  const extra = JSON.stringify({ lines: state.lines, picks: state.picks, commits: next.commits, touched: next.touched === true, nextLineId: state.nextLineId, asks: next.asks ?? {}, unplaced: state.unplaced ?? [], signedClock: state.signedClock ?? null, signedAt: state.signedAt ?? null });
   const version = next.version as number;
   if (expected == null) {
     const rows = await sql`

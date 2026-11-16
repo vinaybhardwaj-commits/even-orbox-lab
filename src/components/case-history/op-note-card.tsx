@@ -95,6 +95,8 @@ const MARK_TITLE: Record<NoteMark, string> = { PAC: "The pre-anaesthesia check",
 
 export function OpNoteCard({ pack, note, orders, onSeek, switcher }: { pack: CasePack; note: OpNote; orders: string[][]; onSeek?: (ms: number) => void; switcher?: { showAi: boolean; onChange: (ai: boolean) => void } }) {
   const [open, setOpen] = useState(false);
+  // The fold closes when the version changes; the card itself stays in place (no remount, so the page keeps its scroll).
+  useEffect(() => { setOpen(false); }, [note.state]);
   const ai = note.state === "ai";
   const { blocks, shown, total, more, behind } = noteBlocks(note, orders, open);
   const stamp = (line: OpLine) => roomClock(pack, line.t_ms ?? 0, line.source === "FILM" || line.source === "HEARD") ?? "";

@@ -59,6 +59,9 @@ export async function opNoteChecks({ check, base, browser, root, casesDir, lib, 
   ];
   check("W13 five bad lines (passive order, inserted not, inserted no, swapped side order, dropped about) are each refused", bad2.every(([input, line]) => !g.checkSteps([line], [input]).ok), bad2.filter(([input, line]) => g.checkSteps([line], [input]).ok).map(([, l]) => l.text).join(" | "));
   check("W16 a line that drops a negation of its input is refused", !g.checkSteps([{ ref: "H1", kind: "report", text: "Drain in situ" }], [{ ref: "H1", t_ms: 1, source: "HEARD", text: "No drain in situ." }]).ok && !g.checkSteps([{ ref: "F1", text: "The duct is clipped" }], [{ ref: "F1", t_ms: 1, source: "FILM", text: "The duct is not clipped." }]).ok && g.checkSteps([{ ref: "F1", text: "The duct is not clipped" }], [{ ref: "F1", t_ms: 1, source: "FILM", text: "The duct is not clipped." }]).ok);
+  const neg = [["The clip isn't slipping.", "The clip is slipping"], ["Non viable tissue was removed.", "Viable tissue was removed"], ["None of the clips slipped.", "The clips slipped"], ["Bile leak absent.", "Bile leak"]];
+  check("W23 four dropped negations (n't, non, none, absent) are each refused", neg.every(([input, text]) => !g.checkSteps([{ ref: "F1", text }], [{ ref: "F1", t_ms: 1, source: "FILM", text: input }]).ok), neg.filter(([input, text]) => g.checkSteps([{ ref: "F1", text }], [{ ref: "F1", t_ms: 1, source: "FILM", text: input }]).ok).map(([, t]) => t).join(" | "));
+  check("W23 two kept negations pass", g.checkSteps([{ ref: "F1", text: "Bile leak absent" }], [{ ref: "F1", t_ms: 1, source: "FILM", text: "Bile leak absent." }]).ok && g.checkSteps([{ ref: "F1", text: "The clip is not slipping" }], [{ ref: "F1", t_ms: 1, source: "FILM", text: "The clip isn't slipping." }]).ok);
   check("W13 the same input with its own words, hedge and order passes", g.checkSteps([{ ref: "H1", kind: "report", text: "Blood loss about 300 ml" }], [bad2[4][0]]).ok && g.checkSteps([{ ref: "F1", text: "The right trocar is placed first, then the left." }], [bad2[3][0]]).ok);
   check("W6 a line made of the input's own words, numbers with their units, passes", g.checkSteps([{ ref: "F1", text: "Fentanyl 100 mcg was given at induction." }], src).ok);
   check("ON4 the fallback lines are the input lines themselves, each with its time and source", (() => { const out = g.inputLines(inputs); return out.length === 2 && out[0].t_ms === 61000 && out[0].source === "FILM" && /^Forceps hold/.test(out[0].text); })());
@@ -344,13 +347,16 @@ export async function opNoteChecks({ check, base, browser, root, casesDir, lib, 
       if (!hasSwitch) continue;
       check(`R6 ${id}: the default is the doctor's note, marked as chosen`, (await stateOf()) === "signed" && (await page.locator("[data-note-switch-option=doctor]").getAttribute("aria-pressed")) === "true" && (await page.locator("[data-note-switch-option=ai]").getAttribute("aria-pressed")) === "false");
       const before = await page.locator("[data-op-note] [data-note-section]").evaluateAll((els) => els.map((el) => el.textContent).join("|"));
+      await page.evaluate(() => { window.scrollTo(0, 400); });
+      await page.waitForTimeout(150);
       await page.evaluate(() => { window.__film = document.querySelector("[data-history-film]"); window.__y = window.scrollY; });
-      await page.locator("[data-note-switch-option=ai]").click();
+      // The click is made in the page (el.click()) so the test does not scroll the button into view first: the page's own scroll is what is measured.
+      await page.locator("[data-note-switch-option=ai]").evaluate((el) => el.click());
       await page.waitForTimeout(300);
       const amber = await page.locator("[data-op-note]").evaluate((el) => parseFloat(getComputedStyle(el).borderLeftWidth) >= 3);
       check(`R6 ${id}: a click shows the AI state in place (amber band, the AI line, the switch marks AI draft)`, (await stateOf()) === "ai" && amber && (await page.locator("[data-note-state-line]").innerText()) === AI_LINE && (await page.locator("[data-note-switch-option=ai]").getAttribute("aria-pressed")) === "true");
       check(`R6 ${id}: the address query follows the switch`, /[?&]note=ai\b/.test(page.url()));
-      check(`R6 ${id}: no reload: the film element is the same node and the scroll position is kept`, await page.evaluate(() => window.__film === document.querySelector("[data-history-film]") && Math.abs(window.__y - window.scrollY) < 2));
+      check(`R6 ${id}: no reload: the film element is the same node and the scroll position is kept`, await page.evaluate(() => window.__film === document.querySelector("[data-history-film]") && Math.abs(window.__y - window.scrollY) < 2 && window.__y > 100));
       if (id === "ot3-20261111-case2") {
         const aiBlood = await page.locator("[data-op-note] li").evaluateAll((els) => els.filter((el) => /^Blood loss/.test(el.querySelector("span")?.textContent ?? "")).map((el) => (el.querySelector("span:last-child")?.textContent ?? "").trim()));
         check("R6 craniotomy: the AI draft shows the blood loss heard in the room", aiBlood.length > 0 && aiBlood.every((m) => m === "HEARD"), aiBlood.join());
@@ -369,6 +375,7 @@ export async function opNoteChecks({ check, base, browser, root, casesDir, lib, 
       await page.selectOption("#case-select", "ot3-20261111-case2");
       await page.waitForTimeout(1500);
       check("R6 another case starts at the doctor's note", (await stateOf()) === "signed");
+      check("W22 choosing another case removes note=ai from the address", !/note=ai/.test(page.url()), page.url());
     }
     // The hospital note: OT time on one line; the fold button only when something is behind it.
     for (const id of have.filter((x) => expected(x) === "signed")) {
@@ -432,9 +439,12 @@ export async function rankChecks({ check, browser, root, casesDir, ids }) {
   const manifest = JSON.parse(readFileSync(join(casesDir, ID, "manifest.json"), "utf8"));
   const sheetId = manifest.note_agent?.sheet;
   const noteCase = manifest.note_agent?.case ?? ID;
-  const storeFile = (dir, signed) => {
+  const BLOOD = { id: "n1", slot: "blood_loss", text: "Blood loss 1200 mL.", source: "heard", t_rel_ms: null };
+  const CELLS = { id: "n2", slot: "transfusion", text: "3 units of red cells were given.", source: "heard", t_rel_ms: null };
+  const DRAIN = { id: "n3", slot: "drains", text: "Two tube drains placed.", source: "none", t_rel_ms: null };
+  const storeFile = (dir, signed, lines) => {
     mkdirSync(dir, { recursive: true });
-    const state = { caseId: noteCase, sheetId, slots: {}, lines: [{ id: "n1", slot: "blood_loss", text: "Blood loss 1200 mL.", source: "none", t_rel_ms: null }], picks: {}, draftNote: "", compiledVisualList: [], questionsAsked: 0, pendingQuestionSlot: null, nextLineId: 2, signed, ...(signed ? { signedClock: "21:50" } : {}) };
+    const state = { caseId: noteCase, sheetId, slots: {}, lines, picks: {}, draftNote: "", compiledVisualList: [], questionsAsked: 0, pendingQuestionSlot: null, nextLineId: 9, signed, ...(signed ? { signedClock: "21:50", signedAt: "2026-11-17T08:35:00.000Z" } : {}) };
     const key = ID;
     const name = `${key.replace(/[^A-Za-z0-9._-]/g, "_").slice(0, 80)}-${createHash("sha1").update(key).digest("hex").slice(0, 10)}.json`;
     writeFileSync(join(dir, name), JSON.stringify({ state, committedText: "", commits: 1, touched: true, version: 1 }));
@@ -446,18 +456,27 @@ export async function rankChecks({ check, browser, root, casesDir, ids }) {
     cpSync(join(casesDir, ID), join(dir, ID), { recursive: true, dereference: true, filter: (from) => !/\/media(\/|$)/.test(from) });
     const file = join(dir, ID, "meta.json");
     const m = JSON.parse(readFileSync(file, "utf8"));
-    for (const key of ["ot_note", "raw", "ebl_ml", "ebl_source", "rbc_units", "rbc_source", "drain", "drain_source"]) delete m.record?.[key];
-    delete m.ebl;
+    // "all": no hospital note at all. "norbc": the hospital note states blood loss but no red cells.
+    const keys = strip === "all" ? ["ot_note", "raw", "ebl_ml", "ebl_source", "rbc_units", "rbc_source", "drain", "drain_source"] : ["rbc_units", "rbc_source"];
+    for (const key of keys) delete m.record?.[key];
+    if (strip === "norbc" && m.record?.ot_note) delete m.record.ot_note.blood_given;
+    if (strip === "all") delete m.ebl;
     writeFileSync(file, JSON.stringify(m));
     for (const seed of ["note_seed.json", "note_seed.json.before-fix6"]) if (existsSync(join(dir, ID, "derived", seed))) rmSync(join(dir, ID, "derived", seed));
     return dir;
   };
-  const scenes = [["unsigned draft, hospital note held", priv("a", false), false, "1800", "1200", /Hospital OT note/], ["signed draft, hospital note held", priv("b", false), true, "1200", "1800", /Surgeon note/], ["unsigned draft, no hospital note", priv("c", true), false, "1200", "1800", /Surgeon note/]];
+  const scenes = [
+    { name: "unsigned draft, hospital note held", dir: priv("a", false), signed: false, lines: [BLOOD], want: "1800", notWant: "1200", source: /Hospital OT note/ },
+    { name: "signed note (a heard line accepted), hospital note held", dir: priv("b", false), signed: true, lines: [BLOOD], want: "1200", notWant: "1800", source: /Surgeon note/ },
+    { name: "unsigned draft, no hospital note", dir: priv("c", "all"), signed: false, lines: [BLOOD], want: "1200", notWant: "1800", source: /Heard in the room/ },
+    { name: "unsigned draft with red cells, a hospital note that states no red cells", dir: priv("d", "norbc"), signed: false, lines: [BLOOD, CELLS], want: "1800", notWant: "1200", source: /Hospital OT note/, cells: "Red cells given 3 units" },
+    { name: "signed note with red cells and a drain, over the hospital's", dir: priv("e", false), signed: true, lines: [BLOOD, CELLS, DRAIN], want: "1200", notWant: "1800", source: /Surgeon note/, cells: "Red cells given 3 units", drain: /Two tube drains/ },
+  ];
   const servers = [];
   try {
-    for (const [name, dir, signed, want, notWant, source] of scenes) {
+    for (const { name, dir, signed, lines, want, notWant, source, cells, drain } of scenes) {
       const store = join(work, `store-${servers.length}`);
-      storeFile(store, signed);
+      storeFile(store, signed, lines);
       const port = await freePort();
       const env = { ...process.env, ORBOX_PRIVATE_CASES_DIR: dir, ORBOX_NOTE_STORE_DIR: store };
       for (const key of ["LLM_POOL_URL", "LLM_POOL_TOKEN", "LLM_POOL_TOKEN_FILE", "AI_GATEWAY_API_KEY", "VERCEL_OIDC_TOKEN"]) delete env[key];
@@ -476,10 +495,13 @@ export async function rankChecks({ check, browser, root, casesDir, ids }) {
       const row = (await page.locator("[data-history-row=ebl]").innerText().catch(() => "")).replace(/\s+/g, " ");
       check(`R7 ${name}: the Case history summary does not say ${notWant} mL (and says ${want} mL where it speaks of blood loss)`, !summary.includes(`${notWant} mL`) && (!/blood loss|lost/i.test(summary) || summary.includes(`${want} mL`)), (summary.match(/.{40}(?:blood|Blood).{60}/g) ?? [summary.slice(0, 120)]).join(" || "));
       check(`R7 ${name}: the time line row says ${want} mL with its source word`, row.includes(`${want} mL`) && source.test(row), row);
+      if (drain) check(`R7 ${name}: the drain row says the signed note's drain`, drain.test(await page.locator("[data-history-row=drain]").innerText().catch(() => "")));
+      if (signed) { const line = (await (await fetch(`${base}/api/note-agent?opnote=1&caseId=${ID}`)).json()).note.stateLine; check(`R8 ${name}: the Signed line shows the real moment of signing in IST (17 Nov 2026 14:05)`, /^Signed · .*17 Nov 2026 14:05$|^Signed · 17 Nov 2026 14:05$/.test(line), line); }
       await page.getByRole("button", { name: "Handover", exact: true }).click();
       await page.locator('[data-jump="case-end"]').click();
       await page.waitForTimeout(1500);
       const handover = (await page.locator("[data-handover]").innerText()).replace(/\s+/g, " ");
+      if (cells) check(`R8 ${name}: ${cells}`, handover.includes(cells), (handover.match(/Red cells given[^|]{0,20}/g) ?? []).join(" || "));
       check(`R7 ${name}: the Handover tile and summary say Blood loss ${want} mL, not ${notWant} mL (the logged intervention rows keep the record own figure)`, handover.includes(`Blood loss ${want} mL`) && !handover.includes(`Blood loss ${notWant} mL`) && !handover.includes(`blood loss ${notWant} mL`), (handover.match(/.{30}\d+ mL.{20}/g) ?? []).join(" || "));
       await context.close();
     }

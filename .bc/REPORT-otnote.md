@@ -110,3 +110,14 @@ Served by Claude Sonnet 5.5 (`global.anthropic.claude-sonnet-5-5`).
 - W16 guard.ts: a negation of the input must be held as often (no, not, never, without, nil); fixture added. W17 compose.ts: a bare number in the mL field reads "Blood loss (mL)".
 - Checks: `rankChecks` in opnote-checks.mjs: own servers and note-store fixtures (unsigned draft, signed draft, unsigned draft on a pack copy with no hospital note): summary, time line row and Handover say 1800 and "Hospital OT note", then 1200 and "Surgeon note", then 1200. The logged intervention rows ("Estimated blood loss, 1800 mL") keep the record's own figure: they are the interventions file, not the resolver.
 - Results: HISTORY_ONLY=opnote 264 passed, 0 failed. Whole run 1100 passed, 22 failed = the same 22 as the base. Figures unchanged (ON9 passes). check-handover.mjs: 186 failures on the base 008d4ba and 186 on this branch, same lines (only the drag timing differs). build and tsc clean.
+
+## Round 8
+Served by Claude Sonnet 5.5 (`global.anthropic.claude-sonnet-5-5`).
+- W20: risk.ts `resolveInputs` (via `savedAs`): a figure of our signed note is "surgeon_note" whatever its line origin; unsigned keeps the line's origin. rankChecks fixture is now a heard line accepted (source "heard").
+- W21: not a card remount: the click in the check scrolled the button into view (Playwright). Card no longer keyed (op-note-card.tsx effect closes the fold); address update moved to an effect (case-history-surface.tsx). The check clicks in the page at scrollY 400 and the scroll holds.
+- W22: case-history-surface.tsx effect on the case id removes note=ai from the address.
+- W23: guard.ts `negations`: n't, none, neither, nor, absent, negative, non, free of, no longer, plus no/not/never/without/nil; line holds each kind no more than the input and as many in total. 4 refuse and 2 pass fixtures.
+- W24: risk.ts `rankFact` (one order: signed, hospital, draft, other) used per fact in `resolveInputs` (blood loss); wanderer.ts `statementUnits` orders sentences by that rank, so a note that does not state a fact does not block a lower one.
+- W25: wanderer.ts `rankedBlood` (red cells; used by given.ts, handover/facts.ts, wanderer ICU input) and risk.ts `rankedDrain` (case-history/facts.ts): our signed note above the hospital record.
+- W26: note-agent.ts `signedAt` (set in route.ts at signing, kept by note-agent-store.ts); compose.ts shows it in IST ("17 Nov 2026 14:05"); a note with only a clock time reads "Signed".
+- Checks: rankChecks has 5 scenes (draft red cells with a hospital note that states none; signed note with red cells and drain). HISTORY_ONLY=opnote 278 passed, 0 failed. Whole run 1114 passed, 22 failed = the same 22 as the base; scores unchanged (ON9). build and tsc clean.

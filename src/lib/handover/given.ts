@@ -4,8 +4,8 @@ import { entryKey, lineOf, sourceWord, totalsAt, words } from "./interventions";
 import { packAsOf } from "./asof";
 import type { GivenMark } from "./timeline";
 import { inputsAt, momentOf, riskContextAt } from "./asof";
-import { eblWords, recordRbc, type SavedNote } from "@/lib/risk";
-import { givenBlood, statementUnits } from "@/lib/wanderer";
+import { eblWords, type SavedNote } from "@/lib/risk";
+import { rankedBlood, statementUnits } from "@/lib/wanderer";
 import { roomClock } from "@/lib/milestones";
 
 /** What the column "Given and lost so far" shows at the cursor, and what the summary says of it. One source for both. */
@@ -62,8 +62,7 @@ export function bloodFactsAt(pack: CasePack, t: number, context: { saved?: Saved
   const known = { saved: moment.ended ? context.saved ?? null : null, cvp: context.cvp };
   const { view, inputs } = inputsAt(pack, t, known);
   const units = statementUnits(view, riskContextAt(view, known)).filter((unit) => moment.ended || (unit.t !== null && unit.t <= t));
-  const record = moment.ended ? recordRbc(pack) : null;
-  const cells = record ? record.units : givenBlood(units)?.value ?? null;
+  const cells = rankedBlood(pack, units, known.saved, moment.ended)?.value ?? null;
   return { loss: inputs.ebl ? eblWords(inputs.ebl.ml) : null, blood: cells !== null ? `${cells} ${cells === 1 ? "unit" : "units"}` : null };
 }
 

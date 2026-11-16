@@ -2,8 +2,7 @@ import type { CasePack } from "@/lib/case-types";
 import { calm, nameCase } from "@/lib/case-history/calm";
 import { recordV2 } from "@/lib/record-v2";
 import type { SavedNote } from "@/lib/risk";
-import { stampOf } from "@/lib/handover/facts";
-import { hardSections, heardDrugLines, noteNow, notRecordedOf, type Hard } from "./hard";
+import { hardSections, heardDrugLines, notRecordedOf, type Hard } from "./hard";
 import { SECTIONS, type NoteMark, type NoteState, type OpLine, type OpNote, type OpNoteStores, type OpSection, type SectionKey, type SurgeonStore } from "./types";
 
 /**
@@ -130,12 +129,13 @@ export function operativeNoteFor(pack: CasePack, stores: OpNoteStores, context: 
   const saved: SavedNote = context.saved ?? (store?.saved ? { lines: store.lines, picks: store.picks } : null);
   const recorded = stores.forceAi ? null : fromRecord(pack, stores.rawNote, stores.rawFields);
   const kept = store && store.lines.length ? fromStore(store) : null;
-  const date = stampOf(pack, noteNow(pack), true)?.replace(/ \d\d:\d\d$/, "") ?? "";
 
   // Ranking: our signed note, the hospital's note, our unsigned draft, the AI draft.
   if (!stores.forceAi && store?.signed && kept && hasLines(kept)) {
     const author = surgeonName(pack);
-    const at = store.signedClock ? `${date} ${store.signedClock}`.trim() : null;
+    // The real moment of signing in IST; a note that holds only a clock time is "Signed" with no time.
+    const when = store.signedAt ? new Date(store.signedAt) : null;
+    const at = when && Number.isFinite(when.getTime()) ? new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit", hour12: false, timeZone: "Asia/Kolkata" }).format(when).replace(",", "") : null;
     return { state: "signed", origin: "store", author, at, stateLine: ["Signed", author, at].filter(Boolean).join(" · "), sections: sectionsOf(kept), notRecorded: [] };
   }
   if (recorded) {

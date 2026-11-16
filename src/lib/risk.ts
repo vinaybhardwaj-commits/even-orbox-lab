@@ -330,18 +330,23 @@ function windowOf(pack: Pick<CasePack, "milestones" | "physio">): { start: numbe
   return null;
 }
 
-/** True when the pack holds the hospital's OT note (the note, a figure the record takes from it, a seed line from it, or the pack's own blood loss line). */
-export function hospitalNoteHeld(pack: Pick<CasePack, "meta" | "noteSeed">): boolean {
-  const record = recordOf(pack);
-  return Boolean(record?.ot_note && Object.keys(record.ot_note).length) || recordEbl(pack)?.source === "ot_note" || recordRbc(pack)?.source === "ot_note" || (pack.noteSeed?.items ?? []).some((item) => item.source === "ot_note") || held(pack.meta.ebl);
+/**
+ * The one rank of a fact, per fact and not per note: (a) our surgeon's signed note if it states the fact, else (b) the hospital's OT note if it states it,
+ * else (c) our surgeon's unsigned draft if it states it, else (d) other sources. A note that does not state a fact does not block a lower source.
+ */
+export function rankFact<T>(fact: { signed?: T | null; hospital?: T | null; draft?: T | null; other?: T | null }): T | null {
+  return fact.signed ?? fact.hospital ?? fact.draft ?? fact.other ?? null;
 }
 
-/**
- * The one rank of the facts, the same as the note card's: (a) our surgeon's signed note, (b) the hospital's OT note, (c) our surgeon's unsigned draft, (d) other sources.
- * The saved note counts as a source here when it is signed, or when the pack holds no hospital note for the draft to rank below.
- */
-export function rankedSaved(pack: Pick<CasePack, "meta" | "noteSeed">, saved: SavedNote | undefined): SavedNote {
-  return saved && (saved.signed === true || !hospitalNoteHeld(pack)) ? saved : null;
+const DRAIN_SLOTS = new Set(["drain", "drains", "packing_drain"]);
+/** The drain the saved note states: its last drain line. */
+export function savedDrain(saved: SavedNote | undefined): string | null {
+  const rows = (saved?.lines ?? []).filter((line) => DRAIN_SLOTS.has(line.slot) && line.text?.trim());
+  return rows.length ? rows[rows.length - 1].text.trim() : null;
+}
+/** The drain on the screens: ranked per fact (our signed note, the hospital's note, our unsigned draft). */
+export function rankedDrain(saved: SavedNote | undefined, hospital: string | null | undefined): string | null {
+  return rankFact({ signed: saved?.signed ? savedDrain(saved) : null, hospital: hospital || null, draft: saved && !saved.signed ? savedDrain(saved) : null });
 }
 
 /** Blood loss in the saved note: the picked sentence, else the last one with a quantity. */
@@ -360,38 +365,26 @@ export function savedEbl(saved: SavedNote | undefined): { ml: number; text: stri
 }
 
 /**
- * The first two steps of the blood loss resolver, shared by the header tile and the risk block (one resolver, one value, one mark): a Blood loss
- * line saved in the note with a parsed quantity counts as the note whatever proposal it came from (the surgeon saved it), then meta.record.
- * A saved line with no parsed quantity never becomes a value.
- */
-export function noteEbl(pack: Pick<CasePack, "meta">, saved: SavedNote | undefined): { ml: number; source: "surgeon_note" | "ot_note" | "pac" | "heard" } | null {
-  const fromSaved = savedEbl(saved);
-  // Only a line the surgeon said, typed or saved is the Surgeon note. A line that came from the record keeps the record's name, a spoken figure is heard in the room.
-  if (fromSaved) return { ml: fromSaved.ml, source: fromSaved.lineSource === "ot_note" ? "ot_note" : fromSaved.lineSource === "heard" ? "heard" : "surgeon_note" };
-  const fromRecord = recordEbl(pack);
-  return fromRecord ? { ml: fromRecord.ml, source: fromRecord.source } : null;
-}
-
-/**
  * Every input of the score with its source. Blood loss: OT note (saved note, else the pack's note seed, else meta.ebl), then the
  * anaesthesia note (meta.anaesthesia.ebl), then speech, then the pack's fill value. Lowest MAP and lowest HR: the 5-minute block
  * medians of the rows inside the patient window after the bounds and the artefact rule.
  */
 export function resolveInputs(pack: CasePack, context: RiskContext = {}): RiskInputs {
-  const { spoken } = context;
-  const saved = rankedSaved(pack, context.saved);
-  let ebl: RiskInputs["ebl"] = null;
-  const take = (text: string | null | undefined, source: RiskSource) => {
-    const ml = parseEblMl(text);
-    if (ebl === null && ml !== null) ebl = { ml, text: text!.trim(), source };
-  };
-  const first = noteEbl(pack, saved);
-  if (first) ebl = { ml: first.ml, text: eblWords(first.ml), source: first.source };
-  for (const item of pack.noteSeed?.items ?? []) if (item.slot === "blood_loss" && item.source === "ot_note") take(item.value ?? item.text, "ot_note");
-  if (held(pack.meta.ebl)) take(pack.meta.ebl, "ot_note");
+  const { spoken, saved } = context;
+  type Ebl = NonNullable<RiskInputs["ebl"]>;
+  const parsed = (text: string | null | undefined, source: RiskSource): Ebl | null => { const ml = parseEblMl(text); return ml !== null ? { ml, text: text!.trim(), source } : null; };
+  // The saved note: a figure of our signed note is the surgeon's statement whatever the line first came from; an unsigned draft keeps the origin of its line.
+  const fromSaved = savedEbl(saved);
+  const savedAs = (signed: boolean): Ebl | null => (fromSaved ? { ml: fromSaved.ml, text: eblWords(fromSaved.ml), source: signed || (fromSaved.lineSource !== "ot_note" && fromSaved.lineSource !== "heard") ? "surgeon_note" : fromSaved.lineSource === "heard" ? "heard" : "ot_note" } : null);
+  const recEbl = recordEbl(pack);
+  const seedEbl = (pack.noteSeed?.items ?? []).filter((item) => item.slot === "blood_loss" && item.source === "ot_note").map((item) => parsed(item.value ?? item.text, "ot_note")).find(Boolean) ?? null;
   const anaesthesia = pack.meta.anaesthesia?.ebl;
-  if (held(anaesthesia)) take(anaesthesia, "anaesthesia");
-  take(spoken, "heard");
+  let ebl: RiskInputs["ebl"] = rankFact<Ebl>({
+    signed: saved?.signed ? savedAs(true) : null,
+    hospital: (recEbl?.source === "ot_note" ? { ml: recEbl.ml, text: eblWords(recEbl.ml), source: "ot_note" as RiskSource } : null) ?? seedEbl ?? (held(pack.meta.ebl) ? parsed(pack.meta.ebl, "ot_note") : null),
+    draft: saved && !saved.signed ? savedAs(false) : null,
+    other: (recEbl && recEbl.source !== "ot_note" ? { ml: recEbl.ml, text: eblWords(recEbl.ml), source: recEbl.source as RiskSource } : null) ?? (held(anaesthesia) ? parsed(anaesthesia, "anaesthesia") : null) ?? parsed(spoken, "heard"),
+  });
   const fillMl = pack.meta.fill?.ebl_ml;
   // A fill value is never shown for a patient under 16.
   if (ebl === null && childAge(pack) === null && typeof fillMl === "number" && Number.isFinite(fillMl) && fillMl >= 0) ebl = { ml: fillMl, text: `${fillMl} mL`, source: "fill" };

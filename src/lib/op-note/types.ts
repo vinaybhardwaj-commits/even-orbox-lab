@@ -34,6 +34,8 @@ export type SurgeonStore = {
   /** The surgeon signed, answered or typed a line. Opening the note is not saving it. */
   saved: boolean;
   signedClock?: string | null;
+  /** ISO moment of signing; absent on a note signed before it was stored. */
+  signedAt?: string | null;
   lines: { slot: string; text: string; value?: string; source?: string; t_rel_ms?: number | null }[];
   picks?: Record<string, number>;
 } | null;

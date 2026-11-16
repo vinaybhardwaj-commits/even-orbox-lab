@@ -38,6 +38,20 @@ const PAST = /\b(?:gave|given|did|done|made|was|were|had|placed|inserted|\w{3,}e
 /** Talk that is an order, a plan or a wish: it is not an act that was done. */
 const TALK_CUE = /\b(?:i'll|i will|we'll|we will|will|going to|gonna|let's|let us|want to|wants to|need to|needs to|please|shall|should|can you|could you|would you)\b|^(?:please\s+)?(?:give|start|put|send|call|get|bring|check|do|make|take|keep|stop|open|close|cut|clip|hold|pass|push|inject|repeat|increase|decrease|reduce|switch|turn|change|use|apply|insert|remove|tie|suture)\b/i;
 
+/** Negations of a text, counted by kind: n't counts as "not". */
+function negations(text: string): Map<string, number> {
+  const out = new Map<string, number>();
+  const add = (key: string, n: number) => { if (n > 0) out.set(key, (out.get(key) ?? 0) + n); };
+  const t = text.toLowerCase();
+  const n = (re: RegExp) => (t.match(re) ?? []).length;
+  add("no longer", n(/\bno longer\b/g));
+  add("free of", n(/\bfree of\b/g));
+  add("no", n(/\bno\b/g) - n(/\bno longer\b/g));
+  add("not", n(/\bnot\b/g) + n(/\b\w+n't\b/g));
+  for (const word of ["never", "without", "nil", "none", "neither", "nor", "absent", "negative"]) add(word, n(new RegExp(`\\b${word}\\b`, "g")));
+  add("non", n(/\bnon[- ]?[a-z]*/g));
+  return out;
+}
 const HEDGE = ["no", "not", "never", "without", "nil", "about", "around", "nearly", "approximately"];
 const count = (text: string, word: string) => (text.toLowerCase().match(new RegExp(`\\b${word}\\b`, "g")) ?? []).length;
 /** Articles, prepositions and the plain small words a line may use without the input holding them. */
@@ -46,9 +60,13 @@ const SHORT = new Set("a an the of in on at to by for with from and or is are wa
 const wordsOf = (text: string) => (text.match(/[A-Za-z]+/g) ?? []).map((w) => w.toLowerCase());
 /** Negation and hedge words, short words, word order and "to be <verb>": the second half of the extractive guard. Null when the line passes. */
 function strictFault(text: string, input: string, kind: string): string | null {
-  // A negation the input holds is held by the line as often (a dropped "no" turns a fact round).
-  for (const word of ["no", "not", "never", "without", "nil"]) if (count(input, word) > count(text, word)) return `"${word}" of the input is dropped`;
-  for (const word of HEDGE) if (count(text, word) > count(input, word)) return `"${word}" is not in the input as often as in the line`;
+  // Negations: each kind occurs in the input at least as often as in the line, and the line holds as many as the input holds (a dropped "isn't", "none", "absent", "non" turns a fact round).
+  const inNeg = negations(input);
+  const lineNeg = negations(text);
+  for (const [word, n] of lineNeg) if (n > (inNeg.get(word) ?? 0)) return `"${word}" is not in the input as often as in the line`;
+  const total = (m: Map<string, number>) => [...m.values()].reduce((a, b) => a + b, 0);
+  if (total(inNeg) > total(lineNeg)) return `a negation of the input is dropped`;
+  for (const word of HEDGE.filter((w) => !["no", "not", "never", "without", "nil"].includes(w))) if (count(text, word) > count(input, word)) return `"${word}" is not in the input as often as in the line`;
   // A hedge before a number in the input stays in the line.
   for (const m of input.matchAll(/\b(about|around|nearly|approximately)\s+(\d+(?:[.,]\d+)?)/gi)) if (new RegExp(`\\b${m[2].replace(".", "\\.")}\\b`).test(text) && !new RegExp(`\\b${m[1]}\\s+${m[2].replace(".", "\\.")}`, "i").test(text)) return `"${m[1]}" before ${m[2]} is dropped`;
   const held = wordsOf(input).map(stem);
