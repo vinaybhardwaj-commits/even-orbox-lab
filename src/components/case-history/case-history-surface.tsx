@@ -99,9 +99,9 @@ export function CaseHistorySurface({ pack, now, onOpenClip, recommendations, ris
   // The timeline rows the card already says: the operation and the findings of the hospital's note when the card shows that note, blood loss, red cells and drain when the card holds them.
   const sayInNote = useMemo(() => {
     const hidden = new Set<string>();
-    if (!opNote) return hidden;
+    // Only the AI draft is composed from the record, so only it can say twice what the time line says: a surgeon's note hides no row.
+    if (!opNote || opNote.state !== "ai") return hidden;
     const has = (key: string, word: RegExp) => opNote.sections.some((section) => section.key === key && section.lines.some((line) => word.test(line.text)));
-    if (opNote.origin === "record") { hidden.add("ot-note"); hidden.add("operation"); }
     if (has("blood", /^Blood loss/)) hidden.add("ebl");
     if (has("blood", /^Red cells/)) hidden.add("rbc");
     if (has("drains", /^Drain/)) hidden.add("drain");

@@ -52,3 +52,12 @@ Film inputs: claims of `film-claims.json` when the file exists (lap, open-facial
 
 ## Shots (`.bc/shots-otnote/`, not committed: real names show)
 lap-ai, openfacial-signed, openfacial-ai, craniotomy-signed, craniotomy-ai, tracka-ai, knee-signed, each at 1204x760 and 1600x1000.
+
+## Changes after the orchestrator's look (W-a to W-d)
+- W-a: the AI draft has two sections instead of Steps. "Steps seen on film" holds FILM lines only and is drawn only when the pack has film lines. "Said in the room" holds HEARD lines, 4 at most, lines about the operation or the patient first (word list in compose.ts), in time order. No film line: "operative steps" is in Not recorded. Open facial and lap show film steps; the other four show room lines only. The model still picks which room lines it reads, so some chatter remains when the model chose it.
+- W-b: a team line needs real names and then lists only the named people. Roles alone: no line, "team" in Not recorded (lap, Track A; open facial shows none either).
+- W-c: signed and draft states are the surgeon's lines only, each OT NOTE for the hospital note (a store line keeps its stored mark). No booking, monitor, record or room-clock line is added and none replaced. For the hospital note, its own time ("Operation from 18:40 to 21:25"), blood loss and blood given are now lines of the note (they were left out before).
+- W-d: a signed or draft note hides no time-line row. The orders rule stays. Hiding stays for the AI draft only (it is composed from the record).
+- Checks: W-a (film only, room 4 at most and ordered, no film = Not recorded), W-b (roles only, with a name), W-c (every signed line is OT NOTE on the page; signed and draft hold no booking, monitor, room-clock, record or film line), W-d (the OT note row stays in the time line). ON7 compares the time line for the AI state only; the order rule for all. The film time link is required in the AI state only: a surgeon's note has no timed line.
+- Run: HISTORY_ONLY=opnote 133 passed, 0 failed. Whole run 969 passed, 22 failed, the same 22 as the base. tsc and build clean.
+- Shots: 1204x760, `.bc/shots-otnote/`: tracka-ai, lap-ai, and signed and AI for open facial, FESS, craniotomy, knee. Older 1600 shots removed.

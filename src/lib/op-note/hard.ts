@@ -44,7 +44,8 @@ export function hardSections(pack: CasePack, context: HardContext = {}): Hard {
 
   // ---- Team and anaesthesia ------------------------------------------------------------------------------------------
   const team: OpLine[] = [];
-  const people = (pack.meta.team ?? []).map((member) => [member.role, member.name].filter(Boolean).join(" ")).filter(Boolean);
+  // A team line shows only with real names: roles alone carry no fact.
+  const people = (pack.meta.team ?? []).filter((member) => member.name?.trim()).map((member) => `${member.role} ${member.name}`.trim());
   if (people.length) team.push({ text: `Team: ${people.join(", ")}`, source: "BOOKING", t_ms: null });
   // One line for the anaesthesia (technique or plan, airway events, airway assessment, ASA), one for the position and the lines, one for the drugs.
   const technique = items.filter((item) => item.group === "technique");
@@ -95,11 +96,12 @@ export function hardSections(pack: CasePack, context: HardContext = {}): Hard {
   return out;
 }
 
-/** The sheet items of the AI draft that nothing gave: specimen and counts have no source in a pack; the rest are named when no line was made. */
+/** The sheet items of the AI draft that nothing gave. Specimen and counts have no source in a pack. `lines` are the sections as drawn. */
 export function notRecordedOf(sections: Partial<Record<SectionKey, OpLine[]>>): string[] {
   const none: string[] = [];
+  if (!sections.team?.some((line) => line.source === "BOOKING")) none.push("team");
   if (!sections.findings?.length) none.push("findings");
-  if (!sections.steps?.length) none.push("steps");
+  if (!sections.film?.length) none.push("operative steps");
   if (!sections.drains?.length) none.push("drains");
   none.push("specimen", "counts");
   if (!sections.closure?.length) none.push("closure");

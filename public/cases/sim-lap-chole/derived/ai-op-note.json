@@ -1,6 +1,6 @@
 {
  "version": 1,
- "built_at": "2026-11-16T07:10:32.236Z",
+ "built_at": "2026-11-16T07:39:34.965Z",
  "model": "sonnet",
  "steps_by": "model",
  "steps": [
@@ -58,9 +58,9 @@
  "left_out": 541,
  "counts": {
   "film": 4,
-  "heard": 6,
+  "heard": 4,
   "clock": 0,
-  "booking": 2,
+  "booking": 1,
   "record": 6,
   "monitor": 2
  },
@@ -80,11 +80,6 @@
    "key": "team",
    "title": "Team and anaesthesia",
    "lines": [
-    {
-     "text": "Team: S1, S2",
-     "source": "BOOKING",
-     "t_ms": null
-    },
     {
      "text": "General anaesthesia; airway: extubation 09:06; ASA 2",
      "source": "RECORD",
@@ -114,23 +109,13 @@
    ]
   },
   {
-   "key": "steps",
-   "title": "Steps",
+   "key": "film",
+   "title": "Steps seen on film",
    "lines": [
     {
      "text": "The surgeon engaged tissue at the hepatobiliary junction with the instrument tip.",
      "source": "FILM",
      "t_ms": 0
-    },
-    {
-     "text": "The surgeon noted dense adhesions and continued careful dissection.",
-     "source": "HEARD",
-     "t_ms": 60000
-    },
-    {
-     "text": "The gallbladder came off the liver bed.",
-     "source": "HEARD",
-     "t_ms": 1700000
     },
     {
      "text": "The instrument touched the structure and produced smoke.",
@@ -143,6 +128,27 @@
      "t_ms": 2419000
     },
     {
+     "text": "A cutting instrument severed the suture.",
+     "source": "FILM",
+     "t_ms": 2675000
+    }
+   ]
+  },
+  {
+   "key": "room",
+   "title": "Said in the room",
+   "lines": [
+    {
+     "text": "The surgeon noted dense adhesions and continued careful dissection.",
+     "source": "HEARD",
+     "t_ms": 60000
+    },
+    {
+     "text": "The gallbladder came off the liver bed.",
+     "source": "HEARD",
+     "t_ms": 1700000
+    },
+    {
      "text": "The team ligated the cystic stump with suture.",
      "source": "HEARD",
      "t_ms": 2420000
@@ -151,21 +157,6 @@
      "text": "The stump suture was secure.",
      "source": "HEARD",
      "t_ms": 2630000
-    },
-    {
-     "text": "A cutting instrument severed the suture.",
-     "source": "FILM",
-     "t_ms": 2675000
-    },
-    {
-     "text": "The gallbladder was out and the liver bed was empty.",
-     "source": "HEARD",
-     "t_ms": 3400000
-    },
-    {
-     "text": "A right drain was in place.",
-     "source": "HEARD",
-     "t_ms": 3600000
     }
    ]
   },
@@ -203,6 +194,7 @@
   }
  ],
  "not_recorded": [
+  "team",
   "findings",
   "specimen",
   "counts",

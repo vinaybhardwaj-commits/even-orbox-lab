@@ -4,7 +4,7 @@ import { recordV2 } from "@/lib/record-v2";
 import type { SavedNote } from "@/lib/risk";
 import { stampOf } from "@/lib/handover/facts";
 import { hardSections, noteNow, notRecordedOf, type Hard } from "./hard";
-import { NOT_RECORDED_WORDS, SECTIONS, type NoteMark, type NoteState, type OpLine, type OpNote, type OpNoteStores, type OpSection, type SectionKey, type SurgeonStore } from "./types";
+import { SECTIONS, type NoteMark, type NoteState, type OpLine, type OpNote, type OpNoteStores, type OpSection, type SectionKey, type SurgeonStore } from "./types";
 
 /**
  * The one source of the operative note: the Case history card and the chat both read this.
@@ -66,6 +66,12 @@ function fromRecord(pack: CasePack): Partial<Record<SectionKey, OpLine[]>> | nul
   out.findings = [...asLines(note.findings, mark), ...asLines(note.complications ? `Complications: ${note.complications}` : "", mark)];
   out.steps = [...asLines(note.steps, mark, true), ...asLines(note.equipment ? `Equipment: ${note.equipment}` : "", mark), ...asLines(note.implants ? `Implants: ${note.implants}` : "", mark)];
   out.drains = [...asLines(note.drains ? `Drain: ${note.drains}` : "", mark), ...asLines(note.specimens ? `Specimens: ${note.specimens}` : "", mark)];
+  const hhmm = (iso: string | null | undefined) => /T(\d\d:\d\d)/.exec(iso ?? "")?.[1];
+  if (hhmm(note.from) && hhmm(note.to)) out.times = [{ text: `Operation from ${hhmm(note.from)} to ${hhmm(note.to)}`, source: mark, t_ms: null }];
+  out.blood = [
+    ...(note.ebl_text || note.ebl_ml !== undefined ? [{ text: `Blood loss ${note.ebl_text ? calm(note.ebl_text) : `${note.ebl_ml} mL`}`, source: mark, t_ms: null } as OpLine] : []),
+    ...(typeof note.blood_given === "boolean" ? [{ text: `Blood given: ${note.blood_given ? "yes" : "no"}`, source: mark, t_ms: null } as OpLine] : []),
+  ];
   out.postop = (note.post_op_orders ?? []).map((line) => ({ text: calm(line), source: mark, t_ms: null }));
   return out;
 }
@@ -75,7 +81,6 @@ function fromStore(store: NonNullable<SurgeonStore>): Partial<Record<SectionKey,
   const out: Partial<Record<SectionKey, OpLine[]>> = {};
   store.lines.forEach((line, index) => {
     const key = SLOT_SECTION[line.slot] ?? "steps";
-    if (key === "blood" || key === "times") return;
     // A slot with two conflicting values shows the one the surgeon picked.
     const pick = store.picks?.[line.slot];
     if (line.value && pick !== undefined && pick !== index) return;
@@ -126,23 +131,28 @@ export function operativeNoteFor(pack: CasePack, stores: OpNoteStores, context: 
   if (state === "ai") {
     // A figure the facts take from the hospital's note is the record's figure here: this draft is not made from the note.
     for (const key of Object.keys(hard) as SectionKey[]) lines[key] = (hard[key] ?? []).map((line) => (line.source === "OT NOTE" ? { ...line, source: "RECORD" as const } : line));
-    if (stores.ai?.steps?.length) lines.steps = stores.ai.steps;
+    const steps = stores.ai?.steps ?? [];
+    const film = steps.filter((line) => line.source === "FILM");
+    if (film.length) lines.film = film;
+    const room = roomLines(steps.filter((line) => line.source === "HEARD"));
+    if (room.length) lines.room = room;
   } else {
-    // The surgeon's lines stand; the room clock gives the times, the facts the blood loss and fluids; the anaesthesia lines of the room are added to the team.
+    // The surgeon's note, as written: its own sections and lines, nothing of the record, the booking, the monitor or the room clock added.
     Object.assign(lines, body);
-    lines.procedure = lines.procedure?.length ? lines.procedure : hard.procedure;
-    lines.team = [...(lines.team ?? []), ...(hard.team ?? []).filter((line) => line.source !== "BOOKING" || !(lines.team ?? []).length)];
-    lines.times = hard.times;
-    lines.blood = hard.blood;
-    if (!lines.drains?.length) lines.drains = hard.drains;
   }
   const sections = sectionsOf(lines);
   const note: OpNote = { state, origin, author, at, sections, notRecorded: [] };
   if (state === "ai") {
-    note.notRecorded = notRecordedOf(lines).filter((word) => (Object.values(NOT_RECORDED_WORDS) as string[]).includes(word) || word === "specimen" || word === "counts");
+    note.notRecorded = notRecordedOf(lines);
     if (stores.ai) note.leftOut = stores.ai.left_out;
   }
   return note;
+}
+
+/** Room talk about the operation or the patient's state first, four lines at most, in time order. */
+const ABOUT = /patient|pressure|\bbp\b|\bmap\b|bleed|blood|loss|incision|suture|stump|drill|flap|dura|craniotomy|wound|drain|stable|saturation|spo2|heart|pulse|gallbladder|adhesion|specimen|clos|count|tourniquet|cement|implant|clip|cut|dissect|ligat/i;
+export function roomLines(heard: OpLine[]): OpLine[] {
+  return heard.map((line, index) => ({ line, index, hit: ABOUT.test(line.text) ? 1 : 0 })).sort((a, b) => b.hit - a.hit || a.index - b.index).slice(0, 4).map((item) => item.line).sort((a, b) => (a.t_ms ?? 0) - (b.t_ms ?? 0));
 }
 
 /** The note as lines of text for the chat: "Section: line" with the state first. Marks name where each line comes from. */

@@ -4,7 +4,7 @@
 export type NoteState = "signed" | "draft" | "ai";
 /** Where a line comes from. "" is the surgeon's own typed word: no mark. */
 export type NoteMark = "BOOKING" | "ROOM CLOCK" | "RECORD" | "MONITOR" | "HEARD" | "FILM" | "OT NOTE" | "";
-export type SectionKey = "procedure" | "team" | "times" | "findings" | "steps" | "blood" | "drains" | "closure" | "postop";
+export type SectionKey = "procedure" | "team" | "times" | "findings" | "steps" | "film" | "room" | "blood" | "drains" | "closure" | "postop";
 
 /** `t_ms`: the case time of the line (ms from the room clock t0), null when the line has no time of its own. */
 export type OpLine = { text: string; source: NoteMark; t_ms: number | null };
@@ -63,6 +63,8 @@ export const SECTIONS: { key: SectionKey; title: string }[] = [
   { key: "times", title: "Times" },
   { key: "findings", title: "Findings" },
   { key: "steps", title: "Steps" },
+  { key: "film", title: "Steps seen on film" },
+  { key: "room", title: "Said in the room" },
   { key: "blood", title: "Blood loss and fluids" },
   { key: "drains", title: "Drains, specimen and counts" },
   { key: "closure", title: "Closure" },
@@ -75,7 +77,9 @@ export const NOT_RECORDED_WORDS: Record<SectionKey, string> = {
   team: "team and anaesthesia",
   times: "times",
   findings: "findings",
-  steps: "steps",
+  steps: "operative steps",
+  film: "steps seen on film",
+  room: "said in the room",
   blood: "blood loss and fluids",
   drains: "drains",
   closure: "closure",

@@ -78,9 +78,22 @@ export async function opNoteChecks({ check, base, browser, root, casesDir, lib, 
     const ai = { version: 1, steps: [{ text: "AI-STEP-TEXT.", source: "FILM", t_ms: 1000 }], left_out: 3 };
     const signed = lib.compose.operativeNoteFor(lap, { surgeon: { signed: true, saved: true, signedClock: "09:30", lines }, ai });
     check("ON1 a note signed in the Surgeon note is the note, with the surgeon's lines and no AI text", signed.state === "signed" && signed.origin === "store" && /Dissection under direct vision/.test(JSON.stringify(signed)) && !/AI-STEP-TEXT/.test(JSON.stringify(signed)) && signed.notRecorded.length === 0 && signed.leftOut === undefined, signed.state);
-    check("ON1 the surgeon's blood loss line is left to the facts: blood loss and fluids come from one source", !signed.sections.some((section) => section.key === "blood" && section.lines.some((line) => /500 mL\.$/.test(line.text) && line.source === "")) && signed.sections.some((section) => section.key === "times" && section.lines.every((line) => line.source === "ROOM CLOCK" || line.source === "MONITOR")));
+    check("W-c a signed note holds the surgeon's lines only: its own blood loss line stays, nothing of the booking, the monitor or the room clock is added", signed.sections.some((section) => section.key === "blood" && section.lines.some((line) => /500 mL\.$/.test(line.text))) && signed.sections.every((section) => section.lines.every((line) => !["BOOKING", "MONITOR", "ROOM CLOCK", "RECORD", "FILM"].includes(line.source))));
     const draft = lib.compose.operativeNoteFor(lap, { surgeon: { signed: false, saved: true, lines }, ai });
     check("ON1 an unsigned draft of the surgeon is the note when no note is signed and the record holds none", draft.state === "draft" && /Dissection under direct vision/.test(JSON.stringify(draft)) && !/AI-STEP-TEXT/.test(JSON.stringify(draft)));
+    check("W-c the unsigned draft holds the surgeon's lines only", draft.sections.every((section) => section.lines.every((line) => !["BOOKING", "MONITOR", "ROOM CLOCK", "RECORD", "FILM"].includes(line.source))));
+    // W-a, W-b: the AI draft splits film from room talk and names a team only with names.
+    const mixed = { version: 1, left_out: 0, steps: [{ text: "Film one.", source: "FILM", t_ms: 1000 }, { text: "Idle chatter here.", source: "HEARD", t_ms: 2000 }, { text: "The patient was stable.", source: "HEARD", t_ms: 3000 }, { text: "Room two.", source: "HEARD", t_ms: 4000 }, { text: "Room three.", source: "HEARD", t_ms: 5000 }, { text: "Room four.", source: "HEARD", t_ms: 6000 }, { text: "Incision made.", source: "HEARD", t_ms: 7000 }] };
+    const aiNote = lib.compose.operativeNoteFor(lap, { surgeon: null, ai: mixed });
+    const part = (note, key) => note.sections.find((section) => section.key === key)?.lines ?? [];
+    check("W-a the film steps are their own section and hold FILM lines only", part(aiNote, "film").length === 1 && part(aiNote, "film").every((line) => line.source === "FILM") && !aiNote.sections.some((section) => section.key === "steps"));
+    check("W-a the room section holds HEARD lines only, four at most, the ones about the operation or the patient first, in time order", part(aiNote, "room").length === 4 && part(aiNote, "room").every((line) => line.source === "HEARD") && part(aiNote, "room").some((line) => /stable/.test(line.text)) && part(aiNote, "room").some((line) => /Incision/.test(line.text)) && part(aiNote, "room").every((line, i, all) => i === 0 || all[i - 1].t_ms <= line.t_ms));
+    const bare = lib.compose.operativeNoteFor(lap, { surgeon: null, ai: { ...mixed, steps: [{ text: "Room two.", source: "HEARD", t_ms: 4000 }] } });
+    check("W-a with no film line there is no film section and 'operative steps' is in Not recorded", part(bare, "film").length === 0 && bare.notRecorded.includes("operative steps"));
+    check("W-b a team of roles only is no line: it is left out and 'team' is in Not recorded", !part(aiNote, "team").some((line) => /^Team/.test(line.text)) && aiNote.notRecorded.includes("team"));
+    const named = { ...lap, meta: { ...lap.meta, team: [{ role: "Surgeon", name: "Dr Test Name" }, { role: "Assistant surgeon" }] } };
+    const namedNote = lib.compose.operativeNoteFor(named, { surgeon: null, ai: mixed });
+    check("W-b a team with a real name is a line with that name only, and 'team' is not in Not recorded", part(namedNote, "team").some((line) => line.text === "Team: Surgeon Dr Test Name") && !namedNote.notRecorded.includes("team"));
     const opened = lib.compose.operativeNoteFor(lap, { surgeon: { signed: false, saved: false, lines }, ai });
     check("ON1 a note that was only opened (nothing saved) is not a draft: the AI draft stands", opened.state === "ai" && /AI-STEP-TEXT/.test(JSON.stringify(opened)) && opened.leftOut === 3);
     const forced = lib.compose.operativeNoteFor(lap, { surgeon: { signed: true, saved: true, signedClock: "09:30", lines }, ai, forceAi: true });
@@ -116,10 +129,15 @@ export async function opNoteChecks({ check, base, browser, root, casesDir, lib, 
         const band = await page.locator("[data-op-note]").evaluate((el) => getComputedStyle(el).borderLeftWidth + "|" + getComputedStyle(el).backgroundColor);
         check(`ON2 ${id}: the amber band and the tinted ground show only in the AI state`, isAi ? parseFloat(band) >= 3 && !/rgb\(255, 255, 255\)$/.test(band.split("|")[1]) : parseFloat(band) < 2 && /rgb\(255, 255, 255\)$/.test(band.split("|")[1]), band);
         const order = await page.locator("[data-op-note] [data-note-section]").evaluateAll((els) => els.map((el) => el.getAttribute("data-note-section")));
-        const sheet = ["procedure", "team", "times", "findings", "steps", "blood", "drains", "closure", "postop", "not-recorded"];
+        const sheet = ["procedure", "team", "times", "findings", "steps", "film", "room", "blood", "drains", "closure", "postop", "not-recorded"];
         check(`ON1 ${id}: the sections follow the hospital's sheet`, order.every((key, i) => i === 0 || sheet.indexOf(key) > sheet.indexOf(order[i - 1])), order.join(","));
         check(`ON1 ${id}: every line has its source mark except the surgeon's own words and the last line`, await page.locator("[data-op-note] li").evaluateAll((els) => els.every((el) => (el.querySelector("span:last-child")?.textContent ?? "").trim() !== "" || el.getAttribute("data-note-line") === "own")));
-        if (FILM.has(id)) check(`ON1 ${id}: a time in a line is a link that seeks the film`, (await page.locator("[data-op-note] button[data-note-time]").count()) > 0);
+        if (state === "signed") {
+          check(`W-c ${id}: every line under Signed is marked OT NOTE`, await page.locator("[data-op-note] li:not([data-note-pointer])").evaluateAll((els) => els.every((el) => (el.querySelector("span:last-child")?.textContent ?? "").trim() === "OT NOTE")));
+          check(`W-d ${id}: a signed note hides no row of the time line (the hospital's note row stays)`, (await page.locator("[data-history-row=ot-note]").count()) === 1);
+        }
+        if (state === "ai" && !FILM.has(id)) check(`W-a ${id}: no film section without film`, (await page.locator("[data-note-section=film]").count()) === 0);
+        if (FILM.has(id)) check(`ON1 ${id}: a time in a line is a link that seeks the film (the AI draft has timed lines; a surgeon's note has none)`, (await page.locator("[data-op-note] button[data-note-time]").count()) > 0 || state !== "ai");
         else check(`ON1 ${id}: with no film a time is plain text`, (await page.locator("[data-op-note] button[data-note-time]").count()) === 0);
         check(`ON1 ${id}: the card is the first block on a pack with no film, and sits directly under the film on a pack with film`, await page.evaluate((film) => { const card = document.querySelector("[data-op-note]"); const root = document.querySelector("[data-case-history]"); if (!card || !root) return false; if (film) return card.previousElementSibling === document.querySelector("[data-history-film]"); return root.firstElementChild === card; }, FILM.has(id)));
       }
@@ -142,15 +160,16 @@ export async function opNoteChecks({ check, base, browser, root, casesDir, lib, 
         const opened = await page.locator("[data-op-note] li").count();
         check(`ON6 ${id}: "Show whole note" opens the rest in place`, opened > lay.lines && (await page.locator("[data-note-fold]").innerText()) === "Show less");
         // ON7: nothing twice. A line of the opened note is not said again in the time line, the summary or the orders block.
-        const dup = await page.evaluate(() => {
+        const isAiCard = (await page.locator("[data-op-note]").getAttribute("data-note-state")) === "ai";
+        const dup = await page.evaluate((ai) => {
           const norm = (t) => t.toLowerCase().replace(/\s+/g, " ").replace(/[.;!?]+$/, "").trim();
           const lines = [...document.querySelectorAll("[data-op-note] li")].map((li) => ({ text: norm(li.querySelector("span")?.textContent ?? ""), pointer: li.hasAttribute("data-note-pointer") })).filter((l) => l.text.length > 24 && !l.pointer);
           // The time line rows are compared whole; the summary is sentences of our own words and is not a line of the note.
-          const rest = [...document.querySelectorAll("[data-history-row] [data-row-text]")].map((el) => norm(el.textContent ?? ""));
+          const rest = !ai ? [] : [...document.querySelectorAll("[data-history-row] [data-row-text]")].map((el) => norm(el.textContent ?? ""));
           const orders = [...document.querySelectorAll("[data-orders-block] li")].map((li) => norm(li.textContent ?? ""));
           return { twice: lines.filter((l) => rest.some((row) => row === l.text || row.includes(l.text)) || orders.includes(l.text)).map((l) => l.text.slice(0, 50)), pointers: document.querySelectorAll("[data-op-note] [data-note-pointer]").length, orders: orders.length };
-        });
-        check(`ON7 ${id}: no line of the note is said again in the time line or in the orders`, dup.twice.length === 0, dup.twice.join(" | "));
+        }, isAiCard);
+        check(`ON7 ${id}: no line of the note is said again in the orders, and in the AI state not in the time line either`, dup.twice.length === 0, dup.twice.join(" | "));
       }
       if (w === 1600 && id === "ot3-20261111-case2") {
         // ON3: the demo option shows the AI draft for a case that has a surgeon's note.
