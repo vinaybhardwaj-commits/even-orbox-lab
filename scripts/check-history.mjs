@@ -6,7 +6,7 @@
 // Fails on a tree without /dev/case-history.
 import { spawn } from "node:child_process";
 import { createServer } from "node:http";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { launch } from "./ui-text.mjs";
@@ -129,17 +129,25 @@ try {
     await home.getByRole("button", { name: "Case history", exact: true }).click();
     await home.waitForSelector("[data-history-summary]", { timeout: 15000 });
     await home.waitForTimeout(500);
-    check(`F8f ${id} the film is closed when the Case history opens`, (await home.locator("[data-film-panel]").count()) === 0);
+    // A pack that holds film has its film on the Case history at once (the summary then stands under it, beside the chat); a pack with none keeps the closed film and the full-width summary.
+    const hasFilmBox = (await home.locator("[data-case-film]").count()) > 0;
+    check(`F8f ${id} ${hasFilmBox ? "the film is on screen when the Case history opens" : "the film is closed when the Case history opens"}`, hasFilmBox ? await home.locator("[data-case-film]").isVisible() && (await home.locator("[data-film-panel]").count()) === 0 : (await home.locator("[data-film-panel]").count()) === 0);
     const wide = await home.evaluate(() => { const r = document.querySelector("[data-history-summary]").getBoundingClientRect(); return r.width / innerWidth; });
-    check(`F8g ${id} the summary spans the screen`, wide > 0.85, String(wide));
+    check(`F8g ${id} ${hasFilmBox ? "the summary stands under the film" : "the summary spans the screen"}`, hasFilmBox ? wide > 0.4 : wide > 0.85, String(wide));
     const row = home.locator('[data-history-group="theatre"] [data-history-row]:has(svg)').first();
     if (await row.count()) {
+      const before = hasFilmBox ? await home.locator("[data-film-clock]").innerText() : "";
       await row.locator("button").click();
-      await home.waitForSelector("[data-film-panel]", { timeout: 8000 }).catch(() => {});
-      const panel = await home.evaluate(() => { const el = document.querySelector("[data-film-panel]"); if (!el) return null; const r = el.getBoundingClientRect(); return { l: r.left / innerWidth, w: r.width / innerWidth }; });
-      check(`F8h ${id} a theatre row opens the film as a side panel`, Boolean(panel) && panel.l > 0.4 && panel.w < 0.6, JSON.stringify(panel));
-      await home.getByRole("button", { name: "Close player" }).click();
-      check(`F8i ${id} the film panel closes`, (await home.locator("[data-film-panel]").count()) === 0);
+      if (hasFilmBox) {
+        await home.waitForTimeout(900);
+        check(`F8h ${id} a theatre row seeks the film that is already on screen, and opens no panel`, (await home.locator("[data-case-film]").isVisible()) && (await home.locator("[data-film-panel]").count()) === 0 && (await home.locator("[data-film-clock]").innerText()) !== before);
+      } else {
+        await home.waitForSelector("[data-film-panel]", { timeout: 8000 }).catch(() => {});
+        const panel = await home.evaluate(() => { const el = document.querySelector("[data-film-panel]"); if (!el) return null; const r = el.getBoundingClientRect(); return { l: r.left / innerWidth, w: r.width / innerWidth }; });
+        check(`F8h ${id} a theatre row opens the film as a side panel`, Boolean(panel) && panel.l > 0.4 && panel.w < 0.6, JSON.stringify(panel));
+        await home.getByRole("button", { name: "Close player" }).click();
+        check(`F8i ${id} the film panel closes`, (await home.locator("[data-film-panel]").count()) === 0);
+      }
     }
     await home.getByRole("button", { name: "Handover", exact: true }).click();
   }
@@ -312,6 +320,9 @@ try {
     mv.on("pageerror", (e) => merrors.push(String(e)));
     await mv.goto(base, { waitUntil: "networkidle" });
     const ask = async (question) => {
+      // On a pack with film the chip "About the film" is on: these are questions about the whole case, so it is switched off.
+      const chipOn = mv.locator("[data-film-chip]");
+      if ((await chipOn.count()) && /About the film/.test(await chipOn.innerText())) await chipOn.click();
       await mv.locator('input[aria-label="Question"]').fill(question);
       await mv.locator('input[aria-label="Question"]').press("Enter");
       const box = mv.locator(`[data-history-answer][data-asked="${question.replace(/"/g, '\\"')}"][data-busy="false"]`);
@@ -470,7 +481,8 @@ try {
         check(`R68 ${tag} "${question}" holds no ISO stamp and no seconds`, !/\d{4}-\d\d-\d\dT|\b\d{1,2}:\d\d:\d\d\b/.test(raw), raw.slice(0, 80));
       }
       // R68 R75 on the screen: one time format, full names, labels, placeholder, summary rules.
-      const screen = await mv.locator("[data-case-history]").innerText();
+      // The film's own clock keeps its seconds (the player's timecode does, as on every film view); the rest of the screen reads minutes.
+      const screen = await mv.locator("[data-case-history]").evaluate((el) => { const copy = el.cloneNode(true); copy.querySelectorAll("[data-case-film], [data-film-chip], [data-film-cite]").forEach((node) => node.remove()); return copy.innerText ?? copy.textContent; });
       check(`R75 ${tag} no ISO stamp and no time with seconds on the screen`, !/\d{4}-\d\d-\d\dT\d\d|\b\d{1,2}:\d\d:\d\d\b/.test(screen), (/\d{4}-\d\d-\d\dT\d\d|\b\d{1,2}:\d\d:\d\d\b/.exec(screen) ?? [])[0]);
       check(`R75 ${tag} the placeholder is "Ask the case record" with no ellipsis`, (await mv.locator('input[aria-label="Question"]').getAttribute("placeholder")) === "Ask the case record");
       const rowLabels = await mv.locator("[data-history-row]").evaluateAll((els) => els.map((e) => e.textContent ?? ""));
@@ -629,6 +641,160 @@ try {
     // R46: no old derived role file is a source: the pack's role orders and watch list never appear in an answer.
     check("R43 no page error on the mounted viewer", merrors.length === 0, merrors[0]);
     await mv.close();
+  }
+
+  // ---- demo-film-history: a question about the film (C3). A stand-in model that reads the prompt, its own server, a store for the usage log ----------
+  {
+    const FILM_ID = "open-maxfac-hyled";
+    const haveFilm = ids.includes(FILM_ID) && existsSync(join(casesDir, FILM_ID, "media/field"));
+    if (!haveFilm) console.log(`SKIP film questions: no film pack among the cases (${FILM_ID})`);
+    else {
+      const filmCalls = [];
+      const filmStandIn = createServer((req, res) => {
+        let body = "";
+        req.on("data", (c) => { body += c; });
+        req.on("end", () => {
+          const { messages, model } = JSON.parse(body);
+          const user = messages[1].content;
+          if (typeof user === "string") { res.setHeader("content-type", "application/json"); res.end(JSON.stringify({ choices: [{ message: { content: "{}" } }], usage: { prompt_tokens: 0, completion_tokens: 0 } })); return; }
+          const text = user.filter((part) => part.type === "text").map((part) => part.text).join("\n");
+          const images = user.filter((part) => part.type === "image_url");
+          const question = /^Question: (.*)$/m.exec(text)?.[1] ?? "";
+          const second = Number(/at second ([\d.]+)/.exec(text)?.[1] ?? "0");
+          const cues = [...text.matchAll(/^([\d.]+)-([\d.]+) s: (.+)$/gm)].map((m) => ({ from: Number(m[1]), to: Number(m[2]), text: m[3] }));
+          filmCalls.push({ system: messages[0].content, text, images: images.length, question, model });
+          let answer;
+          if (question.includes("stub-nothing")) answer = { answer: "Not in this film.", shows: false };
+          else if (question.includes("stub-caption")) { const cue = cues.find((c) => second >= c.from && second < c.to) ?? cues[0]; answer = { answer: `The caption reads: ${cue.text} {s=${Math.floor(cue.from)}}`, shows: true }; }
+          else if (question.includes("stub-advice")) answer = { answer: "A drill is in use {s=3}. You should stop the drill now. Consider irrigation.", shows: true };
+          else if (question.includes("stub-outside")) answer = { answer: "A drill is in use {s=99999}.", shows: true };
+          else answer = { answer: "A drill handpiece is in use.", shows: true };
+          res.setHeader("content-type", "application/json");
+          res.end(JSON.stringify({ choices: [{ message: { content: JSON.stringify(answer) } }], usage: { prompt_tokens: 1234, completion_tokens: 56 } }));
+        });
+      });
+      await new Promise((resolve) => filmStandIn.listen(0, "127.0.0.1", resolve));
+      const real = process.env.HISTORY_FILM_REAL === "1" && process.env.LLM_POOL_URL;
+      const filmPriv = mkdtempSync(join(tmpdir(), "orbox-film-priv-"));
+      symlinkSync(join(casesDir, FILM_ID), join(filmPriv, FILM_ID));
+      const filmStore = mkdtempSync(join(tmpdir(), "orbox-film-store-"));
+      const [filmPort, downPort] = [await free(), await free()];
+      const filmEnv = { ...process.env, ORBOX_PRIVATE_CASES_DIR: filmPriv, ORBOX_NOTE_STORE_DIR: filmStore };
+      if (!real) { filmEnv.LLM_POOL_URL = `http://127.0.0.1:${filmStandIn.address().port}`; filmEnv.LLM_POOL_TOKEN = "stand-in"; delete filmEnv.LLM_POOL_TOKEN_FILE; }
+      const downEnv = { ...process.env, ORBOX_PRIVATE_CASES_DIR: filmPriv, ORBOX_NOTE_STORE_DIR: mkdtempSync(join(tmpdir(), "orbox-film-down-")) };
+      for (const key of ["LLM_POOL_URL", "LLM_POOL_TOKEN", "LLM_POOL_TOKEN_FILE", "AI_GATEWAY_API_KEY", "VERCEL_OIDC_TOKEN"]) delete downEnv[key];
+      const start = (port, env) => spawn("npx", ["next", "start", "-p", String(port), "-H", "127.0.0.1"], { cwd: root, env, stdio: "ignore", detached: true });
+      const servers = [start(filmPort, filmEnv), start(downPort, downEnv)];
+      const stopFilm = () => { for (const child of servers) { try { process.kill(-child.pid); } catch {} } filmStandIn.close(); rmSync(filmPriv, { recursive: true, force: true }); rmSync(filmStore, { recursive: true, force: true }); rmSync(downEnv.ORBOX_NOTE_STORE_DIR, { recursive: true, force: true }); };
+      try {
+        const filmBase = `http://127.0.0.1:${filmPort}`;
+        const downBase = `http://127.0.0.1:${downPort}`;
+        for (const b of [filmBase, downBase]) for (let i = 0; i < 60; i += 1) { try { if ((await fetch(`${b}/api/cases/${FILM_ID}`)).ok) break; } catch {} await new Promise((r) => setTimeout(r, 500)); }
+        const pack = await (await fetch(`${filmBase}/api/cases/${FILM_ID}`)).json();
+        const clips = pack.media.fieldClips.filter((c) => c.available);
+        const clip = clips[0];
+        const cue = pack.captions.cues.find((c) => c.clip_id === pack.clips.find((k) => k.media_filename === clip.filename).id && c.t_start >= clip.t_start + 6000);
+        const ask = (b, t, question) => fetch(`${b}/api/film/ask`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ caseId: FILM_ID, t, question }) }).then((r) => r.json());
+        const inClip = (ms) => clips.some((c) => ms >= c.t_start && ms <= c.t_end);
+        const at = clip.t_start + 10000;
+        let r;
+        {
+          const walk = (dir) => readdirSync(dir).flatMap((name) => { const path = join(dir, name); return statSync(path).isDirectory() ? walk(path) : [path]; });
+          const callers = walk(join(root, "src")).filter((file) => /\.(ts|tsx)$/.test(file)).filter((file) => /orbox-film-question|"image_url"|image_url:/.test(readFileSync(file, "utf8")));
+          check("FQ1 only src/lib/film/narrator.ts asks a model a question about the film", callers.length === 1 && callers[0].endsWith("src/lib/film/narrator.ts"), callers.join(","));
+          const module = readFileSync(join(root, "src/lib/film/narrator.ts"), "utf8");
+          check("FQ1 the narrator exports one function (pack, clip, second, question, captions, facts in; text, cited seconds, shows out)", (module.match(/^export (?:async )?function /gm) ?? []).length === 1 && /export async function narrateFilm/.test(module) && /cited: number\[\]/.test(module) && /shows: boolean/.test(module));
+        }
+        r = await ask(filmBase, at, "What instrument is in use?");
+        const first = filmCalls.at(-1);
+        check("FQ2 the question is answered by the model from three frames (the moment and 5 s either side)", r.mode === "film" && first?.images === 3, `${r.mode} ${first?.images}`);
+        check("FQ2 the prompt carries the booked operation as a stub and the rules (picture first, no organ the frames do not show, an unusual method is not another operation, no 'said')", /Booked operation and site \(stub\): \S/.test(first.text) && /go with the picture and say so/.test(first.system) && /Never name an organ, a step or a landmark that the frames do not show/.test(first.system) && /unusual method inside the booked operation is not a different operation/.test(first.system) && /Never write that a person said something/.test(first.system));
+        check("FQ2 the captions of the clip go with the question", /Captions of this clip:\n[\d.]+-[\d.]+ s: /.test(first.text));
+        check("FQ2 the answer cites a film time inside a clip", /\{t=\d+\}/.test(r.text) && r.cited.length > 0 && r.cited.every(inClip), JSON.stringify(r));
+        r = await ask(filmBase, at, "stub-nothing What is the patient's blood group?");
+        check("FQ3 when the film does not hold the answer the answer is exactly: Not in this film.", r.text === "Not in this film." && r.shows === false && r.cited.length === 0, JSON.stringify(r));
+        r = await ask(filmBase, cue.t_start + 1000, "stub-caption What is being done?");
+        const sentCaptions = filmCalls.at(-1).text;
+        check("FQ4 the captions of the window are in the prompt", sentCaptions.includes(cue.text), cue.text);
+        check("FQ4 an answer from a caption states the caption and cites its film time", r.mode === "film" && r.text.includes(cue.text) && r.cited.includes(cue.t_start), JSON.stringify({ r, cue }));
+        r = await ask(filmBase, at, "stub-advice What now?");
+        check("FQ5 no order and no advice in an answer", !/\b(should|consider|must|recommend)\b/i.test(r.text) && /drill/i.test(r.text), r.text);
+        r = await ask(filmBase, at, "stub-outside What instrument?");
+        check("FQ5 a film time outside the clip is never cited; the answer cites the moment asked about", r.cited.length === 1 && r.cited.every(inClip) && !/99999/.test(r.text), JSON.stringify(r));
+        const gap = (clips[0].t_end + clips[1].t_start) / 2;
+        const none = await fetch(`${filmBase}/api/film/ask`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ caseId: FILM_ID, t: gap, question: "What is this?" }) });
+        check("FQ5 a time with no film is refused", none.status === 404);
+        {
+          const file = join(filmStore, "film-usage.log");
+          const lines = existsSync(file) ? readFileSync(file, "utf8").trim().split("\n") : [];
+          check("FQ6 one usage line for each model call", lines.length === filmCalls.length && lines.length >= 5, `${lines.length} lines, ${filmCalls.length} calls`);
+          check("FQ6 each line is: time, model, input tokens, output tokens, pack id, film second", lines.every((line) => /^\d{4}-\d\d-\d\dT[\d:.]+Z model=\S+ in=1234 out=56 pack=open-maxfac-hyled second=\d+$/.test(line)), lines[0]);
+          const all = readFileSync(file, "utf8");
+          check("FQ6 the log holds no question text and no answer text", !/instrument|stub-|drill|caption|blood group/i.test(all));
+          check("FQ6 the log file is private (mode 0600)", (statSync(file).mode & 0o077) === 0);
+        }
+        r = await ask(downBase, at, "What instrument is in use?");
+        check("FQ7 with the model down the route answers the plain line", r.mode === "down" && r.text === "Questions about the film need the model.", JSON.stringify(r));
+        check("FQ8 frames are cached in the system temp folder and never in the case folder", existsSync(join(tmpdir(), "orbox-film-frames", FILM_ID)) && !readdirSync(join(casesDir, FILM_ID), { recursive: true }).some((name) => /\.jpg$/i.test(String(name))));
+        const wide = await browser.newContext({ viewport: { width: 1600, height: 1000 } });
+        const fp = await wide.newPage();
+        const ferrors = [];
+        fp.on("pageerror", (e) => ferrors.push(String(e)));
+        await fp.goto(filmBase, { waitUntil: "networkidle" });
+        await fp.selectOption("#case-select", FILM_ID);
+        await fp.getByRole("button", { name: "Case history", exact: true }).click();
+        await fp.waitForSelector("[data-film-chip]", { timeout: 20000 });
+        const chip = (await fp.locator("[data-film-chip]").innerText()).trim();
+        check("FQ9 the chip above the input names the film time the question will use", /^About the film at \d\d:\d\d:\d\d$/.test(chip), chip);
+        await fp.locator("input[aria-label=Question]").fill("stub-caption What is being done?");
+        await fp.keyboard.press("Enter");
+        await fp.waitForSelector("[data-film-answer]", { timeout: 30000 });
+        const cite = fp.locator("[data-film-cite]").first();
+        const target = Number(await cite.getAttribute("data-film-cite"));
+        await cite.click();
+        await fp.waitForTimeout(700);
+        const now = Number(await fp.locator("[data-film-bar]").getAttribute("aria-valuenow"));
+        check("FQ9 the film time in the answer is a link that seeks the film", inClip(target) && Math.abs(now - target) < 3000, `${target} ${now}`);
+        await fp.locator("[data-film-chip]").click();
+        check("FQ9 the chip can be switched off to ask about the whole case", /whole case/.test(await fp.locator("[data-film-chip]").innerText()));
+        const callsBefore = filmCalls.length;
+        await fp.locator("input[aria-label=Question]").fill("What was done?");
+        await fp.keyboard.press("Enter");
+        await fp.waitForFunction(() => document.querySelector("[data-history-answer]")?.getAttribute("data-busy") === "false" && document.querySelector("[data-history-answer]")?.getAttribute("data-asked") === "What was done?", { timeout: 30000 });
+        check("FQ9 with the chip off the question goes the whole-case way (no film call, no film answer)", filmCalls.length === callsBefore && (await fp.locator("[data-film-answer]").count()) === 0 && (await fp.locator("[data-history-answer]").getAttribute("data-answer-mode")) !== "film");
+        check("FQ9 no page error", ferrors.length === 0, ferrors[0]);
+        await wide.close();
+        const down = await browser.newContext({ viewport: { width: 1600, height: 1000 } });
+        const dp = await down.newPage();
+        await dp.goto(downBase, { waitUntil: "networkidle" });
+        await dp.selectOption("#case-select", FILM_ID);
+        await dp.getByRole("button", { name: "Case history", exact: true }).click();
+        await dp.waitForSelector("[data-film-chip]", { timeout: 20000 });
+        await dp.locator("input[aria-label=Question]").fill("What instrument is in use?");
+        await dp.keyboard.press("Enter");
+        await dp.waitForSelector("[data-film-down]", { timeout: 30000 });
+        check("FQ7 with the model down the page shows one plain line", (await dp.locator("[data-film-down]").innerText()) === "Questions about the film need the model." && (await dp.locator("[data-history-answer] [data-film-cite]").count()) === 0);
+        await dp.getByRole("button", { name: "What was done?" }).click();
+        await dp.waitForFunction(() => document.querySelector("[data-history-answer]")?.getAttribute("data-asked") === "What was done?" && document.querySelector("[data-history-answer]")?.getAttribute("data-busy") === "false", { timeout: 30000 });
+        check("FQ7 the rest of Case history works with the model down", (await dp.locator("[data-history-answer] [data-film-down]").count()) === 0 && (await dp.locator("[data-history-summary]").count()) === 1 && (await dp.locator("[data-history-timeline]").count()) === 1);
+        await down.close();
+        if (real) {
+          const rows = [];
+          const questions = [["what instrument is in use?", true], ["what structure is being worked on?", true], ["is there bleeding?", true], ["what step of the operation is this?", true], ["what is the patient's blood group?", false], ["what did the surgeon say at this moment?", false], ["what is the heart rate now?", false]];
+          const plan = [...questions.slice(0, 4).map((q) => ({ q, c: clips[0] })), ...questions.slice(0, 4).map((q) => ({ q, c: clips[clips.length - 1] })), ...questions.slice(4).map((q) => ({ q, c: clips[1] }))];
+          for (const { q: [question, answerable], c } of plan) {
+            const t = c.t_start + 12000;
+            const reply = await ask(filmBase, t, question);
+            rows.push({ question, at: t, clip: c.filename, answerable, text: reply.text, cited: reply.cited, shows: reply.shows });
+          }
+          if (process.env.HISTORY_FILM_TABLE) writeFileSync(process.env.HISTORY_FILM_TABLE, JSON.stringify(rows, null, 1));
+          check("FQ10 real model: every answered question cites a film time inside a clip; none gives advice", rows.filter((x) => x.shows).every((x) => x.cited.length > 0 && x.cited.every(inClip) && !/\b(should|consider|must|recommend)\b/i.test(x.text)));
+          check("FQ10 real model: the questions the frame cannot answer say so", rows.filter((x) => !x.answerable).every((x) => x.text === "Not in this film."), rows.filter((x) => !x.answerable && x.text !== "Not in this film.").map((x) => x.question).join("; "));
+        }
+      } finally {
+        stopFilm();
+      }
+    }
   }
   await browser.close();
 } catch (error) {

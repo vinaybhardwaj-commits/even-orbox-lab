@@ -225,7 +225,7 @@ export function CaseHistorySurface({ pack, now, onOpenClip, recommendations, ris
           {asked && (
             <div className="mt-5 border-t border-zinc-800 pt-4" data-history-answer data-answer-mode={filmAnswer ? filmAnswer.mode === "film" ? "film" : "film-down" : reply?.mode} data-asked={asked} data-busy={busy ? "true" : "false"}>
               <p className="mb-3 text-xs text-zinc-500">{asked}</p>
-              {busy ? <p className="text-sm text-zinc-500">{askingFilm ? "Looking at the film" : "Reading the record"}</p> : filmAnswer ? (
+              {busy ? <p className="text-sm text-zinc-500">{askingFilm ? <>Looking at the film</> : <>Reading the record</>}</p> : filmAnswer ? (
                 filmAnswer.mode === "down" ? <p className="text-sm leading-6 text-zinc-200" data-film-down>{filmAnswer.text}</p> : (
                   <p className="text-sm leading-6 text-zinc-200" data-film-answer data-film-shows={filmAnswer.shows ? "true" : "false"} data-film-at={filmAnswer.at}>
                     {filmAnswer.text.split(/(\{t=\d+\})/g).map((part, index) => {

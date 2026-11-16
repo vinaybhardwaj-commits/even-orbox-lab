@@ -42,7 +42,7 @@ const SYSTEM = [
   "- Never name an organ, a step or a landmark that the frames do not show.",
   "- Never write that a person said something. Give no order, no advice and no opinion on what to do. No hedge words (may, might, appears, seems, possibly, likely).",
   "- If a caption in the window holds the answer, answer from the caption and cite its second.",
-  "- Write a film second as {s=<second>} (for example {s=12}), once for each moment you cite. Use only seconds of this clip. Short plain sentences, at most 60 words in all.",
+  "- Write a film second only as {s=<second>} (for example {s=12}), once for each moment you cite. Never write the word second with a number. Use only seconds of this clip. Short plain sentences, at most 60 words in all.",
   '- If neither the frames nor the captions hold the answer, set "shows" to false and "answer" to exactly: Not in this film.',
   'Reply with JSON only: {"answer":"...","shows":true}',
 ].join("\n");
@@ -97,23 +97,27 @@ export async function narrateFilm(input: NarratorInput): Promise<NarratorOutput 
   let reply = "";
   let inTokens = 0;
   let outTokens = 0;
-  try {
-    const response = await fetch(`${base}/chat/completions`, {
-      method: "POST",
-      signal: AbortSignal.timeout(45000),
-      headers: { "content-type": "application/json", authorization: `Bearer ${await poolToken()}`, "x-llm-pool-caller": "orbox-film-question" },
-      body: JSON.stringify({ model, max_tokens: MAX_TOKENS, messages: [{ role: "system", content: SYSTEM }, { role: "user", content }] }),
-    });
-    if (!response.ok) return null;
-    const data = (await response.json()) as { choices?: { message?: { content?: string } }[]; usage?: { prompt_tokens?: number; completion_tokens?: number } };
-    reply = data.choices?.[0]?.message?.content ?? "";
-    inTokens = data.usage?.prompt_tokens ?? 0;
-    outTokens = data.usage?.completion_tokens ?? 0;
-  } catch {
-    return null;
+  // The pool can refuse or drop one call: it is tried twice before the answer is "the model is down".
+  for (let attempt = 0; attempt < 2 && !reply; attempt += 1) {
+    try {
+      const response = await fetch(`${base}/chat/completions`, {
+        method: "POST",
+        signal: AbortSignal.timeout(45000),
+        headers: { "content-type": "application/json", authorization: `Bearer ${await poolToken()}`, "x-llm-pool-caller": "orbox-film-question" },
+        body: JSON.stringify({ model, max_tokens: MAX_TOKENS, messages: [{ role: "system", content: SYSTEM }, { role: "user", content }] }),
+      });
+      if (!response.ok) continue;
+      const data = (await response.json()) as { choices?: { message?: { content?: string } }[]; usage?: { prompt_tokens?: number; completion_tokens?: number } };
+      reply = data.choices?.[0]?.message?.content ?? "";
+      inTokens = data.usage?.prompt_tokens ?? 0;
+      outTokens = data.usage?.completion_tokens ?? 0;
+      // One usage line per call: model, tokens, pack, film second. No question text and no answer text.
+      await usageLog(`${new Date().toISOString()} model=${model} in=${inTokens} out=${outTokens} pack=${input.packId} second=${Math.round(input.second)}`);
+    } catch {
+      continue;
+    }
   }
-  // One usage line per call: model, tokens, pack, film second. No question text and no answer text.
-  await usageLog(`${new Date().toISOString()} model=${model} in=${inTokens} out=${outTokens} pack=${input.packId} second=${Math.round(input.second)}`);
+  if (!reply) return null;
 
   let parsed: { answer?: unknown; shows?: unknown } | null = null;
   const found = /\{[\s\S]*\}/.exec(reply);
@@ -125,7 +129,7 @@ export async function narrateFilm(input: NarratorInput): Promise<NarratorOutput 
   // Film times inside the clip only; one that is outside is dropped. No sentence that gives an order or advice stays.
   const inside = (value: number) => Number.isFinite(value) && value >= 0 && value <= input.clip.lengthS;
   const sentences = answer.split(/(?<=[.!?])\s+/).filter((sentence) => !ADVICE.test(sentence));
-  let text = sentences.join(" ").replace(/\{s=([0-9]+(?:\.[0-9]+)?)\}/g, (whole, value: string) => (inside(Number(value)) ? `{s=${Math.round(Number(value))}}` : ""));
+  let text = sentences.join(" ").replace(/\b(?:at |in )?seconds? (\d+(?:\.\d+)?)\b/gi, "{s=$1}").replace(/\{s=([0-9]+(?:\.[0-9]+)?)\}/g, (whole, value: string) => (inside(Number(value)) ? `{s=${Math.round(Number(value))}}` : ""));
   text = text.replace(/\s{2,}/g, " ").trim();
   if (!text) return { text: NOT_IN_FILM, cited: [], shows: false };
   let cited = [...text.matchAll(/\{s=(\d+)\}/g)].map((match) => Number(match[1]));
