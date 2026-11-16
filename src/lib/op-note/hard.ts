@@ -53,7 +53,8 @@ const NOT_AN_OPERATION = /monitor export|physio|not in this (?:pack|record)/i;
 export function hardSections(full: CasePack, context: HardContext = {}): Hard {
   const pack = withoutNote(full);
   const now = noteNow(pack);
-  const facts = handoverFacts(pack, now, context);
+  // The AI draft reads no note of ours: not even a draft.
+  const facts = handoverFacts(pack, now, { ...context, saved: null });
   const moment = momentOf(pack, now);
   const items = roomItems(pack);
   const out: Hard = {};

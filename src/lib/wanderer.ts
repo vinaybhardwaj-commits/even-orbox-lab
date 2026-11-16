@@ -1,5 +1,5 @@
 import type { CasePack } from "./case-types";
-import { ageOf, childAge, packAge, parseAsa, recordAsa, recordRbc, serviceNamed, serviceOf, type RiskContext, type RiskSource } from "./risk";
+import { ageOf, childAge, packAge, parseAsa, recordAsa, rankedSaved, recordRbc, serviceNamed, serviceOf, type RiskContext, type RiskSource } from "./risk";
 import { patientWindowMs } from "./milestones";
 import { englishText } from "./transcript";
 import { cleanRows } from "./vitals";
@@ -121,7 +121,7 @@ const sentencesOf = (text: string) => text.split(/(?<=[.!?;])\s+|\n+/).map((part
 /** Every sentence the pack holds, by source in the order they are read: saved OT note, note seed, anaesthesia note, then speech. */
 export function statementUnits(pack: CasePack, context: RiskContext): Unit[] {
   const units: Unit[] = [];
-  for (const line of context.saved?.lines ?? []) for (const text of sentencesOf(line.text)) units.push({ text, source: "surgeon_note", t: null });
+  for (const line of rankedSaved(pack, context.saved)?.lines ?? []) for (const text of sentencesOf(line.text)) units.push({ text, source: "surgeon_note", t: null });
   for (const item of pack.noteSeed?.items ?? []) if (item.source === "ot_note") for (const text of sentencesOf(item.text)) units.push({ text, source: "ot_note", t: item.t_rel_ms });
   const anaesthesia = pack.meta.anaesthesia;
   if (anaesthesia && typeof anaesthesia === "object") for (const value of Object.values(anaesthesia)) for (const text of Array.isArray(value) ? value.map(String) : typeof value === "string" ? sentencesOf(value) : []) units.push({ text, source: "anaesthesia", t: null });

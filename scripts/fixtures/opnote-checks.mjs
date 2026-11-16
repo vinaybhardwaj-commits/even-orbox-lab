@@ -2,6 +2,9 @@
 //   ON1-ON3 the card of the six cases, its state and look   ON4 the guard, one test per refusal reason   ON5 the request holds no hospital-note text
 //   ON6 layout and fold at 1204x760 and 1600x1000            ON7 nothing twice                           ON8 the chat reads the note   ON9 case-end figures
 // Fixtures are made from copies of the packs in a temporary folder; no name or note text of a real case is kept here.
+import { createHash } from "node:crypto";
+import { spawn } from "node:child_process";
+import { createServer } from "node:net";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -55,6 +58,7 @@ export async function opNoteChecks({ check, base, browser, root, casesDir, lib, 
     [{ ref: "H1", t_ms: 1, source: "HEARD", text: "Blood loss about 300 ml." }, { ref: "H1", kind: "report", text: "Blood loss 300 ml" }],
   ];
   check("W13 five bad lines (passive order, inserted not, inserted no, swapped side order, dropped about) are each refused", bad2.every(([input, line]) => !g.checkSteps([line], [input]).ok), bad2.filter(([input, line]) => g.checkSteps([line], [input]).ok).map(([, l]) => l.text).join(" | "));
+  check("W16 a line that drops a negation of its input is refused", !g.checkSteps([{ ref: "H1", kind: "report", text: "Drain in situ" }], [{ ref: "H1", t_ms: 1, source: "HEARD", text: "No drain in situ." }]).ok && !g.checkSteps([{ ref: "F1", text: "The duct is clipped" }], [{ ref: "F1", t_ms: 1, source: "FILM", text: "The duct is not clipped." }]).ok && g.checkSteps([{ ref: "F1", text: "The duct is not clipped" }], [{ ref: "F1", t_ms: 1, source: "FILM", text: "The duct is not clipped." }]).ok);
   check("W13 the same input with its own words, hedge and order passes", g.checkSteps([{ ref: "H1", kind: "report", text: "Blood loss about 300 ml" }], [bad2[4][0]]).ok && g.checkSteps([{ ref: "F1", text: "The right trocar is placed first, then the left." }], [bad2[3][0]]).ok);
   check("W6 a line made of the input's own words, numbers with their units, passes", g.checkSteps([{ ref: "F1", text: "Fentanyl 100 mcg was given at induction." }], src).ok);
   check("ON4 the fallback lines are the input lines themselves, each with its time and source", (() => { const out = g.inputLines(inputs); return out.length === 2 && out[0].t_ms === 61000 && out[0].source === "FILM" && /^Forceps hold/.test(out[0].text); })());
@@ -371,6 +375,7 @@ export async function opNoteChecks({ check, base, browser, root, casesDir, lib, 
       await open(id);
       const m = meta(id);
       const labels = await page.locator("[data-op-note] h3").allInnerTexts();
+      if (typeof m.record?.ot_note?.ebl_ml === "number" && !m.record.ot_note.ebl_text) check(`W17 ${id}: a bare number in the mL field is labelled "Blood loss (mL)", the value as it is`, labels.some((l) => /^blood loss \(ml\)$/i.test(l)));
       check(`R6 ${id}: "OT time" is one label with "<from> to <to>" on one line (no OT time from / OT time to)`, !labels.some((l) => /ot time (from|to)/i.test(l)) && (!m.record?.ot_note?.from || (labels.some((l) => /^ot time$/i.test(l)) && /\d{4} \d\d:\d\d\s*to \d{1,2} \w{3} \d{4} \d\d:\d\d/.test(await page.locator("[data-op-note]").evaluate((el) => { if (el.querySelector("[data-note-fold]")) el.querySelector("[data-note-fold]").click(); return el.innerText; })))), labels.join(","));
     }
     check("R6 no page error", errors.length === 0, errors[0]);
@@ -414,5 +419,72 @@ export function roomFixtureChecks({ check, root, casesDir }) {
     if (!existsSync(file)) continue;
     const near = JSON.parse(readFileSync(file, "utf8")).steps.filter((line) => line.source === "HEARD" && Math.abs(line.t_ms - t) <= 8000);
     check(`W1 ${id} at ${Math.round(t / 1000)} s: ${allowed.length ? `drawn only as ${allowed.join(" or ")}, or not used` : "not used"}`, near.every((line) => allowed.some((lead) => line.text.startsWith(lead))), near.map((l) => l.text.slice(0, 12)).join("|"));
+  }
+}
+
+const freePort = () => new Promise((resolve) => { const srv = createServer(); srv.listen(0, "127.0.0.1", () => { const p = srv.address().port; srv.close(() => resolve(p)); }); });
+
+/** R7: one rank for facts: our signed note, the hospital's note, our unsigned draft, then the rest. Own servers, a note-store fixture, a pack copy with no hospital note. No names and no transcript text are kept here. */
+export async function rankChecks({ check, browser, root, casesDir, ids }) {
+  const ID = "open-maxfac-hyled";
+  if (!ids.includes(ID) || !existsSync(join(casesDir, ID, "meta.json"))) { console.log("SKIP R7 rank checks: no open-maxfac-hyled among the cases"); return; }
+  const work = mkdtempSync(join(tmpdir(), "orbox-rank-"));
+  const manifest = JSON.parse(readFileSync(join(casesDir, ID, "manifest.json"), "utf8"));
+  const sheetId = manifest.note_agent?.sheet;
+  const noteCase = manifest.note_agent?.case ?? ID;
+  const storeFile = (dir, signed) => {
+    mkdirSync(dir, { recursive: true });
+    const state = { caseId: noteCase, sheetId, slots: {}, lines: [{ id: "n1", slot: "blood_loss", text: "Blood loss 1200 mL.", source: "none", t_rel_ms: null }], picks: {}, draftNote: "", compiledVisualList: [], questionsAsked: 0, pendingQuestionSlot: null, nextLineId: 2, signed, ...(signed ? { signedClock: "21:50" } : {}) };
+    const key = ID;
+    const name = `${key.replace(/[^A-Za-z0-9._-]/g, "_").slice(0, 80)}-${createHash("sha1").update(key).digest("hex").slice(0, 10)}.json`;
+    writeFileSync(join(dir, name), JSON.stringify({ state, committedText: "", commits: 1, touched: true, version: 1 }));
+  };
+  const priv = (name, strip) => {
+    const dir = join(work, name);
+    mkdirSync(dir, { recursive: true });
+    if (!strip) { symlinkSync(join(casesDir, ID), join(dir, ID)); return dir; }
+    cpSync(join(casesDir, ID), join(dir, ID), { recursive: true, dereference: true, filter: (from) => !/\/media(\/|$)/.test(from) });
+    const file = join(dir, ID, "meta.json");
+    const m = JSON.parse(readFileSync(file, "utf8"));
+    for (const key of ["ot_note", "raw", "ebl_ml", "ebl_source", "rbc_units", "rbc_source", "drain", "drain_source"]) delete m.record?.[key];
+    delete m.ebl;
+    writeFileSync(file, JSON.stringify(m));
+    for (const seed of ["note_seed.json", "note_seed.json.before-fix6"]) if (existsSync(join(dir, ID, "derived", seed))) rmSync(join(dir, ID, "derived", seed));
+    return dir;
+  };
+  const scenes = [["unsigned draft, hospital note held", priv("a", false), false, "1800", "1200", /Hospital OT note/], ["signed draft, hospital note held", priv("b", false), true, "1200", "1800", /Surgeon note/], ["unsigned draft, no hospital note", priv("c", true), false, "1200", "1800", /Surgeon note/]];
+  const servers = [];
+  try {
+    for (const [name, dir, signed, want, notWant, source] of scenes) {
+      const store = join(work, `store-${servers.length}`);
+      storeFile(store, signed);
+      const port = await freePort();
+      const env = { ...process.env, ORBOX_PRIVATE_CASES_DIR: dir, ORBOX_NOTE_STORE_DIR: store };
+      for (const key of ["LLM_POOL_URL", "LLM_POOL_TOKEN", "LLM_POOL_TOKEN_FILE", "AI_GATEWAY_API_KEY", "VERCEL_OIDC_TOKEN"]) delete env[key];
+      const child = spawn("npx", ["next", "start", "-p", String(port), "-H", "127.0.0.1"], { cwd: root, env, stdio: "ignore", detached: true });
+      servers.push(child);
+      const base = `http://127.0.0.1:${port}`;
+      for (let i = 0; i < 60; i += 1) { try { if ((await fetch(`${base}/api/cases/${ID}`)).ok) break; } catch {} await new Promise((r) => setTimeout(r, 500)); }
+      const context = await browser.newContext({ viewport: { width: 1600, height: 1000 } });
+      const page = await context.newPage();
+      await page.goto(base, { waitUntil: "networkidle" });
+      await page.selectOption("#case-select", ID);
+      await page.getByRole("button", { name: "Case history", exact: true }).click();
+      await page.waitForSelector("[data-op-note]", { timeout: 20000 });
+      await page.waitForTimeout(1500);
+      const summary = (await page.locator("[data-history-summary]").innerText()).replace(/\s+/g, " ");
+      const row = (await page.locator("[data-history-row=ebl]").innerText().catch(() => "")).replace(/\s+/g, " ");
+      check(`R7 ${name}: the Case history summary does not say ${notWant} mL (and says ${want} mL where it speaks of blood loss)`, !summary.includes(`${notWant} mL`) && (!/blood loss|lost/i.test(summary) || summary.includes(`${want} mL`)), (summary.match(/.{40}(?:blood|Blood).{60}/g) ?? [summary.slice(0, 120)]).join(" || "));
+      check(`R7 ${name}: the time line row says ${want} mL with its source word`, row.includes(`${want} mL`) && source.test(row), row);
+      await page.getByRole("button", { name: "Handover", exact: true }).click();
+      await page.locator('[data-jump="case-end"]').click();
+      await page.waitForTimeout(1500);
+      const handover = (await page.locator("[data-handover]").innerText()).replace(/\s+/g, " ");
+      check(`R7 ${name}: the Handover tile and summary say Blood loss ${want} mL, not ${notWant} mL (the logged intervention rows keep the record own figure)`, handover.includes(`Blood loss ${want} mL`) && !handover.includes(`Blood loss ${notWant} mL`) && !handover.includes(`blood loss ${notWant} mL`), (handover.match(/.{30}\d+ mL.{20}/g) ?? []).join(" || "));
+      await context.close();
+    }
+  } finally {
+    for (const child of servers) { try { process.kill(-child.pid); } catch {} }
+    rmSync(work, { recursive: true, force: true });
   }
 }

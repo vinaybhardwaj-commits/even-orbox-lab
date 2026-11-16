@@ -11,7 +11,7 @@ import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { launch } from "./ui-text.mjs";
 import { loadLib } from "./build-ai-opnote.mjs";
-import { opNoteChecks } from "./fixtures/opnote-checks.mjs";
+import { opNoteChecks, rankChecks } from "./fixtures/opnote-checks.mjs";
 
 const root = process.cwd();
 const casesDir = process.env.HISTORY_CASES ?? join(homedir(), "eta-data/orbox-staging/demo-three/cases");
@@ -103,6 +103,7 @@ try {
   if (process.env.HISTORY_ONLY === "opnote") {
     // Only the Operative note checks (D41): the quick run while the card is worked on.
     await opNoteChecks({ check, base, browser, root, casesDir, lib: loadLib(), ids, modelPrompts: stub && !nomodel ? modelPrompts : null, oracleRead: null });
+    await rankChecks({ check, browser, root, casesDir, ids });
     await browser.close();
     console.log(`${passes} passed, ${failures} failed (Operative note checks only)`);
     stop();
@@ -822,6 +823,7 @@ try {
   }
   // ---- D41: the Operative note ----------------------------------------------------------------------------------------------------------
   await opNoteChecks({ check, base, browser, root, casesDir, lib: loadLib(), ids, modelPrompts: stub && !nomodel ? modelPrompts : null, oracleRead: null });
+  await rankChecks({ check, browser, root, casesDir, ids });
   await browser.close();
 } catch (error) {
   failures += 1;

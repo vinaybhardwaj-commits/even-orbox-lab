@@ -46,6 +46,8 @@ const SHORT = new Set("a an the of in on at to by for with from and or is are wa
 const wordsOf = (text: string) => (text.match(/[A-Za-z]+/g) ?? []).map((w) => w.toLowerCase());
 /** Negation and hedge words, short words, word order and "to be <verb>": the second half of the extractive guard. Null when the line passes. */
 function strictFault(text: string, input: string, kind: string): string | null {
+  // A negation the input holds is held by the line as often (a dropped "no" turns a fact round).
+  for (const word of ["no", "not", "never", "without", "nil"]) if (count(input, word) > count(text, word)) return `"${word}" of the input is dropped`;
   for (const word of HEDGE) if (count(text, word) > count(input, word)) return `"${word}" is not in the input as often as in the line`;
   // A hedge before a number in the input stays in the line.
   for (const m of input.matchAll(/\b(about|around|nearly|approximately)\s+(\d+(?:[.,]\d+)?)/gi)) if (new RegExp(`\\b${m[2].replace(".", "\\.")}\\b`).test(text) && !new RegExp(`\\b${m[1]}\\s+${m[2].replace(".", "\\.")}`, "i").test(text)) return `"${m[1]}" before ${m[2]} is dropped`;

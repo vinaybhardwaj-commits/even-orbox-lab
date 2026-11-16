@@ -98,7 +98,9 @@ function fromRecord(pack: CasePack, rawNote: string | null | undefined, rawField
       const [f, t] = [valueLines("from")[0], valueLines("to")[0]];
       texts = f && t ? [`${f} to ${t}`] : f ? [f] : t ? [t] : [];
     } else texts = valueLines(key).map((text) => (key === "from" || key === "to" ? text : cover(text)));
-    if (texts.length) out.push({ key: key === "post_op_orders" ? "postop" : "form", title: label, lines: texts.map(line) });
+    // A bare number in the pack's mL field is a number of mL: the label says so, the value stays.
+    const title = key === "ebl" && texts.length === 1 && /^\d+(?:\.\d+)?$/.test(texts[0]) ? "Blood loss (mL)" : label;
+    if (texts.length) out.push({ key: key === "post_op_orders" ? "postop" : "form", title, lines: texts.map(line) });
   }
   const other = free.filter((l) => !l.used).map((l) => l.text);
   if (other.length) out.push({ key: "other", title: "Other lines in the note", lines: other.map(line) });

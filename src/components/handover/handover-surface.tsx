@@ -72,8 +72,8 @@ export function HandoverSurface({ pack, now, onSeek, extras = null, showDraft = 
       try { return JSON.parse(body); } catch { return null; }
     };
     if (real && resolveNoteSheet(pack.manifest)) {
-      read(`/api/note-agent?sessionId=risk-block&caseId=${encodeURIComponent(caseId)}`).then((body: { saved?: boolean; state?: { lines?: { slot: string; text: string; value?: string; source?: string }[]; picks?: Record<string, number> } } | null) => {
-        if (active) setSaved({ forCase: caseId, note: body?.saved && body.state?.lines ? { lines: body.state.lines, picks: body.state.picks } : null });
+      read(`/api/note-agent?sessionId=risk-block&caseId=${encodeURIComponent(caseId)}`).then((body: { saved?: boolean; state?: { lines?: { slot: string; text: string; value?: string; source?: string }[]; picks?: Record<string, number>; signed?: boolean } } | null) => {
+        if (active) setSaved({ forCase: caseId, note: body?.saved && body.state?.lines ? { lines: body.state.lines, picks: body.state.picks, signed: body.state.signed === true } : null });
       });
     }
     if (!pack.hasWaves) return () => { active = false; };

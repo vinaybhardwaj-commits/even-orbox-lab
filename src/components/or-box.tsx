@@ -86,9 +86,9 @@ function useSavedNote(pack: CasePack | null, role: Role): SavedNote {
     let active = true;
     fetch(`/api/note-agent?sessionId=risk-block&caseId=${encodeURIComponent(open)}`)
       .then(async (response) => { const text = await response.text(); /* the body is always read: an unread 404 body keeps the page from going idle */ if (!response.ok) return null; try { return JSON.parse(text); } catch { return null; } })
-      .then((body: { saved?: boolean; state?: { lines?: { slot: string; text: string; value?: string; source?: string }[]; picks?: Record<string, number> } } | null) => {
+      .then((body: { saved?: boolean; state?: { lines?: { slot: string; text: string; value?: string; source?: string }[]; picks?: Record<string, number>; signed?: boolean } } | null) => {
         if (!active) return;
-        setSaved({ forCase: open, note: body?.saved && body.state?.lines ? { lines: body.state.lines, picks: body.state.picks } : null });
+        setSaved({ forCase: open, note: body?.saved && body.state?.lines ? { lines: body.state.lines, picks: body.state.picks, signed: body.state.signed === true } : null });
       })
       .catch(() => { if (active) setSaved({ forCase: open, note: null }); });
     return () => { active = false; };

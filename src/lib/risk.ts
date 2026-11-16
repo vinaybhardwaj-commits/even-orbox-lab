@@ -8,7 +8,7 @@ import { cleanRows } from "./vitals";
 export type RiskSource = Extract<NoteSeedSource, "ot_note" | "heard"> | "surgeon_note" | "anaesthesia" | "pac" | "fill";
 
 /** One saved note sentence of the Blood loss slot, as the note store holds it. */
-export type SavedNote = { lines: { slot: string; text: string; value?: string; source?: string }[]; picks?: Record<string, number> } | null;
+export type SavedNote = { lines: { slot: string; text: string; value?: string; source?: string }[]; picks?: Record<string, number>; /** Our surgeon signed the note. An unsigned draft ranks below the hospital's note. */ signed?: boolean } | null;
 
 /** What the pack file does not hold: the saved note (note store) and the blood loss said in the room (saidBloodLoss, "1.2 litres"). */
 export type RiskContext = {
@@ -330,6 +330,20 @@ function windowOf(pack: Pick<CasePack, "milestones" | "physio">): { start: numbe
   return null;
 }
 
+/** True when the pack holds the hospital's OT note (the note, a figure the record takes from it, a seed line from it, or the pack's own blood loss line). */
+export function hospitalNoteHeld(pack: Pick<CasePack, "meta" | "noteSeed">): boolean {
+  const record = recordOf(pack);
+  return Boolean(record?.ot_note && Object.keys(record.ot_note).length) || recordEbl(pack)?.source === "ot_note" || recordRbc(pack)?.source === "ot_note" || (pack.noteSeed?.items ?? []).some((item) => item.source === "ot_note") || held(pack.meta.ebl);
+}
+
+/**
+ * The one rank of the facts, the same as the note card's: (a) our surgeon's signed note, (b) the hospital's OT note, (c) our surgeon's unsigned draft, (d) other sources.
+ * The saved note counts as a source here when it is signed, or when the pack holds no hospital note for the draft to rank below.
+ */
+export function rankedSaved(pack: Pick<CasePack, "meta" | "noteSeed">, saved: SavedNote | undefined): SavedNote {
+  return saved && (saved.signed === true || !hospitalNoteHeld(pack)) ? saved : null;
+}
+
 /** Blood loss in the saved note: the picked sentence, else the last one with a quantity. */
 export function savedEbl(saved: SavedNote | undefined): { ml: number; text: string; lineSource?: string } | null {
   if (!saved) return null;
@@ -364,7 +378,8 @@ export function noteEbl(pack: Pick<CasePack, "meta">, saved: SavedNote | undefin
  * medians of the rows inside the patient window after the bounds and the artefact rule.
  */
 export function resolveInputs(pack: CasePack, context: RiskContext = {}): RiskInputs {
-  const { saved, spoken } = context;
+  const { spoken } = context;
+  const saved = rankedSaved(pack, context.saved);
   let ebl: RiskInputs["ebl"] = null;
   const take = (text: string | null | undefined, source: RiskSource) => {
     const ml = parseEblMl(text);
