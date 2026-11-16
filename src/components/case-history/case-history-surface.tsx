@@ -96,19 +96,13 @@ export function CaseHistorySurface({ pack, now, onOpenClip, recommendations, ris
   // ---- Operative note: the card, and what the page does not say twice ---------------------------------------------------------------
   const opNote = useOperativeNote(pack);
   const orderLines = useMemo(() => history.orders.map((set) => set.lines), [history]);
-  // The timeline rows the card already says: the operation and the findings of the hospital's note when the card shows that note, blood loss, red cells and drain when the card holds them.
+  // The time line rows the AI draft already says, by id.
   const sayInNote = useMemo(() => {
     const hidden = new Set<string>();
     // Only the AI draft is composed from the record, so only it can say twice what the time line says: a surgeon's note hides no row.
     if (!opNote || opNote.state !== "ai") return hidden;
-    const has = (key: string, word: RegExp) => opNote.sections.some((section) => section.key === key && section.lines.some((line) => word.test(line.text)));
-    if (has("blood", /^Blood loss/)) hidden.add("ebl");
-    if (has("blood", /^Red cells/)) hidden.add("rbc");
-    if (has("drains", /^Drain/)) hidden.add("drain");
-    // Any other row that is a line of the card word for word.
-    const plain = (text: string) => text.toLowerCase().replace(/[.;!?\s]+$/g, "").replace(/\s+/g, " ").trim();
-    const said = new Set(opNote.sections.flatMap((section) => section.lines.map((line) => plain(line.text))));
-    for (const entry of history.timeline) if (said.has(plain(entry.text))) hidden.add(entry.id);
+    // Rows hidden by id: each code-made card line names the rows or events it comes from.
+    for (const section of opNote.sections) for (const line of section.lines) for (const ref of line.refs ?? []) hidden.add(ref);
     return hidden;
   }, [opNote, history]);
   // The chat reads the note with its state: an AI draft says so in the label of each source.
@@ -286,7 +280,7 @@ export function CaseHistorySurface({ pack, now, onOpenClip, recommendations, ris
                         <div key={n} data-source-n={n} data-source-text={`${entry.label} ${entry.text} ${entry.detail ?? ""}`}>
                           <button onClick={() => (entry.cite ? onOpenClip(entry.cite) : setOpenSource(openSource === n ? null : n))} className="flex w-full items-start gap-3 border border-zinc-700 bg-zinc-900 px-3 py-2 text-left hover:border-sky-600">
                             <span className="font-mono text-[10px] font-bold text-sky-300">{n}</span>
-                            <span className="text-[11px] leading-4 text-zinc-400">{opNote?.state === "ai" && entry.id.startsWith("op-note-") && <span data-source-ai-draft className="mr-1.5 rounded-sm border border-amber-500 px-1 font-mono text-[9px] font-bold uppercase text-amber-300">AI draft</span>}{reply.mode === "record" ? (entry.label || entry.text) : `${entry.label ? `${entry.label}: ` : ""}${entry.text}`}</span>
+                            <span className="text-[11px] leading-4 text-zinc-400">{reply.mode === "record" ? (entry.label || entry.text) : `${entry.label ? `${entry.label}: ` : ""}${entry.text}`}</span>
                             {entry.cite ? <Play className="ml-auto mt-0.5 size-3 text-zinc-500" /> : <span />}
                           </button>
                           {openSource === n && !entry.cite && <p className="border border-t-0 border-zinc-700 px-3 py-2 text-[11px] leading-4 text-zinc-300">{entry.detail ?? entry.text}</p>}

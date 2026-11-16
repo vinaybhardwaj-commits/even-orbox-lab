@@ -16,6 +16,8 @@ export async function opNoteChecks({ check, base, browser, root, casesDir, lib, 
   const meta = (id) => JSON.parse(readFileSync(existsSync(join(root, "public/cases", id, "meta.json")) ? join(root, "public/cases", id, "meta.json") : join(casesDir, id, "meta.json"), "utf8"));
   const expected = (id) => (meta(id).record?.ot_note && Object.keys(meta(id).record.ot_note).length ? "signed" : "ai");
 
+  roomFixtureChecks({ check, root, casesDir });
+
   // ---- ON4: the guard, one test per reason --------------------------------------------------------------------------------------------
   const g = lib.guard;
   const inputs = [
@@ -23,19 +25,33 @@ export async function opNoteChecks({ check, base, browser, root, casesDir, lib, 
     { ref: "H1", t_ms: 90000, source: "HEARD", text: "Cefazolin 1 g given." },
   ];
   const why = (lines) => { const v = g.checkSteps(lines, inputs); return v.ok ? "ok" : v.reason; };
-  check("ON4 a clean line passes, with the time and the source of its input", (() => { const v = g.checkSteps([{ ref: "F1", text: "Forceps held the wound edge." }, { ref: "H1", text: "Cefazolin 1 g was given." }], inputs); return v.ok && v.lines[0].t_ms === 61000 && v.lines[0].source === "FILM" && v.lines[1].source === "HEARD"; })());
+  check("ON4 a clean line passes, with the time and the source of its input", (() => { const v = g.checkSteps([{ ref: "F1", text: "Forceps held the wound edge." }, { ref: "H1", kind: "done", text: "Cefazolin 1 g was given." }], inputs); return v.ok && v.lines[0].t_ms === 61000 && v.lines[0].source === "FILM" && v.lines[1].source === "HEARD"; })());
   check("ON4 refused whole: a line with no time (a ref that names no input)", why([{ ref: "F1", text: "Forceps held the wound edge." }, { ref: "F9", text: "The wound was closed." }]) === "no_time");
   check("ON4 refused whole: a number that is not in its input", why([{ ref: "F1", text: "A 5 mm suture was placed." }]) === "foreign_figure");
   check("ON4 refused whole: a drug name that is not in its input", why([{ ref: "F1", text: "Propofol was given while the suture was placed." }]) === "foreign_figure");
   check("ON4 refused whole: advice or an order", why([{ ref: "F1", text: "Check the suture line again." }]) === "advice" && why([{ ref: "F1", text: "The surgeon should irrigate the wound." }]) === "advice");
-  check("ON4 refused whole: talk of missing data", why([{ ref: "F1", text: "The suture size is not recorded." }]) === "missing_data" && why([{ ref: "H1", text: "No data on the drain." }]) === "missing_data");
+  check("ON4 refused whole: talk of missing data", why([{ ref: "F1", text: "The suture size is not recorded." }]) === "missing_data" && why([{ ref: "H1", kind: "report", text: "No data on the drain." }]) === "missing_data");
   check("ON4 refused whole: no line at all, and an empty line", why([]) === "empty" && why([{ ref: "F1", text: "  " }]) === "empty");
+  // W1: a room sentence keeps its kind of speech.
+  const talk = [{ ref: "H1", t_ms: 5000, source: "HEARD", text: "Give 30 ml saline intravenously." }, { ref: "H2", t_ms: 6000, source: "HEARD", text: "I'll tie the stump with suture." }, { ref: "H3", t_ms: 7000, source: "HEARD", text: "The stump is secure." }];
+  const kindOf = (lines) => { const v = g.checkSteps(lines, talk); return v.ok ? v.lines.map((l) => l.text) : v.reason; };
+  check("W1 an order is drawn with 'Ordered:', a plan with 'Planned:', a report with 'Reported:', never as an act", JSON.stringify(kindOf([{ ref: "H1", kind: "order", text: "30 ml saline intravenously" }, { ref: "H2", kind: "plan", text: "the stump with suture" }, { ref: "H3", kind: "report", text: "stump is secure" }])) === JSON.stringify(["Ordered: 30 ml saline intravenously", "Planned: the stump with suture", "Reported: stump is secure"]));
+  check("W1 an order or a plan written as done is refused", kindOf([{ ref: "H1", kind: "done", text: "Saline 30 ml was given intravenously." }]) === "act_from_talk" && kindOf([{ ref: "H2", kind: "done", text: "The stump was tied with suture." }]) === "act_from_talk");
+  check("W1 an order or a plan in the past tense is refused; a room sentence with no kind is refused", kindOf([{ ref: "H1", kind: "order", text: "30 ml saline was given" }]) === "completed_act" && kindOf([{ ref: "H3", text: "The stump is secure." }]) === "kind");
+  check("W1 a dose in an order line is the ordered dose: it keeps its unit, and a changed one is refused", kindOf([{ ref: "H1", kind: "order", text: "30 mg saline intravenously" }]) === "foreign_figure");
+  check("W1 a looping segment is not used (a phrase 3 times in a row; over half repeated words); an ordinary sentence is", g.isLooping("it is stable it is stable it is stable it is stable") && g.isLooping("yes sir yes sir yes sir ok") && !g.isLooping("The stump is secure and the gallbladder is out of the bed now."));
+  // W6: the guard is extractive. Crafted lines that a looser guard passed are refused.
+  const src = [{ ref: "F1", t_ms: 1000, source: "FILM", text: "Fentanyl 100 mcg is given at induction. The wound is closed." }];
+  const crafted = ["Fentanyl 100 mg was given at induction.", "Fentanyl one hundred micrograms was given at induction.", "Sublimaze was given at induction.", "An opioid was given at induction.", "It would be wise to watch the airway after induction.", "Fentanyl to be repeated at induction.", "The wound was closed for carcinoma.", "The left wound was closed."];
+  check("W6 eight crafted lines (unit swap, spelled number, brand name, class word, soft advice, passive order, added diagnosis, added side) are each refused", crafted.every((text) => !g.checkSteps([{ ref: "F1", text }], src).ok), crafted.filter((text) => g.checkSteps([{ ref: "F1", text }], src).ok).join(" | "));
+  check("W6 a line made of the input's own words, numbers with their units, passes", g.checkSteps([{ ref: "F1", text: "Fentanyl 100 mcg was given at induction." }], src).ok);
   check("ON4 the fallback lines are the input lines themselves, each with its time and source", (() => { const out = g.inputLines(inputs); return out.length === 2 && out[0].t_ms === 61000 && out[0].source === "FILM" && /^Forceps hold/.test(out[0].text); })());
 
   // ---- ON5: the request to the model holds no text of the hospital's note ----------------------------------------------------------------
   const requestSource = readFileSync(join(root, "src/lib/op-note/request.ts"), "utf8");
   const inputsSource = readFileSync(join(root, "src/lib/op-note/inputs.ts"), "utf8");
-  check("ON5 one function builds the request and takes step inputs only (no note field)", /export function buildStepsRequest\(inputs: StepInput\[\]\)/.test(requestSource) && !/otNote|ot_note|noteSeed|familySummary|meta\.record/.test(requestSource.replace(/\/\/.*$/gm, "")));
+  check("ON5 one function builds the request and takes step inputs only (no note field)", /export function buildStepsRequest\(inputs: StepInput\[\](?:, refused\?: string)?\)/.test(requestSource) && !/otNote|ot_note|noteSeed|familySummary|meta\.record/.test(requestSource.replace(/\/\/.*$/gm, "")));
+  check("W8 the PeskaVLP verdict is not used to choose film steps", !/peska|verdict/i.test(inputsSource.replace(/\/\/.*$/gm, "").replace(/\/\*[\s\S]*?\*\//g, "")));
   check("ON5 the step inputs are read from the film claims, the captions and the room sentences, never from the record, the note seed or the summary", !/otNote|ot_note|noteSeed|familySummary|meta\.record|recordV2/.test(inputsSource.replace(/\/\/.*$/gm, "")));
   const source = SIX.map((id) => [id, join(casesDir, id)]).find(([, dir]) => existsSync(join(dir, "meta.json")));
   if (source) {
@@ -51,6 +67,8 @@ export async function opNoteChecks({ check, base, browser, root, casesDir, lib, 
       m.record ??= {};
       m.record.ot_note = Object.fromEntries(["procedure", "surgeon", "anaesthetist", "findings", "steps", "assistants", "equipment", "position", "incision", "drains", "specimens", "implants", "complications", "source"].map((key) => [key, `MARKER-${key.toUpperCase()}-NOTE`]));
       m.record.ot_note.post_op_orders = ["MARKER-ORDER-NOTE"];
+      Object.assign(m.record, { drain: "MARKER-DRAIN-NOTE", drain_source: "OT note, final", ebl_ml: 91357, ebl_source: "OT note, final", rbc_units: 8, rbc_source: "OT note" });
+      m.ebl = "91357 mL"; m.drain = "MARKER-DRAIN-NOTE";
       m.record.pac = { ...(m.record.pac ?? {}), plan: "MARKER-PAC-NOTE" };
       writeFileSync(metaFile, JSON.stringify(m));
       writeFileSync(join(copy, "derived", "note_seed.json"), JSON.stringify({ sheet: "generic-operative-note-v0", items: [{ slot: "steps", text: "MARKER-SEED-NOTE", source: "ot_note", t_rel_ms: null }] }));
@@ -64,6 +82,7 @@ export async function opNoteChecks({ check, base, browser, root, casesDir, lib, 
       check("ON5 the request to the model holds no marker of the note, the seed or the summary", !/MARKER/.test(all), all.match(/MARKER[-A-Z]*/)?.[0] ?? "");
       // The draft built from this pack: the markers do not reach it either (code fields read the facts and the room, never the note text).
       const note = lib.compose.operativeNoteFor(pack, { surgeon: null, ai: null, forceAi: true });
+      check("W3 no figure or line that the hospital note gave is in the AI draft (drain, blood loss, red cells), and no line is marked OT NOTE", !/91357|MARKER-DRAIN/.test(JSON.stringify(note)) && note.sections.every((section) => section.lines.every((line) => line.source !== "OT NOTE")), JSON.stringify(note).match(/91357|MARKER-DRAIN/)?.[0] ?? "");
       check("ON5 the AI draft of the fixture pack holds no text of the note", !/MARKER-(?:PROCEDURE|SURGEON|ANAESTHETIST|FINDINGS|STEPS|ASSISTANTS|EQUIPMENT|DRAINS|SPECIMENS|IMPLANTS|COMPLICATIONS|ORDER|SEED|FAMILY)/.test(JSON.stringify(note)), JSON.stringify(note).match(/MARKER[-A-Z]*/)?.[0] ?? "");
       check("ON5 the hospital's note on the same pack is the note when the AI draft is not asked for", lib.compose.operativeNoteFor(pack, { surgeon: null, ai: null }).state === "signed" && /marker-findings-note/i.test(JSON.stringify(lib.compose.operativeNoteFor(pack, { surgeon: null, ai: null }))));
     } finally { rmSync(work, { recursive: true, force: true }); }
@@ -129,8 +148,8 @@ export async function opNoteChecks({ check, base, browser, root, casesDir, lib, 
         const band = await page.locator("[data-op-note]").evaluate((el) => getComputedStyle(el).borderLeftWidth + "|" + getComputedStyle(el).backgroundColor);
         check(`ON2 ${id}: the amber band and the tinted ground show only in the AI state`, isAi ? parseFloat(band) >= 3 && !/rgb\(255, 255, 255\)$/.test(band.split("|")[1]) : parseFloat(band) < 2 && /rgb\(255, 255, 255\)$/.test(band.split("|")[1]), band);
         const order = await page.locator("[data-op-note] [data-note-section]").evaluateAll((els) => els.map((el) => el.getAttribute("data-note-section")));
-        const sheet = ["procedure", "team", "times", "findings", "steps", "film", "room", "blood", "drains", "closure", "postop", "not-recorded"];
-        check(`ON1 ${id}: the sections follow the hospital's sheet`, order.every((key, i) => i === 0 || sheet.indexOf(key) > sheet.indexOf(order[i - 1])), order.join(","));
+        const sheet = state !== "ai" ? [] : ["procedure", "team", "times", "findings", "steps", "film", "room", "blood", "drains", "closure", "postop", "not-recorded"];
+        check(`ON1 ${id}: the sections follow the hospital's sheet (the AI draft; a hospital note keeps its own form)`, state !== "ai" || order.every((key, i) => i === 0 || sheet.indexOf(key) > sheet.indexOf(order[i - 1])), order.join(","));
         check(`ON1 ${id}: every line has its source mark except the surgeon's own words and the last line`, await page.locator("[data-op-note] li").evaluateAll((els) => els.every((el) => (el.querySelector("span:last-child")?.textContent ?? "").trim() !== "" || el.getAttribute("data-note-line") === "own")));
         if (state === "signed") {
           check(`W-c ${id}: every line under Signed is marked OT NOTE`, await page.locator("[data-op-note] li:not([data-note-pointer])").evaluateAll((els) => els.every((el) => (el.querySelector("span:last-child")?.textContent ?? "").trim() === "OT NOTE")));
@@ -154,8 +173,35 @@ export async function opNoteChecks({ check, base, browser, root, casesDir, lib, 
       check(`ON6 ${tag}: no overlap, no cut text, no sideways scroll`, !lay.overlap && lay.cut === 0 && !lay.wide, JSON.stringify(lay));
       check(`ON6 ${tag}: the film is still on (film cases) and the summary and the chat are still there`, lay.film === FILM.has(id) && lay.sections);
       check(`ON6 ${tag}: the card shows 12 lines at most before "Show whole note"`, lay.lines <= 12, String(lay.lines));
+      if (w === 1600 && state === "signed") {
+        if ((await page.locator("[data-note-fold]").count()) && (await page.locator("[data-note-fold]").innerText()) === "Show whole note") { await page.locator("[data-note-fold]").click(); await page.waitForTimeout(200); }
+        const collapse = (t) => t.replace(/\s+/g, " ").trim();
+        const got = collapse(await page.evaluate(() => [...document.querySelectorAll("[data-op-note] li")].filter((li) => !li.closest("[data-note-section=postop]") && !li.hasAttribute("data-note-pointer")).map((li) => li.querySelector("span")?.textContent ?? "").join("\n")));
+        const m = meta(id);
+        const rawNote = m.record?.raw?.ot_note?.note;
+        const note = m.record?.ot_note ?? {};
+        const FIELDS = ["procedure", "surgeon", "assistants", "anaesthetist", "from", "to", "position", "side", "incision", "equipment", "findings", "steps", "ebl", "blood_given", "drains", "specimens", "implants", "complications"];
+        const MON = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+        const iso = (v) => { const f = /(\d{4})-(\d\d)-(\d\d)[T ](\d\d):(\d\d)/.exec(String(v)); return f ? `${Number(f[3])} ${MON[Number(f[2]) - 1]} ${f[1]} ${f[4]}:${f[5]}` : v; };
+        const value = (k) => (k === "from" || k === "to" ? iso(note[k]) : k === "ebl" ? note.ebl_text ?? note.ebl_ml : k === "blood_given" ? (typeof note.blood_given === "boolean" ? (note.blood_given ? "Yes" : "No") : undefined) : note[k]);
+        // A line of the note equal to an order under "Do at this check-in" is the pointer line there (the orders rule): it is left out on both sides.
+        const orderTexts = await page.locator("[data-orders-block] li").evaluateAll((els) => els.map((el) => (el.textContent ?? "").toLowerCase().replace(/[.;!?\s]+$/g, "").replace(/\s+/g, " ").trim()));
+        const isOrder = (l) => orderTexts.includes(l.toLowerCase().replace(/[.;!?\s]+$/g, "").replace(/\s+/g, " ").trim());
+        const want = collapse(rawNote ? rawNote.split(/\r?\n/).filter((l) => l.trim() && !isOrder(l)).join("\n") : FIELDS.map(value).filter((v) => v !== undefined && v !== null && v !== "").map(String).join("\n"));
+        check(`W2 ${id}: the signed lines, joined, equal the ${rawNote ? "raw note" : "field values"} character for character (whitespace collapsed)`, got === want, `${got.slice(0, 80)} || ${want.slice(0, 80)}`);
+        check(`W2 ${id}: no calm(): a line keeps the letter case it was written in`, !rawNote || (/[A-Z]{6,}/.test(got) === /[A-Z]{6,}/.test(want)));
+        const line = (await page.locator("[data-note-state-line]").innerText()).trim();
+        const holdsSigner = Boolean(note.surgeon) || (/final/i.test(note.source ?? "") && /\d\d:\d\d/.test(note.source ?? ""));
+        check(`W7 ${id}: the state line says Signed only when the note holds a signer or a final status with a time (${holdsSigner ? "Signed" : "Hospital OT note"})`, holdsSigner ? line.startsWith("Signed ·") : line === "Hospital OT note", line);
+        check(`W5 ${id}: a signed note hides no time-line row (the pre-anaesthesia row stays when the pack has a PAC)`, !m.record?.pac || (await page.locator("[data-history-row=pac-main]").count()) === 1);
+      }
+      if (state === "ai" && id === "track-a") check("W8 Track A: no Procedure line when the booking text is not an operation; 'procedure' is in Not recorded", (await page.locator("[data-note-section=procedure]").count()) === 0 && (await (await fetch(`${base}/api/note-agent?opnote=1&caseId=${id}`)).json()).note.notRecorded.includes("procedure"));
+      if (state === "ai" && id === "sim-lap-chole") {
+        check("W8 lap: with no team name the section is named Anaesthesia and 'team' is in Not recorded", (await page.locator("[data-note-section=team] h3").textContent()) === "Anaesthesia" && (await (await fetch(`${base}/api/note-agent?opnote=1&caseId=${id}`)).json()).note.notRecorded.includes("team"));
+        check("W5 lap: the Lines row of the time line is not drawn again beside the card's line", (await page.locator("[data-history-row=lines]").count()) === 0);
+      }
       if (w === 1600 && lay.fold) {
-        await page.locator("[data-note-fold]").click();
+        if ((await page.locator("[data-note-fold]").innerText()) === "Show whole note") await page.locator("[data-note-fold]").click();
         await page.waitForTimeout(200);
         const opened = await page.locator("[data-op-note] li").count();
         check(`ON6 ${id}: "Show whole note" opens the rest in place`, opened > lay.lines && (await page.locator("[data-note-fold]").innerText()) === "Show less");
@@ -178,6 +224,13 @@ export async function opNoteChecks({ check, base, browser, root, casesDir, lib, 
         await page.getByRole("button", { name: "Case history", exact: true }).click();
         await page.waitForSelector("[data-op-note]", { timeout: 20000 });
         await page.waitForTimeout(500);
+        {
+          const marks = await page.locator("[data-op-note] li").evaluateAll((els) => els.map((el) => ({ t: el.querySelector("span")?.textContent ?? "", m: (el.querySelector("span:last-child")?.textContent ?? "").trim() })));
+          check("W4 one line, one source: the PAC line is marked PAC and holds no heard airway event", marks.filter((x) => /^Anaesthesia plan|airway assessment|^ASA/i.test(x.t)).every((x) => x.m === "PAC" && !/oxygen by mask|intubation/i.test(x.t)) && marks.some((x) => x.m === "PAC"));
+          check("W3 the AI draft of a case with a hospital note holds no line marked OT NOTE and no drain line from the note", marks.every((x) => x.m !== "OT NOTE") && !marks.some((x) => /^Drain:/.test(x.t)));
+          check("W5 the PAC rows of the time line are not drawn again beside the card's PAC line (AI state)", (await page.locator("[data-history-row=pac-main]").count()) === 0 && (await page.locator("[data-history-row=pac-airway]").count()) === 0);
+          check("W8 the chat has no AI draft chip: the card's provenance line is the only label", (await page.locator("[data-source-ai-draft]").count()) === 0);
+        }
         check("ON3 ?note=ai shows the AI draft for a case that has the surgeon's note, with its band and its line", (await page.locator("[data-op-note]").getAttribute("data-note-state")) === "ai" && (await page.locator("[data-op-note]").innerText()).includes(AI_LINE));
       }
     }
@@ -227,4 +280,21 @@ export async function opNoteChecks({ check, base, browser, root, casesDir, lib, 
     check(`ON9 ${id}: the case-end figures are unchanged`, FIGURES[id].every((re) => re.test(text)) && (id !== "track-a" || !/Apgar/.test(text)), text.slice(0, 160));
   }
   await context.close();
+}
+
+/** The reviewer's five room lines, by case id and time: the draft keeps the kind of speech (or does not use the segment). `lib` and the pack folders are read at run time; no transcript text is kept here. */
+export const ROOM_FIXTURES = [
+  { id: "sim-lap-chole", t: 2420000, allowed: ["Planned: "] },
+  { id: "ot3-20261111-case1", t: 184000, allowed: ["Ordered: "] },
+  { id: "ot3-20261111-case1", t: 4937000, allowed: ["Planned: "] },
+  { id: "ot3-20261111-case2", t: 184000, allowed: ["Ordered: "] },
+  { id: "ot3-20261111-case2", t: 10009000, allowed: [] },
+];
+export function roomFixtureChecks({ check, root, casesDir }) {
+  for (const { id, t, allowed } of ROOM_FIXTURES) {
+    const file = existsSync(join(root, "public/cases", id, "derived/ai-op-note.json")) ? join(root, "public/cases", id, "derived/ai-op-note.json") : join(casesDir, id, "derived/ai-op-note.json");
+    if (!existsSync(file)) continue;
+    const near = JSON.parse(readFileSync(file, "utf8")).steps.filter((line) => line.source === "HEARD" && Math.abs(line.t_ms - t) <= 8000);
+    check(`W1 ${id} at ${Math.round(t / 1000)} s: ${allowed.length ? `drawn only as ${allowed.join(" or ")}, or not used` : "not used"}`, near.every((line) => allowed.some((lead) => line.text.startsWith(lead))), near.map((l) => l.text.slice(0, 12)).join("|"));
+  }
 }

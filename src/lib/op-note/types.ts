@@ -3,18 +3,22 @@
 /** signed: the surgeon's signed note (ours, or the hospital's final note). draft: the surgeon's unsigned draft. ai: written by code and the model from what the room recorded. */
 export type NoteState = "signed" | "draft" | "ai";
 /** Where a line comes from. "" is the surgeon's own typed word: no mark. */
-export type NoteMark = "BOOKING" | "ROOM CLOCK" | "RECORD" | "MONITOR" | "HEARD" | "FILM" | "OT NOTE" | "";
+export type NoteMark = "PAC" | "BOOKING" | "ROOM CLOCK" | "RECORD" | "MONITOR" | "HEARD" | "FILM" | "OT NOTE" | "";
 export type SectionKey = "procedure" | "team" | "times" | "findings" | "steps" | "film" | "room" | "blood" | "drains" | "closure" | "postop";
 
 /** `t_ms`: the case time of the line (ms from the room clock t0), null when the line has no time of its own. */
-export type OpLine = { text: string; source: NoteMark; t_ms: number | null };
-export type OpSection = { key: SectionKey; title: string; lines: OpLine[] };
+/** `refs`: ids of the time-line rows or events the line is made from; in the AI state those rows are not drawn twice. */
+export type OpLine = { text: string; source: NoteMark; t_ms: number | null; refs?: string[] };
+/** "form" and "note": a hospital note shown as written (a field of its form, or its raw text). */
+export type OpSection = { key: SectionKey | "form" | "note"; title: string; lines: OpLine[] };
 
 export type OpNote = {
   state: NoteState;
   /** Where the lines come from: our Surgeon note store, the hospital record, or the AI draft file. */
   origin: "store" | "record" | "ai";
   author: string | null;
+  /** The state line at the right of the title, said only as far as the note holds. */
+  stateLine: string;
   /** "11 Nov 2026 21:51": when a signed note was signed, as written. Null otherwise or when no time is held. */
   at: string | null;
   sections: OpSection[];
@@ -53,6 +57,8 @@ export type AiOpNote = {
 export type OpNoteStores = {
   surgeon: SurgeonStore;
   ai: AiOpNote | null;
+  /** The text of the hospital's note as the record holds it (record.raw.ot_note.note). The pack the browser gets has no raw record, so the server reads this one field. */
+  rawNote?: string | null;
   /** The demo option ?note=ai. */
   forceAi?: boolean;
 };

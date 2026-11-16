@@ -5,7 +5,8 @@ import { inputsAt, momentOf } from "@/lib/handover/asof";
 import { entryKey, headOf, totalsAt, words, type Intervention, type InterventionSource } from "@/lib/handover/interventions";
 import { roomClock } from "@/lib/milestones";
 import { afterTheatreMs } from "@/lib/record-v2";
-import { recordDrain, type SavedNote } from "@/lib/risk";
+import { recordDrain, recordRbc, type SavedNote } from "@/lib/risk";
+import { recordV2 } from "@/lib/record-v2";
 import type { NoteMark, OpLine, SectionKey } from "./types";
 
 // The fields code fills: the same function builds them for the AI draft and for the lines every state takes from the room and the facts
@@ -30,39 +31,58 @@ export const roomItems = (pack: CasePack): Intervention[] => (pack.interventions
 /** The case time (ms) the note is read at: the end of the record, after theatre. */
 export const noteNow = (pack: CasePack): number => afterTheatreMs(pack);
 
-export function hardSections(pack: CasePack, context: HardContext = {}): Hard {
+/** The pack without what the hospital's OT note gave it: the note, its raw text, the record fields whose source is the note, the pack's own blood loss and drain when a note exists, the seed lines taken from it. The facts functions then fall to the next source they hold. */
+export function withoutNote(pack: CasePack): CasePack {
+  const record = pack.meta.record ?? null;
+  const hasNote = Boolean(record?.ot_note && Object.keys(record.ot_note).length) || Boolean((record?.raw as { ot_note?: unknown } | null | undefined)?.ot_note);
+  if (!record || !hasNote) return pack;
+  const fromNote = (source: string | null | undefined) => /ot note/i.test(source ?? "");
+  const next = { ...record } as Record<string, unknown>;
+  delete next.ot_note;
+  if (record.raw) { const raw = { ...record.raw }; delete raw.ot_note; next.raw = raw; }
+  if (fromNote(record.ebl_source)) { delete next.ebl_ml; delete next.ebl_source; }
+  if (fromNote(record.rbc_source)) { delete next.rbc_units; delete next.rbc_source; }
+  if (fromNote(record.drain_source)) { delete next.drain; delete next.drain_source; }
+  const meta = { ...pack.meta, record: next, ebl: undefined, drain: undefined } as unknown as CasePack["meta"];
+  const noteSeed = pack.noteSeed ? { ...pack.noteSeed, items: pack.noteSeed.items.filter((item) => item.source !== "ot_note") } : pack.noteSeed;
+  return { ...pack, meta, noteSeed };
+}
+
+const NOT_AN_OPERATION = /monitor export|physio|not in this (?:pack|record)/i;
+
+export function hardSections(full: CasePack, context: HardContext = {}): Hard {
+  const pack = withoutNote(full);
   const now = noteNow(pack);
   const facts = handoverFacts(pack, now, context);
   const moment = momentOf(pack, now);
   const items = roomItems(pack);
   const out: Hard = {};
   const clock = (ms: number) => roomClock(pack, ms) ?? `${Math.round(ms / 60000)} min`;
+  const eventRefs = (item: Intervention) => pack.events.filter((event) => Math.abs(event.t_start - item.t_rel_ms) <= 30000 && (item.name ? event.label.toLowerCase().includes(item.name.toLowerCase()) : event.kind === "anaesthesia")).map((event) => `ev-${event.id}`);
+  const pac = recordV2(pack).pac;
 
-  // ---- Procedure: from the booking ----------------------------------------------------------------------------------
+  // ---- Procedure: from the booking, when it names an operation --------------------------------------------------------
   const booking = (pack.meta.record as { booking?: { procedure?: string } } | null | undefined)?.booking?.procedure ?? pack.meta.procedure ?? pack.manifest.procedure;
-  if (held(booking)) out.procedure = [{ text: cap(booking!.trim().replace(/\s*\n+\s*/g, "; ")), source: "BOOKING", t_ms: null }];
+  if (held(booking) && !NOT_AN_OPERATION.test(booking!)) out.procedure = [{ text: cap(booking!.trim().replace(/\s*\n+\s*/g, "; ")), source: "BOOKING", t_ms: null, refs: ["operation", "operation-name"] }];
 
-  // ---- Team and anaesthesia ------------------------------------------------------------------------------------------
+  // ---- Team and anaesthesia: one line, one source ---------------------------------------------------------------------
   const team: OpLine[] = [];
-  // A team line shows only with real names: roles alone carry no fact.
   const people = (pack.meta.team ?? []).filter((member) => member.name?.trim()).map((member) => `${member.role} ${member.name}`.trim());
   if (people.length) team.push({ text: `Team: ${people.join(", ")}`, source: "BOOKING", t_ms: null });
-  // One line for the anaesthesia (technique or plan, airway events, airway assessment, ASA), one for the position and the lines, one for the drugs.
-  const technique = items.filter((item) => item.group === "technique");
-  const airway = items.filter((item) => item.group === "airway");
-  const anaesthesia = [
-    technique.length ? technique.map(headOf).join("; ") : facts.z2.plan ? `anaesthesia plan: ${facts.z2.plan.replace(/\s*\n+\s*/g, "; ")}` : "",
-    airway.length ? `airway: ${airway.map((item) => `${words(item.entry).toLowerCase()} ${clock(item.t_rel_ms)}`).join(", ")}` : "",
-    facts.z2.airway ? `airway assessment: ${facts.z2.airway}` : "",
-    facts.z2.asa ?? "",
-  ].filter(Boolean);
-  if (anaesthesia.length) team.push({ text: cap(anaesthesia.join("; ")), source: technique.length || airway.length ? markOf([...technique, ...airway]) : "RECORD", t_ms: null });
+  for (const item of items.filter((entry) => entry.group === "technique")) team.push({ text: headOf(item), source: SOURCE_MARK[item.source], t_ms: item.t_rel_ms, refs: eventRefs(item) });
+  const pacParts = [pac?.anaesthesia_plan ? `anaesthesia plan: ${pac.anaesthesia_plan.replace(/\s*\n+\s*/g, "; ")}` : "", pac?.airway ? `airway assessment: ${pac.airway}` : "", pac?.asa != null ? `ASA ${pac.asa}` : ""].filter(Boolean);
+  if (pacParts.length) team.push({ text: cap(pacParts.join("; ")), source: "PAC", t_ms: null, refs: ["pac-main", "pac-airway"] });
+  else if (facts.z2.asa) team.push({ text: facts.z2.asa, source: "RECORD", t_ms: null, refs: ["pac-main"] });
+  for (const item of items.filter((entry) => entry.group === "airway")) team.push({ text: words(item.entry), source: SOURCE_MARK[item.source], t_ms: item.t_rel_ms, refs: eventRefs(item) });
   const totals = totalsAt(items, now);
+  if (totals.position) team.push({ text: `Position ${words(totals.position).toLowerCase()}`, source: "RECORD", t_ms: null });
   const lineItems = items.filter((item) => item.group === "line" && /\bin\b|\bnew iv\b/.test(entryKey(item.entry)));
-  const placed = [totals.position ? `Position ${words(totals.position).toLowerCase()}` : "", ...(facts.z4?.lines ?? [])].filter(Boolean);
-  if (placed.length) team.push({ text: placed.join("; "), source: totals.position || lineItems.length ? "RECORD" : "MONITOR", t_ms: null });
+  if (facts.z4?.lines.length) team.push({ text: facts.z4.lines.join("; "), source: lineItems.length ? "RECORD" : "MONITOR", t_ms: null, refs: ["lines"] });
   const drugs = items.filter((item) => item.group === "drug" && item.name);
-  if (drugs.length) team.push({ text: `Drugs: ${drugs.map((item) => `${item.name} ${item.dose !== undefined ? `${item.dose}${item.unit ? ` ${item.unit}` : ""} ` : ""}${clock(item.t_rel_ms)}`).join("; ")}`.replace(/\s+/g, " "), source: markOf(drugs), t_ms: null });
+  for (const mark of ["RECORD", "HEARD"] as NoteMark[]) {
+    const mine = drugs.filter((item) => SOURCE_MARK[item.source] === mark);
+    if (mine.length) team.push({ text: `Drugs: ${mine.map((item) => `${item.name} ${item.dose !== undefined ? `${item.dose}${item.unit ? ` ${item.unit}` : ""} ` : ""}${clock(item.t_rel_ms)}`).join("; ")}`.replace(/\s+/g, " "), source: mark, t_ms: null, refs: mine.flatMap(eventRefs) });
+  }
   if (team.length) out.team = team;
 
   // ---- Times: the room clock ---------------------------------------------------------------------------------------
@@ -78,31 +98,36 @@ export function hardSections(pack: CasePack, context: HardContext = {}): Hard {
   }
   if (times.length) out.times = times;
 
-  // ---- Blood loss and fluids: the Handover facts, one source ---------------------------------------------------------
+  // ---- Blood loss and fluids: the Handover facts without the hospital note; each line carries the true source -------
   const blood: OpLine[] = [];
-  const { inputs } = inputsAt(pack, now, { saved: moment.ended ? context.saved : null, cvp: context.cvp });
-  const eblMark: NoteMark = inputs.ebl ? (inputs.ebl.source === "ot_note" || inputs.ebl.source === "surgeon_note" ? "OT NOTE" : inputs.ebl.source === "heard" ? "HEARD" : "RECORD") : "RECORD";
-  const rows = givenAt(pack, facts, now).rows;
+  const { inputs } = inputsAt(pack, now, { saved: null, cvp: context.cvp });
+  const before = inputsAt(full, now, { saved: null, cvp: context.cvp }).inputs;
+  const eblMark: NoteMark | null = inputs.ebl ? ({ heard: "HEARD", pac: "PAC", anaesthesia: "RECORD" } as Record<string, NoteMark>)[inputs.ebl.source] ?? null : null;
+  const rbc = recordRbc(pack);
   const groupMark = (group: string) => { const mine = items.filter((item) => item.group === group); return mine.length ? markOf(mine) : "RECORD"; };
-  for (const row of rows) {
-    const mark: NoteMark = row.id === "blood-loss" ? eblMark : row.id === "blood" ? (pack.meta.record?.rbc_units != null && moment.ended ? "OT NOTE" : "HEARD") : row.id === "crystalloid" || row.id === "colloid" ? groupMark("fluid") : row.id === "urine" ? groupMark("loss") : row.id === "vasopressor" ? groupMark("drug") : row.id === "plasma" || row.id === "platelets" ? groupMark("blood") : "RECORD";
-    blood.push({ text: `${row.label} ${row.value}`, source: mark, t_ms: null });
+  for (const row of givenAt(pack, facts, now).rows) {
+    if (row.id === "blood-loss") { if (eblMark) blood.push({ text: `${row.label} ${row.value}`, source: eblMark, t_ms: null, refs: before.ebl?.source === inputs.ebl?.source ? ["ebl"] : [] }); continue; }
+    const mark: NoteMark = row.id === "blood" ? (rbc ? "PAC" : "HEARD") : row.id === "crystalloid" || row.id === "colloid" ? groupMark("fluid") : row.id === "urine" ? groupMark("loss") : row.id === "vasopressor" ? groupMark("drug") : row.id === "plasma" || row.id === "platelets" ? groupMark("blood") : "RECORD";
+    blood.push({ text: `${row.label} ${row.value}`, source: mark, t_ms: null, refs: row.id === "blood" && !recordRbc(full) === !rbc ? ["rbc"] : [] });
   }
   if (blood.length) out.blood = blood;
 
-  // ---- Drains: the pack's own drain line ----------------------------------------------------------------------------
+  // ---- Drains: the pack's own drain line, never the note's ---------------------------------------------------------
   const drain = recordDrain(pack) ?? held(pack.meta.drain);
-  if (drain) out.drains = [{ text: `Drain: ${drain}`, source: "RECORD", t_ms: null }];
+  if (drain) out.drains = [{ text: `Drain: ${drain}`, source: "RECORD", t_ms: null, refs: recordDrain(full) === recordDrain(pack) ? ["drain"] : [] }];
   return out;
 }
 
 /** The sheet items of the AI draft that nothing gave. Specimen and counts have no source in a pack. `lines` are the sections as drawn. */
 export function notRecordedOf(sections: Partial<Record<SectionKey, OpLine[]>>): string[] {
   const none: string[] = [];
+  if (!sections.procedure?.length) none.push("procedure");
   if (!sections.team?.some((line) => line.source === "BOOKING")) none.push("team");
   if (!sections.findings?.length) none.push("findings");
   if (!sections.film?.length) none.push("operative steps");
   if (!sections.drains?.length) none.push("drains");
+  if (!sections.blood?.some((line) => /^Blood loss/.test(line.text))) none.push("blood loss");
+  if (!sections.blood?.some((line) => /^Red cells/.test(line.text))) none.push("red cells");
   none.push("specimen", "counts");
   if (!sections.closure?.length) none.push("closure");
   if (!sections.postop?.length) none.push("post-operative orders");

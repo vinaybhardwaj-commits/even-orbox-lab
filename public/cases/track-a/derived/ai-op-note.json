@@ -1,6 +1,6 @@
 {
  "version": 1,
- "built_at": "2026-11-16T07:39:35.134Z",
+ "built_at": "2026-11-16T08:43:39.107Z",
  "model": null,
  "steps_by": "none",
  "steps": [],
@@ -9,40 +9,40 @@
   "film": 0,
   "heard": 0,
   "clock": 0,
-  "booking": 1,
-  "record": 4,
+  "booking": 0,
+  "record": 5,
   "monitor": 2
  },
  "sections": [
   {
-   "key": "procedure",
-   "title": "Procedure",
-   "lines": [
-    {
-     "text": "Physio-only monitor export",
-     "source": "BOOKING",
-     "t_ms": null
-    }
-   ]
-  },
-  {
    "key": "team",
-   "title": "Team and anaesthesia",
+   "title": "Anaesthesia",
    "lines": [
     {
-     "text": "General anaesthesia; airway: extubation 09:40",
+     "text": "General anaesthesia",
      "source": "RECORD",
-     "t_ms": null
+     "t_ms": 0,
+     "refs": []
+    },
+    {
+     "text": "Extubation",
+     "source": "RECORD",
+     "t_ms": 5280000,
+     "refs": []
     },
     {
      "text": "Arterial line",
      "source": "MONITOR",
-     "t_ms": null
+     "t_ms": null,
+     "refs": [
+      "lines"
+     ]
     },
     {
      "text": "Drugs: atracurium 10 mg 09:02; fentanyl 50 mcg 09:22; ondansetron 4 mg 09:27; neostigmine 2.5 mg 09:38; glycopyrrolate 0.4 mg 09:38",
      "source": "RECORD",
-     "t_ms": null
+     "t_ms": null,
+     "refs": []
     }
    ]
   },
@@ -64,21 +64,26 @@
     {
      "text": "Crystalloid 1000 mL",
      "source": "RECORD",
-     "t_ms": null
+     "t_ms": null,
+     "refs": []
     },
     {
      "text": "Urine 70 mL",
      "source": "RECORD",
-     "t_ms": null
+     "t_ms": null,
+     "refs": []
     }
    ]
   }
  ],
  "not_recorded": [
+  "procedure",
   "team",
   "findings",
   "operative steps",
   "drains",
+  "blood loss",
+  "red cells",
   "specimen",
   "counts",
   "closure",

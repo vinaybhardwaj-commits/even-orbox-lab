@@ -77,7 +77,7 @@ async function callModel(system, prompt) {
 export function parseSteps(text) {
   const found = /\[[\s\S]*\]/.exec(text);
   if (!found) return null;
-  try { const value = JSON.parse(found[0]); return Array.isArray(value) ? value.filter((item) => item && typeof item === "object").map((item) => ({ ref: String(item.ref ?? ""), text: String(item.text ?? "") })) : null; } catch { return null; }
+  try { const value = JSON.parse(found[0]); return Array.isArray(value) ? value.filter((item) => item && typeof item === "object").map((item) => ({ ref: String(item.ref ?? ""), kind: item.kind === undefined ? undefined : String(item.kind), text: String(item.text ?? "") })) : null; } catch { return null; }
 }
 
 const LIVE = /orbox-private-cases/;
@@ -102,15 +102,21 @@ export async function buildOne(lib, packDir, options = {}) {
   let served = null;
   if (gathered.inputs.length) {
     // Fallback and default: the input lines themselves. The model's lines replace them only when the guard passes.
-    steps = lib.guard.inputLines(gathered.inputs);
+    steps = lib.guard.inputLines(gathered.inputs.filter((input) => input.source === "FILM"));
     stepsBy = "captions";
     if (!options.noModel) {
-      const { system, prompt } = lib.request.buildStepsRequest(gathered.inputs);
-      const reply = await callModel(system, prompt);
-      served = reply.served;
-      const parsed = parseSteps(reply.text);
-      const verdict = parsed ? lib.guard.checkSteps(parsed, gathered.inputs) : { ok: false, reason: "empty", detail: "the reply held no list" };
-      if (verdict.ok) { steps = verdict.lines; stepsBy = "model"; } else refusal = `${verdict.reason}: ${verdict.detail}`;
+      // Two tries: the second names the reason of the refusal. A reply the guard refuses whole is never shown.
+      let why;
+      for (let attempt = 0; attempt < 3; attempt += 1) {
+        const { system, prompt } = lib.request.buildStepsRequest(gathered.inputs, why);
+        const reply = await callModel(system, prompt);
+        served = reply.served;
+        const parsed = parseSteps(reply.text);
+        const verdict = parsed ? lib.guard.checkSteps(parsed, gathered.inputs) : { ok: false, reason: "empty", detail: "the reply held no list" };
+        if (verdict.ok) { steps = verdict.lines; stepsBy = "model"; refusal = attempt ? `passed on try ${attempt + 1} after: ${refusal}` : null; break; }
+        refusal = `${verdict.reason}: ${verdict.detail}`;
+        why = refusal;
+      }
     }
   }
   const file = { version: 1, built_at: new Date().toISOString(), model: served, steps_by: stepsBy, steps, left_out: gathered.leftOut, counts: {}, sections: [], not_recorded: [], refusal, inputs: { film: gathered.filmCount, heard: gathered.heardCount, not_film_claims: gathered.skipped, claims_file: claims ? true : false } };

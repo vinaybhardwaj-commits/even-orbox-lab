@@ -27,6 +27,20 @@ export async function readAiFile(caseId: string): Promise<AiOpNote | null> {
   return null;
 }
 
+/** The text of the hospital's operative note as the record holds it: the one field of the raw record the card shows. Null when the record has none. */
+async function readRawNote(caseId: string): Promise<string | null> {
+  if (!SAFE.test(caseId)) return null;
+  const bases = [join(process.cwd(), "public", "cases", caseId), await privateCaseBase(caseId)].filter((base): base is string => Boolean(base));
+  for (const base of bases) {
+    try {
+      const meta = JSON.parse(await readFile(join(base, "meta.json"), "utf8")) as { record?: { raw?: { ot_note?: { note?: unknown } } } };
+      const note = meta.record?.raw?.ot_note?.note;
+      if (typeof note === "string" && note.trim()) return note;
+    } catch { /* not there */ }
+  }
+  return null;
+}
+
 /** What the Surgeon note store holds for the case, as the note needs it. Null when the case has no note sheet or no note was started. */
 async function readStore(caseId: string, sessionId: string): Promise<SurgeonStore> {
   const context = await readNoteContext(caseId).catch(() => null);
@@ -49,6 +63,6 @@ async function readStore(caseId: string, sessionId: string): Promise<SurgeonStor
 export async function opNoteFor(caseId: string, sessionId: string, forceAi: boolean): Promise<OpNote | null> {
   const pack = await readCase(caseId).catch(() => null);
   if (!pack) return null;
-  const [surgeon, ai] = await Promise.all([readStore(caseId, sessionId), readAiFile(caseId)]);
-  return operativeNoteFor(pack, { surgeon, ai, forceAi });
+  const [surgeon, ai, rawNote] = await Promise.all([readStore(caseId, sessionId), readAiFile(caseId), readRawNote(caseId)]);
+  return operativeNoteFor(pack, { surgeon, ai, forceAi, rawNote });
 }

@@ -28,11 +28,6 @@ export function useOperativeNote(pack: CasePack): OpNote | null {
   return seen && seen.forCase === caseId && seen.ai === ai ? seen.note : null;
 }
 
-const STATE_LINE = (note: OpNote): string =>
-  note.state === "signed" ? ["Signed", note.author, note.at].filter(Boolean).join(" · ")
-  : note.state === "draft" ? `Draft by ${note.author ?? "the surgeon"} · not signed`
-  : AI_STATE_LINE;
-
 const plain = (text: string) => text.toLowerCase().replace(/[.!?;\s]+$/g, "").replace(/\s+/g, " ").trim();
 
 type Shown = { key: string; line: OpLine; pointer?: boolean };
@@ -45,7 +40,7 @@ export function noteBlocks(note: OpNote, orders: string[][], open: boolean): { b
     const lines: Shown[] = [];
     let pointed = false;
     section.lines.forEach((line, index) => {
-      if (section.key === "postop" && written.has(plain(line.text))) {
+      if ((section.key === "postop" || section.key === "note") && written.has(plain(line.text))) {
         if (!pointed) { lines.push({ key: `${section.key}-pointer`, line: { text: POINTER, source: line.source, t_ms: null }, pointer: true }); pointed = true; }
         return;
       }
@@ -70,7 +65,7 @@ export function noteBlocks(note: OpNote, orders: string[][], open: boolean): { b
   return { blocks: cut, total, shown: cut.reduce((sum, block) => sum + block.lines.length, 0) };
 }
 
-const MARK_TITLE: Record<NoteMark, string> = { BOOKING: "The booking", "ROOM CLOCK": "The room clock", RECORD: "The record", MONITOR: "The monitor", HEARD: "Heard in the room", FILM: "Seen on the film", "OT NOTE": "The hospital OT note", "": "" };
+const MARK_TITLE: Record<NoteMark, string> = { PAC: "The pre-anaesthesia check", BOOKING: "The booking", "ROOM CLOCK": "The room clock", RECORD: "The record", MONITOR: "The monitor", HEARD: "Heard in the room", FILM: "Seen on the film", "OT NOTE": "The hospital OT note", "": "" };
 
 export function OpNoteCard({ pack, note, orders, onSeek }: { pack: CasePack; note: OpNote; orders: string[][]; onSeek?: (ms: number) => void }) {
   const [open, setOpen] = useState(false);
@@ -82,7 +77,7 @@ export function OpNoteCard({ pack, note, orders, onSeek }: { pack: CasePack; not
     <section data-op-note data-note-state={note.state} data-note-origin={note.origin} className={`relative border border-zinc-300 ${ai ? "border-l-4 border-l-amber-500 bg-amber-50" : "bg-white"}`}>
       <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 border-b border-zinc-200 px-5 py-2.5">
         <h2 className="font-mono text-[10px] font-bold uppercase tracking-[0.2em] text-zinc-500">Operative note</h2>
-        <p data-note-state-line className={`text-xs ${ai ? "font-semibold text-amber-900" : "text-zinc-600"}`}>{STATE_LINE(note)}</p>
+        <p data-note-state-line className={`text-xs ${ai ? "font-semibold text-amber-900" : "text-zinc-600"}`}>{note.stateLine}</p>
       </div>
       <div className="px-5 py-3">
         {blocks.map(({ section, lines }) => (
