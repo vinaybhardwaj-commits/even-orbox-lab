@@ -8,7 +8,7 @@
 //       route pool uses LLM_POOL_URL and LLM_POOL_TOKEN_FILE (the token is read here and never printed). Alias qwen-vl, not served yet.
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { closeSync, copyFileSync, openSync, readSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -28,7 +28,7 @@ const MAX_BODY_BYTES = 2_400_000; // raw jpeg bytes per request; base64 makes it
 const args = process.argv.slice(2);
 const flag = (n, d) => { const i = args.indexOf(n); return i >= 0 ? args[i + 1] : d; };
 const has = (n) => args.includes(n);
-const valueFlags = new Set(["--media-dir", "--tape", "--out", "--model", "--route", "--fps", "--max-frames", "--frame-w", "--only", "--tag", "--stub"]);
+const valueFlags = new Set(["--media-dir", "--tape", "--out", "--model", "--route", "--fps", "--max-frames", "--frame-w", "--only", "--tag", "--stub", "--temp"]);
 const packDir = args.find((a, i) => !a.startsWith("--") && !valueFlags.has(args[i - 1]));
 if (!packDir) { console.error("usage: build-captions.mjs <packDir> [options]; see the header of this file"); process.exit(2); }
 
@@ -40,6 +40,7 @@ const FRAME_W = Number(flag("--frame-w", "640"));
 const ONLY = flag("--only", null);
 const TAG = flag("--tag", new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19));
 const STUB = flag("--stub", null);
+const TEMP = Number(flag("--temp", "0.2"));
 const WITH_HISTORY = !has("--no-history");
 const WITH_CLAIMS = !has("--no-claims");
 const DRY = has("--dry");
@@ -49,7 +50,7 @@ const RAW = join(STAGING, "raw", TAG);
 // ---- transport: one function, one switch ---------------------------------------------------------
 async function callModel({ system, content, maxTokens }) {
   if (ROUTE === "bedrock") {
-    const input = JSON.stringify({ model_id: MODEL, region: "ap-south-1", profile: "bedrock", system, max_tokens: maxTokens, temperature: 0.2, content });
+    const input = JSON.stringify({ model_id: MODEL, region: "ap-south-1", profile: "bedrock", system, max_tokens: maxTokens, temperature: TEMP, content });
     for (let attempt = 0; ; attempt++) {
       const p = spawnSync(PY, [join(HERE, "bedrock_converse.py")], { input, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
       let r;
@@ -71,7 +72,7 @@ async function callModel({ system, content, maxTokens }) {
     const res = await fetch(`${base}/chat/completions`, {
       method: "POST",
       headers: { "content-type": "application/json", authorization: `Bearer ${token}`, "x-llm-pool-caller": "orbox-captions-build" },
-      body: JSON.stringify({ model: MODEL, max_tokens: maxTokens, temperature: 0.2, messages: [{ role: "system", content: system }, { role: "user", content: parts }] }),
+      body: JSON.stringify({ model: MODEL, max_tokens: maxTokens, temperature: TEMP, messages: [{ role: "system", content: system }, { role: "user", content: parts }] }),
     });
     if (!res.ok) { const e = new Error(`pool ${res.status} ${(await res.text()).slice(0, 300)}`); e.code = `pool_${res.status}`; throw e; }
     const d = await res.json();
@@ -88,7 +89,11 @@ function ledgerAdd(usd) { writeFileSync(ledgerFile, JSON.stringify({ usd: ledger
 
 // ---- media -------------------------------------------------------------------------------------
 const seconds = (file) => Number(execFileSync("ffprobe", ["-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", file]).toString().trim());
-const sha256 = (file) => createHash("sha256").update(readFileSync(file)).digest("hex");
+const sha256 = (file) => { // streamed: the tape is over 2 GiB
+  const h = createHash("sha256"), fd = openSync(file, "r"), buf = Buffer.alloc(1 << 22);
+  try { for (let n; (n = readSync(fd, buf, 0, buf.length, null)) > 0;) h.update(buf.subarray(0, n)); } finally { closeSync(fd); }
+  return h.digest("hex");
+};
 
 /** Splits frames [{t, bytes}] into windows by frame count and by request size. */
 function windowsOf(frames) {
@@ -111,7 +116,7 @@ if (!inputs.length) { console.error("no film in", flag("--tape") ?? mediaDir); p
 
 mkdirSync(RAW, { recursive: true });
 mkdirSync(join(OUT, "derived"), { recursive: true });
-const usage = { model: MODEL, route: ROUTE, region: ROUTE === "bedrock" ? "ap-south-1" : null, price_usd_per_token: PRICE, fps: FPS, max_frames: MAX_FRAMES, frame_width_px: FRAME_W, with_history: WITH_HISTORY, stub_override: STUB, tag: TAG, date: new Date().toISOString(), calls: [] };
+const usage = { model: MODEL, route: ROUTE, region: ROUTE === "bedrock" ? "ap-south-1" : null, price_usd_per_token: PRICE, fps: FPS, max_frames: MAX_FRAMES, frame_width_px: FRAME_W, temperature: TEMP, with_history: WITH_HISTORY, stub_override: STUB, tag: TAG, date: new Date().toISOString(), calls: [] };
 const track = { caseId: facts.caseId, source: "qwen3-vl film read (frames, no note)", model: MODEL, clips: [] };
 const claims = [];
 const sections = [];
