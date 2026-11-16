@@ -8,12 +8,12 @@
 //       route pool uses LLM_POOL_URL and LLM_POOL_TOKEN_FILE (the token is read here and never printed). Alias qwen-vl, not served yet.
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { closeSync, copyFileSync, openSync, readSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { appendFileSync, closeSync, copyFileSync, openSync, readSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { validateTrack } from "./check-captions.mjs";
-import { beatsToClaims, buildRequest, loadPackFacts, parseJson, parseSections, shiftAndClamp } from "./caption-method.mjs";
+import { beatsToClaims, buildCuesFromListRequest, buildListRequest, buildRequest, buildSeptA3Request, loadPackFacts, parseJson, parseSections, shiftAndClamp } from "./caption-method.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 export const DEFAULT_MODEL = "qwen.qwen3-vl-235b-a22b";
@@ -28,7 +28,7 @@ const MAX_BODY_BYTES = 2_400_000; // raw jpeg bytes per request; base64 makes it
 const args = process.argv.slice(2);
 const flag = (n, d) => { const i = args.indexOf(n); return i >= 0 ? args[i + 1] : d; };
 const has = (n) => args.includes(n);
-const valueFlags = new Set(["--media-dir", "--tape", "--out", "--model", "--route", "--fps", "--max-frames", "--frame-w", "--only", "--tag", "--stub", "--temp"]);
+const valueFlags = new Set(["--media-dir", "--tape", "--out", "--model", "--route", "--fps", "--max-frames", "--frame-w", "--only", "--tag", "--stub", "--temp", "--variant", "--head"]);
 const packDir = args.find((a, i) => !a.startsWith("--") && !valueFlags.has(args[i - 1]));
 if (!packDir) { console.error("usage: build-captions.mjs <packDir> [options]; see the header of this file"); process.exit(2); }
 
@@ -41,6 +41,8 @@ const ONLY = flag("--only", null);
 const TAG = flag("--tag", new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19));
 const STUB = flag("--stub", null);
 const TEMP = Number(flag("--temp", "0.2"));
+const VARIANT = Object.fromEntries((flag("--variant", "") || "").split(",").filter(Boolean).map((v) => [v, true])); // v1 v2 v3 v8 x1
+const HEAD = flag("--head", null) ? Number(flag("--head")) : null; // use only the first N seconds of each clip
 const WITH_HISTORY = !has("--no-history");
 const WITH_CLAIMS = !has("--no-claims");
 const DRY = has("--dry");
@@ -83,9 +85,14 @@ async function callModel({ system, content, maxTokens }) {
 
 // ---- spend ledger ------------------------------------------------------------------------------
 mkdirSync(STAGING, { recursive: true });
-const ledgerFile = join(STAGING, "ledger.json");
-const ledgerRead = () => (existsSync(ledgerFile) ? JSON.parse(readFileSync(ledgerFile, "utf8")).usd : 0);
-function ledgerAdd(usd) { writeFileSync(ledgerFile, JSON.stringify({ usd: ledgerRead() + usd, cap_usd: CAP_USD, updated: new Date().toISOString() })); }
+const ledgerFile = join(STAGING, "ledger.json"); // base: spend before the append-only log started
+const ledgerLog = join(STAGING, "ledger.jsonl"); // one line per call; parallel runs cannot overwrite each other
+const ledgerRead = () => {
+  const base = existsSync(ledgerFile) ? JSON.parse(readFileSync(ledgerFile, "utf8")).usd : 0;
+  const log = existsSync(ledgerLog) ? readFileSync(ledgerLog, "utf8").split("\n").filter(Boolean).reduce((n, l) => n + JSON.parse(l).usd, 0) : 0;
+  return base + log;
+};
+function ledgerAdd(usd) { appendFileSync(ledgerLog, JSON.stringify({ usd, tag: TAG, at: new Date().toISOString() }) + "\n"); }
 
 // ---- media -------------------------------------------------------------------------------------
 const seconds = (file) => Number(execFileSync("ffprobe", ["-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", file]).toString().trim());
@@ -116,7 +123,7 @@ if (!inputs.length) { console.error("no film in", flag("--tape") ?? mediaDir); p
 
 mkdirSync(RAW, { recursive: true });
 mkdirSync(join(OUT, "derived"), { recursive: true });
-const usage = { model: MODEL, route: ROUTE, region: ROUTE === "bedrock" ? "ap-south-1" : null, price_usd_per_token: PRICE, fps: FPS, max_frames: MAX_FRAMES, frame_width_px: FRAME_W, temperature: TEMP, with_history: WITH_HISTORY, stub_override: STUB, tag: TAG, date: new Date().toISOString(), calls: [] };
+const usage = { model: MODEL, route: ROUTE, region: ROUTE === "bedrock" ? "ap-south-1" : null, price_usd_per_token: PRICE, fps: FPS, max_frames: MAX_FRAMES, frame_width_px: FRAME_W, temperature: TEMP, with_history: WITH_HISTORY, variant: Object.keys(VARIANT), head_s: HEAD, stub_override: STUB, tag: TAG, date: new Date().toISOString(), calls: [] };
 const track = { caseId: facts.caseId, source: "qwen3-vl film read (frames, no note)", model: MODEL, clips: [] };
 const claims = [];
 const sections = [];
@@ -124,12 +131,12 @@ const durations = {};
 
 for (const clip of inputs) {
   if (ONLY && clip.id !== ONLY && clip.name !== ONLY) continue;
-  const dur = seconds(clip.file);
+  const dur = HEAD ? Math.min(HEAD, seconds(clip.file)) : seconds(clip.file);
   durations[clip.id] = dur;
   const mediaSha = sha256(clip.file);
   const tmp = mkdtempSync(join(tmpdir(), "captions-qwen-"));
   try {
-    execFileSync("ffmpeg", ["-v", "error", "-i", clip.file, "-vf", `fps=${FPS},scale=${FRAME_W}:-2`, "-q:v", "4", join(tmp, "f%05d.jpg")], { maxBuffer: 1 << 26 });
+    execFileSync("ffmpeg", ["-v", "error", ...(HEAD ? ["-t", String(HEAD)] : []), "-i", clip.file, "-vf", `fps=${FPS},scale=${FRAME_W}:-2`, "-q:v", "4", join(tmp, "f%05d.jpg")], { maxBuffer: 1 << 26 });
     const files = readdirSync(tmp).filter((f) => f.endsWith(".jpg")).sort();
     const frames = files.map((f, i) => ({ t: i / FPS, path: join(tmp, f), bytes: statSync(join(tmp, f)).size }));
     const wins = windowsOf(frames);
@@ -142,33 +149,50 @@ for (const clip of inputs) {
       const wEnd = Math.min(dur, k + 1 < wins.length ? wins[k + 1].start : dur);
       const labelled = w.map((f) => ({ t: Number.isInteger(f.t - wStart) ? f.t - wStart : Number((f.t - wStart).toFixed(1)), b64: readFileSync(f.path).toString("base64") }));
       const part = wins.length > 1 ? `Part ${k + 1} of ${wins.length} of one clip; write cues for this window only.` : "";
-      for (const pass of WITH_CLAIMS ? ["captions", "claims"] : ["captions"]) {
-        const req = buildRequest({ facts, pass, frames: labelled, windowSeconds: wEnd - wStart, partLabel: part, stubOverride: STUB, withHistory: WITH_HISTORY });
-        if (DRY) { console.log(`${clip.id} w${k} ${pass}: ${req.content.length} blocks (dry)`); continue; }
+      // one model call with its ledger, raw file and usage line
+      const call = async (label, req, maxTokens) => {
         if (ledgerRead() >= STOP_AT_USD) { console.error(`spend ${ledgerRead().toFixed(2)} USD reached the stop line ${STOP_AT_USD}`); process.exit(3); }
         let r;
-        try { r = await callModel({ system: req.system, content: req.content, maxTokens: pass === "claims" ? 3000 : 3500 }); }
+        try { r = await callModel({ system: req.system, content: req.content, maxTokens }); }
         catch (e) {
-          writeFileSync(join(RAW, `${clip.id}-w${k}-${pass}.error.txt`), `${e.code ?? "error"}\n${e.message}\n`);
-          console.error(`STOP ${clip.id} window ${k} ${pass}: ${e.message}`);
+          writeFileSync(join(RAW, `${clip.id}-w${k}-${label}.error.txt`), `${e.code ?? "error"}\n${e.message}\n`);
+          console.error(`STOP ${clip.id} window ${k} ${label}: ${e.message}`);
           writeFileSync(join(RAW, "STOPPED.txt"), `${e.code ?? "error"}\n${e.message}\n`);
           process.exit(4);
         }
         const usd = r.inTok * PRICE.in + r.outTok * PRICE.out;
         ledgerAdd(usd);
-        const rawName = `${clip.id}-w${k}-${pass}.txt`;
+        const rawName = `${clip.id}-w${k}-${label}.txt`;
         writeFileSync(join(RAW, rawName), r.text);
-        usage.calls.push({ clip: clip.id, window: k, pass, window_start_s: wStart, window_end_s: wEnd, frames: labelled.length, input_tokens: r.inTok, output_tokens: r.outTok, reasoning_tokens: r.reasonTok, usd_estimate: Number(usd.toFixed(5)), latency_ms: r.latencyMs, stop_reason: r.stop, media_sha256: mediaSha, raw_output: rawName });
-        if (pass === "captions") {
+        usage.calls.push({ clip: clip.id, window: k, pass: label, window_start_s: wStart, window_end_s: wEnd, frames: labelled.length, input_tokens: r.inTok, output_tokens: r.outTok, reasoning_tokens: r.reasonTok, usd_estimate: Number(usd.toFixed(5)), latency_ms: r.latencyMs, stop_reason: r.stop, media_sha256: mediaSha, raw_output: rawName });
+        return r;
+      };
+      const wsec = wEnd - wStart;
+      const addCues = (j) => { if (j.stub_mismatch) mismatch.push({ window: k, text: String(j.stub_mismatch) }); cues.push(...shiftAndClamp(j.cues, wStart, wEnd).cues); };
+      if (DRY) { const q = buildRequest({ facts, pass: "captions", frames: labelled, windowSeconds: wsec, partLabel: part, stubOverride: STUB, withHistory: WITH_HISTORY, variant: VARIANT }); console.log(`${clip.id} w${k}: ${q.content.length} blocks (dry)`); continue; }
+      if (VARIANT.v8) { // September A3, word for word; the beats become the cues
+        const r = await call("v8", buildSeptA3Request({ frames: labelled }), 3500);
+        const { beats } = parseSections(r.text);
+        addCues({ cues: beats.map((b) => ({ t_start_s: b.s, t_end_s: b.e, text: b.text })) });
+      } else if (VARIANT.v1) { // two passes: list what is visible, then write cues from the list
+        const l1 = await call("v1-list", buildListRequest({ facts, frames: labelled, windowSeconds: wsec, partLabel: part }), 3500);
+        const list = parseJson(l1.text);
+        if (!list) { console.error(`${clip.id} w${k}: list reply was not JSON (raw kept)`); }
+        else {
+          const r = await call("v1-cues", buildCuesFromListRequest({ facts, list, windowSeconds: wsec, stubOverride: STUB, withHistory: WITH_HISTORY, variant: VARIANT }), 3500);
           const j = parseJson(r.text);
-          if (!j) { console.error(`${clip.id} w${k}: reply was not JSON (raw kept)`); continue; }
-          if (j.stub_mismatch) mismatch.push({ window: k, text: String(j.stub_mismatch) });
-          cues.push(...shiftAndClamp(j.cues, wStart, wEnd).cues);
-        } else {
-          const { sections: sec, beats } = parseSections(r.text);
-          sections.push({ clip: clip.id, window: k, window_start_s: wStart, window_end_s: wEnd, sections: sec });
-          claims.push(...beatsToClaims(beats, wStart, wEnd, clip.id, claims.filter((c) => c.claim_id.startsWith(clip.id + "-")).length));
+          if (j) addCues(j); else console.error(`${clip.id} w${k}: cue reply was not JSON (raw kept)`);
         }
+      } else {
+        const r = await call("captions", buildRequest({ facts, pass: "captions", frames: labelled, windowSeconds: wsec, partLabel: part, stubOverride: STUB, withHistory: WITH_HISTORY, variant: VARIANT }), 3500);
+        const j = parseJson(r.text);
+        if (j) addCues(j); else console.error(`${clip.id} w${k}: reply was not JSON (raw kept)`);
+      }
+      if (WITH_CLAIMS) {
+        const r = await call("claims", buildRequest({ facts, pass: "claims", frames: labelled, windowSeconds: wsec, partLabel: part, stubOverride: STUB, withHistory: WITH_HISTORY }), 3000);
+        const { sections: sec, beats } = parseSections(r.text);
+        sections.push({ clip: clip.id, window: k, window_start_s: wStart, window_end_s: wEnd, sections: sec });
+        claims.push(...beatsToClaims(beats, wStart, wEnd, clip.id, claims.filter((c) => c.claim_id.startsWith(clip.id + "-")).length));
       }
     }
     if (DRY) continue;

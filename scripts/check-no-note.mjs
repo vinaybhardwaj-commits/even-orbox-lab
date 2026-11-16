@@ -6,7 +6,7 @@ import { cpSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { buildRequest, historyText, loadPackFacts } from "./caption-method.mjs";
+import { buildCuesFromListRequest, buildListRequest, buildRequest, buildSeptA3Request, historyText, loadPackFacts } from "./caption-method.mjs";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const MARKER = "NOTEMARK-7f3a91";
@@ -36,10 +36,15 @@ try {
   const h = historyText(facts);
   ok(h.includes("Hypertension") && h.includes("Amlodipine") && h.includes("Age 61, sex female"), "history block holds the pre-anaesthetic facts");
   ok(!/diagnosis: [^n]/i.test(h), "history block states no diagnosis the pack does not hold");
-  // no note parameter on the builder
+  // no note parameter on any request builder
   const src = readFileSync(join(HERE, "caption-method.mjs"), "utf8");
-  const sig = src.match(/export function buildRequest\(\{([^}]*)\}\)/)?.[1] ?? "";
-  ok(sig && !/note/i.test(sig), `buildRequest parameters hold no note field (${sig.trim().replace(/\s+/g, " ")})`);
+  const sigs = [...src.matchAll(/export function (build\w*Request)\(\{([\s\S]*?)\}\) \{/g)].map((m) => [m[1], m[2].replace(/\s+/g, " ").trim()]);
+  ok(sigs.length >= 4, `found ${sigs.length} request builders: ${sigs.map((x) => x[0]).join(", ")}`);
+  for (const [name, sig] of sigs) ok(!/note/i.test(sig), `${name} parameters hold no note field (${sig})`);
+  // the round 2 builders, run on the marker pack
+  const list = { groups: [{ t_start_s: 0, t_end_s: 5, tools: ["rod"], tissue: "red", camera: "inside the body", changed: "none" }] };
+  const reqs = [buildListRequest({ facts, frames, windowSeconds: 4, partLabel: "" }), buildCuesFromListRequest({ facts, list, windowSeconds: 4, variant: { v2: true, v3: true, x1: true } }), buildSeptA3Request({ frames }), buildRequest({ facts, pass: "captions", frames, windowSeconds: 4, variant: { v2: true, v3: true, x1: true } })];
+  ok(reqs.every((r) => !JSON.stringify(r).includes(MARKER)), "round 2 builders (V1 list, V1 cues, V8, V2+V3+X1): no marker");
   const reads = [...src.matchAll(/join\(packDir,\s*"([^"]+)"\)/g)].map((m) => m[1]);
   ok(reads.every((r) => ["meta.json", "manifest.json"].includes(r)), `pack files the facts loader reads: ${reads.join(", ")}`);
 } finally { rmSync(tmp, { recursive: true, force: true }); }

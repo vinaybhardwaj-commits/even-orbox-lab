@@ -98,10 +98,84 @@ export function historyText(f) {
   return `Patient history (pre-operative, background only, not seen on film): ${bits.join(" ")}`;
 }
 
+// ---- round 2 variants (each is one change to the A2 system prompt or to the call flow) ----------------
+const RHYTHM_LINE = "- Caption form: 10 to 12 words per cue (count them; never fewer than 9), present tense, plain words, one cue every 3 to 8 seconds while a picture shows. For a black, covered or out-of-body picture write no cue for it.";
+const V2_LINE = "- Write a cue only when the picture changes: a new tool, a new action, new tissue, or a change of camera state. There is no fixed rhythm. Say nothing rather than guess. A gap of up to 20 seconds between cues is fine. 10 to 12 words per cue (count them; never fewer than 9), present tense, plain words.";
+const V3_LINES = [
+  "- Name a tool only by what you see: rod, grasper with jaws, hook, tube, needle with thread, suction tube. Write clip, clip applier, scissors or cautery only when that tool's working end is visible in a frame of the cue's seconds. If it is not visible, name it by its look instead.",
+];
+const X1_LINES = [
+  "- Camera state matters. When the picture is blurred, or shows the port or the outside of the body, write a cue that says so (for example: Camera is outside the body; the view is blurred). Do not describe tissue in those seconds.",
+];
+export function systemFor(pass, variant = {}) {
+  if (pass === "claims") return SYSTEM_A3;
+  let lines = SYSTEM_A2.split("\n");
+  const i = lines.indexOf(RHYTHM_LINE);
+  if (i < 0) throw new Error("rhythm line not found in SYSTEM_A2");
+  if (variant.v2) lines[i] = V2_LINE;
+  const extra = [...(variant.v3 ? V3_LINES : []), ...(variant.x1 ? X1_LINES : [])];
+  if (extra.length) lines.splice(i + 1, 0, ...extra);
+  return lines.join("\n");
+}
+
+// V1 stage 1: list only what is visible; stage 2 writes cues from that list.
+export const SYSTEM_V1_LIST = [
+  "You are the film narrator for Even OR Box. You see still frames from a silent operating-theatre film, in time order, each labelled with its second in this window (first frame = 0).",
+  "Step 1 of 2: list only what is visible, per group of about 5 seconds. Do not write captions. Do not name a tool by its purpose; name it by its look (rod, grasper with jaws, hook, tube, needle with thread, suction tube, scissors with two blades) and say so when you cannot tell.",
+  "For each group give: tools by their look; tissue by colour and surface; camera state, exactly one of: inside the body, outside the body, blurred; and what changed since the group before.",
+  "If a tool's working end is not visible, say 'working end not visible'. Never invent. Never write that a person said something. No staff names, no patient identifiers.",
+  'Reply with JSON only: {"groups":[{"t_start_s":0,"t_end_s":5,"tools":["..."],"tissue":"...","camera":"inside the body","changed":"..."}]}',
+].join("\n");
+
+export function buildListRequest({ facts, frames, windowSeconds, partLabel }) {
+  const content = [{ text: `${partLabel ? partLabel + " " : ""}This window is ${windowSeconds.toFixed(0)} seconds long. ${frames.length} frames follow, each labelled with its window second.` }];
+  for (const f of frames) { content.push({ text: `Second ${f.t}:` }); content.push({ image_b64: f.b64, format: "jpeg" }); }
+  content.push({ text: "Write the list now. JSON only." });
+  return { system: SYSTEM_V1_LIST, content };
+}
+/** V1 stage 2: text only. The list (not the frames) is the evidence. */
+export function buildCuesFromListRequest({ facts, list, windowSeconds, stubOverride, withHistory = true, variant = {} }) {
+  const content = [{ text: stubText(facts, stubOverride) }];
+  if (withHistory) content.push({ text: historyText(facts) });
+  content.push({ text: `This window is ${windowSeconds.toFixed(0)} seconds long. Below is the list of what was visible, per group of seconds. Write the cues only from this list. Name nothing that is not in the list. If a tool's working end is not listed as visible, name the tool by its look.\n${JSON.stringify(list)}\nWrite the cues now. JSON only.` });
+  return { system: systemFor("captions", variant), content };
+}
+
+// V8: the September A3 prompt, word for word (run_prompt_iterate.py, PROMPT_A3), sent on frames.
+export const SEPT_A3 = `You are reviewing a short de-identified surgical field-of-view video clip (silent; no useful audio).
+
+Produce a STRUCTURED narration with these sections (plain text headings, not JSON):
+
+## Timed beats
+List chronological beats with clip-relative timestamps (mm:ss) when helpful.
+
+## Instruments
+Visible instruments only.
+
+## Anatomy
+Visible anatomy only.
+
+## Steps
+Procedural steps as they appear.
+
+## Uncertain
+Explicit bullet list of anything you are unsure about. If nothing uncertain, write "none".
+
+Rules:
+- Visual honesty only; no OT note conditioning
+- No staff names or patient identifiers
+- Do not invent; put guesses under Uncertain
+`;
+export function buildSeptA3Request({ frames }) {
+  const content = [{ text: SEPT_A3 }];
+  for (const f of frames) { content.push({ text: `Second ${f.t}:` }); content.push({ image_b64: f.b64, format: "jpeg" }); }
+  return { system: "", content };
+}
+
 /** The one place a model request is built. Inputs: facts (from loadPackFacts), a pass ("captions" or "claims"),
  *  a window of frames [{t, b64}] with window-local seconds. There is no note parameter. Returns neutral blocks. */
-export function buildRequest({ facts, pass, frames, windowSeconds, partLabel, stubOverride, withHistory = true }) {
-  const system = pass === "claims" ? SYSTEM_A3 : SYSTEM_A2;
+export function buildRequest({ facts, pass, frames, windowSeconds, partLabel, stubOverride, withHistory = true, variant = {} }) {
+  const system = systemFor(pass, variant);
   const content = [{ text: stubText(facts, stubOverride) }];
   if (withHistory) content.push({ text: historyText(facts) });
   content.push({ text: `${partLabel ? partLabel + " " : ""}This window is ${windowSeconds.toFixed(0)} seconds long. ${frames.length} frames follow, each labelled with its window second.` });
@@ -161,7 +235,8 @@ export function parseSections(text) {
     if (cur && line.trim()) sections[cur].push(line.trim().replace(/^[-*•]\s*/, ""));
   }
   const raw = [];
-  for (const l of sections["Timed beats"] ?? []) {
+  for (const l0 of sections["Timed beats"] ?? []) {
+    const l = l0.replace(/[*_`]/g, "").trim();
     const m = l.match(/^(\d{1,2}):(\d{2})(?:\s*[-–]\s*(\d{1,2}):(\d{2}))?\s*[-–:]?\s*(.+)$/);
     if (m) raw.push({ s: +m[1] * 60 + +m[2], e: m[3] != null ? +m[3] * 60 + +m[4] : null, text: m[5].trim() });
   }

@@ -22,6 +22,7 @@ export const STEPS = {
 const GENERIC = new Set(["suction", "grasp"]);
 const classesOf = (text) => new Set(Object.entries(STEPS).filter(([, re]) => re.test(text.toLowerCase())).map(([k]) => k));
 
+if (!flag("--qwen")) { /* imported for OUTSIDE and STEPS only */ } else {
 const track = JSON.parse(readFileSync(flag("--qwen"), "utf8"));
 const refFile = flag("--ref", null);
 const ref = refFile ? JSON.parse(readFileSync(refFile, "utf8")) : null;
@@ -57,3 +58,4 @@ for (const clip of track.clips) {
   }
 }
 console.log(out.join("\n"));
+}
