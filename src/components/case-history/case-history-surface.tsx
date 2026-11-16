@@ -11,6 +11,8 @@ import { askHistory, MENTION_LABEL, type HistoryReply, type Post } from "@/lib/c
 import { isSummaryText, sentencesOf } from "@/lib/summary-rules";
 import { PART_LABELS, partsText, validateParts, type Numbered, type SummaryParts } from "@/lib/case-history/grounding";
 import { factText, ruleParts, summaryFacts } from "@/lib/case-history/summary";
+import { noteAsSources } from "@/lib/op-note/compose";
+import { OpNoteCard, useOperativeNote } from "./op-note-card";
 
 /** What a covering doctor asks first. */
 export const QUESTIONS = ["What was done?", "How much blood was lost and given?", "What should I watch for?", "Where is the patient now?", "What are the post-operative orders?", "What happened to the blood pressure?"];
@@ -91,6 +93,27 @@ export function CaseHistorySurface({ pack, now, onOpenClip, recommendations, ris
   const candidate = modelParts ?? byRule;
   const parts: SummaryParts = isSummaryText(sentencesOf(partsText(candidate))) ? candidate : {};
 
+  // ---- Operative note: the card, and what the page does not say twice ---------------------------------------------------------------
+  const opNote = useOperativeNote(pack);
+  const orderLines = useMemo(() => history.orders.map((set) => set.lines), [history]);
+  // The timeline rows the card already says: the operation and the findings of the hospital's note when the card shows that note, blood loss, red cells and drain when the card holds them.
+  const sayInNote = useMemo(() => {
+    const hidden = new Set<string>();
+    if (!opNote) return hidden;
+    const has = (key: string, word: RegExp) => opNote.sections.some((section) => section.key === key && section.lines.some((line) => word.test(line.text)));
+    if (opNote.origin === "record") { hidden.add("ot-note"); hidden.add("operation"); }
+    if (has("blood", /^Blood loss/)) hidden.add("ebl");
+    if (has("blood", /^Red cells/)) hidden.add("rbc");
+    if (has("drains", /^Drain/)) hidden.add("drain");
+    return hidden;
+  }, [opNote]);
+  // The chat reads the note with its state: an AI draft says so in the label of each source.
+  const chatHistory = useMemo(() => {
+    if (!opNote || opNote.origin === "record") return history;
+    const rows = noteAsSources(opNote).map((row, index) => ({ id: `op-note-${index + 1}`, kind: "record" as const, group: "fields" as const, label: row.label, text: row.text, sort: history.end + 20, at: null, verbatim: true }));
+    return { ...history, entries: [...history.entries, ...rows] };
+  }, [history, opNote]);
+
   // ---- Timeline ---------------------------------------------------------------------------------------------------
   const [open, setOpen] = useState<string | null>(null);
   const pick = (entry: Entry) => {
@@ -140,7 +163,7 @@ export function CaseHistorySurface({ pack, now, onOpenClip, recommendations, ris
     setAsked(value);
     setBusy(true);
     setOpenSource(null);
-    const result = await askHistory(value, pack, history, context, defaultPost);
+    const result = await askHistory(value, pack, chatHistory, context, defaultPost);
     if (mine !== run.current) return;
     setReply(result);
     setBusy(false);
@@ -172,17 +195,21 @@ export function CaseHistorySurface({ pack, now, onOpenClip, recommendations, ris
   </section>
   );
 
+  const noteCard = opNote ? <OpNoteCard pack={pack} note={opNote} orders={orderLines} onSeek={film?.onSeek} /> : null;
+
   return (
     <div className="space-y-3 bg-zinc-50 p-4 text-zinc-900" data-case-history>
+      {!film && noteCard}
       {!film && summary}
 
       <div className="grid items-start gap-3 lg:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)]">
       <div className="min-w-0 space-y-3">
       {film && <div data-history-film className="border border-zinc-700 bg-[#0c0f10]">{film.node}</div>}
+      {film && noteCard}
       {film && summary}
       <div className="min-w-0 space-y-3" data-history-timeline>
         {TIMELINE_GROUPS.map(({ group, title }) => {
-          const rows = history.timeline.filter((entry) => entry.group === group);
+          const rows = history.timeline.filter((entry) => entry.group === group && !sayInNote.has(entry.id));
           if (!rows.length) return null;
           return (
             <section key={group} className="border border-zinc-300 bg-white" data-history-group={group}>
@@ -255,7 +282,7 @@ export function CaseHistorySurface({ pack, now, onOpenClip, recommendations, ris
                         <div key={n} data-source-n={n} data-source-text={`${entry.label} ${entry.text} ${entry.detail ?? ""}`}>
                           <button onClick={() => (entry.cite ? onOpenClip(entry.cite) : setOpenSource(openSource === n ? null : n))} className="flex w-full items-start gap-3 border border-zinc-700 bg-zinc-900 px-3 py-2 text-left hover:border-sky-600">
                             <span className="font-mono text-[10px] font-bold text-sky-300">{n}</span>
-                            <span className="text-[11px] leading-4 text-zinc-400">{reply.mode === "record" ? (entry.label || entry.text) : `${entry.label ? `${entry.label}: ` : ""}${entry.text}`}</span>
+                            <span className="text-[11px] leading-4 text-zinc-400">{opNote?.state === "ai" && entry.id.startsWith("op-note-") && <span data-source-ai-draft className="mr-1.5 rounded-sm border border-amber-500 px-1 font-mono text-[9px] font-bold uppercase text-amber-300">AI draft</span>}{reply.mode === "record" ? (entry.label || entry.text) : `${entry.label ? `${entry.label}: ` : ""}${entry.text}`}</span>
                             {entry.cite ? <Play className="ml-auto mt-0.5 size-3 text-zinc-500" /> : <span />}
                           </button>
                           {openSource === n && !entry.cite && <p className="border border-t-0 border-zinc-700 px-3 py-2 text-[11px] leading-4 text-zinc-300">{entry.detail ?? entry.text}</p>}

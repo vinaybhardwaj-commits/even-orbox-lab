@@ -45,6 +45,7 @@ import type { NoteSeed } from "@/lib/case-types";
 import { readCase, readNoteContext } from "@/lib/read-case";
 import { NoteFileError, loadSession, saveSession } from "@/lib/note-agent-store";
 import { asksOf, splitView, viewFor } from "@/lib/note-agent/session";
+import { opNoteFor } from "@/lib/op-note/server";
 
 export const runtime = "nodejs";
 
@@ -279,6 +280,12 @@ async function stateFor(key: string, context: Context, durable: boolean) {
 
 export async function GET(request: Request) {
   const params = new URL(request.url).searchParams;
+  // The operative note of the case (Case history): the signed note, the unsigned draft or the AI draft, one function (lib/op-note). ?ai=1 asks for the AI draft (the demo option ?note=ai).
+  if (params.get("opnote") === "1") {
+    const caseId = params.get("caseId") ?? "";
+    const note = caseId ? await opNoteFor(caseId, (params.get("sessionId") ?? "opnote").slice(0, MAX_SESSION_ID), params.get("ai") === "1") : null;
+    return note ? Response.json({ note }, { headers: { "cache-control": "no-store" } }) : bad("Unknown case", 404);
+  }
   const sessionId = params.get("sessionId");
   if (!sessionId) return bad("sessionId is required");
   if (sessionId.length > MAX_SESSION_ID) return bad("sessionId is too long", 413);

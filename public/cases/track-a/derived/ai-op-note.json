@@ -1,0 +1,93 @@
+{
+ "version": 1,
+ "built_at": "2026-11-16T07:00:27.161Z",
+ "model": null,
+ "steps_by": "none",
+ "steps": [],
+ "left_out": 0,
+ "counts": {
+  "film": 0,
+  "heard": 0,
+  "clock": 0,
+  "booking": 1,
+  "record": 4,
+  "monitor": 2
+ },
+ "sections": [
+  {
+   "key": "procedure",
+   "title": "Procedure",
+   "lines": [
+    {
+     "text": "Physio-only monitor export",
+     "source": "BOOKING",
+     "t_ms": null
+    }
+   ]
+  },
+  {
+   "key": "team",
+   "title": "Team and anaesthesia",
+   "lines": [
+    {
+     "text": "General anaesthesia; airway: extubation 09:40",
+     "source": "RECORD",
+     "t_ms": null
+    },
+    {
+     "text": "Arterial line",
+     "source": "MONITOR",
+     "t_ms": null
+    },
+    {
+     "text": "Drugs: atracurium 10 mg 09:02; fentanyl 50 mcg 09:22; ondansetron 4 mg 09:27; neostigmine 2.5 mg 09:38; glycopyrrolate 0.4 mg 09:38",
+     "source": "RECORD",
+     "t_ms": null
+    }
+   ]
+  },
+  {
+   "key": "times",
+   "title": "Times",
+   "lines": [
+    {
+     "text": "Monitor on from 08:12 to 09:42, 18 Aug 2026",
+     "source": "MONITOR",
+     "t_ms": 0
+    }
+   ]
+  },
+  {
+   "key": "blood",
+   "title": "Blood loss and fluids",
+   "lines": [
+    {
+     "text": "Crystalloid 1000 mL",
+     "source": "RECORD",
+     "t_ms": null
+    },
+    {
+     "text": "Urine 70 mL",
+     "source": "RECORD",
+     "t_ms": null
+    }
+   ]
+  }
+ ],
+ "not_recorded": [
+  "findings",
+  "steps",
+  "drains",
+  "specimen",
+  "counts",
+  "closure",
+  "post-operative orders"
+ ],
+ "refusal": null,
+ "inputs": {
+  "film": 0,
+  "heard": 0,
+  "not_film_claims": 0,
+  "claims_file": false
+ }
+}

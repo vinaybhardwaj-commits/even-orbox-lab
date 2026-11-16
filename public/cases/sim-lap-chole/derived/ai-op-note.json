@@ -1,0 +1,219 @@
+{
+ "version": 1,
+ "built_at": "2026-11-16T07:00:27.003Z",
+ "model": "sonnet",
+ "steps_by": "model",
+ "steps": [
+  {
+   "text": "The surgeon engaged tissue at the hepatobiliary junction with the instrument tip.",
+   "source": "FILM",
+   "t_ms": 0
+  },
+  {
+   "text": "The surgeon noted dense adhesions and continued careful dissection.",
+   "source": "HEARD",
+   "t_ms": 60000
+  },
+  {
+   "text": "The gallbladder came off the liver bed.",
+   "source": "HEARD",
+   "t_ms": 1700000
+  },
+  {
+   "text": "The instrument touched the structure and produced smoke.",
+   "source": "FILM",
+   "t_ms": 1822000
+  },
+  {
+   "text": "The surgeon tightened the suture loop.",
+   "source": "FILM",
+   "t_ms": 2419000
+  },
+  {
+   "text": "The team ligated the cystic stump with suture.",
+   "source": "HEARD",
+   "t_ms": 2420000
+  },
+  {
+   "text": "The stump suture was secure.",
+   "source": "HEARD",
+   "t_ms": 2630000
+  },
+  {
+   "text": "A cutting instrument severed the suture.",
+   "source": "FILM",
+   "t_ms": 2675000
+  },
+  {
+   "text": "The gallbladder was out and the liver bed was empty.",
+   "source": "HEARD",
+   "t_ms": 3400000
+  },
+  {
+   "text": "A right drain was in place.",
+   "source": "HEARD",
+   "t_ms": 3600000
+  }
+ ],
+ "left_out": 541,
+ "counts": {
+  "film": 4,
+  "heard": 6,
+  "clock": 0,
+  "booking": 2,
+  "record": 6,
+  "monitor": 2
+ },
+ "sections": [
+  {
+   "key": "procedure",
+   "title": "Procedure",
+   "lines": [
+    {
+     "text": "Laparoscopic cholecystectomy",
+     "source": "BOOKING",
+     "t_ms": null
+    }
+   ]
+  },
+  {
+   "key": "team",
+   "title": "Team and anaesthesia",
+   "lines": [
+    {
+     "text": "Team: S1, S2",
+     "source": "BOOKING",
+     "t_ms": null
+    },
+    {
+     "text": "General anaesthesia; airway: extubation 09:06; ASA 2",
+     "source": "RECORD",
+     "t_ms": null
+    },
+    {
+     "text": "Arterial line",
+     "source": "MONITOR",
+     "t_ms": null
+    },
+    {
+     "text": "Drugs: atracurium 10 mg 08:42; ondansetron 4 mg 08:47; neostigmine 2.5 mg 09:02; glycopyrrolate 0.4 mg 09:02",
+     "source": "RECORD",
+     "t_ms": null
+    }
+   ]
+  },
+  {
+   "key": "times",
+   "title": "Times",
+   "lines": [
+    {
+     "text": "Monitor on from 08:02 to 09:09, 18 Sep 2026",
+     "source": "MONITOR",
+     "t_ms": 0
+    }
+   ]
+  },
+  {
+   "key": "steps",
+   "title": "Steps",
+   "lines": [
+    {
+     "text": "The surgeon engaged tissue at the hepatobiliary junction with the instrument tip.",
+     "source": "FILM",
+     "t_ms": 0
+    },
+    {
+     "text": "The surgeon noted dense adhesions and continued careful dissection.",
+     "source": "HEARD",
+     "t_ms": 60000
+    },
+    {
+     "text": "The gallbladder came off the liver bed.",
+     "source": "HEARD",
+     "t_ms": 1700000
+    },
+    {
+     "text": "The instrument touched the structure and produced smoke.",
+     "source": "FILM",
+     "t_ms": 1822000
+    },
+    {
+     "text": "The surgeon tightened the suture loop.",
+     "source": "FILM",
+     "t_ms": 2419000
+    },
+    {
+     "text": "The team ligated the cystic stump with suture.",
+     "source": "HEARD",
+     "t_ms": 2420000
+    },
+    {
+     "text": "The stump suture was secure.",
+     "source": "HEARD",
+     "t_ms": 2630000
+    },
+    {
+     "text": "A cutting instrument severed the suture.",
+     "source": "FILM",
+     "t_ms": 2675000
+    },
+    {
+     "text": "The gallbladder was out and the liver bed was empty.",
+     "source": "HEARD",
+     "t_ms": 3400000
+    },
+    {
+     "text": "A right drain was in place.",
+     "source": "HEARD",
+     "t_ms": 3600000
+    }
+   ]
+  },
+  {
+   "key": "blood",
+   "title": "Blood loss and fluids",
+   "lines": [
+    {
+     "text": "Blood loss 25 mL",
+     "source": "RECORD",
+     "t_ms": null
+    },
+    {
+     "text": "Crystalloid 1000 mL",
+     "source": "RECORD",
+     "t_ms": null
+    },
+    {
+     "text": "Urine 45 mL",
+     "source": "RECORD",
+     "t_ms": null
+    }
+   ]
+  },
+  {
+   "key": "drains",
+   "title": "Drains, specimen and counts",
+   "lines": [
+    {
+     "text": "Drain: RT drain in situ",
+     "source": "RECORD",
+     "t_ms": null
+    }
+   ]
+  }
+ ],
+ "not_recorded": [
+  "findings",
+  "specimen",
+  "counts",
+  "closure",
+  "post-operative orders"
+ ],
+ "refusal": null,
+ "inputs": {
+  "film": 423,
+  "heard": 8,
+  "not_film_claims": 8,
+  "claims_file": true
+ }
+}

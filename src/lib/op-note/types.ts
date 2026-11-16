@@ -1,0 +1,83 @@
+// The operative note of a case, as the Case history shows it. One shape for the card and for the chat.
+
+/** signed: the surgeon's signed note (ours, or the hospital's final note). draft: the surgeon's unsigned draft. ai: written by code and the model from what the room recorded. */
+export type NoteState = "signed" | "draft" | "ai";
+/** Where a line comes from. "" is the surgeon's own typed word: no mark. */
+export type NoteMark = "BOOKING" | "ROOM CLOCK" | "RECORD" | "MONITOR" | "HEARD" | "FILM" | "OT NOTE" | "";
+export type SectionKey = "procedure" | "team" | "times" | "findings" | "steps" | "blood" | "drains" | "closure" | "postop";
+
+/** `t_ms`: the case time of the line (ms from the room clock t0), null when the line has no time of its own. */
+export type OpLine = { text: string; source: NoteMark; t_ms: number | null };
+export type OpSection = { key: SectionKey; title: string; lines: OpLine[] };
+
+export type OpNote = {
+  state: NoteState;
+  /** Where the lines come from: our Surgeon note store, the hospital record, or the AI draft file. */
+  origin: "store" | "record" | "ai";
+  author: string | null;
+  /** "11 Nov 2026 21:51": when a signed note was signed, as written. Null otherwise or when no time is held. */
+  at: string | null;
+  sections: OpSection[];
+  /** The sheet items no source gave. Listed in the AI state only. */
+  notRecorded: string[];
+  /** AI state: film claims that PeskaVLP rejected and the step lines left out. */
+  leftOut?: number;
+};
+
+/** What the Surgeon note store holds for the case (the GET of /api/note-agent): null when the case has no note sheet. */
+export type SurgeonStore = {
+  signed: boolean;
+  /** The surgeon signed, answered or typed a line. Opening the note is not saving it. */
+  saved: boolean;
+  signedClock?: string | null;
+  lines: { slot: string; text: string; value?: string; source?: string; t_rel_ms?: number | null }[];
+  picks?: Record<string, number>;
+} | null;
+
+/** derived/ai-op-note.json: the steps the builder wrote, with how it was made. */
+export type AiOpNote = {
+  version: 1;
+  built_at: string;
+  model: string | null;
+  /** How the steps were made: "model" (the guard passed), "captions" (the model's lines were refused or absent: the caption lines themselves), "none" (nothing to read). */
+  steps_by: "model" | "captions" | "none";
+  steps: OpLine[];
+  /** Film claims left out because PeskaVLP rejected them. */
+  left_out: number;
+  counts: { film: number; heard: number; clock: number; booking: number; record: number; monitor: number };
+  sections: OpSection[];
+  not_recorded: string[];
+  refusal?: string | null;
+};
+
+export type OpNoteStores = {
+  surgeon: SurgeonStore;
+  ai: AiOpNote | null;
+  /** The demo option ?note=ai. */
+  forceAi?: boolean;
+};
+
+export const SECTIONS: { key: SectionKey; title: string }[] = [
+  { key: "procedure", title: "Procedure" },
+  { key: "team", title: "Team and anaesthesia" },
+  { key: "times", title: "Times" },
+  { key: "findings", title: "Findings" },
+  { key: "steps", title: "Steps" },
+  { key: "blood", title: "Blood loss and fluids" },
+  { key: "drains", title: "Drains, specimen and counts" },
+  { key: "closure", title: "Closure" },
+  { key: "postop", title: "Post-operative orders" },
+];
+
+/** What each section is called in the line "Not recorded". */
+export const NOT_RECORDED_WORDS: Record<SectionKey, string> = {
+  procedure: "procedure",
+  team: "team and anaesthesia",
+  times: "times",
+  findings: "findings",
+  steps: "steps",
+  blood: "blood loss and fluids",
+  drains: "drains",
+  closure: "closure",
+  postop: "post-operative orders",
+};
