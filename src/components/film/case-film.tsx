@@ -22,6 +22,7 @@ export function CaseFilm({
   setPlaying,
   spanEnd,
   onSpanComplete,
+  onMore,
 }: {
   pack: CasePack;
   playhead: number;
@@ -32,6 +33,8 @@ export function CaseFilm({
   setPlaying: (playing: boolean) => void;
   spanEnd: number | null;
   onSpanComplete: () => void;
+  /** Opens the full player: vitals, wave strip, time line and speech. */
+  onMore?: () => void;
 }) {
   const segments = filmSegments(pack);
   const filmEnd = segments.length ? segments[segments.length - 1].end : pack.manifest.clock.duration_ms;
@@ -105,6 +108,11 @@ export function CaseFilm({
           >
             CC
           </Button>
+          {onMore && (
+            <Button size="sm" variant="ghost" aria-label="Open the time line and vitals" title="Time line and vitals" data-film-more className="h-9 rounded-sm px-2 font-mono text-[10px] font-bold tracking-wider text-zinc-400 hover:bg-zinc-800 hover:text-white" onClick={onMore}>
+              Time line
+            </Button>
+          )}
         </div>
         <div className="min-w-0 flex-1"><FilmScrubBar segments={segments} playhead={playhead} onSeek={onSeek} /></div>
       </div>

@@ -2723,6 +2723,122 @@ await check("MK1 the film's burned-in date is covered: the pack's video.masks (o
   }
 });
 
+// ---- demo-film-history: the film is always on the Case history of a pack that holds film
+// The film packs: every recorded pack with film on disk, and the lap pack with its four clips made available (the lap film itself is a private file).
+const filmApi = (api) => api.video.kind !== "none" && (api.media.fieldProxy?.available || api.media.fieldClips.some((c) => c.available));
+const filmPackIds = realPacks.filter((item) => item.kind !== "none" && filmApi(apis[item.id])).map((item) => item.id);
+const plainPackIds = realPacks.filter((item) => item.kind === "none" || !filmApi(apis[item.id])).map((item) => item.id);
+// A film as long as the longest lap clip (28 min), small and slow, so a seek lands inside it.
+const longFilm = join(work, "long.mp4");
+await new Promise((resolve, reject) => spawn("ffmpeg", ["-loglevel", "error", "-y", "-f", "lavfi", "-i", "color=c=gray:s=64x36:r=1:d=1800", "-pix_fmt", "yuv420p", "-g", "30", longFilm]).on("exit", (c) => (c === 0 ? resolve() : reject(new Error("ffmpeg long")))));
+const lapClips = (j) => { j.media.fieldProxy = { available: false, url: "" }; j.media.fieldClips.forEach((c, i) => { c.available = true; c.url = `/fake/long.mp4?clip=${i}`; }); j.availability.mediaField = true; j.availability.field = true; };
+const filmPage = async (id, size) => {
+  const ctx = await browser.newContext({ viewport: size });
+  await ctx.addInitScript(() => { window.__orboxFilmOpen = false; }); // after the global one: the compact player, not the full panel
+  const p = await ctx.newPage();
+  await p.route("**/fake/tiny.mp4", (route) => route.fulfill({ status: 200, contentType: "video/mp4", body: readFileSync(tiny) }));
+  await p.route(/\/fake\/long\.mp4/, (route) => {
+    // with Range support, as the media route has: a seek in a long file needs it
+    const body = readFileSync(longFilm);
+    const range = /bytes=(\d*)-(\d*)/.exec(route.request().headers().range ?? "");
+    if (!range) return route.fulfill({ status: 200, headers: { "accept-ranges": "bytes" }, contentType: "video/mp4", body });
+    const from = range[1] ? Number(range[1]) : Math.max(0, body.length - Number(range[2]));
+    const to = range[1] && range[2] ? Math.min(Number(range[2]), body.length - 1) : body.length - 1;
+    return route.fulfill({ status: 206, headers: { "accept-ranges": "bytes", "content-range": `bytes ${from}-${to}/${body.length}` }, contentType: "video/mp4", body: body.subarray(from, to + 1) });
+  });
+  if (id === "sim-lap-chole") await p.route("**/api/cases/sim-lap-chole", async (route) => { const json = await (await route.fetch()).json(); lapClips(json); await route.fulfill({ json }); });
+  await p.goto(url, { waitUntil: "load" }); await p.waitForTimeout(600);
+  if (id !== (await p.locator("#case-select option").first().getAttribute("value"))) await p.selectOption("#case-select", id);
+  await p.getByRole("button", { name: "Case history", exact: true }).click();
+  return { ctx, p };
+};
+const secondsOf = (text) => { const m = /(\d\d):(\d\d):(\d\d)/.exec(text ?? ""); return m ? Number(m[1]) * 3600 + Number(m[2]) * 60 + Number(m[3]) : null; };
+await check("CF1 a pack that holds film shows the film player at load of Case history, above the fold, at 1204x760 and 1600x1000: the picture, play, CC, one scrub bar with a break for each gap, the clock time of the frame", async () => {
+  for (const id of ["sim-lap-chole", ...filmPackIds]) {
+    for (const size of [{ width: 1204, height: 760 }, { width: 1600, height: 1000 }]) {
+      const { ctx, p } = await filmPage(id, size);
+      await p.waitForSelector("[data-case-film]", { timeout: 15000 });
+      await p.locator("[data-film-pane] video").first().waitFor({ timeout: 15000 });
+      const geo = await p.evaluate(() => {
+        const box = (sel) => { const el = document.querySelector(sel); if (!el) return null; const r = el.getBoundingClientRect(); return { t: r.top, b: r.bottom, l: r.left, r: r.right }; };
+        return { pane: box("[data-film-pane]"), bar: box("[data-film-bar]"), chat: box("[data-history-chat]"), film: box("[data-case-film]"), scrollX: document.documentElement.scrollWidth > innerWidth + 1, breaks: document.querySelectorAll("[data-film-break]").length, segments: document.querySelectorAll("[data-film-segment]").length, clock: document.querySelector("[data-film-clock]")?.textContent, summary: Boolean(document.querySelector("[data-history-summary]")), todo: Boolean(document.querySelector("[data-history-timeline]")) };
+      });
+      const tag = `${id}@${size.width}`;
+      assert.ok(geo.pane && geo.bar && geo.bar.b <= size.height, `${tag}: the picture and the scrub bar stand above the fold ${JSON.stringify(geo)}`);
+      assert.ok(geo.chat && geo.chat.t < size.height && Math.abs(geo.chat.t - geo.film.t) < 40 && geo.chat.l > geo.film.l, `${tag}: film and chat side by side ${JSON.stringify(geo)}`);
+      assert.equal(geo.breaks, geo.segments - 1, `${tag}: one break for each gap`);
+      assert.ok(secondsOf(geo.clock) !== null, `${tag}: the clock time of the frame is shown (${geo.clock})`);
+      assert.ok(geo.summary && geo.todo && !geo.scrollX, `${tag}: summary and record stay, no sideways scroll`);
+      assert.ok(await p.getByRole("button", { name: /^(Play|Pause)$/ }).first().isVisible() && await p.locator('button[title="Closed captions"]').first().isVisible(), `${tag}: play and CC`);
+      await ctx.close();
+    }
+  }
+});
+await check("CF2 scrub by drag and by the arrow keys moves the picture and the clock; a citation or a row with a film mark seeks the film", async () => {
+  for (const id of (process.env.CF_IDS ? process.env.CF_IDS.split(",") : ["sim-lap-chole", ...filmPackIds])) {
+    const { ctx, p } = await filmPage(id, { width: 1600, height: 1000 });
+    await p.waitForSelector("[data-film-bar]", { timeout: 15000 });
+    await p.locator("[data-film-pane] video").first().waitFor({ timeout: 15000 });
+    const clock = async () => secondsOf(await p.locator("[data-film-clock]").textContent());
+    const src = () => p.locator("[data-film-pane] video").first().getAttribute("src").catch(() => null);
+    const start = await clock();
+    const bar = await p.locator("[data-film-bar]").boundingBox();
+    // drag from 10 % to 80 % of the bar
+    await p.mouse.move(bar.x + bar.width * 0.1, bar.y + bar.height / 2);
+    await p.mouse.down();
+    await p.mouse.move(bar.x + bar.width * 0.5, bar.y + bar.height / 2, { steps: 5 });
+    await p.mouse.move(bar.x + bar.width * 0.8, bar.y + bar.height / 2, { steps: 5 });
+    await p.mouse.up();
+    await p.waitForTimeout(500);
+    const dragged = await clock();
+    assert.ok(dragged !== null && dragged !== start, `${id}: the drag moved the clock (${start} to ${dragged})`);
+    const cursor = await p.locator("[data-film-cursor]").boundingBox();
+    assert.ok(cursor.x > bar.x + bar.width * 0.7, `${id}: the cursor followed the drag ${JSON.stringify({ cursor, bar, start, dragged })}`);
+    const before = await clock();
+    await p.locator("[data-film-bar]").focus();
+    await p.keyboard.press("ArrowRight");
+    await p.waitForTimeout(300);
+    const forward = await clock();
+    assert.ok(forward - before >= 4 && forward - before <= 6, `${id}: ArrowRight steps 5 s (${before} to ${forward})`);
+    await p.keyboard.press("ArrowLeft");
+    await p.waitForTimeout(300);
+    const back = await clock();
+    assert.ok(Math.abs(back - before) <= 1, `${id}: ArrowLeft steps back 5 s (${forward} to ${back})`);
+    // the picture follows: a jump to the last stretch of film changes the clip (a pack with one clip keeps its time inside it)
+    await p.mouse.click(bar.x + bar.width * 0.97, bar.y + bar.height / 2);
+    await p.waitForTimeout(900);
+    const last = await clock();
+    assert.ok(last > before, `${id}: a click near the end moved the clock on (${before} to ${last})`);
+    const video = await p.locator("[data-film-pane] video").count();
+    assert.equal(video, 1, `${id}: the picture is a video at the new time`);
+    // a row with a film mark seeks, and opens no panel over the page
+    await p.mouse.click(bar.x + bar.width * 0.02, bar.y + bar.height / 2);
+    await p.waitForTimeout(500);
+    const home = await clock();
+    const cited = p.locator("[data-history-row] button:has(svg)");
+    if (await cited.count()) {
+      await cited.first().click();
+      await p.waitForTimeout(900);
+      assert.ok(await p.locator("[data-case-film]").isVisible(), `${id}: the film stays on screen after a citation`);
+      assert.equal(await p.locator("aside[data-film-panel]").count(), 0, `${id}: no panel opens`);
+      const seen = await clock();
+      assert.ok(seen !== null && seen !== home, `${id}: the citation moved the film (${home} to ${seen})`);
+    }
+    void src;
+    await ctx.close();
+  }
+});
+await check("CF3 a pack with no film shows no film box on Case history: the four other packs, and a film pack when its clips are gone", async () => {
+  for (const id of [...plainPackIds, "track-a"]) {
+    const { ctx, p } = await filmPage(id, { width: 1204, height: 760 });
+    await p.waitForSelector("[data-history-summary]", { timeout: 15000 });
+    await p.waitForTimeout(500);
+    assert.equal(await p.locator("[data-case-film], [data-history-film], [data-film-pane]").count(), 0, `${id}: no film box`);
+    assert.equal(await p.locator("[data-film-chip]").count(), 0, `${id}: no film chip`);
+    await ctx.close();
+  }
+});
+
 // ---- r27 R28: the header blood-loss tile and the risk block read one resolver (a saved Blood loss line with a quantity is the note, typed or heard)
 
 // (a refused stale request is an HTTP 409 the browser logs; the check that causes it expects it)

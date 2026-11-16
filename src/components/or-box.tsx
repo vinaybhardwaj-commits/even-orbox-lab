@@ -179,9 +179,10 @@ export default function OrBox({ initialPack: held, cases }: { initialPack: CaseP
     seek(Math.min(citation.t_end, Math.max(citation.t_start, citation.t_start)));
     setSpanEnd(citation.t_end);
     setPlaying(true);
-    setOpenFilm(true);
+    // A pack with film has its film on the Case history already: the citation only seeks it. A pack with none opens the case timeline.
+    if (!(role === "Case history" && pack && hasFilm(pack))) setOpenFilm(true);
     setRevealToken((token) => token + 1);
-  }, [seek]);
+  }, [seek, role, pack]);
   /** The Handover opens the film at the time of its cursor. */
   const openFilmAt = useCallback((ms: number) => {
     seek(ms);
@@ -246,7 +247,13 @@ export default function OrBox({ initialPack: held, cases }: { initialPack: CaseP
               onOpenClip={cite}
               recommendations={recommendations}
               riskContext={riskContext}
-              film={hasFilm(pack) ? { node: <CaseFilm pack={pack} playhead={playhead} setPlayhead={setPlayhead} onSeek={seek} seekToken={seekToken} playing={playing} setPlaying={setPlaying} spanEnd={spanEnd} onSpanComplete={clearSpan} />, playhead, onSeek: seek } : undefined}
+              film={hasFilm(pack) ? {
+                node: openFilm === true
+                  ? <div data-film-panel><FilmPlayer pack={pack} caseId={caseId} playhead={playhead} setPlayhead={setPlayhead} onSeek={seek} seekToken={seekToken} playing={playing} setPlaying={setPlaying} spanEnd={spanEnd} onSpanComplete={clearSpan} speechChoice={speechChoice} onSpeechChoice={setSpeechChoice} close={() => setOpenFilm(false)} /></div>
+                  : <CaseFilm pack={pack} playhead={playhead} setPlayhead={setPlayhead} onSeek={seek} seekToken={seekToken} playing={playing} setPlaying={setPlaying} spanEnd={spanEnd} onSpanComplete={clearSpan} onMore={() => setOpenFilm(true)} />,
+                playhead,
+                onSeek: seek,
+              } : undefined}
             />
           </div>
           {openFilm === true && !hasFilm(pack) && (

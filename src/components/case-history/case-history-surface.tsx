@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ArrowRight, MessageSquareText, Play, Search, X } from "lucide-react";
 import { filmAt } from "@/components/film/film-at";
+import { useStamp } from "@/components/timeline/clock";
 import type { CasePack, Citation } from "@/lib/case-types";
 import type { RiskContext } from "@/lib/risk";
 import { buildHistory, defaultRiskContext, stampOf, TIMELINE_GROUPS, type Entry, type NowValue, type Recommendation } from "@/lib/case-history/facts";
@@ -109,7 +110,7 @@ export function CaseHistorySurface({ pack, now, onOpenClip, recommendations, ris
   const [filmAnswer, setFilmAnswer] = useState<FilmAnswer | null>(null);
   const [askingFilm, setAskingFilm] = useState(false);
   const frameAt = film && filmAt(pack, film.playhead) ? Math.round(film.playhead) : null;
-  const filmClock = (ms: number) => stampOf(pack, Date.parse(pack.manifest.clock.t0) + ms, true, history.multiDay);
+  const filmClock = useStamp(true);
   const askFilm = async (value: string, at: number) => {
     const mine = ++run.current;
     setAsked(value);
