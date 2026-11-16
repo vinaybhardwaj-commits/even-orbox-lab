@@ -10,7 +10,7 @@ export type SectionKey = "procedure" | "team" | "times" | "findings" | "steps" |
 /** `refs`: ids of the time-line rows or events the line is made from; in the AI state those rows are not drawn twice. */
 export type OpLine = { text: string; source: NoteMark; t_ms: number | null; refs?: string[] };
 /** "form" and "note": a hospital note shown as written (a field of its form, or its raw text). */
-export type OpSection = { key: SectionKey | "form" | "note"; title: string; lines: OpLine[] };
+export type OpSection = { key: SectionKey | "form" | "note" | "other"; title: string; lines: OpLine[] };
 
 export type OpNote = {
   state: NoteState;

@@ -96,15 +96,6 @@ export function CaseHistorySurface({ pack, now, onOpenClip, recommendations, ris
   // ---- Operative note: the card, and what the page does not say twice ---------------------------------------------------------------
   const opNote = useOperativeNote(pack);
   const orderLines = useMemo(() => history.orders.map((set) => set.lines), [history]);
-  // The time line rows the AI draft already says, by id.
-  const sayInNote = useMemo(() => {
-    const hidden = new Set<string>();
-    // Only the AI draft is composed from the record, so only it can say twice what the time line says: a surgeon's note hides no row.
-    if (!opNote || opNote.state !== "ai") return hidden;
-    // Rows hidden by id: each code-made card line names the rows or events it comes from.
-    for (const section of opNote.sections) for (const line of section.lines) for (const ref of line.refs ?? []) hidden.add(ref);
-    return hidden;
-  }, [opNote, history]);
   // The chat reads the note with its state: an AI draft says so in the label of each source.
   const chatHistory = useMemo(() => {
     if (!opNote || opNote.origin === "record") return history;
@@ -207,7 +198,7 @@ export function CaseHistorySurface({ pack, now, onOpenClip, recommendations, ris
       {film && summary}
       <div className="min-w-0 space-y-3" data-history-timeline>
         {TIMELINE_GROUPS.map(({ group, title }) => {
-          const rows = history.timeline.filter((entry) => entry.group === group && !sayInNote.has(entry.id));
+          const rows = history.timeline.filter((entry) => entry.group === group);
           if (!rows.length) return null;
           return (
             <section key={group} className="border border-zinc-300 bg-white" data-history-group={group}>

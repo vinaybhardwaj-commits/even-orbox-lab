@@ -1,6 +1,6 @@
 {
  "version": 1,
- "built_at": "2026-11-16T09:14:14.839Z",
+ "built_at": "2026-11-16T10:12:29.208Z",
  "model": "sonnet",
  "steps_by": "model",
  "steps": [
@@ -15,17 +15,27 @@
    "t_ms": 60000
   },
   {
+   "text": "The instrument tip isolated a small vessel or duct.",
+   "source": "FILM",
+   "t_ms": 65000
+  },
+  {
+   "text": "The instrument retracted tissue to maintain exposure.",
+   "source": "FILM",
+   "t_ms": 114000
+  },
+  {
    "text": "Report: gallbladder is coming off the liver bed.",
    "source": "HEARD",
    "t_ms": 1700000
   },
   {
-   "text": "The instrument touched the structure, producing smoke.",
+   "text": "The instrument touched the structure and produced smoke.",
    "source": "FILM",
    "t_ms": 1822000
   },
   {
-   "text": "Plan: ligate the cystic stump with suture",
+   "text": "Plan: the cystic stump with suture",
    "source": "HEARD",
    "t_ms": 2420000
   },
@@ -33,6 +43,16 @@
    "text": "The needle holder grasped the suture and the grasper released.",
    "source": "FILM",
    "t_ms": 2453000
+  },
+  {
+   "text": "The instrument tip applied energy to tissue near suture.",
+   "source": "FILM",
+   "t_ms": 2485000
+  },
+  {
+   "text": "A black instrument entered from the top left, holding a new suture.",
+   "source": "FILM",
+   "t_ms": 2576000
   },
   {
    "text": "Report: stump suture is secure.",
@@ -50,14 +70,24 @@
    "t_ms": 3400000
   },
   {
+   "text": "The instrument re-entered from the right and irrigation resumed.",
+   "source": "FILM",
+   "t_ms": 3414000
+  },
+  {
    "text": "Report: right drain is in situ.",
    "source": "HEARD",
    "t_ms": 3600000
+  },
+  {
+   "text": "Grasping forceps held tissue.",
+   "source": "FILM",
+   "t_ms": 3640000
   }
  ],
  "left_out": 0,
  "counts": {
-  "film": 4,
+  "film": 10,
   "heard": 4,
   "clock": 0,
   "booking": 1,
@@ -141,7 +171,17 @@
      "t_ms": 0
     },
     {
-     "text": "The instrument touched the structure, producing smoke.",
+     "text": "The instrument tip isolated a small vessel or duct.",
+     "source": "FILM",
+     "t_ms": 65000
+    },
+    {
+     "text": "The instrument retracted tissue to maintain exposure.",
+     "source": "FILM",
+     "t_ms": 114000
+    },
+    {
+     "text": "The instrument touched the structure and produced smoke.",
      "source": "FILM",
      "t_ms": 1822000
     },
@@ -151,9 +191,29 @@
      "t_ms": 2453000
     },
     {
+     "text": "The instrument tip applied energy to tissue near suture.",
+     "source": "FILM",
+     "t_ms": 2485000
+    },
+    {
+     "text": "A black instrument entered from the top left, holding a new suture.",
+     "source": "FILM",
+     "t_ms": 2576000
+    },
+    {
      "text": "The cutting instrument approached the suture.",
      "source": "FILM",
      "t_ms": 2658000
+    },
+    {
+     "text": "The instrument re-entered from the right and irrigation resumed.",
+     "source": "FILM",
+     "t_ms": 3414000
+    },
+    {
+     "text": "Grasping forceps held tissue.",
+     "source": "FILM",
+     "t_ms": 3640000
     }
    ]
   },
@@ -172,14 +232,14 @@
      "t_ms": 1700000
     },
     {
-     "text": "Plan: ligate the cystic stump with suture",
+     "text": "Plan: the cystic stump with suture",
      "source": "HEARD",
      "t_ms": 2420000
     },
     {
-     "text": "Report: right drain is in situ.",
+     "text": "Report: stump suture is secure.",
      "source": "HEARD",
-     "t_ms": 3600000
+     "t_ms": 2630000
     }
    ]
   },
@@ -226,7 +286,7 @@
   "closure",
   "post-operative orders"
  ],
- "refusal": null,
+ "refusal": "passed on try 2 after: foreign_word: \"ductal\" comes in another order than in the input",
  "inputs": {
   "film": 964,
   "heard": 8,

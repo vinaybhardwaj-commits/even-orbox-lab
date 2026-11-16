@@ -83,3 +83,14 @@ Served by Claude Sonnet 5.5 (`global.anthropic.claude-sonnet-5-5`).
 - R4-2 (guard.ts, request.ts, compose.ts): lead words "Order: / Plan: / Question: / Report: "; new kind `to_patient` is dropped; the 4 room lines are picked by code on their words (drug or dose, blood or fluid, airway device, side or site, count, specimen, complication, then the rest). AI files rebuilt (5 calls, about 14k in, 5k out).
 - Checks: HISTORY_ONLY=opnote 185 passed, 0 failed (labels, no bare line, every raw line or value on the card, new leads, to_patient, the 4-line choice). Whole run 1021 passed, 22 failed = the same 22 as the base. build and tsc clean.
 - Shots: `.bc/shots-otnote/r4-*` (r3 moved to old/), not committed. Open: a raw line that is only a form label other than "OT Time" is treated as a label, not a line.
+
+## Round 5
+Served by Claude Sonnet 5.5 (`global.anthropic.claude-sonnet-5-5`).
+- W9 (compose.ts `fromRecord`): placement from the structured fields only, in the form's order; each field's own lines under its label; a raw line is covered by an equal field line (one each); uncovered raw lines go under Skin preparation / Draping or "Other lines in the note". Substring rule gone. Checks: craniotomy steps under Steps; FESS 3 and 4 lines; all 4 cases field by field and raw line counts.
+- W10: "Signed" only with a signer field in the record (none in these packs); else "Hospital OT note · <time>" (with "final" when the status says so).
+- W11: no time-line row hidden in any state (surface code removed). Check: same rows and text in default and ?note=ai on all 6 cases. I did not run the base 008d4ba beside it; equal across states plus the signed rows matching base in round 3.
+- W12 (hard.ts `heardDrugLines`, compose.ts): "Drugs" holds logged items only; a heard drug is "Report: name dose" at the time of the speech, first in the room choice.
+- W13 (guard.ts `strictFault`): negations and hedges counted, hedge before a number kept, short words checked, word order as a subsequence, "to be" only for order or plan. Five bad lines (my wording of the reviewer's kinds) are refuse fixtures.
+- W14 (op-note-card.tsx `noteBlocks`): a field is never cut; hospital note folds as Procedure, Steps (6 lines then "… more in the whole note"), then fields in form order while they fit in 12 lines.
+- W15: heard "oxygen by mask" not drawn; a room line that a code line already states is dropped; request asks up to 10 film and up to 6 room lines (open facial now has "Said in the room"). AI files rebuilt (6 calls, 17k in, 7k out).
+- Checks: HISTORY_ONLY=opnote 222 passed, 0 failed. Whole run 1058 passed, 22 failed = the same 22 as the base. build and tsc clean. Shots `r5-*` incl. opened craniotomy and FESS notes (card only); r4 in old/. Not committed.

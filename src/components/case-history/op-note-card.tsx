@@ -34,7 +34,7 @@ type Shown = { key: string; line: OpLine; pointer?: boolean };
 type Block = { section: OpSection; lines: Shown[] };
 
 /** The sections to draw: the post-operative orders only in the opened note; an order already written under "Do at this check-in" is one pointer line, never said twice. */
-export function noteBlocks(note: OpNote, orders: string[][], open: boolean): { blocks: Block[]; total: number; shown: number } {
+export function noteBlocks(note: OpNote, orders: string[][], open: boolean): { blocks: Block[]; total: number; shown: number; more: boolean } {
   const written = new Set(orders.flat().map(plain));
   const all: Block[] = note.sections.map((section) => {
     const lines: Shown[] = [];
@@ -52,17 +52,27 @@ export function noteBlocks(note: OpNote, orders: string[][], open: boolean): { b
   const blocks = [...all, ...(notRecorded ? [notRecorded] : [])];
   const body = blocks.filter((block) => block.section.key !== "postop");
   const total = blocks.reduce((sum, block) => sum + block.lines.length, 0);
-  if (open) return { blocks, total, shown: total };
-  // Folded: the first 12 lines of the sections before the orders; the orders and the rest wait in the opened note.
+  if (open) return { blocks, total, shown: total, more: false };
+  // Folded: a field is never cut in the middle; one that does not fit goes whole behind "Show whole note". The orders wait in the opened note.
+  // A hospital note shows its Procedure field and the start of its Steps field (6 lines, then "more in the whole note") first, then the other fields in the form's order while they fit.
+  const pick = new Map<Block, number>();
   let left = FOLD_LINES;
-  const cut: Block[] = [];
-  for (const block of body) {
-    if (left <= 0) break;
-    const lines = block.lines.slice(0, left);
-    left -= lines.length;
-    cut.push({ section: block.section, lines });
+  const take = (block: Block, count: number) => { pick.set(block, count); left -= count; };
+  let more = false;
+  if (note.origin === "record") {
+    const procedure = body.find((block) => block.section.title === "Procedure");
+    const steps = body.find((block) => block.section.title === "Steps");
+    if (procedure) take(procedure, Math.min(procedure.lines.length, left));
+    if (steps) { const n = Math.min(steps.lines.length, 6, left); take(steps, n); if (n < steps.lines.length) more = true; }
+    for (const block of body) { if (pick.has(block)) continue; if (block.lines.length > left) break; take(block, block.lines.length); }
+  } else {
+    for (const block of body) {
+      if (block.lines.length > left) { if (pick.size === 0) { take(block, left); more = true; } break; }
+      take(block, block.lines.length);
+    }
   }
-  return { blocks: cut, total, shown: cut.reduce((sum, block) => sum + block.lines.length, 0) };
+  const cut: Block[] = body.filter((block) => pick.has(block)).map((block) => ({ section: block.section, lines: block.lines.slice(0, pick.get(block)) }));
+  return { blocks: cut, total, shown: cut.reduce((sum, block) => sum + block.lines.length, 0), more };
 }
 
 const MARK_TITLE: Record<NoteMark, string> = { PAC: "The pre-anaesthesia check", BOOKING: "The booking", "ROOM CLOCK": "The room clock", RECORD: "The record", MONITOR: "The monitor", HEARD: "Heard in the room", FILM: "Seen on the film", "OT NOTE": "The hospital OT note", "": "" };
@@ -70,7 +80,7 @@ const MARK_TITLE: Record<NoteMark, string> = { PAC: "The pre-anaesthesia check",
 export function OpNoteCard({ pack, note, orders, onSeek }: { pack: CasePack; note: OpNote; orders: string[][]; onSeek?: (ms: number) => void }) {
   const [open, setOpen] = useState(false);
   const ai = note.state === "ai";
-  const { blocks, total, shown } = noteBlocks(note, orders, open);
+  const { blocks, total, shown, more } = noteBlocks(note, orders, open);
   const hidden = total - shown;
   const stamp = (line: OpLine) => roomClock(pack, line.t_ms ?? 0, line.source === "FILM" || line.source === "HEARD") ?? "";
   return (
@@ -96,6 +106,7 @@ export function OpNoteCard({ pack, note, orders, onSeek }: { pack: CasePack; not
                 </li>
               ))}
             </ul>
+            {more && !open && section.title === "Steps" && <p data-note-more className="py-0.5 text-xs text-zinc-500">… more in the whole note</p>}
           </div>
         ))}
         {(hidden > 0 || open) && (

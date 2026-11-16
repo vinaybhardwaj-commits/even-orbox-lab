@@ -38,6 +38,34 @@ const PAST = /\b(?:gave|given|did|done|made|was|were|had|placed|inserted|\w{3,}e
 /** Talk that is an order, a plan or a wish: it is not an act that was done. */
 const TALK_CUE = /\b(?:i'll|i will|we'll|we will|will|going to|gonna|let's|let us|want to|wants to|need to|needs to|please|shall|should|can you|could you|would you)\b|^(?:please\s+)?(?:give|start|put|send|call|get|bring|check|do|make|take|keep|stop|open|close|cut|clip|hold|pass|push|inject|repeat|increase|decrease|reduce|switch|turn|change|use|apply|insert|remove|tie|suture)\b/i;
 
+const HEDGE = ["no", "not", "never", "without", "nil", "about", "around", "nearly", "approximately"];
+const count = (text: string, word: string) => (text.toLowerCase().match(new RegExp(`\\b${word}\\b`, "g")) ?? []).length;
+/** Articles, prepositions and the plain small words a line may use without the input holding them. */
+const SHORT = new Set("a an the of in on at to by for with from and or is are was were be been it its as up off out into onto than that this".split(" "));
+/** The words of the line (letters only, none of the free list) as stems. */
+const wordsOf = (text: string) => (text.match(/[A-Za-z]+/g) ?? []).map((w) => w.toLowerCase());
+/** Negation and hedge words, short words, word order and "to be <verb>": the second half of the extractive guard. Null when the line passes. */
+function strictFault(text: string, input: string, kind: string): string | null {
+  for (const word of HEDGE) if (count(text, word) > count(input, word)) return `"${word}" is not in the input as often as in the line`;
+  // A hedge before a number in the input stays in the line.
+  for (const m of input.matchAll(/\b(about|around|nearly|approximately)\s+(\d+(?:[.,]\d+)?)/gi)) if (new RegExp(`\\b${m[2].replace(".", "\\.")}\\b`).test(text) && !new RegExp(`\\b${m[1]}\\s+${m[2].replace(".", "\\.")}`, "i").test(text)) return `"${m[1]}" before ${m[2]} is dropped`;
+  const held = wordsOf(input).map(stem);
+  const lineWords = wordsOf(text);
+  const small = lineWords.find((w) => w.length <= 3 && !SHORT.has(w) && !HEDGE.includes(w) && !held.some((h) => sameStem(h, stem(w)) || h === w));
+  if (small) return `the short word "${small}" is not in the input`;
+  // The words that occur in the input stand in the input's order.
+  let at = -1;
+  for (const w of lineWords) {
+    if (SHORT.has(w) || PLAIN.has(w)) continue;
+    const st = stem(w);
+    const next = held.findIndex((h, i) => i > at && (sameStem(h, st) || h === w));
+    if (next >= 0) at = next;
+    else if (held.some((h) => sameStem(h, st) || h === w)) return `"${w}" comes in another order than in the input`;
+  }
+  if (/\bto be\s+\w+/i.test(text) && kind !== "order" && kind !== "plan") return `"to be" written outside an order or a plan`;
+  return null;
+}
+
 /** A transcript segment that loops: one phrase repeated 3 times or more in a row, or over half of its words repeated. Such a segment is not used. */
 export function isLooping(text: string): boolean {
   const tokens = (text.toLowerCase().match(/[\p{L}\p{N}']+/gu) ?? []);
@@ -82,6 +110,8 @@ export function checkSteps(lines: StepLine[], inputs: StepInput[]): Verdict {
     if (!talk && (IMPERATIVE.test(text) || ADVICE.test(text))) return { ok: false, reason: "advice", detail: `gives advice or an order: "${text.slice(0, 40)}"` };
     const hit = MISSING.exec(text);
     if (hit) return { ok: false, reason: "missing_data", detail: `speaks of missing data ("${hit[0]}")` };
+    const strict = strictFault(text, input.text, kind);
+    if (strict) return { ok: false, reason: "foreign_word", detail: strict };
     // 4. Every word of 4 letters or more is the input's (side words included).
     const strange = foreignWords(text, input.text)[0];
     if (strange) return { ok: false, reason: "foreign_word", detail: `"${strange}" is not in the input of "${text.slice(0, 40)}"` };

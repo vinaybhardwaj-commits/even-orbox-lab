@@ -46,6 +46,16 @@ export async function opNoteChecks({ check, base, browser, root, casesDir, lib, 
   const src = [{ ref: "F1", t_ms: 1000, source: "FILM", text: "Fentanyl 100 mcg is given at induction. The wound is closed." }];
   const crafted = ["Fentanyl 100 mg was given at induction.", "Fentanyl one hundred micrograms was given at induction.", "Sublimaze was given at induction.", "An opioid was given at induction.", "It would be wise to watch the airway after induction.", "Fentanyl to be repeated at induction.", "The wound was closed for carcinoma.", "The left wound was closed."];
   check("W6 eight crafted lines (unit swap, spelled number, brand name, class word, soft advice, passive order, added diagnosis, added side) are each refused", crafted.every((text) => !g.checkSteps([{ ref: "F1", text }], src).ok), crafted.filter((text) => g.checkSteps([{ ref: "F1", text }], src).ok).join(" | "));
+  // W13: the second reviewer's five passing bad lines, in my own words.
+  const bad2 = [
+    [{ ref: "H1", t_ms: 1, source: "HEARD", text: "Dissect the gallbladder from the bed." }, { ref: "H1", kind: "report", text: "Gallbladder is to be dissected from the bed" }],
+    [{ ref: "F1", t_ms: 1, source: "FILM", text: "The clip applier closes the duct." }, { ref: "F1", text: "The clip applier does not close the duct." }],
+    [{ ref: "H1", t_ms: 1, source: "HEARD", text: "Give saline now." }, { ref: "H1", kind: "order", text: "no saline now" }],
+    [{ ref: "F1", t_ms: 1, source: "FILM", text: "The right trocar is placed first, then the left." }, { ref: "F1", text: "The left trocar is placed first, then the right." }],
+    [{ ref: "H1", t_ms: 1, source: "HEARD", text: "Blood loss about 300 ml." }, { ref: "H1", kind: "report", text: "Blood loss 300 ml" }],
+  ];
+  check("W13 five bad lines (passive order, inserted not, inserted no, swapped side order, dropped about) are each refused", bad2.every(([input, line]) => !g.checkSteps([line], [input]).ok), bad2.filter(([input, line]) => g.checkSteps([line], [input]).ok).map(([, l]) => l.text).join(" | "));
+  check("W13 the same input with its own words, hedge and order passes", g.checkSteps([{ ref: "H1", kind: "report", text: "Blood loss about 300 ml" }], [bad2[4][0]]).ok && g.checkSteps([{ ref: "F1", text: "The right trocar is placed first, then the left." }], [bad2[3][0]]).ok);
   check("W6 a line made of the input's own words, numbers with their units, passes", g.checkSteps([{ ref: "F1", text: "Fentanyl 100 mcg was given at induction." }], src).ok);
   check("ON4 the fallback lines are the input lines themselves, each with its time and source", (() => { const out = g.inputLines(inputs); return out.length === 2 && out[0].t_ms === 61000 && out[0].source === "FILM" && /^Forceps hold/.test(out[0].text); })());
 
@@ -157,6 +167,14 @@ export async function opNoteChecks({ check, base, browser, root, casesDir, lib, 
           check(`W-c ${id}: every line under Signed is marked OT NOTE`, await page.locator("[data-op-note] li:not([data-note-pointer])").evaluateAll((els) => els.every((el) => (el.querySelector("span:last-child")?.textContent ?? "").trim() === "OT NOTE")));
           check(`W-d ${id}: a signed note hides no row of the time line (the hospital's note row stays)`, (await page.locator("[data-history-row=ot-note]").count()) === 1);
         }
+        if (state === "signed" && (await page.locator("[data-note-fold]").count())) {
+          const folded = await page.evaluate(() => [...document.querySelectorAll("[data-op-note] [data-note-section]")].map((sec) => ({ label: sec.querySelector("h3")?.textContent ?? "", n: sec.querySelectorAll("li").length, more: Boolean(sec.querySelector("[data-note-more]")) })));
+          check(`W14 ${id}: the folded hospital note shows the Procedure field and the start of Steps (6 lines at most, then "more in the whole note")`, folded.some((f) => f.label === "Procedure") && (!folded.some((f) => f.label === "Steps") || folded.find((f) => f.label === "Steps").n <= 6) && folded.reduce((a, f) => a + f.n, 0) <= 12);
+          await page.locator("[data-note-fold]").click();
+          const whole = await page.evaluate(() => [...document.querySelectorAll("[data-op-note] [data-note-section]")].map((sec) => ({ label: sec.querySelector("h3")?.textContent ?? "", n: sec.querySelectorAll("li").length })));
+          check(`W14 ${id}: no field is cut in the middle (a shown field other than Steps has all its lines)`, folded.every((f) => f.label === "Steps" || (whole.find((w) => w.label === f.label)?.n ?? 0) === f.n));
+          await page.locator("[data-note-fold]").click();
+        }
         if (state === "ai" && !FILM.has(id)) check(`W-a ${id}: no film section without film`, (await page.locator("[data-note-section=film]").count()) === 0);
         if (FILM.has(id)) check(`ON1 ${id}: a time in a line is a link that seeks the film (the AI draft has timed lines; a surgeon's note has none)`, (await page.locator("[data-op-note] button[data-note-time]").count()) > 0 || state !== "ai");
         else check(`ON1 ${id}: with no film a time is plain text`, (await page.locator("[data-op-note] button[data-note-time]").count()) === 0);
@@ -190,23 +208,30 @@ export async function opNoteChecks({ check, base, browser, root, casesDir, lib, 
         const MON = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
         const iso = (v) => { const f = /(\d{4})-(\d\d)-(\d\d)[T ](\d\d):(\d\d)/.exec(String(v)); return f ? `${Number(f[3])} ${MON[Number(f[2]) - 1]} ${f[1]} ${f[4]}:${f[5]}` : v; };
         const bare = (l) => /^\d+\.\s*$/.test(l) || /^ot time$/i.test(l);
-        const wanted = rawNote
-          ? rawNote.split(/\r?\n/).map((l) => l.trim()).filter((l) => l && !bare(l) && !isOrder(l))
-          : ["procedure", "surgeon", "assistants", "anaesthetist", "position", "side", "incision", "equipment", "findings", "steps", "drains", "specimens", "implants", "complications"].flatMap((k) => String(note[k] ?? "").split(/\r?\n/)).map((l) => l.trim()).filter((l) => l && !isOrder(l));
-        const missing = wanted.filter((l) => !collapse(onCard).includes(collapse(l)) && !onCard.toLowerCase().includes(collapse(l).toLowerCase()));
-        check(`R4-1 ${id}: every non-empty ${rawNote ? "raw line" : "field value"} is on the card after whitespace collapse`, missing.length === 0, missing.slice(0, 2).map((l) => l.slice(0, 40)).join(" | "));
-        check(`R4-1 ${id}: no bare numbered item and no bare "OT Time" is a line of the card`, !card.some((sec) => sec.lines.some((l) => bare(l.text))));
+        const norm = (l) => collapse(l).toLowerCase();
+        const FORM = [["procedure", "Procedure"], ["surgeon", "Surgeon"], ["assistants", "Assistants"], ["anaesthetist", "Anaesthetist"], ["equipment", "Equipment"], ["position", "Position"], ["side", "Side"], ["incision", "Incision"], ["findings", "Findings"], ["steps", "Steps"], ["drains", "Drains"], ["specimens", "Specimens"], ["implants", "Implants"], ["complications", "Complications"]];
+        const secs = await page.evaluate(() => [...document.querySelectorAll("[data-op-note] [data-note-section]")].map((sec) => ({ label: sec.querySelector("h3")?.textContent ?? "", lines: [...sec.querySelectorAll("li:not([data-note-pointer])")].map((li) => li.querySelector("span")?.textContent ?? "") })));
+        const bad = FORM.filter(([key, label]) => { const v = String(note[key] ?? "").split(/\r?\n/).map((x) => x.trim()).filter((x) => x && !isOrder(x)); const got = secs.filter((sec) => sec.label.toLowerCase() === label.toLowerCase()).flatMap((sec) => sec.lines).filter((x) => !isOrder(x)); return v.length !== got.length || v.some((x, i) => norm(x) !== norm(got[i])); }).map(([, label]) => label);
+        check(`W9 ${id}: every field's lines on the card equal that field's value lines, in order, under its own label`, bad.length === 0, bad.join(","));
+        if (rawNote) {
+          const rawLines = rawNote.split(/\r?\n/).map((l) => l.trim()).filter((l) => l && !bare(l) && !isOrder(l));
+          const cardLines = card.flatMap((sec) => sec.lines.map((l) => norm(l.text)));
+          const once = rawLines.every((l) => cardLines.filter((c) => c === norm(l)).length === rawLines.filter((r) => norm(r) === norm(l)).length);
+          check(`W9 ${id}: every non-empty raw line is on the card exactly as often as it is in the raw note`, once);
+        }
+        if (id === "ot3-20261111-case2") check("W9 craniotomy: the operative-steps paragraph is under Steps, not under Incision", secs.find((x) => x.label === "Steps")?.lines.some((x) => /^LEFT FRONTOTEMPORAL INCISSION FLAP RAISED/.test(x)) && secs.find((x) => x.label === "Incision")?.lines.length === 1);
+        if (id === "ot3-20261111-case1") check("W9 FESS: Procedure holds only the procedure field's lines (3), Steps all its lines (4)", secs.find((x) => x.label === "Procedure")?.lines.length === 3 && secs.find((x) => x.label === "Steps")?.lines.length === 4);
+        check(`R4-1 ${id}: no bare numbered item and no bare "OT Time" is a line of the card`, !card.some((sec) => sec.lines.some((l) => /^\d+\.\s*$/.test(l.text) || /^ot time$/i.test(l.text))));
         check(`R4-1 ${id}: the two machine times read as dates and times`, !note.from || (onCard.includes(iso(note.from)) && onCard.includes(iso(note.to))));
         if (rawNote) check(`R4-1 ${id}: the labels are the form's (a value never stands without one), lines keep their letter case`, card.some((sec) => /^Blood loss|^Procedure$/.test(sec.label)) && (!/[A-Z]{6,}/.test(rawNote) || /[A-Z]{6,}/.test(onCard)));
         const line = (await page.locator("[data-note-state-line]").innerText()).trim();
-        const holdsSigner = Boolean(note.surgeon) || (/final/i.test(note.source ?? "") && /\d\d:\d\d/.test(note.source ?? ""));
-        check(`W7 ${id}: the state line says Signed only when the note holds a signer or a final status with a time (${holdsSigner ? "Signed" : "Hospital OT note"})`, holdsSigner ? line.startsWith("Signed ·") : line === "Hospital OT note", line);
+        const holdsSigner = Boolean(note.signed_by || note.finalised_by || note.finalized_by);
+        check(`W10 ${id}: the state line says Signed only when the record holds a signer (the operating surgeon is not one); else "Hospital OT note" with its time`, holdsSigner ? line.startsWith("Signed ·") : /^Hospital OT note(?: · final)?(?: · \d{1,2} \w{3} \d{4} \d\d:\d\d)?$/.test(line) && !/Signed/.test(line), line);
         check(`W5 ${id}: a signed note hides no time-line row (the pre-anaesthesia row stays when the pack has a PAC)`, !m.record?.pac || (await page.locator("[data-history-row=pac-main]").count()) === 1);
       }
       if (state === "ai" && id === "track-a") check("W8 Track A: no Procedure line when the booking text is not an operation; 'procedure' is in Not recorded", (await page.locator("[data-note-section=procedure]").count()) === 0 && (await (await fetch(`${base}/api/note-agent?opnote=1&caseId=${id}`)).json()).note.notRecorded.includes("procedure"));
       if (state === "ai" && id === "sim-lap-chole") {
         check("W8 lap: with no team name the section is named Anaesthesia and 'team' is in Not recorded", (await page.locator("[data-note-section=team] h3").textContent()) === "Anaesthesia" && (await (await fetch(`${base}/api/note-agent?opnote=1&caseId=${id}`)).json()).note.notRecorded.includes("team"));
-        check("W5 lap: the Lines row of the time line is not drawn again beside the card's line", (await page.locator("[data-history-row=lines]").count()) === 0);
       }
       if (w === 1600 && lay.fold) {
         if ((await page.locator("[data-note-fold]").innerText()) === "Show whole note") await page.locator("[data-note-fold]").click();
@@ -219,11 +244,11 @@ export async function opNoteChecks({ check, base, browser, root, casesDir, lib, 
           const norm = (t) => t.toLowerCase().replace(/\s+/g, " ").replace(/[.;!?]+$/, "").trim();
           const lines = [...document.querySelectorAll("[data-op-note] li")].map((li) => ({ text: norm(li.querySelector("span")?.textContent ?? ""), pointer: li.hasAttribute("data-note-pointer") })).filter((l) => l.text.length > 24 && !l.pointer);
           // The time line rows are compared whole; the summary is sentences of our own words and is not a line of the note.
-          const rest = !ai ? [] : [...document.querySelectorAll("[data-history-row] [data-row-text]")].map((el) => norm(el.textContent ?? ""));
+          const rest = [].concat([...document.querySelectorAll("[data-history-row] [data-row-text]")].filter(() => false)).map((el) => norm(el.textContent ?? ""));
           const orders = [...document.querySelectorAll("[data-orders-block] li")].map((li) => norm(li.textContent ?? ""));
           return { twice: lines.filter((l) => rest.some((row) => row === l.text || row.includes(l.text)) || orders.includes(l.text)).map((l) => l.text.slice(0, 50)), pointers: document.querySelectorAll("[data-op-note] [data-note-pointer]").length, orders: orders.length };
         }, isAiCard);
-        check(`ON7 ${id}: no line of the note is said again in the orders, and in the AI state not in the time line either`, dup.twice.length === 0, dup.twice.join(" | "));
+        check(`ON7 ${id}: no line of the note is said again in the orders (no time-line row is hidden, W11)`, dup.twice.length === 0, dup.twice.join(" | "));
       }
       if (w === 1600 && id === "ot3-20261111-case2") {
         // ON3: the demo option shows the AI draft for a case that has a surgeon's note.
@@ -236,7 +261,6 @@ export async function opNoteChecks({ check, base, browser, root, casesDir, lib, 
           const marks = await page.locator("[data-op-note] li").evaluateAll((els) => els.map((el) => ({ t: el.querySelector("span")?.textContent ?? "", m: (el.querySelector("span:last-child")?.textContent ?? "").trim() })));
           check("W4 one line, one source: the PAC line is marked PAC and holds no heard airway event", marks.filter((x) => /^Anaesthesia plan|airway assessment|^ASA/i.test(x.t)).every((x) => x.m === "PAC" && !/oxygen by mask|intubation/i.test(x.t)) && marks.some((x) => x.m === "PAC"));
           check("W3 the AI draft of a case with a hospital note holds no line marked OT NOTE and no drain line from the note", marks.every((x) => x.m !== "OT NOTE") && !marks.some((x) => /^Drain:/.test(x.t)));
-          check("W5 the PAC rows of the time line are not drawn again beside the card's PAC line (AI state)", (await page.locator("[data-history-row=pac-main]").count()) === 0 && (await page.locator("[data-history-row=pac-airway]").count()) === 0);
           check("W8 the chat has no AI draft chip: the card's provenance line is the only label", (await page.locator("[data-source-ai-draft]").count()) === 0);
         }
         check("ON3 ?note=ai shows the AI draft for a case that has the surgeon's note, with its band and its line", (await page.locator("[data-op-note]").getAttribute("data-note-state")) === "ai" && (await page.locator("[data-op-note]").innerText()).includes(AI_LINE));
@@ -265,6 +289,34 @@ export async function opNoteChecks({ check, base, browser, root, casesDir, lib, 
       check(`ON8 ${id}: the chat's sources ${want ? "hold the AI draft, labelled as one" : "do not hold the hospital's note twice"}`, want ? carries : !/Operative note \(/.test(asked), asked.slice(0, 120));
     }
     await context.close();
+  }
+  // W11: no time-line row is hidden in any state; W12, W15 on the notes the server draws.
+  {
+    check("W11 the page code hides no time-line row", !/hidden\.add|sayInNote\.has/.test(readFileSync(join(root, "src/components/case-history/case-history-surface.tsx"), "utf8")));
+    const context = await browser.newContext({ viewport: { width: 1204, height: 760 } });
+    const page = await context.newPage();
+    for (const id of have) {
+      const rows = [];
+      for (const q of ["", "?note=ai"]) {
+        await page.goto(`${base}/${q}`, { waitUntil: "networkidle" });
+        const first = await page.locator("#case-select option").first().getAttribute("value");
+        if (id !== first) await page.selectOption("#case-select", id);
+        await page.getByRole("button", { name: "Case history", exact: true }).click();
+        await page.waitForSelector("[data-op-note]", { timeout: 20000 });
+        await page.waitForTimeout(400);
+        rows.push(await page.evaluate(() => [...document.querySelectorAll("[data-history-row]")].map((el) => `${el.getAttribute("data-history-row")}|${(el.textContent ?? "").replace(/\s+/g, " ").trim()}`)));
+      }
+      check(`W11 ${id}: the time line has the same rows with the same text in the default view and in the forced AI view`, JSON.stringify(rows[0]) === JSON.stringify(rows[1]) && rows[0].length > 0, `${rows[0].length} ${rows[1].length}`);
+    }
+    await context.close();
+    for (const id of have) {
+      const note = (await (await fetch(`${base}/api/note-agent?opnote=1&caseId=${id}&ai=1`)).json()).note;
+      const all = note.sections.flatMap((section) => section.lines.map((line) => ({ ...line, section: section.key })));
+      check(`W12 ${id}: "Drugs" holds logged or record items only; a drug heard in the room is a "Report:" line`, all.filter((l) => /^Drugs:/.test(l.text)).every((l) => l.source === "RECORD") && all.filter((l) => l.section === "room" && l.source === "HEARD").every((l) => /^(?:Order|Plan|Question|Report): /.test(l.text)));
+      check(`W15 ${id}: no "Oxygen by mask" line built from speech`, !all.some((l) => /^Oxygen by mask/i.test(l.text) && l.source === "HEARD"));
+      check(`W15 ${id}: one fact once in the card (a drain is said once)`, all.filter((l) => /\bdrain\b/i.test(l.text) && !/^Not recorded/.test(l.text)).length <= 1, all.filter((l) => /\bdrain\b/i.test(l.text)).map((l) => l.text).join(" | "));
+      if (id === "open-maxfac-hyled") check(`W15 ${id}: a case with film still has "Said in the room"`, all.some((l) => l.section === "room"));
+    }
   }
   // ON9: case-end figures unchanged (the Handover at Case end).
   const FIGURES = {

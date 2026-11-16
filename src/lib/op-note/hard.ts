@@ -73,13 +73,15 @@ export function hardSections(full: CasePack, context: HardContext = {}): Hard {
   const pacParts = [pac?.anaesthesia_plan ? `anaesthesia plan: ${pac.anaesthesia_plan.replace(/\s*\n+\s*/g, "; ")}` : "", pac?.airway ? `airway assessment: ${pac.airway}` : "", pac?.asa != null ? `ASA ${pac.asa}` : ""].filter(Boolean);
   if (pacParts.length) team.push({ text: cap(pacParts.join("; ")), source: "PAC", t_ms: null, refs: ["pac-main", "pac-airway"] });
   else if (facts.z2.asa) team.push({ text: facts.z2.asa, source: "RECORD", t_ms: null, refs: ["pac-main"] });
-  for (const item of items.filter((entry) => entry.group === "airway")) team.push({ text: words(item.entry), source: SOURCE_MARK[item.source], t_ms: item.t_rel_ms, refs: eventRefs(item) });
+  // An airway event said in the room as "oxygen by mask" is speech to the patient or a request: it is not drawn.
+  for (const item of items.filter((entry) => entry.group === "airway" && !(entry.source === "heard" && /oxygen by mask/.test(entryKey(entry.entry))))) team.push({ text: words(item.entry), source: SOURCE_MARK[item.source], t_ms: item.t_rel_ms, refs: eventRefs(item) });
   const totals = totalsAt(items, now);
   if (totals.position) team.push({ text: `Position ${words(totals.position).toLowerCase()}`, source: "RECORD", t_ms: null });
   const lineItems = items.filter((item) => item.group === "line" && /\bin\b|\bnew iv\b/.test(entryKey(item.entry)));
   if (facts.z4?.lines.length) team.push({ text: facts.z4.lines.join("; "), source: lineItems.length ? "RECORD" : "MONITOR", t_ms: null, refs: ["lines"] });
-  const drugs = items.filter((item) => item.group === "drug" && item.name);
-  for (const mark of ["RECORD", "HEARD"] as NoteMark[]) {
+  // "Drugs" holds logged or record items only. A drug whose only source is room speech is a report: a room line (see heardDrugLines).
+  const drugs = items.filter((item) => item.group === "drug" && item.name && item.source !== "heard");
+  for (const mark of ["RECORD"] as NoteMark[]) {
     const mine = drugs.filter((item) => SOURCE_MARK[item.source] === mark);
     if (mine.length) team.push({ text: `Drugs: ${mine.map((item) => `${item.name} ${item.dose !== undefined ? `${item.dose}${item.unit ? ` ${item.unit}` : ""} ` : ""}${clock(item.t_rel_ms)}`).join("; ")}`.replace(/\s+/g, " "), source: mark, t_ms: null, refs: mine.flatMap(eventRefs) });
   }
@@ -132,4 +134,15 @@ export function notRecordedOf(sections: Partial<Record<SectionKey, OpLine[]>>): 
   if (!sections.closure?.length) none.push("closure");
   if (!sections.postop?.length) none.push("post-operative orders");
   return none;
+}
+
+/** Drugs heard in the room as room lines: "Report: fentanyl 100", the time of the speech, the words as said, a unit only if said. They come first in the choice of room lines. */
+export function heardDrugLines(full: CasePack): OpLine[] {
+  const pack = withoutNote(full);
+  return roomItems(pack).filter((item) => item.group === "drug" && item.name && item.source === "heard").flatMap((item) => {
+    const spoken = pack.transcript?.find((line) => line.id === item.ref);
+    const at = spoken ? spoken.t_rel_ms : item.t_rel_ms;
+    const dose = item.dose !== undefined ? ` ${item.dose}${item.unit ? ` ${item.unit}` : ""}` : "";
+    return [{ text: `Report: ${item.name}${dose}`, source: "HEARD" as const, t_ms: at, refs: ["drug"] }];
+  });
 }
