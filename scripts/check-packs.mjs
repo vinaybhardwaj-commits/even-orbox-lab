@@ -14,8 +14,8 @@ import { makeWavePack } from "./fixtures/make-wave-pack.mjs";
 
 const require = createRequire(import.meta.url);
 const root = process.cwd();
-/** The source of the viewer's screens: or-box.tsx and, since the trace, alarm, ventilator and blended time line moved, src/components/timeline/*.tsx. */
-const uiSource = () => [readFileSync(join(root, "src/components/or-box.tsx"), "utf8"), ...readdirSync(join(root, "src/components/timeline")).sort().map((name) => readFileSync(join(root, "src/components/timeline", name), "utf8"))].join("\n");
+/** The source of the viewer's screens: or-box.tsx and, since the trace, alarm, ventilator and blended time line moved, src/components/timeline/*.tsx, and since the film player moved, src/components/film/*. */
+const uiSource = () => [readFileSync(join(root, "src/components/or-box.tsx"), "utf8"), ...["timeline", "film"].flatMap((dir) => readdirSync(join(root, "src/components", dir)).sort().map((name) => readFileSync(join(root, "src/components", dir, name), "utf8")))].join("\n");
 const build = join(tmpdir(), "orbox-check-build");
 execFileSync("npx", ["tsc", "-p", "scripts/tsconfig.check.json", "--outDir", build], { cwd: root, stdio: "inherit" });
 

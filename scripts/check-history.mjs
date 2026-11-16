@@ -702,8 +702,8 @@ try {
           const walk = (dir) => readdirSync(dir).flatMap((name) => { const path = join(dir, name); return statSync(path).isDirectory() ? walk(path) : [path]; });
           const callers = walk(join(root, "src")).filter((file) => /\.(ts|tsx)$/.test(file)).filter((file) => /orbox-film-question|"image_url"|image_url:/.test(readFileSync(file, "utf8")));
           check("FQ1 only src/lib/film/narrator.ts asks a model a question about the film", callers.length === 1 && callers[0].endsWith("src/lib/film/narrator.ts"), callers.join(","));
-          const module = readFileSync(join(root, "src/lib/film/narrator.ts"), "utf8");
-          check("FQ1 the narrator exports one function (pack, clip, second, question, captions, facts in; text, cited seconds, shows out)", (module.match(/^export (?:async )?function /gm) ?? []).length === 1 && /export async function narrateFilm/.test(module) && /cited: number\[\]/.test(module) && /shows: boolean/.test(module));
+          const narratorSource = readFileSync(join(root, "src/lib/film/narrator.ts"), "utf8");
+          check("FQ1 the narrator exports one function (pack, clip, second, question, captions, facts in; text, cited seconds, shows out)", (narratorSource.match(/^export (?:async )?function /gm) ?? []).length === 1 && /export async function narrateFilm/.test(narratorSource) && /cited: number\[\]/.test(narratorSource) && /shows: boolean/.test(narratorSource));
         }
         r = await ask(filmBase, at, "What instrument is in use?");
         const first = filmCalls.at(-1);

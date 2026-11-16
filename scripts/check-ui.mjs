@@ -663,7 +663,8 @@ await check("M3 Handover at 1204x760: no scroll of the page, the patient bar and
 await check("M4 Case history reads after theatre: summary or facts, the chat, and no word of the old views; Surgeon note opens loaded", async () => {
   for (const item of riskPacks) {
     await openSurface(item.id, "Case history");
-    const text = await page.locator("[data-case-history]").innerText();
+    // The full player (when the page asks for it) carries the room's speech: it is the film's own panel, not the Case history's words.
+    const text = await page.locator("[data-case-history]").evaluate((el) => { const copy = el.cloneNode(true); copy.querySelectorAll("[data-film-panel]").forEach((node) => node.remove()); return copy.innerText ?? copy.textContent; });
     assert.ok(!surfaceWide.test(text.replace(/\bMay\b/g, "")), `${item.id}: ${text.match(surfaceWide)?.[0]}`);
     assert.equal(await page.getByPlaceholder("Ask the case record").count(), 1);
     await openSurface(item.id, "Surgeon note");
