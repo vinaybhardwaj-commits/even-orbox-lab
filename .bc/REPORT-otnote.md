@@ -1,0 +1,54 @@
+# REPORT otnote (16 Nov 2026). Branch demo/otnote, base 008d4ba. Not pushed, nothing deployed, no live or preview unit touched.
+
+Served by: Claude Sonnet 5.5 (`global.anthropic.claude-sonnet-5-5`). The Steps lines of the AI drafts were written by the pool model `sonnet` (the one the summary uses).
+Trailer: the brief asks for `Claude Fable 5.2`. I am Sonnet 5.5, so the commits say `Co-Authored-By: Claude Sonnet 5.5`. Change it if you want the other line.
+
+## What was built
+- `src/lib/op-note/`: `operativeNoteFor(pack, stores)` (compose.ts) is the one source for the card and for the chat. hard.ts (fields code fills), guard.ts, request.ts, inputs.ts (the model's inputs), server.ts (reads the Surgeon note store and `derived/ai-op-note.json`).
+- Card `src/components/case-history/op-note-card.tsx`. Under the film on film packs, first block on the others. Amber left band, tinted ground and the line "AI draft · not written or signed by the surgeon" only in the AI state. 12 lines, then "Show whole note".
+- Route: `GET /api/note-agent?opnote=1&caseId=…` (`&ai=1` is `?note=ai`). No other route behaviour changed.
+- `scripts/build-ai-opnote.mjs <packDir>`: refuses a live private pack. Model replies cached in /tmp/opnote-cache.
+
+## The six cases
+| case | note source in the pack | state shown | AI draft file |
+|---|---|---|---|
+| track-a | none (monitor export, no record) | AI | steps none; film 0, heard 0, clock 0, booking 1, record 4, monitor 2 |
+| sim-lap-chole | none in `meta`; only derived text (family summary, role.json) | AI | steps by model 10; film 4, heard 6, booking 2, record 6, monitor 2; 541 claims left out (rejected) |
+| open-maxfac-hyled | `meta.record.ot_note` (no author, no time) | signed ("Signed · Hospital OT note") | steps by model 10; film 10, clock 2, booking 2, record 7, monitor 1; 145 left out |
+| ot3-…-case1 | `ot_note` (surgeon, time) | signed | steps by model 7, all heard; clock 2, booking 2; 0 left out |
+| ot3-…-case2 | `ot_note` (surgeon, time) | signed | steps by model 4, all heard; clock 2, booking 2, record 3, monitor 1 |
+| x7TD… | `ot_note` (no author, no time) | signed | steps by model 6, all heard; clock 2, booking 2, record 3 |
+Each of the four private cases also shows the AI state with `?note=ai`. The two public packs hold no hospital note text in `meta.record`, so they have no state 2.
+AI files are in the staging packs and the two public packs (`derived/ai-op-note.json`). The staging ones are outside git. None in a live pack.
+Film inputs: claims of `film-claims.json` when the file exists (lap, open-facial), else captions. Claims of another source than the film caption (8 decoys per pack) are never read. Left out = verdict reject.
+
+## Decisions
+1. Hospital OT note in the record = state "signed", author and time as it carries them. No time held (2 packs): the line has no time. Author missing: "Hospital OT note".
+2. Times are the room clock and blood loss, red cells and fluids come from `handoverFacts` and `givenAt` in every state, also over a signed note. The surgeon's blood-loss and time lines are not drawn.
+3. In the AI draft, a figure the facts take from the hospital note (blood loss, red cells) carries RECORD, not OT NOTE: the draft is not made from the note. Interventions with source `record` are not used for drugs and events.
+4. Guard (guard.ts): the model names an input for each line and code gives the line its time and source. Refused whole: no valid ref (no time), number or drug name not in that input, advice or order, talk of missing data, empty. Then the caption lines themselves stand. Every real call passed the guard (`steps_by: model`).
+5. `request.ts` takes step inputs only. The check plants a marker in every note field, the note seed and the family summary and finds none in the request or in the draft.
+6. Steps are the only model text. Findings, closure, specimen, counts and orders have no source in an AI draft: one last line "Not recorded: …".
+
+## N6: nothing twice
+- Post-operative orders: only in the opened note. A line equal to an order under "Do at this check-in" is one pointer line ("Written under Do at this check-in").
+- Time line rows hidden when the card says them: the Hospital OT note row and the operation row (when the card is the hospital note), Blood loss, Red cells given, Drain (when the card holds them), and any row equal word for word to a card line (lap and Track A: Operation).
+- Left as is: the sentence "What was done" in the summary names the operation (our own sentence, not a line of the note). The row "Hospital OT note, post-operative orders" in the time line was already there beside "Do at this check-in".
+
+## Checks (HISTORY_STUB=1 node scripts/check-history.mjs)
+- Whole run: 949 passed, 22 failed. The same 22 fail on the base 008d4ba (stand-in model answer checks R39, G3, R43, R66, R78; identical list, diffed). No new failure.
+- New ON checks, 118 passed with 0 failed when run alone (`HISTORY_ONLY=opnote`): one card and the state per case, AI band and line only in AI state, sections in sheet order, source marks, time links (film) or plain (no film), card position, guard (one test per reason, plus the pass and the fallback), no note text in the request, builder refuses a live pack, signed/draft/opened/forced states, fold at 12 and "Show whole note", layout at 1204x760 and 1600x1000 on six cases (no overlap, no cut text, no sideways scroll, film on, other sections present), nothing twice, chat sources, case-end figures (47.4 %, 40.5 %, 7/15/5 and 1.2 %, 8/16 and 4.0 %, aged 10, Track A none).
+- `tsc --noEmit` clean. `next build --webpack` clean.
+
+## Not done or open
+- A note signed on the simulated lap case is kept per visitor session, so the Case history of lap cannot see it and stays AI. Recorded cases are keyed by case and work.
+- A live private pack has no AI file: `?note=ai` there shows the code fields and "Steps" in the not-recorded line.
+- The chat check ran with the stand-in model only. No real-model question was asked of the note.
+- Track A: the Procedure line reads "Physio-only monitor export" (the pack's own booking text).
+- Clock: "Patient on the table" of open-maxfac reads 17:57 (the pack's table-on mark), earlier than the hospital note's 18:15. The room clock wins by the standing rule.
+
+## Spend
+5 pool calls (2 for the first two film packs, 3 more, rest cached): about 10.5k tokens in, 3.5k out. Under USD 0.20, limit USD 10.
+
+## Shots (`.bc/shots-otnote/`, not committed: real names show)
+lap-ai, openfacial-signed, openfacial-ai, craniotomy-signed, craniotomy-ai, tracka-ai, knee-signed, each at 1204x760 and 1600x1000.

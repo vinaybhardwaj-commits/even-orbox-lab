@@ -68,6 +68,24 @@ export async function opNoteChecks({ check, base, browser, root, casesDir, lib, 
       check("ON5 the hospital's note on the same pack is the note when the AI draft is not asked for", lib.compose.operativeNoteFor(pack, { surgeon: null, ai: null }).state === "signed" && /marker-findings-note/i.test(JSON.stringify(lib.compose.operativeNoteFor(pack, { surgeon: null, ai: null }))));
     } finally { rmSync(work, { recursive: true, force: true }); }
   }
+  // The states a surgeon's store gives, on a copy of the public lap pack (it holds no hospital note): signed, then draft, then nothing.
+  {
+    const keep = process.env.ORBOX_PRIVATE_CASES_DIR;
+    delete process.env.ORBOX_PRIVATE_CASES_DIR;
+    const lap = await lib.read.readCase("sim-lap-chole");
+    process.env.ORBOX_PRIVATE_CASES_DIR = keep;
+    const lines = [{ slot: "procedure_performed", text: "Lap chole done.", source: "none", t_rel_ms: null }, { slot: "steps", text: "Dissection under direct vision.", source: "heard", t_rel_ms: 120000 }, { slot: "blood_loss", text: "Blood loss 500 mL.", source: "none", t_rel_ms: null }, { slot: "postop_plan", text: "Nil by mouth for six hours.", source: "none", t_rel_ms: null }];
+    const ai = { version: 1, steps: [{ text: "AI-STEP-TEXT.", source: "FILM", t_ms: 1000 }], left_out: 3 };
+    const signed = lib.compose.operativeNoteFor(lap, { surgeon: { signed: true, saved: true, signedClock: "09:30", lines }, ai });
+    check("ON1 a note signed in the Surgeon note is the note, with the surgeon's lines and no AI text", signed.state === "signed" && signed.origin === "store" && /Dissection under direct vision/.test(JSON.stringify(signed)) && !/AI-STEP-TEXT/.test(JSON.stringify(signed)) && signed.notRecorded.length === 0 && signed.leftOut === undefined, signed.state);
+    check("ON1 the surgeon's blood loss line is left to the facts: blood loss and fluids come from one source", !signed.sections.some((section) => section.key === "blood" && section.lines.some((line) => /500 mL\.$/.test(line.text) && line.source === "")) && signed.sections.some((section) => section.key === "times" && section.lines.every((line) => line.source === "ROOM CLOCK" || line.source === "MONITOR")));
+    const draft = lib.compose.operativeNoteFor(lap, { surgeon: { signed: false, saved: true, lines }, ai });
+    check("ON1 an unsigned draft of the surgeon is the note when no note is signed and the record holds none", draft.state === "draft" && /Dissection under direct vision/.test(JSON.stringify(draft)) && !/AI-STEP-TEXT/.test(JSON.stringify(draft)));
+    const opened = lib.compose.operativeNoteFor(lap, { surgeon: { signed: false, saved: false, lines }, ai });
+    check("ON1 a note that was only opened (nothing saved) is not a draft: the AI draft stands", opened.state === "ai" && /AI-STEP-TEXT/.test(JSON.stringify(opened)) && opened.leftOut === 3);
+    const forced = lib.compose.operativeNoteFor(lap, { surgeon: { signed: true, saved: true, signedClock: "09:30", lines }, ai, forceAi: true });
+    check("ON3 the demo option makes the AI draft the note even when a note is signed", forced.state === "ai" && forced.origin === "ai");
+  }
   // The builder never writes a live private pack.
   let refused = false;
   try { await (await import("../build-ai-opnote.mjs")).buildOne(lib, join(process.env.HOME ?? "/", "eta-data/orbox-private-cases/none"), { dry: true }); } catch (error) { refused = /live private pack|ENOENT/.test(String(error?.message ?? error)); }
