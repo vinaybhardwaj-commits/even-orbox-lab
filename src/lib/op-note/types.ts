@@ -59,6 +59,8 @@ export type OpNoteStores = {
   ai: AiOpNote | null;
   /** The text of the hospital's note as the record holds it (record.raw.ot_note.note). The pack the browser gets has no raw record, so the server reads this one field. */
   rawNote?: string | null;
+  /** The other string fields of the raw note that the form labels (skin preparation, draping). */
+  rawFields?: Record<string, string> | null;
   /** The demo option ?note=ai. */
   forceAi?: boolean;
 };

@@ -7,8 +7,8 @@ export type StepInput = { ref: string; t_ms: number; source: "FILM" | "HEARD"; t
 /** One line the model wrote: it names the input it is made from (that input gives the line its time and source). */
 /** `kind` is set for a room sentence: what kind of speech it was. */
 export type StepLine = { ref: string; text: string; kind?: string };
-export const KINDS = ["order", "plan", "question", "report", "done"] as const;
-export const LEAD: Record<string, string> = { order: "Ordered: ", plan: "Planned: ", question: "Asked: ", report: "Reported: ", done: "" };
+export const KINDS = ["order", "plan", "question", "report", "done", "to_patient"] as const;
+export const LEAD: Record<string, string> = { order: "Order: ", plan: "Plan: ", question: "Question: ", report: "Report: ", done: "" };
 
 export type Refusal = "empty" | "no_time" | "foreign_figure" | "foreign_word" | "advice" | "missing_data" | "kind" | "act_from_talk" | "completed_act";
 export type Verdict = { ok: true; lines: OpLine[] } | { ok: false; reason: Refusal; detail: string };
@@ -64,6 +64,8 @@ export function checkSteps(lines: StepLine[], inputs: StepInput[]): Verdict {
     // 2. A room sentence keeps the kind of speech it was; only a clear act is written as an act.
     const kind = input.source === "HEARD" ? String(line.kind ?? "") : "";
     if (input.source === "HEARD" && !(KINDS as readonly string[]).includes(kind)) return { ok: false, reason: "kind", detail: `no kind for "${text.slice(0, 40)}"` };
+    // Speech to the patient ("open your eyes") is not a line of the note.
+    if (kind === "to_patient") continue;
     if (kind === "done" && TALK_CUE.test(input.text.trim())) return { ok: false, reason: "act_from_talk", detail: `an order or a plan written as done: "${text.slice(0, 40)}"` };
     const talk = kind === "order" || kind === "plan" || kind === "question";
     if (talk && PAST.test(text)) return { ok: false, reason: "completed_act", detail: `"${text.slice(0, 40)}" reads as a done act` };

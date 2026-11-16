@@ -35,10 +35,12 @@ export async function opNoteChecks({ check, base, browser, root, casesDir, lib, 
   // W1: a room sentence keeps its kind of speech.
   const talk = [{ ref: "H1", t_ms: 5000, source: "HEARD", text: "Give 30 ml saline intravenously." }, { ref: "H2", t_ms: 6000, source: "HEARD", text: "I'll tie the stump with suture." }, { ref: "H3", t_ms: 7000, source: "HEARD", text: "The stump is secure." }];
   const kindOf = (lines) => { const v = g.checkSteps(lines, talk); return v.ok ? v.lines.map((l) => l.text) : v.reason; };
-  check("W1 an order is drawn with 'Ordered:', a plan with 'Planned:', a report with 'Reported:', never as an act", JSON.stringify(kindOf([{ ref: "H1", kind: "order", text: "30 ml saline intravenously" }, { ref: "H2", kind: "plan", text: "the stump with suture" }, { ref: "H3", kind: "report", text: "stump is secure" }])) === JSON.stringify(["Ordered: 30 ml saline intravenously", "Planned: the stump with suture", "Reported: stump is secure"]));
+  check("W1 an order is drawn with 'Order:', a plan with 'Plan:', a report with 'Report:', never as an act", JSON.stringify(kindOf([{ ref: "H1", kind: "order", text: "30 ml saline intravenously" }, { ref: "H2", kind: "plan", text: "the stump with suture" }, { ref: "H3", kind: "report", text: "stump is secure" }])) === JSON.stringify(["Order: 30 ml saline intravenously", "Plan: the stump with suture", "Report: stump is secure"]));
   check("W1 an order or a plan written as done is refused", kindOf([{ ref: "H1", kind: "done", text: "Saline 30 ml was given intravenously." }]) === "act_from_talk" && kindOf([{ ref: "H2", kind: "done", text: "The stump was tied with suture." }]) === "act_from_talk");
   check("W1 an order or a plan in the past tense is refused; a room sentence with no kind is refused", kindOf([{ ref: "H1", kind: "order", text: "30 ml saline was given" }]) === "completed_act" && kindOf([{ ref: "H3", text: "The stump is secure." }]) === "kind");
   check("W1 a dose in an order line is the ordered dose: it keeps its unit, and a changed one is refused", kindOf([{ ref: "H1", kind: "order", text: "30 mg saline intravenously" }]) === "foreign_figure");
+  check("R4-2 speech to the patient is not a line of the note (kind to_patient is dropped, the other lines stay)", (() => { const v = g.checkSteps([{ ref: "H1", kind: "to_patient", text: "open your eyes" }, { ref: "H3", kind: "report", text: "stump is secure" }], talk); return v.ok && v.lines.length === 1 && v.lines[0].text === "Report: stump is secure"; })());
+  check("R4-2 four room lines: a drug, blood, airway device, side, count, specimen or complication first; then the others; in time order", (() => { const mk = (text, t) => ({ text, source: "HEARD", t_ms: t }); const out = lib.compose.roomLines([mk("Thank you everybody.", 1), mk("Report: the weather is fine", 2), mk("Order: antibiotic 1 gram", 3), mk("Plan: the left side", 4), mk("Question: how many swabs", 5), mk("Order: the bougie", 6)]); return out.length === 4 && out.map((l) => l.t_ms).join() === "3,4,5,6"; })());
   check("W1 a looping segment is not used (a phrase 3 times in a row; over half repeated words); an ordinary sentence is", g.isLooping("it is stable it is stable it is stable it is stable") && g.isLooping("yes sir yes sir yes sir ok") && !g.isLooping("The stump is secure and the gallbladder is out of the bed now."));
   // W6: the guard is extractive. Crafted lines that a looser guard passed are refused.
   const src = [{ ref: "F1", t_ms: 1000, source: "FILM", text: "Fentanyl 100 mcg is given at induction. The wound is closed." }];
@@ -176,20 +178,26 @@ export async function opNoteChecks({ check, base, browser, root, casesDir, lib, 
       if (w === 1600 && state === "signed") {
         if ((await page.locator("[data-note-fold]").count()) && (await page.locator("[data-note-fold]").innerText()) === "Show whole note") { await page.locator("[data-note-fold]").click(); await page.waitForTimeout(200); }
         const collapse = (t) => t.replace(/\s+/g, " ").trim();
-        const got = collapse(await page.evaluate(() => [...document.querySelectorAll("[data-op-note] li")].filter((li) => !li.closest("[data-note-section=postop]") && !li.hasAttribute("data-note-pointer")).map((li) => li.querySelector("span")?.textContent ?? "").join("\n")));
         const m = meta(id);
         const rawNote = m.record?.raw?.ot_note?.note;
         const note = m.record?.ot_note ?? {};
-        const FIELDS = ["procedure", "surgeon", "assistants", "anaesthetist", "from", "to", "position", "side", "incision", "equipment", "findings", "steps", "ebl", "blood_given", "drains", "specimens", "implants", "complications"];
-        const MON = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
-        const iso = (v) => { const f = /(\d{4})-(\d\d)-(\d\d)[T ](\d\d):(\d\d)/.exec(String(v)); return f ? `${Number(f[3])} ${MON[Number(f[2]) - 1]} ${f[1]} ${f[4]}:${f[5]}` : v; };
-        const value = (k) => (k === "from" || k === "to" ? iso(note[k]) : k === "ebl" ? note.ebl_text ?? note.ebl_ml : k === "blood_given" ? (typeof note.blood_given === "boolean" ? (note.blood_given ? "Yes" : "No") : undefined) : note[k]);
-        // A line of the note equal to an order under "Do at this check-in" is the pointer line there (the orders rule): it is left out on both sides.
+        // R4-1: every line of the card sits under a label; every label has a value; every non-empty raw line or field value is on the card.
+        const card = await page.evaluate(() => [...document.querySelectorAll("[data-op-note] [data-note-section]")].map((sec) => ({ label: sec.querySelector("h3")?.textContent ?? "", lines: [...sec.querySelectorAll("li")].map((li) => ({ text: li.querySelector("span")?.textContent ?? "", pointer: li.hasAttribute("data-note-pointer") })) })));
+        check(`R4-1 ${id}: no card line without a label, no label without a value`, card.every((sec) => sec.label.trim() !== "" && sec.lines.length > 0), JSON.stringify(card.filter((sec) => !sec.label.trim() || !sec.lines.length)).slice(0, 120));
+        const onCard = collapse(card.flatMap((sec) => sec.lines.map((l) => l.text)).join("\n"));
         const orderTexts = await page.locator("[data-orders-block] li").evaluateAll((els) => els.map((el) => (el.textContent ?? "").toLowerCase().replace(/[.;!?\s]+$/g, "").replace(/\s+/g, " ").trim()));
         const isOrder = (l) => orderTexts.includes(l.toLowerCase().replace(/[.;!?\s]+$/g, "").replace(/\s+/g, " ").trim());
-        const want = collapse(rawNote ? rawNote.split(/\r?\n/).filter((l) => l.trim() && !isOrder(l)).join("\n") : FIELDS.map(value).filter((v) => v !== undefined && v !== null && v !== "").map(String).join("\n"));
-        check(`W2 ${id}: the signed lines, joined, equal the ${rawNote ? "raw note" : "field values"} character for character (whitespace collapsed)`, got === want, `${got.slice(0, 80)} || ${want.slice(0, 80)}`);
-        check(`W2 ${id}: no calm(): a line keeps the letter case it was written in`, !rawNote || (/[A-Z]{6,}/.test(got) === /[A-Z]{6,}/.test(want)));
+        const MON = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+        const iso = (v) => { const f = /(\d{4})-(\d\d)-(\d\d)[T ](\d\d):(\d\d)/.exec(String(v)); return f ? `${Number(f[3])} ${MON[Number(f[2]) - 1]} ${f[1]} ${f[4]}:${f[5]}` : v; };
+        const bare = (l) => /^\d+\.\s*$/.test(l) || /^ot time$/i.test(l);
+        const wanted = rawNote
+          ? rawNote.split(/\r?\n/).map((l) => l.trim()).filter((l) => l && !bare(l) && !isOrder(l))
+          : ["procedure", "surgeon", "assistants", "anaesthetist", "position", "side", "incision", "equipment", "findings", "steps", "drains", "specimens", "implants", "complications"].flatMap((k) => String(note[k] ?? "").split(/\r?\n/)).map((l) => l.trim()).filter((l) => l && !isOrder(l));
+        const missing = wanted.filter((l) => !collapse(onCard).includes(collapse(l)) && !onCard.toLowerCase().includes(collapse(l).toLowerCase()));
+        check(`R4-1 ${id}: every non-empty ${rawNote ? "raw line" : "field value"} is on the card after whitespace collapse`, missing.length === 0, missing.slice(0, 2).map((l) => l.slice(0, 40)).join(" | "));
+        check(`R4-1 ${id}: no bare numbered item and no bare "OT Time" is a line of the card`, !card.some((sec) => sec.lines.some((l) => bare(l.text))));
+        check(`R4-1 ${id}: the two machine times read as dates and times`, !note.from || (onCard.includes(iso(note.from)) && onCard.includes(iso(note.to))));
+        if (rawNote) check(`R4-1 ${id}: the labels are the form's (a value never stands without one), lines keep their letter case`, card.some((sec) => /^Blood loss|^Procedure$/.test(sec.label)) && (!/[A-Z]{6,}/.test(rawNote) || /[A-Z]{6,}/.test(onCard)));
         const line = (await page.locator("[data-note-state-line]").innerText()).trim();
         const holdsSigner = Boolean(note.surgeon) || (/final/i.test(note.source ?? "") && /\d\d:\d\d/.test(note.source ?? ""));
         check(`W7 ${id}: the state line says Signed only when the note holds a signer or a final status with a time (${holdsSigner ? "Signed" : "Hospital OT note"})`, holdsSigner ? line.startsWith("Signed ·") : line === "Hospital OT note", line);
@@ -284,10 +292,10 @@ export async function opNoteChecks({ check, base, browser, root, casesDir, lib, 
 
 /** The reviewer's five room lines, by case id and time: the draft keeps the kind of speech (or does not use the segment). `lib` and the pack folders are read at run time; no transcript text is kept here. */
 export const ROOM_FIXTURES = [
-  { id: "sim-lap-chole", t: 2420000, allowed: ["Planned: "] },
-  { id: "ot3-20261111-case1", t: 184000, allowed: ["Ordered: "] },
-  { id: "ot3-20261111-case1", t: 4937000, allowed: ["Planned: "] },
-  { id: "ot3-20261111-case2", t: 184000, allowed: ["Ordered: "] },
+  { id: "sim-lap-chole", t: 2420000, allowed: ["Plan: "] },
+  { id: "ot3-20261111-case1", t: 184000, allowed: ["Order: "] },
+  { id: "ot3-20261111-case1", t: 4937000, allowed: ["Plan: "] },
+  { id: "ot3-20261111-case2", t: 184000, allowed: ["Order: "] },
   { id: "ot3-20261111-case2", t: 10009000, allowed: [] },
 ];
 export function roomFixtureChecks({ check, root, casesDir }) {

@@ -59,26 +59,52 @@ const FORM: { key: string; label: string }[] = [
   { key: "equipment", label: "Equipment" }, { key: "findings", label: "Findings" }, { key: "steps", label: "Steps" }, { key: "ebl", label: "Blood loss" }, { key: "blood_given", label: "Blood given" },
   { key: "drains", label: "Drains" }, { key: "specimens", label: "Specimens" }, { key: "implants", label: "Implants" }, { key: "complications", label: "Complications" }, { key: "post_op_orders", label: "Post-operative orders" },
 ];
+/** Fields the raw note of the hospital form holds beside its text, with the label of each (the form's own words for the field). */
+const RAW_EXTRA: Record<string, string> = { scrubbing: "Skin preparation", "pat-a-drap": "Draping" };
+/** A raw line that is a label of the form with nothing under it, or an empty numbered item: it is not a line of the note. */
+const bareLine = (line: string) => /^\d+\.?\s*$/.test(line) || /^ot time$/i.test(line) || FORM.some((field) => field.label.toLowerCase() === line.toLowerCase());
+const norm = (text: string) => text.toLowerCase().replace(/\s+/g, " ").trim();
 
-/** The hospital's OT note as written: its raw text line by line, else its fields in the form's order, each value as it stands. */
-function fromRecord(pack: CasePack, rawNote: string | null | undefined): OpSection[] | null {
+/** The hospital's OT note as the form draws it: each field with its label, in the form's order (the raw note's order when the raw text is held), the value as written. */
+function fromRecord(pack: CasePack, rawNote: string | null | undefined, rawFields: Record<string, string> | null | undefined): OpSection[] | null {
   const mark: NoteMark = "OT NOTE";
-  const raw = rawNote && rawNote.trim() ? rawNote : null;
-  if (raw) {
-    const lines = raw.split(/\r?\n/).map((line) => line.trim()).filter(Boolean).map((text) => ({ text, source: mark, t_ms: null }) as OpLine);
-    return lines.length ? [{ key: "note", title: "", lines }] : null;
-  }
-  const note = recordV2(pack).otNote as Record<string, unknown> | null;
-  if (!note) return null;
-  const out: OpSection[] = [];
-  for (const { key, label } of FORM) {
+  const note = (recordV2(pack).otNote ?? {}) as Record<string, unknown>;
+  const time = (value: unknown) => (isoStamp(String(value)) ?? String(value));
+  const valueLines = (key: string): string[] => {
     const value = key === "ebl" ? (note.ebl_text ?? note.ebl_ml) : key === "blood_given" ? (typeof note.blood_given === "boolean" ? (note.blood_given ? "Yes" : "No") : undefined) : note[key];
-    // The two times are ISO stamps in the record; the screen never shows an ISO stamp, so they read "11 Nov 2026 18:15" (the same minute, the same clock digits).
-    const parts = Array.isArray(value) ? value.map(String) : value === undefined || value === null ? [] : (key === "from" || key === "to" ? [isoStamp(String(value)) ?? String(value)] : String(value).split(/\r?\n/));
-    const lines = parts.map((part) => part.trim()).filter(Boolean).map((text) => ({ text, source: mark, t_ms: null }) as OpLine);
-    if (lines.length) out.push({ key: key === "post_op_orders" ? "postop" : "form", title: label, lines });
+    if (value === undefined || value === null) return [];
+    return (Array.isArray(value) ? value.map(String) : key === "from" || key === "to" ? [time(value)] : String(value).split(/\r?\n/)).map((part) => part.trim()).filter(Boolean);
+  };
+  const line = (text: string) => ({ text, source: mark, t_ms: null }) as OpLine;
+  const section = (key: string, label: string, lines: string[]): OpSection => ({ key: key === "post_op_orders" ? "postop" : "form", title: label, lines: lines.map(line) });
+  const raw = rawNote && rawNote.trim() ? rawNote : null;
+  if (!raw) {
+    const out = FORM.map(({ key, label }) => section(key, label, valueLines(key))).filter((item) => item.lines.length);
+    return out.length ? out : null;
   }
-  return out.length ? out : null;
+  // Raw text held: each non-empty raw line goes under the field whose value holds it; the fields stand in the order of the raw text.
+  const fields = [...FORM.filter((f) => f.key !== "from" && f.key !== "to").map((f) => ({ ...f, held: valueLines(f.key).map(norm) })), ...Object.entries(RAW_EXTRA).filter(([k]) => rawFields?.[k]?.trim()).map(([k, label]) => ({ key: `raw:${k}`, label, held: [norm(rawFields![k])] }))];
+  const own = new Map<string, string[]>();
+  const first = new Map<string, number>();
+  const other: string[] = [];
+  const bool = (text: string) => (/^(?:yes|true)$/i.test(text) ? "Yes" : /^(?:no|false)$/i.test(text) ? "No" : null);
+  raw.split(/\r?\n/).map((l) => l.trim()).filter(Boolean).forEach((text, index) => {
+    if (bareLine(text)) { if (/^ot time$/i.test(text)) first.set("times", index); return; }
+    const n = norm(text);
+    const hit = fields.find((f) => f.held.includes(n) || (f.key === "blood_given" && bool(text) !== null && f.held.includes(norm(bool(text)!))) || (n.length > 20 && f.held.some((h) => h.length > 20 && (h.includes(n) || n.includes(h)))));
+    if (!hit) { other.push(text); return; }
+    (own.get(hit.key) ?? own.set(hit.key, []).get(hit.key)!).push(text);
+    if (!first.has(hit.key)) first.set(hit.key, index);
+  });
+  const out: { at: number; item: OpSection }[] = fields.filter((f) => own.has(f.key)).map((f) => ({ at: first.get(f.key)!, item: section(f.key, f.label, own.get(f.key)!) }));
+  // The record's machine timestamps stand where the form's "OT Time" is.
+  for (const [key, label] of [["from", "OT time from"], ["to", "OT time to"]] as const) {
+    const lines = valueLines(key);
+    if (lines.length) out.push({ at: (first.get("times") ?? -1) + (key === "to" ? 0.5 : 0), item: section(key, label, lines) });
+  }
+  const sorted = out.sort((a, b) => a.at - b.at).map((x) => x.item);
+  if (other.length) sorted.push(section("other", "Other lines in the note", other));
+  return sorted.length ? sorted : null;
 }
 
 /** The lines of the surgeon's note in our store, by section. Blood loss and fluids are the facts' own and are left to them. */
@@ -102,7 +128,7 @@ const FINAL_AT = /(\d{1,2} [A-Z][a-z]{2} \d{4} \d\d:\d\d)/;
 export function operativeNoteFor(pack: CasePack, stores: OpNoteStores, context: { saved?: SavedNote; cvp?: boolean } = {}): OpNote {
   const store = stores.surgeon;
   const saved: SavedNote = context.saved ?? (store?.saved ? { lines: store.lines, picks: store.picks } : null);
-  const recorded = stores.forceAi ? null : fromRecord(pack, stores.rawNote);
+  const recorded = stores.forceAi ? null : fromRecord(pack, stores.rawNote, stores.rawFields);
   const kept = store && store.lines.length ? fromStore(store) : null;
   const date = stampOf(pack, noteNow(pack), true)?.replace(/ \d\d:\d\d$/, "") ?? "";
 
@@ -139,10 +165,20 @@ export function operativeNoteFor(pack: CasePack, stores: OpNoteStores, context: 
   return note;
 }
 
-/** Room talk about the operation or the patient's state first, four lines at most, in time order. */
-const ABOUT = /patient|pressure|\bbp\b|\bmap\b|bleed|blood|loss|incision|suture|stump|drill|flap|dura|craniotomy|wound|drain|stable|saturation|spo2|heart|pulse|gallbladder|adhesion|specimen|clos|count|tourniquet|cement|implant|clip|cut|dissect|ligat/i;
+/** What a covering doctor needs first from the room: a drug or dose, blood or fluid, an airway device, the side or site, a count, a specimen, a complication. Chosen by the words of the line (which are the cited input's own words). */
+const FIRST: RegExp[] = [
+  /\b(?:mg|mcg|ml|gram|grams|dose|tablet|injection|inj|antibiotic|cefazolin|fentanyl|propofol|ketamine|atracurium|rocuronium|ondansetron|dexamethasone|paracetamol|heparin|tranexamic|noradrenaline|adrenaline|phenylephrine|ephedrine)\b|\d\s*g\b/i,
+  /\b(?:blood|saline|fluid|fluids|prbc|pint|pints|plasma|ringer|units?|transfus\w*|loss)\b/i,
+  /\b(?:tube|mask|lma|laryngoscope|bougie|intubat\w*|extubat\w*|airway|ett|cuff)\b/i,
+  /\b(?:left|right|side|bilateral|incision|site)\b/i,
+  /\b(?:count|counts|swab|swabs|gauze|packs?|mop|mops)\b/i,
+  /\b(?:specimen|sample|histopathology|biopsy)\b/i,
+  /\b(?:bleed\w*|injury|tear|leak|complication|arrest|spike|hypotension|unstable)\b/i,
+];
+/** Four lines at most: the ones that say one of those things first (the earlier the kind of thing, the earlier the line), then the others; shown in time order. */
 export function roomLines(heard: OpLine[]): OpLine[] {
-  return heard.map((line, index) => ({ line, index, hit: ABOUT.test(line.text) ? 1 : 0 })).sort((a, b) => b.hit - a.hit || a.index - b.index).slice(0, 4).map((item) => item.line).sort((a, b) => (a.t_ms ?? 0) - (b.t_ms ?? 0));
+  const rank = (text: string) => { const i = FIRST.findIndex((re) => re.test(text)); return i < 0 ? FIRST.length : i; };
+  return heard.map((line, index) => ({ line, index, rank: rank(line.text) })).sort((a, b) => a.rank - b.rank || a.index - b.index).slice(0, 4).map((item) => item.line).sort((a, b) => (a.t_ms ?? 0) - (b.t_ms ?? 0));
 }
 
 /** The note as lines of text for the chat: "Section: line" with the state first. Marks name where each line comes from. */

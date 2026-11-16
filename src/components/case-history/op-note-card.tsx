@@ -40,7 +40,7 @@ export function noteBlocks(note: OpNote, orders: string[][], open: boolean): { b
     const lines: Shown[] = [];
     let pointed = false;
     section.lines.forEach((line, index) => {
-      if ((section.key === "postop" || section.key === "note") && written.has(plain(line.text))) {
+      if (section.key === "postop" && written.has(plain(line.text))) {
         if (!pointed) { lines.push({ key: `${section.key}-pointer`, line: { text: POINTER, source: line.source, t_ms: null }, pointer: true }); pointed = true; }
         return;
       }

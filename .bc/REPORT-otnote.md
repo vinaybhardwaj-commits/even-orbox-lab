@@ -75,3 +75,11 @@ Served by Claude Sonnet 5.5 (`global.anthropic.claude-sonnet-5-5`); the Steps li
 - Checks: HISTORY_ONLY=opnote 173 passed, 0 failed. Whole run 1009 passed, 22 failed = the same 22 as the base. build and tsc clean. AI files rebuilt for the 4 staging and 2 public packs (6 calls, about 16k in, 7k out).
 - Shots: `.bc/shots-otnote/r3-*` (1204x760, six cases, both states); older ones in `old/`. Not committed.
 - Open: FESS and craniotomy orders typed inside the raw note are pointer lines when equal to a check-in order. Room lines are what the model read (chatter remains where the model chose it). Lap blood loss now in Not recorded.
+
+## Round 4
+Served by Claude Sonnet 5.5 (`global.anthropic.claude-sonnet-5-5`).
+- R4-1 (compose.ts `fromRecord`): every hospital note is drawn field by field, the form's label above the value as written. Raw text held (FESS, craniotomy): each raw line goes under the field whose value holds it, in the raw order; skin preparation and draping come from the raw fields (labels fixed in RAW_EXTRA); a raw line that fits no field is under "Other lines in the note". No bare "OT Time", no empty numbered item; the record's two machine times stand where "OT Time" is, as "11 Nov 2026 18:40". Structured only (open facial, knee): the FORM order, as before.
+- Fold counts lines only, labels are headings. Pointer rule for orders kept (postop field only).
+- R4-2 (guard.ts, request.ts, compose.ts): lead words "Order: / Plan: / Question: / Report: "; new kind `to_patient` is dropped; the 4 room lines are picked by code on their words (drug or dose, blood or fluid, airway device, side or site, count, specimen, complication, then the rest). AI files rebuilt (5 calls, about 14k in, 5k out).
+- Checks: HISTORY_ONLY=opnote 185 passed, 0 failed (labels, no bare line, every raw line or value on the card, new leads, to_patient, the 4-line choice). Whole run 1021 passed, 22 failed = the same 22 as the base. build and tsc clean.
+- Shots: `.bc/shots-otnote/r4-*` (r3 moved to old/), not committed. Open: a raw line that is only a form label other than "OT Time" is treated as a label, not a line.
