@@ -654,7 +654,7 @@ try {
         let body = "";
         req.on("data", (c) => { body += c; });
         req.on("end", () => {
-          const { messages, model } = JSON.parse(body);
+          const { messages, model, max_tokens: maxTokens } = JSON.parse(body);
           const user = messages[1].content;
           if (typeof user === "string") { res.setHeader("content-type", "application/json"); res.end(JSON.stringify({ choices: [{ message: { content: "{}" } }], usage: { prompt_tokens: 0, completion_tokens: 0 } })); return; }
           const text = user.filter((part) => part.type === "text").map((part) => part.text).join("\n");
@@ -662,7 +662,13 @@ try {
           const question = /^Question: (.*)$/m.exec(text)?.[1] ?? "";
           const second = Number(/at second ([\d.]+)/.exec(text)?.[1] ?? "0");
           const cues = [...text.matchAll(/^([\d.]+)-([\d.]+) s: (.+)$/gm)].map((m) => ({ from: Number(m[1]), to: Number(m[2]), text: m[3] }));
-          filmCalls.push({ system: messages[0].content, text, images: images.length, question, model });
+          filmCalls.push({ system: messages[0].content, text, images: images.length, question, model, maxTokens });
+          if (question.includes("stub-cut") && !/at most 3 sentences/.test(text)) {
+            // a first answer cut at the limit: the pool says finish_reason length
+            res.setHeader("content-type", "application/json");
+            res.end(JSON.stringify({ choices: [{ message: { content: '{"answer":"A drill is in use {s=3}. The retractor ho' }, finish_reason: "length" }], usage: { prompt_tokens: 1234, completion_tokens: maxTokens } }));
+            return;
+          }
           let answer;
           if (question.includes("stub-nothing")) answer = { answer: "Not in this film.", shows: false };
           else if (question.includes("stub-caption")) { const cue = cues.find((c) => second >= c.from && second < c.to) ?? cues[0]; answer = { answer: `The caption reads: ${cue.text} {s=${Math.floor(cue.from)}}`, shows: true }; }
@@ -719,6 +725,11 @@ try {
         check("FQ4 an answer from a caption states the caption and cites its film time", r.mode === "film" && r.text.includes(cue.text) && r.cited.includes(cue.t_start), JSON.stringify({ r, cue }));
         r = await ask(filmBase, at, "stub-advice What now?");
         check("FQ5 no order and no advice in an answer", !/\b(should|consider|must|recommend)\b/i.test(r.text) && /drill/i.test(r.text), r.text);
+        // a cut answer is an answer: one retry with more room and the short form; never the model-down line
+        const beforeCut = filmCalls.length;
+        r = await ask(filmBase, at, "stub-cut What instrument is in use?");
+        const cutCalls = filmCalls.slice(beforeCut);
+        check("FQ5 a first answer cut at the limit is retried once with 2000 tokens and the short-form line, and the answer shows (not the model-down line)", cutCalls.length === 2 && cutCalls[0].maxTokens === 1200 && cutCalls[1].maxTokens === 2000 && /at most 3 sentences/i.test(cutCalls[1].text) && r.mode === "film" && /drill/i.test(r.text) && r.text !== "Questions about the film need the model.", JSON.stringify({ r, calls: cutCalls.map((c) => c.maxTokens) }));
         r = await ask(filmBase, at, "stub-outside What instrument?");
         check("FQ5 a film time outside the clip is never cited; the answer cites the moment asked about", r.cited.length === 1 && r.cited.every(inClip) && !/99999/.test(r.text), JSON.stringify(r));
         const gap = (clips[0].t_end + clips[1].t_start) / 2;
@@ -728,7 +739,7 @@ try {
           const file = join(filmStore, "film-usage.log");
           const lines = existsSync(file) ? readFileSync(file, "utf8").trim().split("\n") : [];
           check("FQ6 one usage line for each model call", lines.length === filmCalls.length && lines.length >= 5, `${lines.length} lines, ${filmCalls.length} calls`);
-          check("FQ6 each line is: time, model, input tokens, output tokens, pack id, film second", lines.every((line) => /^\d{4}-\d\d-\d\dT[\d:.]+Z model=\S+ in=1234 out=56 pack=open-maxfac-hyled second=\d+$/.test(line)), lines[0]);
+          check("FQ6 each line is: time, model, input tokens, output tokens, pack id, film second", lines.every((line) => /^\d{4}-\d\d-\d\dT[\d:.]+Z model=\S+ in=1234 out=\d+ pack=open-maxfac-hyled second=\d+$/.test(line)), lines[0]);
           const all = readFileSync(file, "utf8");
           check("FQ6 the log holds no question text and no answer text", !/instrument|stub-|drill|caption|blood group/i.test(all));
           check("FQ6 the log file is private (mode 0600)", (statSync(file).mode & 0o077) === 0);

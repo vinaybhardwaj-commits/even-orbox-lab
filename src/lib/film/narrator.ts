@@ -32,7 +32,10 @@ export type NarratorOutput = {
 export const NOT_IN_FILM = "Not in this film.";
 export const MODEL_DOWN_LINE = "Questions about the film need the model.";
 const MODEL = () => process.env.FILM_NARRATOR_MODEL?.trim() || "claude-sonnet-5-5";
-const MAX_TOKENS = 400;
+/** Output limit of the first call, and of the one retry when the first answer was cut. */
+const MAX_TOKENS = 1200;
+const RETRY_TOKENS = 2000;
+const SHORT_LINE = "Answer in at most 3 sentences.";
 
 const SYSTEM = [
   "You answer a doctor's question about one moment of a silent operating-theatre film. You see up to three still frames, each labelled with its second in the clip, and the captions of the clip with their seconds.",
@@ -94,36 +97,48 @@ export async function narrateFilm(input: NarratorInput): Promise<NarratorOutput 
 
   const base = process.env.LLM_POOL_URL!.trim().replace(/\/+$/, "");
   const model = MODEL();
-  let reply = "";
-  let inTokens = 0;
-  let outTokens = 0;
-  // The pool can refuse or drop one call: it is tried twice before the answer is "the model is down".
-  for (let attempt = 0; attempt < 2 && !reply; attempt += 1) {
-    try {
-      const response = await fetch(`${base}/chat/completions`, {
-        method: "POST",
-        signal: AbortSignal.timeout(45000),
-        headers: { "content-type": "application/json", authorization: `Bearer ${await poolToken()}`, "x-llm-pool-caller": "orbox-film-question" },
-        body: JSON.stringify({ model, max_tokens: MAX_TOKENS, messages: [{ role: "system", content: SYSTEM }, { role: "user", content }] }),
-      });
-      if (!response.ok) continue;
-      const data = (await response.json()) as { choices?: { message?: { content?: string } }[]; usage?: { prompt_tokens?: number; completion_tokens?: number } };
-      reply = data.choices?.[0]?.message?.content ?? "";
-      inTokens = data.usage?.prompt_tokens ?? 0;
-      outTokens = data.usage?.completion_tokens ?? 0;
-      // One usage line per call: model, tokens, pack, film second. No question text and no answer text.
-      await usageLog(`${new Date().toISOString()} model=${model} in=${inTokens} out=${outTokens} pack=${input.packId} second=${Math.round(input.second)}`);
-    } catch {
-      continue;
+  // One call: the pool can refuse or drop it, so it is tried twice. Null only when the pool gave no answer at all.
+  const callPool = async (maxTokens: number, extra: string | null) => {
+    const body = extra ? content.map((part, index) => (index === content.length - 1 ? { type: "text", text: `${extra} Answer now. JSON only.` } : part)) : content;
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      try {
+        const response = await fetch(`${base}/chat/completions`, {
+          method: "POST",
+          signal: AbortSignal.timeout(60000),
+          headers: { "content-type": "application/json", authorization: `Bearer ${await poolToken()}`, "x-llm-pool-caller": "orbox-film-question" },
+          body: JSON.stringify({ model, max_tokens: maxTokens, messages: [{ role: "system", content: SYSTEM }, { role: "user", content: body }] }),
+        });
+        if (!response.ok) continue;
+        const data = (await response.json()) as { choices?: { message?: { content?: string }; finish_reason?: string }[]; usage?: { prompt_tokens?: number; completion_tokens?: number } };
+        const text = data.choices?.[0]?.message?.content ?? "";
+        // One usage line per call: model, tokens, pack, film second. No question text and no answer text.
+        await usageLog(`${new Date().toISOString()} model=${model} in=${data.usage?.prompt_tokens ?? 0} out=${data.usage?.completion_tokens ?? 0} pack=${input.packId} second=${Math.round(input.second)}`);
+        if (!text.trim()) continue;
+        const cut = data.choices?.[0]?.finish_reason === "length" || data.choices?.[0]?.finish_reason === "max_tokens";
+        return { text, cut };
+      } catch {
+        continue;
+      }
     }
-  }
-  if (!reply) return null;
+    return null;
+  };
+  let got = await callPool(MAX_TOKENS, null);
+  // An answer that was cut is an answer: ask once more with more room and a short form.
+  if (got?.cut) got = (await callPool(RETRY_TOKENS, SHORT_LINE)) ?? got;
+  if (!got) return null;
+  const reply = got.text;
 
   let parsed: { answer?: unknown; shows?: unknown } | null = null;
   const found = /\{[\s\S]*\}/.exec(reply);
   if (found) { try { parsed = JSON.parse(found[0]); } catch { parsed = null; } }
-  if (!parsed || typeof parsed.answer !== "string") return null;
-  const answer = parsed.answer.trim();
+  if (!parsed || typeof parsed.answer !== "string") {
+    // A reply cut twice: the whole sentences that came through are the answer.
+    const part = /"answer"\s*:\s*"((?:[^"\\]|\\.)*)/.exec(reply)?.[1]?.replace(/\\"/g, '"').replace(/\\n/g, " ");
+    const whole = part ? part.slice(0, part.search(/[.!?](?=[^.!?]*$)/) + 1) : "";
+    if (!whole) return null;
+    parsed = { answer: whole, shows: true };
+  }
+  const answer = String(parsed.answer).trim();
   if (parsed.shows === false || !answer || answer.replace(/\.$/, "").toLowerCase() === NOT_IN_FILM.replace(/\.$/, "").toLowerCase()) return { text: NOT_IN_FILM, cited: [], shows: false };
 
   // Film times inside the clip only; one that is outside is dropped. No sentence that gives an order or advice stays.
