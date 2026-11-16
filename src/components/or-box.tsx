@@ -9,6 +9,8 @@ import { SurgeonNote } from "@/components/note-surgeon";
 import { ClockContext } from "@/components/timeline/clock";
 import type { SpeechView } from "@/components/timeline/blended-timeline";
 import { FilmPlayer } from "@/components/film/film-player";
+import { CaseFilm } from "@/components/film/case-film";
+import { filmSegments, hasFilm } from "@/components/film/film-at";
 import { HandoverSurface } from "@/components/handover/handover-surface";
 import { CaseHistorySurface } from "@/components/case-history/case-history-surface";
 import { firedTriggers } from "@/lib/handover/triggers";
@@ -202,7 +204,13 @@ export default function OrBox({ initialPack: held, cases }: { initialPack: CaseP
     if (nextRole === "Surgeon note") setOpenFilm(true);
     // The Handover opens the film only when its cursor asks for it.
     if (nextRole === "Handover") { setOpenFilm(false); setPlaying(false); }
-    if (nextRole === "Case history") { setOpenFilm(filmByDefault()); setPlaying(false); }
+    if (nextRole === "Case history") {
+      setOpenFilm(filmByDefault());
+      setPlaying(false);
+      // A pack with film shows its picture at once: the clock goes to the first film when it stands where there is none.
+      const segments = pack && hasFilm(pack) ? filmSegments(pack) : [];
+      if (segments.length && !segments.some((segment) => playhead >= segment.start && playhead < segment.end)) seek(segments[0].start);
+    }
   };
 
   // What the Case history and the Handover share: the saved note, the blood loss said in the room, the central line.
@@ -232,9 +240,16 @@ export default function OrBox({ initialPack: held, cases }: { initialPack: CaseP
       {pack && role === "Case history" && (
         <div className="mx-auto max-w-[1600px] p-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] md:p-5 md:pb-[calc(1.25rem+env(safe-area-inset-bottom))]">
           <div className="@container min-w-0">
-            <CaseHistorySurface pack={pack} now={caseStartMs(pack) + afterTheatreMs(pack)} onOpenClip={cite} recommendations={recommendations} riskContext={riskContext} />
+            <CaseHistorySurface
+              pack={pack}
+              now={caseStartMs(pack) + afterTheatreMs(pack)}
+              onOpenClip={cite}
+              recommendations={recommendations}
+              riskContext={riskContext}
+              film={hasFilm(pack) ? { node: <CaseFilm pack={pack} playhead={playhead} setPlayhead={setPlayhead} onSeek={seek} seekToken={seekToken} playing={playing} setPlaying={setPlaying} spanEnd={spanEnd} onSpanComplete={clearSpan} />, playhead, onSeek: seek } : undefined}
+            />
           </div>
-          {openFilm === true && (
+          {openFilm === true && !hasFilm(pack) && (
             <aside ref={filmRef} data-film-panel className="fixed bottom-0 right-0 top-[57px] z-30 w-[min(660px,100vw)] overflow-y-auto border-l border-zinc-700 bg-[#0e1012] shadow-2xl">
               <FilmPlayer pack={pack} caseId={caseId} playhead={playhead} setPlayhead={setPlayhead} onSeek={seek} seekToken={seekToken} playing={playing} setPlaying={setPlaying} spanEnd={spanEnd} onSpanComplete={clearSpan} speechChoice={speechChoice} onSpeechChoice={setSpeechChoice} close={() => { setOpenFilm(false); setPlaying(false); }} />
             </aside>

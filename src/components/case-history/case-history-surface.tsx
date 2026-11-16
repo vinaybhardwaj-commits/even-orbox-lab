@@ -1,7 +1,8 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
-import { ArrowRight, MessageSquareText, Play, Search } from "lucide-react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { ArrowRight, MessageSquareText, Play, Search, X } from "lucide-react";
+import { filmAt } from "@/components/film/film-at";
 import type { CasePack, Citation } from "@/lib/case-types";
 import type { RiskContext } from "@/lib/risk";
 import { buildHistory, defaultRiskContext, stampOf, TIMELINE_GROUPS, type Entry, type NowValue, type Recommendation } from "@/lib/case-history/facts";
@@ -23,7 +24,13 @@ export type CaseHistorySurfaceProps = {
   recommendations?: Recommendation[];
   /** The risk context the header uses (saved OT note, spoken blood loss, CVP). The default holds the spoken blood loss only. */
   riskContext?: RiskContext;
+  /** The film of a pack that holds film, always on screen beside the chat: the player, the case clock it stands at, and a way to seek it. */
+  film?: { node: ReactNode; playhead: number; onSeek: (ms: number) => void };
 };
+
+/** What the film question says when the model is down. */
+export const FILM_DOWN_LINE = "Questions about the film need the model.";
+type FilmAnswer = { mode: "film" | "down"; text: string; shows: boolean; at: number };
 
 const defaultPost: Post = async (body) => {
   try {
@@ -53,7 +60,7 @@ function useCvp(pack: CasePack, skip: boolean): boolean {
 /** Summaries already written, by the facts they were written from. */
 const written = new Map<string, SummaryParts | null>();
 
-export function CaseHistorySurface({ pack, now, onOpenClip, recommendations, riskContext }: CaseHistorySurfaceProps) {
+export function CaseHistorySurface({ pack, now, onOpenClip, recommendations, riskContext, film }: CaseHistorySurfaceProps) {
   const cvp = useCvp(pack, Boolean(riskContext));
   const context = useMemo(() => riskContext ?? { ...defaultRiskContext(pack), cvp }, [pack, riskContext, cvp]);
   const nowMs = typeof now === "number" ? now : now instanceof Date ? now.getTime() : Date.parse(now);
@@ -97,8 +104,36 @@ export function CaseHistorySurface({ pack, now, onOpenClip, recommendations, ris
   const [busy, setBusy] = useState(false);
   const [openSource, setOpenSource] = useState<number | null>(null);
   const run = useRef(0);
-  const ask = async (value: string) => {
+  // The film time a typed question will use: the frame the film stands at, while the film has a picture there. The chip can switch it off.
+  const [aboutFilm, setAboutFilm] = useState(true);
+  const [filmAnswer, setFilmAnswer] = useState<FilmAnswer | null>(null);
+  const [askingFilm, setAskingFilm] = useState(false);
+  const frameAt = film && filmAt(pack, film.playhead) ? Math.round(film.playhead) : null;
+  const filmClock = (ms: number) => stampOf(pack, Date.parse(pack.manifest.clock.t0) + ms, true, history.multiDay);
+  const askFilm = async (value: string, at: number) => {
+    const mine = ++run.current;
+    setAsked(value);
+    setBusy(true);
+    setOpenSource(null);
+    setReply(null);
+    setFilmAnswer(null);
+    setAskingFilm(true);
+    let result: FilmAnswer = { mode: "down", text: FILM_DOWN_LINE, shows: false, at };
+    try {
+      const response = await fetch("/api/film/ask", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ caseId: pack.manifest.case_id, t: at, question: value }) });
+      const body = response.ok ? ((await response.json()) as { mode?: string; text?: string; shows?: boolean }) : null;
+      if (body?.mode === "film" && typeof body.text === "string") result = { mode: "film", text: body.text, shows: body.shows !== false, at };
+    } catch { /* the plain line stands */ }
+    if (mine !== run.current) return;
+    setAskingFilm(false);
+    setFilmAnswer(result);
+    setBusy(false);
+  };
+  const ask = async (value: string, asFilm = false) => {
     if (!value.trim()) return;
+    if (asFilm && aboutFilm && frameAt !== null) { setQuestion(value); await askFilm(value, frameAt); return; }
+    setFilmAnswer(null);
+    setAskingFilm(false);
     const mine = ++run.current;
     setQuestion(value);
     setAsked(value);
@@ -115,28 +150,35 @@ export function CaseHistorySurface({ pack, now, onOpenClip, recommendations, ris
     return found ? <sup key={index} className="mx-0.5 font-mono text-[10px] text-sky-300">{found[1]}</sup> : <span key={index}>{part}</span>;
   });
 
+  const summary = (
+  <section className="border border-zinc-300 bg-white px-5 py-4" data-history-summary>
+    <h1 className="font-mono text-[10px] font-bold uppercase tracking-[0.2em] text-zinc-500">Case history</h1>
+    <div className="mt-2 space-y-1.5 text-sm leading-6 text-zinc-900" {...(modelParts ? { "data-summary-model": "" } : { "data-summary-facts": "" })}>
+      {PART_LABELS.map(({ key, label }) => parts[key] ? <p key={key} data-summary-part={key}><span className="font-semibold">{label}</span> <span data-part-text>{parts[key]}</span></p> : null)}
+    </div>
+    {(history.orders.length > 0 || history.todo.length > 0) && (
+      <div className="mt-3 border-t border-zinc-200 pt-3" data-history-todo>
+        <h2 className="font-mono text-[10px] font-bold uppercase tracking-[0.16em] text-zinc-500">Do at this check-in</h2>
+        {history.orders.map((set, index) => (
+          <div key={`${set.at ?? "none"}-${index}`} className="mt-1.5" data-history-orders>
+            <p className="text-sm font-semibold leading-6">{set.written ? `Orders written ${set.written}` : "Orders"} <span className="font-normal text-zinc-500">({set.source})</span></p>
+            <ul className="list-disc space-y-0.5 pl-5 text-sm leading-6" data-orders-block>{set.lines.map((line, i) => <li key={`${i}-${line}`} className="whitespace-pre-line break-words">{line}</li>)}</ul>
+          </div>
+        ))}
+        {history.todo.length > 0 && <ul className="mt-1.5 list-disc space-y-1 pl-5 text-sm leading-6">{history.todo.map((item, index) => <li key={`${index}-${item.text}`}>{item.text}</li>)}</ul>}
+      </div>
+    )}
+  </section>
+  );
+
   return (
     <div className="space-y-3 bg-zinc-50 p-4 text-zinc-900" data-case-history>
-      <section className="border border-zinc-300 bg-white px-5 py-4" data-history-summary>
-        <h1 className="font-mono text-[10px] font-bold uppercase tracking-[0.2em] text-zinc-500">Case history</h1>
-        <div className="mt-2 space-y-1.5 text-sm leading-6 text-zinc-900" {...(modelParts ? { "data-summary-model": "" } : { "data-summary-facts": "" })}>
-          {PART_LABELS.map(({ key, label }) => parts[key] ? <p key={key} data-summary-part={key}><span className="font-semibold">{label}</span> <span data-part-text>{parts[key]}</span></p> : null)}
-        </div>
-        {(history.orders.length > 0 || history.todo.length > 0) && (
-          <div className="mt-3 border-t border-zinc-200 pt-3" data-history-todo>
-            <h2 className="font-mono text-[10px] font-bold uppercase tracking-[0.16em] text-zinc-500">Do at this check-in</h2>
-            {history.orders.map((set, index) => (
-              <div key={`${set.at ?? "none"}-${index}`} className="mt-1.5" data-history-orders>
-                <p className="text-sm font-semibold leading-6">{set.written ? `Orders written ${set.written}` : "Orders"} <span className="font-normal text-zinc-500">({set.source})</span></p>
-                <ul className="list-disc space-y-0.5 pl-5 text-sm leading-6" data-orders-block>{set.lines.map((line, i) => <li key={`${i}-${line}`} className="whitespace-pre-line break-words">{line}</li>)}</ul>
-              </div>
-            ))}
-            {history.todo.length > 0 && <ul className="mt-1.5 list-disc space-y-1 pl-5 text-sm leading-6">{history.todo.map((item, index) => <li key={`${index}-${item.text}`}>{item.text}</li>)}</ul>}
-          </div>
-        )}
-      </section>
+      {!film && summary}
 
       <div className="grid items-start gap-3 lg:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)]">
+      <div className="min-w-0 space-y-3">
+      {film && <div data-history-film className="border border-zinc-700 bg-[#0c0f10]">{film.node}</div>}
+      {film && summary}
       <div className="min-w-0 space-y-3" data-history-timeline>
         {TIMELINE_GROUPS.map(({ group, title }) => {
           const rows = history.timeline.filter((entry) => entry.group === group);
@@ -160,10 +202,18 @@ export function CaseHistorySurface({ pack, now, onOpenClip, recommendations, ris
           );
         })}
       </div>
+      </div>
 
-      <section className="flex min-h-[420px] min-w-0 flex-col self-start border border-zinc-700 bg-[#111416] text-zinc-100 lg:sticky lg:top-3" data-history-chat>
+      <section className="flex min-h-[420px] min-w-0 flex-col self-start border border-zinc-700 bg-[#111416] text-zinc-100 lg:sticky lg:top-[68px]" data-history-chat>
         <div className="flex items-center gap-2 border-b border-zinc-700 px-4 py-3"><MessageSquareText className="size-4 text-emerald-300" /><p className="text-sm font-semibold">Ask the case record</p></div>
-        <form onSubmit={(event) => { event.preventDefault(); void ask(question); }} className="flex gap-2 border-b border-zinc-700 p-3">
+        {film && frameAt !== null && (
+          <div className="flex items-center gap-2 border-b border-zinc-700 px-3 py-2" data-film-chip-row>
+            <button type="button" onClick={() => setAboutFilm((current) => !current)} aria-pressed={aboutFilm} data-film-chip className={`flex min-h-8 items-center gap-2 rounded-sm border px-2.5 font-mono text-[11px] font-semibold ${aboutFilm ? "border-sky-500 bg-sky-950 text-sky-200" : "border-zinc-700 text-zinc-400 hover:text-white"}`}>
+              {aboutFilm ? <>About the film at {filmClock(frameAt)} <X className="size-3" aria-label="Ask about the whole case" /></> : "About the whole case"}
+            </button>
+          </div>
+        )}
+        <form onSubmit={(event) => { event.preventDefault(); void ask(question, true); }} className="flex gap-2 border-b border-zinc-700 p-3">
           <input value={question} onChange={(event) => setQuestion(event.target.value)} placeholder="Ask the case record" aria-label="Question" className="h-9 min-w-0 flex-1 rounded-sm border border-zinc-700 bg-zinc-900 px-3 text-xs text-white placeholder:text-zinc-600" />
           <button type="submit" aria-label="Ask case record" className="grid size-9 shrink-0 place-items-center rounded-sm bg-zinc-100 text-zinc-950 hover:bg-white"><Search className="size-4" /></button>
         </form>
@@ -172,9 +222,18 @@ export function CaseHistorySurface({ pack, now, onOpenClip, recommendations, ris
             {QUESTIONS.map((item) => <button key={item} onClick={() => void ask(item)} className="flex w-full items-center justify-between gap-3 border border-zinc-800 px-3 py-2 text-left text-[11px] text-zinc-400 hover:border-zinc-600 hover:text-white"><span>{item}</span><ArrowRight className="size-3 shrink-0" /></button>)}
           </div>
           {asked && (
-            <div className="mt-5 border-t border-zinc-800 pt-4" data-history-answer data-answer-mode={reply?.mode} data-asked={asked} data-busy={busy ? "true" : "false"}>
+            <div className="mt-5 border-t border-zinc-800 pt-4" data-history-answer data-answer-mode={filmAnswer ? filmAnswer.mode === "film" ? "film" : "film-down" : reply?.mode} data-asked={asked} data-busy={busy ? "true" : "false"}>
               <p className="mb-3 text-xs text-zinc-500">{asked}</p>
-              {busy ? <p className="text-sm text-zinc-500">Reading the record</p> : reply && (
+              {busy ? <p className="text-sm text-zinc-500">{askingFilm ? "Looking at the film" : "Reading the record"}</p> : filmAnswer ? (
+                filmAnswer.mode === "down" ? <p className="text-sm leading-6 text-zinc-200" data-film-down>{filmAnswer.text}</p> : (
+                  <p className="text-sm leading-6 text-zinc-200" data-film-answer data-film-shows={filmAnswer.shows ? "true" : "false"} data-film-at={filmAnswer.at}>
+                    {filmAnswer.text.split(/(\{t=\d+\})/g).map((part, index) => {
+                      const cite = /^\{t=(\d+)\}$/.exec(part);
+                      return cite ? <button key={index} type="button" data-film-cite={cite[1]} onClick={() => film?.onSeek(Number(cite[1]))} className="mx-0.5 inline-flex items-center gap-1 rounded-sm border border-sky-700 px-1.5 font-mono text-[11px] font-semibold text-sky-300 hover:border-sky-400"><Play className="size-2.5" />{filmClock(Number(cite[1]))}</button> : <span key={index}>{part}</span>;
+                    })}
+                  </p>
+                )
+              ) : reply && (
                 <>
                   <p className="text-sm leading-6 text-zinc-200" data-answer-raw={reply.text}>{reply.mode === "model" || reply.mode === "record" ? marks(reply.text) : reply.text}</p>
                   {reply.citations.length > 0 && (
