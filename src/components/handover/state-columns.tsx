@@ -7,7 +7,7 @@ import { defaultChannels, orderChannels, type WaveChannel } from "@/lib/wave-typ
 import { useStamp } from "@/components/timeline/clock";
 import { type HandoverFacts } from "@/lib/handover/facts";
 import type { GivenView } from "@/lib/handover/given";
-import { filmFrameAt, type Around, type Monitor, type OldMonitor, type OldValue } from "@/lib/handover/timeline";
+import { type Around, type Monitor, type OldMonitor, type OldValue } from "@/lib/handover/timeline";
 
 // L3: the state of the patient at the cursor, four columns. A column with nothing to show is not drawn.
 
@@ -204,35 +204,13 @@ export function GivenColumn({ given, clock, maxH = 322 }: { given: GivenView; cl
   );
 }
 
-/** The frame of the film at the cursor. A film that cannot be shown leaves no box. */
-function FilmFrame({ pack, now, onOpen }: { pack: CasePack; now: number; onOpen: () => void }) {
-  const frame = filmFrameAt(pack, now);
-  const ref = useRef<HTMLVideoElement>(null);
-  const [failed, setFailed] = useState<string | null>(null);
-  const url = frame?.url ?? null;
-  const seconds = frame?.seconds ?? 0;
-  useEffect(() => {
-    const video = ref.current;
-    if (!video || !url) return;
-    const timer = window.setTimeout(() => { if (Math.abs(video.currentTime - seconds) > 0.2) video.currentTime = seconds; }, 120);
-    return () => window.clearTimeout(timer);
-  }, [url, seconds]);
-  if (!frame || failed === frame.url) return null;
-  return (
-    <button type="button" data-film-frame onClick={onOpen} title="Open the film here" className="relative block aspect-video w-full overflow-hidden border border-zinc-700 bg-black">
-      <video ref={ref} src={`${frame.url}#t=${Math.max(0, seconds).toFixed(1)}`} preload="metadata" muted playsInline className="pointer-events-none h-full w-full object-cover" onError={() => setFailed(frame.url)} />
-    </button>
-  );
-}
-
-/** Column D: what was said, what happened and which alarm is on within 3 minutes up to the cursor, and the film at that time. */
-export function AroundColumn({ pack, around, now, clock, onOpenFilm, maxH = 322 }: { pack: CasePack; around: Around; now: number; clock: (t: number) => string; onOpenFilm: (t: number) => void; maxH?: number }) {
+/** Column D: what was said, what happened and which alarm is on within 3 minutes up to the cursor. */
+export function AroundColumn({ around, clock, maxH = 322 }: { around: Around; clock: (t: number) => string; maxH?: number }) {
   return (
     <section data-zone="around" className="flex min-h-0 min-w-0 flex-col border border-zinc-700 bg-[#0c0f10] px-2 py-1.5 text-zinc-200" style={{ maxHeight: maxH }}>
       <Head>Around this time</Head>
       <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden pr-1 text-[11px] leading-snug" data-scroll>
-        <FilmFrame pack={pack} now={now} onOpen={() => onOpenFilm(now)} />
-        {around.speech.map((line) => (
+                {around.speech.map((line) => (
           <p key={line.id} data-around="speech" className="mt-0.5 flex gap-1.5"><span className="w-10 shrink-0 font-mono text-emerald-300">{clock(line.t)}</span><span className="min-w-0 flex-1 break-words text-zinc-100">{line.text}</span></p>
         ))}
         {around.events.map((event) => (

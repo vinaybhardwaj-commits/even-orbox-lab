@@ -426,7 +426,8 @@ export type TimelineProps = {
   onJump: (jump: Jump) => void;
   playing: boolean;
   onPlay: () => void;
-  onOpenFilm: (t: number) => void;
+  /** A press on a bar of the film lane: the cursor goes to that time. */
+  onFilmBar: (t: number) => void;
 };
 
 /** A lane: its name in the fixed column on the left, its drawing to the right. Both columns take the same height. */
@@ -437,7 +438,7 @@ function PlotLane({ spec }: { spec: LaneSpec }) {
   return <div ref={ref} data-lane={spec.id} className="relative min-h-0 border-t border-zinc-800/80" style={{ flex: `${spec.weight} 1 0`, minHeight: spec.min }}>{box.w > 0 && spec.draw(box)}</div>;
 }
 
-export function TimelineView({ pack, adult = true, etco2Off = false, bloodMarks, samples, domain, jumps, cursor, scale, onScale, onCursor, onJump, playing, onPlay, onOpenFilm }: TimelineProps) {
+export function TimelineView({ pack, adult = true, etco2Off = false, bloodMarks, samples, domain, jumps, cursor, scale, onScale, onCursor, onJump, playing, onPlay, onFilmBar }: TimelineProps) {
   const stamp = useStamp();
   const view: View = scale === "stay" && domain.stay ? domain.stay : { from: domain.from, to: domain.to };
   const [plotRef, plot] = useBox<HTMLDivElement>();
@@ -483,7 +484,7 @@ export function TimelineView({ pack, adult = true, etco2Off = false, bloodMarks,
     ) });
   }
   if (heard.some(inView)) lanes.push({ id: "heard", label: "Heard in the room", weight: 0.8, min: 10, draw: (box) => <HeardLane box={box} view={view} times={heard} /> });
-  if (films.some((bar) => bar.t_end > view.from && bar.t_start < view.to)) lanes.push({ id: "film", label: "Film", weight: 0.8, min: 14, draw: (box) => <FilmLane box={box} view={view} bars={films} onOpen={onOpenFilm} /> });
+  if (films.some((bar) => bar.t_end > view.from && bar.t_start < view.to)) lanes.push({ id: "film", label: "Film", weight: 0.8, min: 14, draw: (box) => <FilmLane box={box} view={view} bars={films} onOpen={onFilmBar} /> });
   if (record.length) lanes.push({ id: "record", label: "Record", weight: 1, min: 16, draw: (box) => <RecordLane box={box} view={view} marks={record} onSeek={onCursor} /> });
 
   const timeAt = (clientX: number) => {

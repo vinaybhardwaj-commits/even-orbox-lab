@@ -248,8 +248,23 @@ export function aroundAt(pack: CasePack, now: number): Around {
     ...pack.events.filter((event) => event.t_start <= now && event.t_start >= from && isAroundEvent(pack, event) && !echo(event) && noFuture(event.label)).map((event) => ({ id: event.id, t: event.t_start, text: event.label })),
     ...(view.interventions ?? []).filter((item) => item.t_rel_ms <= now && item.t_rel_ms >= from && noFuture(lineOf(item))).map((item) => ({ id: item.id, t: item.t_rel_ms, text: lineOf(item) })),
   ].sort((a, b) => a.t - b.t);
+  // A pack that holds film: a film phase shows once, at the minute it starts, as its title. The sentence the film reading wrote for a phase is not listed
+  // (the film panel shows the caption at the cursor), an event of the film that repeats a phase title is left out, and one minute holds one film line (the latest).
+  const holdsFilm = filmBars(pack).length > 0;
+  const phaseIds = new Set(pack.phases.map((phase) => phase.id));
+  const phaseTexts = new Set(pack.phases.map((phase) => phase.label.trim().toLowerCase()));
+  const filmLine = (event: { id: string; text: string }) => phaseIds.has(event.id) || (pack.events.find((item) => item.id === event.id)?.kind === "field");
+  const minuteOf = (t: number) => roomClock(pack, t) ?? String(Math.floor(t / 60000));
+  const kept = holdsFilm
+    ? events.filter((event, i) => {
+        if (!filmLine(event)) return true;
+        if (!phaseIds.has(event.id) && phaseTexts.has(event.text.trim().toLowerCase())) return false;
+        return !events.slice(i + 1).some((later) => filmLine(later) && minuteOf(later.t) === minuteOf(event.t));
+      })
+    : events;
+  const phaseStarts = holdsFilm ? pack.phases.map((phase) => phase.t_start) : [];
   const seen = new Set(events.map((event) => event.text.trim().toLowerCase()));
-  const said = pack.timeline.filter((line) => line.t_start <= now && !seen.has(line.text.trim().toLowerCase()) && !/priority, from \d\d:\d\d/i.test(line.text) && noFuture(line.text));
+  const said = pack.timeline.filter((line) => line.t_start <= now && !phaseStarts.some((start) => Math.abs(start - line.t_start) <= 1000) && !seen.has(line.text.trim().toLowerCase()) && !/priority, from \d\d:\d\d/i.test(line.text) && noFuture(line.text));
   const inWindow = said.filter((line) => line.t_start >= from).slice(-5).map((line) => ({ id: line.id, t: line.t_start, text: line.text, earlier: false }));
   const last = said[said.length - 1];
   const speech = inWindow.length || !last || now > left ? inWindow : [{ id: last.id, t: last.t_start, text: last.text, earlier: true }];
@@ -267,7 +282,7 @@ export function aroundAt(pack: CasePack, now: number): Around {
       for (const alarm of running) alarms.push({ id: `${kind}-${alarm.id}`, text: `${kind}: active since ${roomClock(pack, alarm.t_start, true) ?? ""}`, priority: priorityOf([alarm]) });
     }
   }
-  return { speech, events, alarms };
+  return { speech, events: kept, alarms };
 }
 
 /** The film at a time: the file and the second in it. Null when the pack holds no film there. */
