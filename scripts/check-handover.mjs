@@ -1421,7 +1421,7 @@ if (RUN.has("V")) {
     const box = pic?.getBoundingClientRect();
     const image = pic?.querySelector("[data-film-image]");
     const filter = image ? getComputedStyle(image).filter : null;
-    return { filter, age: pic?.querySelector("[data-film-age]")?.textContent?.trim() ?? null, state: card.getAttribute("data-film-state"), camera: text("[data-film-camera]"), hasPicture: Boolean(pic), dim: pic ? pic.hasAttribute("data-film-dim") : null, time: text("[data-film-time]"), title: text("[data-film-title]"), caption: text("[data-film-caption]"), src: video?.getAttribute("src") ?? null, vt: video ? video.currentTime : null, seeking: video ? video.seeking : null, ready: video ? video.readyState : null, muted: video ? video.muted : null, paused: video ? video.paused : null, pw: box?.width ?? 0, ph: box?.height ?? 0, pressed: card.querySelector("[data-film-play]")?.getAttribute("aria-pressed") };
+    return { empty: card.querySelector("[data-film-empty]")?.innerText?.replace(/\s+/g, " ").trim() ?? null, filter, age: pic?.querySelector("[data-film-age]")?.textContent?.trim() ?? null, state: card.getAttribute("data-film-state"), camera: text("[data-film-camera]"), hasPicture: Boolean(pic), dim: pic ? pic.hasAttribute("data-film-dim") : null, time: text("[data-film-time]"), title: text("[data-film-title]"), caption: text("[data-film-caption]"), src: video?.getAttribute("src") ?? null, vt: video ? video.currentTime : null, seeking: video ? video.seeking : null, ready: video ? video.readyState : null, muted: video ? video.muted : null, paused: video ? video.paused : null, pw: box?.width ?? 0, ph: box?.height ?? 0, pressed: card.querySelector("[data-film-play]")?.getAttribute("aria-pressed") };
   });
   for (const id of FILM) {
     const pg = await (filmBrowser ?? browser).newContext({ viewport: { width: 1204, height: 760 } }).then(async (context) => { const page = await context.newPage(); page.on("pageerror", (e) => perrors.push(String(e))); await page.goto(url, { waitUntil: "networkidle" }); return page; });
@@ -1502,6 +1502,9 @@ if (RUN.has("V")) {
         }
         for (const line of lines) if (line.kind !== "alarm" && cues.has(line.text.toLowerCase())) fail(where, `F5 a caption sentence is listed in Around this time: "${line.text.slice(0, 50)}"`);
       }
+      // Before the first film: two lines say so and give the clock time of the first clip; with a picture on show the lines are absent.
+      if (!inside && !before) { const want = `No picture yet First picture at ${clockOf(pack, first, false)}`; if (film.empty !== want) fail(where, `F2 before the first film the panel reads "${film.empty}", it must read "${want}"`); }
+      else if (film.empty) fail(where, `F2 a picture is on show and the panel says "${film.empty}"`);
       const shownClip = inside ?? before;
       if (shownClip && !proxy && !film.src?.endsWith(shownClip.url.split("/").pop())) fail(where, `F1 the picture is ${film.src}, the clip is ${shownClip.url}`);
       if (film.hasPicture && (film.pw < 250 || film.ph < 100)) fail(where, `F1 the picture is ${Math.round(film.pw)} x ${Math.round(film.ph)} px, 250 x 100 is the least`);

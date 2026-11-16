@@ -4,7 +4,8 @@ import { useEffect, useRef, useState } from "react";
 import { Pause, Play } from "lucide-react";
 import type { CasePack } from "@/lib/case-types";
 import { FilmMasks } from "@/components/film/film-masks";
-import { filmAge, filmStamp, type FilmPicture } from "@/lib/handover/film";
+import { roomClock } from "@/lib/milestones";
+import { filmAge, filmClips, filmStamp, type FilmPicture } from "@/lib/handover/film";
 
 /**
  * The surgical picture of the Handover: the camera, the picture at the cursor, its clock time, the phase and the caption line of that moment.
@@ -60,6 +61,8 @@ export function FilmPanel({ pack, picture, playing, onPlay, onTick, onEnd, onOpe
     return () => { window.clearInterval(timer); video.pause(); };
   }, [playing, clip, shown]);
 
+  const first = filmClips(pack)[0];
+  const firstAt = first ? roomClock(pack, first.t_start) : null;
   const stamp = filmStamp(pack, picture);
   const phase = picture.state === "none" ? null : picture.phase;
   const caption = picture.state === "fresh" ? picture.caption : null;
@@ -80,6 +83,12 @@ export function FilmPanel({ pack, picture, playing, onPlay, onTick, onEnd, onOpe
             </span>
             {picture.state === "old" && <span data-film-age className="pointer-events-none absolute left-1.5 top-1.5 bg-black/80 px-1.5 py-0.5 font-mono text-[11px] font-bold text-zinc-300">{filmAge(picture.ageMs)}</span>}
           </button>
+        )}
+        {picture.state === "none" && firstAt !== null && (
+          <div data-film-empty className="flex min-h-0 flex-1 flex-col items-center justify-center gap-0.5 text-center text-zinc-500">
+            <p className="text-[13px] font-semibold">No picture yet</p>
+            <p className="text-[12px]">First picture at {firstAt}</p>
+          </div>
         )}
         {shown && stamp && <p data-film-time className={`shrink-0 font-mono text-[11px] font-bold ${old ? "text-zinc-400" : "text-zinc-100"}`}>{stamp}</p>}
         {shown && phase && <p data-film-title className={`shrink-0 text-[12px] font-semibold leading-snug ${old ? "text-zinc-400" : "text-zinc-100"}`}>{phase}</p>}
