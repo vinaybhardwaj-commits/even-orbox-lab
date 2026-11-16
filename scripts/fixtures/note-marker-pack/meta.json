@@ -1,0 +1,22 @@
+{
+  "case_label": "Fixture pack",
+  "procedure": "Laparoscopic cholecystectomy",
+  "patient": "61 F",
+  "asa": "ASA 2",
+  "note": "NOTEMARK-7f3a91 top-level note",
+  "record": {
+    "asa": 2,
+    "pac": { "asa": 2, "anaesthesia_plan": "General anaesthesia", "comorbidities": ["Hypertension"], "medications": ["Amlodipine 5 mg daily"], "allergies": ["No known drug allergy"], "airway": "Mallampati class 1", "baseline": { "hr": 70 }, "fasting": "Nil by mouth for 8 hours", "investigations": ["Hb 12.9 g/dL"] },
+    "ebl_source": "OT note NOTEMARK-7f3a91",
+    "ot_note": {
+      "procedure": "NOTEMARK-7f3a91 procedure",
+      "findings": "NOTEMARK-7f3a91 findings",
+      "steps": "NOTEMARK-7f3a91 steps",
+      "drains": "NOTEMARK-7f3a91 drains",
+      "complications": "NOTEMARK-7f3a91 complications",
+      "post_op_orders": ["NOTEMARK-7f3a91 order one", "NOTEMARK-7f3a91 order two"]
+    },
+    "course": [ { "at": "2026-01-01T10:00:00+05:30", "kind": "progress_note", "role": "Surgeon", "text": "NOTEMARK-7f3a91 progress" } ]
+  },
+  "note_agent": { "sheet": "NOTEMARK-7f3a91 sheet" }
+}

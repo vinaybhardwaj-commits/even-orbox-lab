@@ -6,12 +6,14 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
-export const MAX_WORDS = 12;
-export const MIN_CUE_S = 2;
-export const MAX_CUE_S = 4;
-export const MAX_GAP_S = 4;
+// Cue form of the film-narration method: about 10 to 12 words, one cue every 3 to 8 s.
+// The builder trims a line over 14 words to 12, so more than 14 words in a saved cue is a fault.
+export const MAX_WORDS = 14;
+export const MIN_CUE_S = 1; // a cue cut at a window edge can be short
+export const MAX_CUE_S = 8;
+export const MAX_GAP_S = 8;
 const EPS = 0.01;
-const BANNED = ["may", "might", "possibly", "possible", "consider", "appears", "appear", "suggests", "suggest", "seems", "seem", "likely", "probably", "perhaps", "unclear", "surgeon said", "said", "says", "dr", "doctor"];
+const BANNED = ["may", "might", "possibly", "possible", "consider", "appears", "appear", "suggests", "suggest", "seems", "seem", "likely", "probably", "perhaps", "surgeon said", "said", "says", "dr", "doctor"];
 const PAST = /\b(was|were|has been|have been|had been)\b/i;
 
 /** Returns a list of problem strings for one parsed captions.json; empty means pass. clipSeconds: optional map id -> duration. */

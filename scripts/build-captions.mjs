@@ -1,182 +1,194 @@
 #!/usr/bin/env node
-// Narrates the film clips of one pack with a model and writes <pack>/captions.json.
-// Usage: node scripts/build-captions.mjs <packDir> [--model claude-sonnet-5-5] [--fps 1] [--only <clipId>]
-// Env: LLM_POOL_URL, LLM_POOL_TOKEN_FILE (the token is read here and never printed).
-// Frames go to the model in time order, each one labelled with its second. One clip per call.
-import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync, copyFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+// Film captions and timed claims for one pack, by the film-narration method, with Qwen3-VL on Bedrock.
+// Usage: node scripts/build-captions.mjs <packDir> [--media-dir d] [--tape file.mp4] [--out dir] [--model id]
+//        [--route bedrock|pool] [--fps 0.5] [--max-frames 60] [--frame-w 640] [--only clipId] [--tag run]
+//        [--stub "other procedure"] [--no-history] [--no-claims] [--dry]
+// The model reads frames, never a note. No note field exists in the request builder (scripts/caption-method.mjs).
+// Auth: route bedrock uses the AWS profile "bedrock" through scripts/bedrock_converse.py (no key file is opened).
+//       route pool uses LLM_POOL_URL and LLM_POOL_TOKEN_FILE (the token is read here and never printed). Alias qwen-vl, not served yet.
+import { execFileSync, spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
+import { basename, dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { validateTrack } from "./check-captions.mjs";
+import { beatsToClaims, buildRequest, loadPackFacts, parseJson, parseSections, shiftAndClamp } from "./caption-method.mjs";
+
+const HERE = dirname(fileURLToPath(import.meta.url));
+export const DEFAULT_MODEL = "qwen.qwen3-vl-235b-a22b";
+const STAGING = join(homedir(), "eta-data/orbox-staging/film/captions-qwen");
+const PY = process.env.CAPTIONS_PY ?? join(homedir(), ".venvs/captions-qwen/bin/python");
+// Bedrock on-demand, ap-south-1, USD per token (aws.amazon.com/bedrock/pricing, read 16 Nov 2026).
+const PRICE = { in: 0.62 / 1e6, out: 3.13 / 1e6 };
+const CAP_USD = 40;
+const STOP_AT_USD = 38; // refuse a new call at or above this
+const MAX_BODY_BYTES = 2_400_000; // raw jpeg bytes per request; base64 makes it about 3.2 MB (measured limit: 90 frames pass, 100 fail)
 
 const args = process.argv.slice(2);
 const flag = (n, d) => { const i = args.indexOf(n); return i >= 0 ? args[i + 1] : d; };
-const packDir = args.find((a, i) => !a.startsWith("--") && !args[i - 1]?.startsWith("--"));
-if (!packDir) { console.error("usage: build-captions.mjs <packDir> [--model name] [--fps 1] [--only clipId]"); process.exit(2); }
-const MODEL = flag("--model", "claude-sonnet-5-5");
+const has = (n) => args.includes(n);
+const valueFlags = new Set(["--media-dir", "--tape", "--out", "--model", "--route", "--fps", "--max-frames", "--frame-w", "--only", "--tag", "--stub"]);
+const packDir = args.find((a, i) => !a.startsWith("--") && !valueFlags.has(args[i - 1]));
+if (!packDir) { console.error("usage: build-captions.mjs <packDir> [options]; see the header of this file"); process.exit(2); }
+
+const MODEL = flag("--model", DEFAULT_MODEL);
+const ROUTE = flag("--route", "bedrock");
 const FPS = Number(flag("--fps", "1"));
+const MAX_FRAMES = Number(flag("--max-frames", "60"));
+const FRAME_W = Number(flag("--frame-w", "640"));
 const ONLY = flag("--only", null);
-const REPAIR = args.includes("--repair"); // text-only pass over the existing captions.json, no frames
-const PRICE = { in: 3 / 1e6, out: 15 / 1e6 }; // USD per token for claude-sonnet-5-5 at pool prices
-const CAP_USD = 5;
-const LEDGER = process.env.CAPTIONS_LEDGER; // optional json file holding spend across runs
-const MAX_TOKENS = 3000;
+const TAG = flag("--tag", new Date().toISOString().replace(/[:.]/g, "-").slice(0, 19));
+const STUB = flag("--stub", null);
+const WITH_HISTORY = !has("--no-history");
+const WITH_CLAIMS = !has("--no-claims");
+const DRY = has("--dry");
+const OUT = flag("--out", packDir);
+const RAW = join(STAGING, "raw", TAG);
 
-const base = (process.env.LLM_POOL_URL ?? "").trim().replace(/\/+$/, "");
-if (!base || !process.env.LLM_POOL_TOKEN_FILE) { console.error("set LLM_POOL_URL and LLM_POOL_TOKEN_FILE"); process.exit(2); }
-const token = readFileSync(process.env.LLM_POOL_TOKEN_FILE, "utf8").trim();
-
-const meta = JSON.parse(readFileSync(join(packDir, "meta.json"), "utf8"));
-const caseId = JSON.parse(readFileSync(join(packDir, "manifest.json"), "utf8")).case_id ?? packDir.split("/").filter(Boolean).pop();
-const booked = String(meta.procedure ?? "").trim();
-const mediaDir = join(packDir, "media/field");
-const clips = (existsSync(mediaDir) ? readdirSync(mediaDir) : []).filter((f) => f.endsWith(".mp4")).sort();
-if (!clips.length) { console.error("no film clips in", mediaDir); process.exit(1); }
-
-const SYSTEM = [
-  "You write closed captions for a silent operating-theatre film. You see still frames in time order; each one is labelled with its second in the clip.",
-  "Rules:",
-  "- Describe only what the frames show, in time order. Name the instrument, the tissue and the action in each cue.",
-  "- If a frame is not clear, say what is visible and nothing more. Never guess a hidden structure. Name no cavity or organ the frames do not show.",
-  "- No names, no speech, never write what a person said. No hedge words (may, might, appears, seems, possibly, likely).",
-  "- Each cue lasts 2 to 4 seconds, uses clip seconds, starts at or after the end of the one before, and has at most 12 words (aim for 8 to 10; count them before you answer). Present tense, plain short words.",
-  "- While the film shows a picture, leave no gap longer than 4 seconds between cues. For a black or covered frame write no cue; a gap there is right.",
-  "- The booked operation is given only as a stub. If the film does not match it, say so in the first cue (for example: Film shows <what is seen>, not the booked operation.). If it matches, do not repeat it.",
-  'Reply with JSON only: {"cues":[{"t_start_s":0,"t_end_s":3,"text":"..."}]}',
-].join("\n");
-
-async function chat(content, extraUser) {
-  const messages = [{ role: "system", content: SYSTEM }, { role: "user", content }];
-  if (extraUser) messages.push(extraUser);
-  const res = await fetch(`${base}/chat/completions`, {
-    method: "POST",
-    headers: { "content-type": "application/json", authorization: `Bearer ${token}`, "x-llm-pool-caller": "orbox-captions-build" },
-    body: JSON.stringify({ model: MODEL, max_tokens: MAX_TOKENS, messages }),
-  });
-  if (!res.ok) throw new Error(`pool ${res.status} ${(await res.text()).slice(0, 300)}`);
-  const d = await res.json();
-  if (process.env.CAPTIONS_DEBUG) console.error("finish", d.choices?.[0]?.finish_reason, "out", d.usage?.completion_tokens, "len", (d.choices?.[0]?.message?.content ?? "").length);
-  return { text: d.choices?.[0]?.message?.content ?? "", inTok: d.usage?.prompt_tokens ?? 0, outTok: d.usage?.completion_tokens ?? 0 };
-}
-
-const totals = { input_tokens: 0, output_tokens: 0, calls: 0 };
-const spent = () => ledgerBase + totals.input_tokens * PRICE.in + totals.output_tokens * PRICE.out;
-let ledgerBase = LEDGER && existsSync(LEDGER) ? JSON.parse(readFileSync(LEDGER, "utf8")).usd : 0;
-function ledgerSave() { if (LEDGER) writeFileSync(LEDGER, JSON.stringify({ usd: ledgerBase + totals.input_tokens * PRICE.in + totals.output_tokens * PRICE.out })); }
-
-function parseCues(text) {
-  const m = text.match(/\{[\s\S]*\}/);
-  if (!m) return null;
-  try { const c = JSON.parse(m[0]).cues; return Array.isArray(c) ? c : null; } catch { return null; }
-}
-function seconds(file) { return Number(execFileSync("ffprobe", ["-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", file]).toString().trim()); }
-
-if (REPAIR) {
-  const cur = JSON.parse(readFileSync(join(packDir, "captions.json"), "utf8"));
-  for (const clip of cur.clips) {
-    let problems = validateTrack({ ...cur, clips: [clip] }, {});
-    for (let round = 0; round < 3 && problems.length && spent() < CAP_USD; round++) {
-      const r = await chat([{ type: "text", text: `Booked operation and site (stub): ${booked}` }], { role: "user", content: `These cues break the rules:\n${problems.join("\n")}\nReturn the full corrected cue list as JSON only. Shorten wording, split or merge cues to fit 2 to 4 seconds, fill gaps longer than 4 seconds only by stretching a neighbour cue. Keep the meaning; add nothing new.\n${JSON.stringify({ cues: clip.captions })}` });
-      totals.calls++; totals.input_tokens += r.inTok; totals.output_tokens += r.outTok; ledgerSave();
-      const fixed = parseCues(r.text)?.map((c) => ({ t_start_s: Number(c.t_start_s), t_end_s: Number(c.t_end_s), text: String(c.text ?? "").trim() })).filter((c) => c.text);
-      if (!fixed) continue;
-      const p2 = validateTrack({ ...cur, clips: [{ ...clip, captions: fixed }] }, {});
-      if (p2.length <= problems.length) { clip.captions = fixed; problems = p2; }
+// ---- transport: one function, one switch ---------------------------------------------------------
+async function callModel({ system, content, maxTokens }) {
+  if (ROUTE === "bedrock") {
+    const input = JSON.stringify({ model_id: MODEL, region: "ap-south-1", profile: "bedrock", system, max_tokens: maxTokens, temperature: 0.2, content });
+    for (let attempt = 0; ; attempt++) {
+      const p = spawnSync(PY, [join(HERE, "bedrock_converse.py")], { input, encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
+      let r;
+      try { r = JSON.parse(p.stdout); } catch { r = { ok: false, error_code: "HelperFailed", error_message: (p.stderr || "").slice(-300) }; }
+      if (r.ok) return { text: r.text, inTok: r.usage.inputTokens ?? 0, outTok: r.usage.outputTokens ?? 0, reasonTok: 0, latencyMs: r.latency_ms, stop: r.stop_reason };
+      const retry = /Throttling|ModelTimeout|ServiceUnavailable|InternalServer|ModelNotReady/.test(r.error_code ?? "");
+      if (retry && attempt < 4) { await new Promise((ok) => setTimeout(ok, [5, 15, 45, 90][attempt] * 1000)); continue; }
+      const e = new Error(`bedrock ${r.error_code}: ${r.error_message}`);
+      e.code = r.error_code; e.detail = r.error_message;
+      throw e;
     }
-    console.log(`${clip.id}: ${clip.captions.length} cues, ${problems.length} problems`);
   }
-  const f = join(packDir, `.captions.json.${process.pid}`);
-  writeFileSync(f, JSON.stringify(cur, null, 1) + "\n");
-  renameSync(f, join(packDir, "captions.json"));
-  ledgerSave();
-  const pf = join(packDir, "PROVENANCE.json");
-  const pv = JSON.parse(readFileSync(pf, "utf8"));
-  if (pv.captions) { pv.captions.input_tokens += totals.input_tokens; pv.captions.output_tokens += totals.output_tokens; pv.captions.calls += totals.calls; pv.captions.repair_pass = true; }
-  writeFileSync(`${pf}.${process.pid}`, JSON.stringify(pv, null, 2) + "\n");
-  renameSync(`${pf}.${process.pid}`, pf);
-  console.log(`repaired: tokens in ${totals.input_tokens} out ${totals.output_tokens}`);
-  process.exit(0);
-}
-const out = { caseId, source: "film-only read", model: MODEL, clips: [] };
-const durations = {};
-for (const file of clips) {
-  const id = file.replace(/\.mp4$/, "");
-  if (ONLY && id !== ONLY) continue;
-  const dur = seconds(join(mediaDir, file));
-  durations[id] = dur;
-  const tmp = mkdtempSync(join(tmpdir(), "captions-"));
-  try {
-    execFileSync("ffmpeg", ["-v", "error", "-i", join(mediaDir, file), "-vf", `fps=${FPS},scale=640:-2`, "-q:v", "4", join(tmp, "f%04d.jpg")]);
-    const frames = readdirSync(tmp).filter((f) => f.endsWith(".jpg")).sort();
-    const content = [{ type: "text", text: `Booked operation and site (stub): ${booked || "not given"}\nClip length: ${dur.toFixed(1)} seconds. ${frames.length} frames follow, one every ${(1 / FPS).toString()} s.` }];
-    frames.forEach((f, i) => {
-      content.push({ type: "text", text: `Second ${(i / FPS).toFixed(1)}:` });
-      content.push({ type: "image_url", image_url: { url: `data:image/jpeg;base64,${readFileSync(join(tmp, f)).toString("base64")}` } });
+  if (ROUTE === "pool") {
+    const base = (process.env.LLM_POOL_URL ?? "").trim().replace(/\/+$/, "");
+    if (!base || !process.env.LLM_POOL_TOKEN_FILE) throw new Error("set LLM_POOL_URL and LLM_POOL_TOKEN_FILE");
+    const token = readFileSync(process.env.LLM_POOL_TOKEN_FILE, "utf8").trim();
+    const parts = content.map((c) => (c.text != null ? { type: "text", text: c.text } : { type: "image_url", image_url: { url: `data:image/jpeg;base64,${c.image_b64}` } }));
+    const t = Date.now();
+    const res = await fetch(`${base}/chat/completions`, {
+      method: "POST",
+      headers: { "content-type": "application/json", authorization: `Bearer ${token}`, "x-llm-pool-caller": "orbox-captions-build" },
+      body: JSON.stringify({ model: MODEL, max_tokens: maxTokens, temperature: 0.2, messages: [{ role: "system", content: system }, { role: "user", content: parts }] }),
     });
-    content.push({ type: "text", text: "Write the cues now. JSON only." });
-    const frameContent = (from, to) => {
-      const c = [{ type: "text", text: `Booked operation and site (stub): ${booked || "not given"}\nClip length: ${dur.toFixed(1)} seconds. ${to - from} frames follow, from second ${(from / FPS).toFixed(1)}, one every ${(1 / FPS).toString()} s.${to - from < frames.length ? " This is one part of the clip; write cues for these seconds only." : ""}` }];
-      for (let i = from; i < to; i++) {
-        c.push({ type: "text", text: `Second ${(i / FPS).toFixed(1)}:` });
-        c.push({ type: "image_url", image_url: { url: `data:image/jpeg;base64,${readFileSync(join(tmp, frames[i])).toString("base64")}` } });
+    if (!res.ok) { const e = new Error(`pool ${res.status} ${(await res.text()).slice(0, 300)}`); e.code = `pool_${res.status}`; throw e; }
+    const d = await res.json();
+    return { text: d.choices?.[0]?.message?.content ?? "", inTok: d.usage?.prompt_tokens ?? 0, outTok: d.usage?.completion_tokens ?? 0, reasonTok: d.usage?.completion_tokens_details?.reasoning_tokens ?? 0, latencyMs: Date.now() - t, stop: d.choices?.[0]?.finish_reason };
+  }
+  throw new Error(`unknown route ${ROUTE}`);
+}
+
+// ---- spend ledger ------------------------------------------------------------------------------
+mkdirSync(STAGING, { recursive: true });
+const ledgerFile = join(STAGING, "ledger.json");
+const ledgerRead = () => (existsSync(ledgerFile) ? JSON.parse(readFileSync(ledgerFile, "utf8")).usd : 0);
+function ledgerAdd(usd) { writeFileSync(ledgerFile, JSON.stringify({ usd: ledgerRead() + usd, cap_usd: CAP_USD, updated: new Date().toISOString() })); }
+
+// ---- media -------------------------------------------------------------------------------------
+const seconds = (file) => Number(execFileSync("ffprobe", ["-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", file]).toString().trim());
+const sha256 = (file) => createHash("sha256").update(readFileSync(file)).digest("hex");
+
+/** Splits frames [{t, bytes}] into windows by frame count and by request size. */
+function windowsOf(frames) {
+  const wins = [];
+  let cur = [], size = 0;
+  for (const f of frames) {
+    if (cur.length && (cur.length >= MAX_FRAMES || size + f.bytes > MAX_BODY_BYTES)) { wins.push(cur); cur = []; size = 0; }
+    cur.push(f); size += f.bytes;
+  }
+  if (cur.length) wins.push(cur);
+  return wins;
+}
+
+const facts = loadPackFacts(packDir);
+const mediaDir = flag("--media-dir", join(packDir, "media/field"));
+const inputs = flag("--tape", null)
+  ? [{ id: basename(flag("--tape")).replace(/\.mp4$/, ""), file: flag("--tape") }]
+  : (existsSync(mediaDir) ? readdirSync(mediaDir) : []).filter((f) => f.endsWith(".mp4")).sort().map((f) => ({ id: f.replace(/\.mp4$/, ""), file: join(mediaDir, f), name: f }));
+if (!inputs.length) { console.error("no film in", flag("--tape") ?? mediaDir); process.exit(1); }
+
+mkdirSync(RAW, { recursive: true });
+mkdirSync(join(OUT, "derived"), { recursive: true });
+const usage = { model: MODEL, route: ROUTE, region: ROUTE === "bedrock" ? "ap-south-1" : null, price_usd_per_token: PRICE, fps: FPS, max_frames: MAX_FRAMES, frame_width_px: FRAME_W, with_history: WITH_HISTORY, stub_override: STUB, tag: TAG, date: new Date().toISOString(), calls: [] };
+const track = { caseId: facts.caseId, source: "qwen3-vl film read (frames, no note)", model: MODEL, clips: [] };
+const claims = [];
+const sections = [];
+const durations = {};
+
+for (const clip of inputs) {
+  if (ONLY && clip.id !== ONLY && clip.name !== ONLY) continue;
+  const dur = seconds(clip.file);
+  durations[clip.id] = dur;
+  const mediaSha = sha256(clip.file);
+  const tmp = mkdtempSync(join(tmpdir(), "captions-qwen-"));
+  try {
+    execFileSync("ffmpeg", ["-v", "error", "-i", clip.file, "-vf", `fps=${FPS},scale=${FRAME_W}:-2`, "-q:v", "4", join(tmp, "f%05d.jpg")], { maxBuffer: 1 << 26 });
+    const files = readdirSync(tmp).filter((f) => f.endsWith(".jpg")).sort();
+    const frames = files.map((f, i) => ({ t: i / FPS, path: join(tmp, f), bytes: statSync(join(tmp, f)).size }));
+    const wins = windowsOf(frames);
+    const cues = [];
+    let mismatch = [];
+    wins.forEach((w) => { w.start = w[0].t; });
+    for (let k = 0; k < wins.length; k++) {
+      const w = wins[k];
+      const wStart = w.start;
+      const wEnd = Math.min(dur, k + 1 < wins.length ? wins[k + 1].start : dur);
+      const labelled = w.map((f) => ({ t: Number.isInteger(f.t - wStart) ? f.t - wStart : Number((f.t - wStart).toFixed(1)), b64: readFileSync(f.path).toString("base64") }));
+      const part = wins.length > 1 ? `Part ${k + 1} of ${wins.length} of one clip; write cues for this window only.` : "";
+      for (const pass of WITH_CLAIMS ? ["captions", "claims"] : ["captions"]) {
+        const req = buildRequest({ facts, pass, frames: labelled, windowSeconds: wEnd - wStart, partLabel: part, stubOverride: STUB, withHistory: WITH_HISTORY });
+        if (DRY) { console.log(`${clip.id} w${k} ${pass}: ${req.content.length} blocks (dry)`); continue; }
+        if (ledgerRead() >= STOP_AT_USD) { console.error(`spend ${ledgerRead().toFixed(2)} USD reached the stop line ${STOP_AT_USD}`); process.exit(3); }
+        let r;
+        try { r = await callModel({ system: req.system, content: req.content, maxTokens: pass === "claims" ? 3000 : 3500 }); }
+        catch (e) {
+          writeFileSync(join(RAW, `${clip.id}-w${k}-${pass}.error.txt`), `${e.code ?? "error"}\n${e.message}\n`);
+          console.error(`STOP ${clip.id} window ${k} ${pass}: ${e.message}`);
+          writeFileSync(join(RAW, "STOPPED.txt"), `${e.code ?? "error"}\n${e.message}\n`);
+          process.exit(4);
+        }
+        const usd = r.inTok * PRICE.in + r.outTok * PRICE.out;
+        ledgerAdd(usd);
+        const rawName = `${clip.id}-w${k}-${pass}.txt`;
+        writeFileSync(join(RAW, rawName), r.text);
+        usage.calls.push({ clip: clip.id, window: k, pass, window_start_s: wStart, window_end_s: wEnd, frames: labelled.length, input_tokens: r.inTok, output_tokens: r.outTok, reasoning_tokens: r.reasonTok, usd_estimate: Number(usd.toFixed(5)), latency_ms: r.latencyMs, stop_reason: r.stop, media_sha256: mediaSha, raw_output: rawName });
+        if (pass === "captions") {
+          const j = parseJson(r.text);
+          if (!j) { console.error(`${clip.id} w${k}: reply was not JSON (raw kept)`); continue; }
+          if (j.stub_mismatch) mismatch.push({ window: k, text: String(j.stub_mismatch) });
+          cues.push(...shiftAndClamp(j.cues, wStart, wEnd).cues);
+        } else {
+          const { sections: sec, beats } = parseSections(r.text);
+          sections.push({ clip: clip.id, window: k, window_start_s: wStart, window_end_s: wEnd, sections: sec });
+          claims.push(...beatsToClaims(beats, wStart, wEnd, clip.id, claims.filter((c) => c.claim_id.startsWith(clip.id + "-")).length));
+        }
       }
-      c.push({ type: "text", text: "Write the cues now. JSON only." });
-      return c;
-    };
-    // One call, one retry on an empty reply; if both are empty the clip goes in two halves.
-    const attempt2 = async (c) => {
-      for (let attempt = 0; attempt < 2; attempt++) {
-        if (spent() >= CAP_USD) { console.error("spend cap reached"); process.exit(3); }
-        const r = await chat(c, attempt ? { role: "user", content: "The last reply was empty or not valid JSON. Reply with the JSON only." } : undefined);
-        totals.calls++; totals.input_tokens += r.inTok; totals.output_tokens += r.outTok; ledgerSave(true);
-        const got = parseCues(r.text);
-        if (got) return got;
-        retried = true;
-      }
-      return null;
-    };
-    let cues = null, problems = [], retried = false, split = false;
-    cues = await attempt2(content);
-    if (!cues) {
-      split = true;
-      const mid = Math.floor(frames.length / 2);
-      const h1 = await attempt2(frameContent(0, mid));
-      const h2 = h1 && (await attempt2(frameContent(mid, frames.length)));
-      cues = h1 && h2 ? [...h1, ...h2] : null;
     }
-    if (!cues) { console.error(`${id}: no usable reply`); process.exit(1); }
-    cues = cues.map((c) => ({ t_start_s: Number(c.t_start_s), t_end_s: Number(c.t_end_s), text: String(c.text ?? "").trim() })).filter((c) => c.text);
-    problems = validateTrack({ caseId, source: out.source, model: MODEL, clips: [{ id, file, captions: cues }] }, durations);
-    // Repair rounds: the model gets its own cues and the list of rule breaks (text only, no frames).
-    for (let round = 0; round < 3 && problems.length && spent() < CAP_USD; round++) {
-      const ask = { role: "user", content: `These cues break the rules:\n${problems.join("\n")}\nReturn the full corrected cue list as JSON only. Shorten wording, split or merge cues to fit 2 to 4 seconds, fill gaps longer than 4 seconds where a picture shows. Keep the meaning; add nothing new.\n${JSON.stringify({ cues })}` };
-      const r = await chat(content.filter((x) => x.type === "text").slice(0, 1), ask); // text only: no frames, cheap
-      totals.calls++; totals.input_tokens += r.inTok; totals.output_tokens += r.outTok;
-      const fixed = parseCues(r.text)?.map((c) => ({ t_start_s: Number(c.t_start_s), t_end_s: Number(c.t_end_s), text: String(c.text ?? "").trim() })).filter((c) => c.text);
-      if (!fixed) break;
-      const p2 = validateTrack({ caseId, source: out.source, model: MODEL, clips: [{ id, file, captions: fixed }] }, durations);
-      if (p2.length <= problems.length) { cues = fixed; problems = p2; }
-    }
-    console.log(`${id}: ${frames.length} frames, ${cues.length} cues, ${problems.length} problems${retried ? " (retried)" : ""}${split ? " (two halves)" : ""}`);
-    problems.slice(0, 6).forEach((p) => console.log("  " + p));
-    out.clips.push({ id, file, captions: cues });
+    if (DRY) continue;
+    // windows were cut in order, so one pass keeps order and no overlap across window edges
+    cues.sort((a, b) => a.t_start_s - b.t_start_s);
+    for (let i = 1; i < cues.length; i++) if (cues[i].t_start_s < cues[i - 1].t_end_s) cues[i].t_start_s = cues[i - 1].t_end_s;
+    const kept = cues.filter((c) => c.t_end_s - c.t_start_s >= 1);
+    const entry = { id: clip.id, file: clip.name ?? basename(clip.file), captions: kept };
+    if (mismatch.length) entry.stub_mismatch = mismatch;
+    track.clips.push(entry);
+    const meanWords = kept.length ? (kept.reduce((n, c) => n + c.text.split(/\s+/).length, 0) / kept.length).toFixed(1) : "0";
+    console.log(`${clip.id}: ${wins.length} window(s), ${frames.length} frames, ${kept.length} cues, mean ${meanWords} words, mismatch flags ${mismatch.length}`);
   } finally { rmSync(tmp, { recursive: true, force: true }); }
 }
+if (DRY) process.exit(0);
 
-if (ONLY) { console.log("--only is a dry run: nothing written"); ledgerSave(); process.exit(0); }
-const all = validateTrack(out, durations);
-const target = join(packDir, "captions.json");
-const before = join(packDir, "captions.json.before");
-if (existsSync(target) && !existsSync(before)) copyFileSync(target, before); // first one kept
-const staged = join(packDir, `.captions.json.${process.pid}`);
-writeFileSync(staged, JSON.stringify(out, null, 1) + "\n");
-renameSync(staged, target);
-
-const provFile = join(packDir, "PROVENANCE.json");
-const prov = existsSync(provFile) ? JSON.parse(readFileSync(provFile, "utf8")) : {};
-prov.captions = { model: MODEL, frames_per_second: FPS, date: new Date().toISOString().slice(0, 10), input_tokens: totals.input_tokens, output_tokens: totals.output_tokens, calls: totals.calls, clips: out.clips.length };
-writeFileSync(`${provFile}.${process.pid}`, JSON.stringify(prov, null, 2) + "\n");
-renameSync(`${provFile}.${process.pid}`, provFile);
-ledgerSave();
-const cueN = out.clips.reduce((n, c) => n + c.captions.length, 0);
-console.log(`wrote ${target}: ${cueN} cues, ${all.length} problems, tokens in ${totals.input_tokens} out ${totals.output_tokens}, about USD ${(totals.input_tokens * PRICE.in + totals.output_tokens * PRICE.out).toFixed(3)}`);
+// ---- write ---------------------------------------------------------------------------------------
+const atomic = (file, text) => { const t = `${file}.${process.pid}.tmp`; writeFileSync(t, text); renameSync(t, file); };
+const target = join(OUT, "captions.json");
+if (existsSync(target) && !existsSync(`${target}.before-qwen`)) copyFileSync(target, `${target}.before-qwen`);
+atomic(target, JSON.stringify(track, null, 1) + "\n");
+if (WITH_CLAIMS) atomic(join(OUT, "derived/film-claims.json"), JSON.stringify({ caseId: facts.caseId, source: "qwen_caption", model: MODEL, claims, sections }, null, 1) + "\n");
+const tot = usage.calls.reduce((a, c) => ({ i: a.i + c.input_tokens, o: a.o + c.output_tokens, usd: a.usd + c.usd_estimate, ms: a.ms + c.latency_ms }), { i: 0, o: 0, usd: 0, ms: 0 });
+usage.totals = { calls: usage.calls.length, input_tokens: tot.i, output_tokens: tot.o, reasoning_tokens: 0, usd_estimate: Number(tot.usd.toFixed(4)), latency_ms: tot.ms };
+atomic(join(OUT, "captions-usage.json"), JSON.stringify(usage, null, 1) + "\n");
+const problems = validateTrack(track, durations);
+console.log(`wrote ${target}: ${track.clips.reduce((n, c) => n + c.captions.length, 0)} cues, ${claims.length} claims, ${problems.length} check problems, USD ${tot.usd.toFixed(3)}, spend so far USD ${ledgerRead().toFixed(2)}`);
+problems.slice(0, 8).forEach((p) => console.log("  " + p));
