@@ -47,9 +47,10 @@ export function filmPictureAt(pack: CasePack, cursor: number): FilmPicture {
 /** The first clip that starts after `t`, or null. */
 export const nextClipAfter = (pack: CasePack, t: number): FilmClip | null => filmClips(pack).find((clip) => clip.t_start > t) ?? null;
 
-/** "6 min ago": whole minutes, at least 1; an hour or more reads "1 h 5 min ago". */
+/** "6 s ago" under a minute (whole seconds, at least 1); from a minute whole minutes rounded down ("3 min ago"); an hour or more reads "1 h 5 min ago". */
 export function filmAge(ageMs: number): string {
-  const minutes = Math.max(1, Math.round(ageMs / 60000));
+  if (ageMs < 60000) return `${Math.max(1, Math.floor(ageMs / 1000))} s ago`;
+  const minutes = Math.floor(ageMs / 60000);
   return minutes >= 60 ? `${Math.floor(minutes / 60)} h${minutes % 60 ? ` ${minutes % 60} min` : ""} ago` : `${minutes} min ago`;
 }
 

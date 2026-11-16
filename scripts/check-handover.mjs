@@ -1446,7 +1446,7 @@ if (RUN.has("V")) {
     const counts = { fresh: 0, old: 0, none: 0 };
     const probes = new Set();
     for (let t = 0; t <= left; t += 60000) probes.add(t);
-    for (const clip of clips) { probes.add(clip.t_start + Math.round((clip.t_end - clip.t_start) / 2)); probes.add(clip.t_end + 20000); }
+    for (const clip of clips) { probes.add(clip.t_start + Math.round((clip.t_end - clip.t_start) / 2)); probes.add(clip.t_end + 20000); probes.add(clip.t_end + 70000); }
     for (const target of [...probes].sort((a, b) => a - b)) {
       await seekMs(pg, target);
       const t = await cursorOf(pg);
@@ -1466,8 +1466,9 @@ if (RUN.has("V")) {
         if ((film.caption ?? null) !== captionAt(t)) fail(where, `F1 the caption reads "${film.caption}", the cue is "${captionAt(t)}"`);
       } else if (before) {
         const at = before.t_end - 500;
-        const mins = Math.max(1, Math.round((t - at) / 60000));
-        const ago = mins >= 60 ? `${Math.floor(mins / 60)} h${mins % 60 ? ` ${mins % 60} min` : ""} ago` : `${mins} min ago`;
+        const age = t - at;
+        const mins = Math.floor(age / 60000);
+        const ago = age < 60000 ? `${Math.max(1, Math.floor(age / 1000))} s ago` : mins >= 60 ? `${Math.floor(mins / 60)} h${mins % 60 ? ` ${mins % 60} min` : ""} ago` : `${mins} min ago`;
         if (film.state !== "old" || !film.hasPicture || !film.dim) fail(where, `F2 outside a clip after film the panel is "${film.state}"${film.dim ? "" : " and not dimmed"}`);
         if (film.time !== `Picture from ${clockOf(pack, at, false)} · ${ago}`) fail(where, `F2 the line reads "${film.time}", it must read "Picture from ${clockOf(pack, at, false)} · ${ago}"`);
         if (film.caption) fail(where, "F2 a caption stands under an old picture");
@@ -1481,7 +1482,7 @@ if (RUN.has("V")) {
       if (!inside && before) {
         const m = /grayscale\(1\) brightness\(0?\.([0-9]+)\)/.exec(film.filter ?? "");
         if (!m || Number(`0.${m[1]}`) > 0.5) fail(where, `F2 the old picture is not plainly dimmed: filter "${film.filter}"`);
-        if (!/^\d+ min ago$|^\d+ h( \d+ min)? ago$/.test(film.age ?? "")) fail(where, `F2 the age is not on the old picture: "${film.age}"`);
+        if (!/^\d+ s ago$|^\d+ min ago$|^\d+ h( \d+ min)? ago$/.test(film.age ?? "")) fail(where, `F2 the age is not on the old picture: "${film.age}"`);
       }
       // Around this time: a film phase shows once, at the minute it starts, as its title; no caption sentence; no two film lines for one minute.
       {
