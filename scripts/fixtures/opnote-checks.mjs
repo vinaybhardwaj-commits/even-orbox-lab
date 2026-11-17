@@ -533,7 +533,7 @@ export async function rankChecks({ check, browser, root, casesDir, ids }) {
       await page.getByRole("button", { name: "Case history", exact: true }).click();
       await page.waitForSelector("[data-op-note]", { timeout: 20000 });
       await page.waitForTimeout(1500);
-      const out = { drain: (await page.locator("[data-history-row=drain]").innerText().catch(() => "")).replace(/\s+/g, " "), summary: (await page.locator("[data-history-summary]").innerText()).replace(/\s+/g, " ") };
+      const out = { drain: (await page.locator("[data-history-row=drain]").innerText().catch(() => "")).replace(/\s+/g, " "), ebl: (await page.locator("[data-history-row=ebl]").innerText().catch(() => "")).replace(/\s+/g, " "), rbc: (await page.locator("[data-history-row=rbc]").innerText().catch(() => "")).replace(/\s+/g, " "), summary: (await page.locator("[data-history-summary]").innerText()).replace(/\s+/g, " ") };
       await page.getByRole("button", { name: "Handover", exact: true }).click();
       await page.locator('[data-jump="case-end"]').click();
       await page.waitForTimeout(1500);
@@ -573,6 +573,46 @@ export async function rankChecks({ check, browser, root, casesDir, ids }) {
         const marks = note.sections.flatMap((section) => section.lines.map((l) => ({ t: l.text, m: l.source })));
         check("W32 on the signed card the edited line reads SURGEON and an untouched line keeps its own mark", marks.some((x) => /edited by the surgeon/.test(x.t) && x.m === "SURGEON") && marks.some((x) => x.m === "OT NOTE"), JSON.stringify(marks.filter((x) => /edited by/.test(x.t))));
       }
+    }
+    // R10 (W34 to W37): stores built through the Surgeon note view's own requests.
+    const icuOf = (handover) => (handover.match(/\d+\.\d %/g) ?? []).join(" ");
+    // W34: a line typed in an unsigned draft is "Surgeon draft, not signed"; the same note signed is "Surgeon note".
+    if (ids.includes(CASE1)) {
+      for (const signed of [false, true]) {
+        const { base } = await drive(CASE1, signed ? "w34s" : "w34u", [(post) => post({ action: "set", slot: "blood_loss", text: "Blood loss 50 mL." }), ...(signed ? [(post) => post({ action: "sign" })] : [])]);
+        const seen = await look(base, CASE1);
+        const ebl = /\(([^)]*)\)/.exec(seen.ebl)?.[1] ?? "";
+        check(`W34 FESS, typed Blood loss 50 mL, ${signed ? "signed: the Blood loss row says (Surgeon note)" : "unsigned: the Blood loss row says (Surgeon draft, not signed), never Surgeon note"}`, /50 mL/.test(seen.ebl) && ebl === (signed ? "Surgeon note" : "Surgeon draft, not signed"), seen.ebl);
+      }
+    }
+    // W35: a specimen line of an unsigned draft is not a laboratory test sent: the knee ICU chance stays at 1.2 %.
+    const KNEE = "x7TDbyB4H9FOgRwUZDWl";
+    if (ids.includes(KNEE)) {
+      const { base } = await drive(KNEE, "w35", [(post) => post({ action: "set", slot: "specimens", text: "Synovium sent to the histopathology lab." })]);
+      const seen = await look(base, KNEE);
+      check("W35 knee, an unsigned specimen line 'sent to the histopathology lab': the ICU chance stays 1.2 %", /\b1\.2 %/.test(seen.handover) && !/\b1\.9 %/.test(seen.handover), icuOf(seen.handover));
+    }
+    // W36: no doubled "Drain:" on the drain row of a signed craniotomy note.
+    const CRANIO = "ot3-20261111-case2";
+    if (ids.includes(CRANIO)) {
+      const { base } = await drive(CRANIO, "w36", [(post) => post({ action: "sign" })]);
+      const seen = await look(base, CRANIO);
+      check("W36 craniotomy signed as it stands: the Drain row has its label once", /\bDrain\b/i.test(seen.drain) && !/Drain:\s*Drain/i.test(seen.drain), seen.drain);
+    }
+    // W37: in the signed blend note "No blood given." is zero units and outranks the hospital's 2; a positive statement in the same note wins.
+    {
+      const BASE_PCT = "40.5 %";
+      const { base } = await drive(ID, "w37", [(post) => post({ action: "set", slot: "blood_given", text: "No blood given." }), (post) => post({ action: "sign" })]);
+      const seen = await look(base, ID);
+      const cells = (seen.handover.match(/Red cells given[^|]{0,24}/) ?? [""])[0];
+      const rbc = seen.rbc;
+      check("W37 blend, signed 'No blood given.': Handover 0 units", /\b0 units?\b|\bnone\b/i.test(cells) && !/\b2 units\b/.test(cells), cells);
+      check("W37 blend, signed 'No blood given.': Case history says None (Surgeon note), not 2 units", /None/.test(rbc) && /Surgeon note/.test(rbc) && !/2 units/.test(rbc), rbc);
+      check("W37 blend, signed 'No blood given.': the ICU input is 0 units (the chance leaves 40.5 %)", !seen.handover.includes(BASE_PCT), icuOf(seen.handover));
+      const both = await drive(ID, "w37b", [(post) => post({ action: "set", slot: "blood_given", text: "No blood given." }), (post) => post({ action: "set", slot: "blood_loss", text: "Blood loss 300 mL. 1 unit of red cells given." }), (post) => post({ action: "sign" })]);
+      const seen2 = await look(both.base, ID);
+      const cells2 = (seen2.handover.match(/Red cells given[^|]{0,24}/) ?? [""])[0];
+      check("W37 blend, signed note with 'No blood given.' and '1 unit of red cells given.': the positive statement wins (1 unit)", /\b1 unit\b/.test(cells2), cells2);
     }
   } finally {
     for (const child of servers) { try { process.kill(-child.pid); } catch {} }

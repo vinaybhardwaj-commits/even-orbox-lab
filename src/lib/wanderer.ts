@@ -1,5 +1,5 @@
 import type { CasePack } from "./case-types";
-import { ageOf, childAge, packAge, parseAsa, recordAsa, rankFact, recordRbc, serviceNamed, serviceOf, type RiskContext, type RiskSource } from "./risk";
+import { ageOf, childAge, lineOrigin, packAge, parseAsa, recordAsa, rankFact, recordRbc, serviceNamed, serviceOf, type RiskContext, type RiskSource } from "./risk";
 import { patientWindowMs } from "./milestones";
 import { englishText } from "./transcript";
 import { cleanRows } from "./vitals";
@@ -112,7 +112,8 @@ const LAB_DONE = /\b(?:sent|done|came|come|back|got|result\w*|report\w*|checked|
 const CENTRAL = /\b(?:central line|central venous|cvc|cvp line|triple lumen|ij(?:v)? line|subclavian line|picc)\b/i;
 const CENTRAL_DONE = /\b(?:placed|inserted|in situ|secured|already|has|had|there is|present|put in|fixed|cvp)\b/i;
 
-type Unit = { text: string; source: RiskSource; t: number | null };
+/** `slot`: the slot of the note line or note-seed item the sentence comes from; absent for the anaesthesia note and the speech. */
+type Unit = { text: string; source: RiskSource; t: number | null; slot?: string };
 type Found<T> = { value: T; source: RiskSource; t: number | null };
 
 /** Sentences of a text, each judged alone: a negation in one sentence does not cancel a statement in the next. */
@@ -123,11 +124,10 @@ export function statementUnits(pack: CasePack, context: RiskContext): Unit[] {
   const units: Unit[] = [];
   // In the order of the rank, so the first sentence that states a fact is the highest source that states it: our signed note, the hospital's note, our unsigned draft, then the rest.
   // Signed: the surgeon's statement. Unsigned: each sentence keeps its own line origin (heard, record), as blood loss does.
-  const signedNote = context.saved?.signed === true;
-  const originOf = (source: string | undefined): RiskSource => (signedNote ? "surgeon_note" : source === "heard" ? "heard" : source === "ot_note" ? "ot_note" : "surgeon_note");
-  const savedUnits = (context.saved?.lines ?? []).flatMap((line) => sentencesOf(line.text).map((text) => ({ text, source: originOf(line.source), t: null })));
+  const originOf = (source: string | undefined): RiskSource => lineOrigin(context.saved?.signed === true, source);
+  const savedUnits = (context.saved?.lines ?? []).flatMap((line) => sentencesOf(line.text).map((text) => ({ text, source: originOf(line.source), t: null, slot: line.slot })));
   if (context.saved?.signed) units.push(...savedUnits);
-  for (const item of pack.noteSeed?.items ?? []) if (item.source === "ot_note") for (const text of sentencesOf(item.text)) units.push({ text, source: "ot_note", t: item.t_rel_ms });
+  for (const item of pack.noteSeed?.items ?? []) if (item.source === "ot_note") for (const text of sentencesOf(item.text)) units.push({ text, source: "ot_note", t: item.t_rel_ms, slot: item.slot });
   if (!context.saved?.signed) units.push(...savedUnits);
   const anaesthesia = pack.meta.anaesthesia;
   if (anaesthesia && typeof anaesthesia === "object") for (const value of Object.values(anaesthesia)) for (const text of Array.isArray(value) ? value.map(String) : typeof value === "string" ? sentencesOf(value) : []) units.push({ text, source: "anaesthesia", t: null });
@@ -135,9 +135,30 @@ export function statementUnits(pack: CasePack, context: RiskContext): Unit[] {
   return units;
 }
 
+// What each kind of statement may be read from. A line of the note or the note seed is read only from the slots that can state the fact, and only
+// through the words of that kind (below). The anaesthesia note and the speech carry no slot and are read as before.
+const NARRATIVE = ["steps", "findings", "exploration", "approach", "procedure_performed", "extra_procedures", "mucosal_repair", "deep_repair", "debridement_irrigation", "bone_cuts", "bone_dental", "skin_closure", "anaesthesia", "anaesthesia_airway", "complications"];
+const SLOTS = {
+  /** Red cells: the blood slots, blood loss (where "2 units given" is often typed), the steps, complications. Words: a blood product or container with a count and a giving verb. */
+  blood: new Set(["blood_given", "transfusion", "blood_loss", "steps", "complications"]),
+  /** Vasopressors: the narrative slots. Words: the drug name with a giving verb, no negation, plan or local-anaesthetic mix. */
+  drug: new Set(NARRATIVE),
+  /** Central line: the narrative slots. Words: a central line name with a done word (placed, inserted, in situ ...). */
+  line: new Set(NARRATIVE),
+  /** Labs: the narrative slots and the blood slots. Words: a laboratory test name with a sent or result word. A specimen sent to pathology is not one. */
+  lab: new Set([...NARRATIVE, "blood_given", "transfusion", "blood_loss"]),
+};
+const readable = (units: Unit[], kind: keyof typeof SLOTS) => units.filter((unit) => unit.slot === undefined || SLOTS[kind].has(unit.slot));
+/** A specimen for pathology (or a culture) is not a laboratory test sent during the operation. */
+const SPECIMEN = /\b(?:histo\w*|patholog\w*|specimens?|biops\w*|cytolog\w*|frozen section|formalin|cultures?|hpe)\b/i;
+/** The note's own statement that no blood was given. */
+const NO_BLOOD = /\b(?:no|nil|zero|none|not any)\b[^.;]{0,30}\b(?:blood|red (?:blood )?cells?|prbc|transfus\w*|units?)\b|\b(?:blood|red (?:blood )?cells?|prbc)\b[^.;]{0,20}\b(?:not|never|nil|none|wasn't|was not)\b[^.;]{0,15}\b(?:given|transfused|needed|required)\b/i;
+
 /** Red cells given, ranked per fact: our signed note, the hospital record (from the case end on), then the sentences of the rest. */
 export function rankedBlood(pack: CasePack, units: Unit[], saved: RiskContext["saved"], ended: boolean): Found<number> | null {
-  const signed = saved?.signed ? givenBlood(units.filter((unit) => unit.source === "surgeon_note")) : null;
+  // Our signed note: a positive statement of units given wins; else its own statement that no blood was given counts as zero units and outranks the hospital record.
+  const signedZero = saved?.signed && (saved.lines ?? []).some((line) => (line.slot === "blood_given" || line.slot === "transfusion") && sentencesOf(line.text ?? "").some((text) => NO_BLOOD.test(normalize(text)) && !/\?\s*$/.test(text))) ? { value: 0, source: "surgeon_note" as RiskSource, t: null } : null;
+  const signed = saved?.signed ? givenBlood(units.filter((unit) => unit.source === "surgeon_note")) ?? signedZero : null;
   const rec = ended ? recordRbc(pack) : null;
   const other = givenBlood(units);
   // The hospital note's own statement "no blood given" is a statement of the fact (zero units): a lower source cannot outrank it. With nothing lower to override, nothing is drawn, as before.
@@ -197,7 +218,8 @@ function giving(raw: string, name: RegExp, verb: RegExp): boolean {
 const onDrug = (name: RegExp) => new RegExp(String.raw`\bon\s+(?:the\s+)?(?:${name.source})|(?:${name.source})\s+(?:is\s+|was\s+|are\s+)?on\s+at\s+\d|\bon\s+\d+(?:\.\d+)?\s*(?:ml|mcg|mg|mics?|micrograms?|units?|u)?\s*(?:/|per\s+)?\s*(?:h|hr|hrs|hour)?\s*(?:of\s+)?(?:${name.source})`, "i");
 
 /** A vasopressor given: a clear statement that names it with a verb of giving and no negation, condition or plan. */
-export function givenDrug(units: Unit[], key: (typeof DRUGS)[number]["key"]): Found<true> | null {
+export function givenDrug(all: Unit[], key: (typeof DRUGS)[number]["key"]): Found<true> | null {
+  const units = readable(all, "drug");
   const drug = DRUGS.find((item) => item.key === key)!;
   for (const unit of units) {
     if (!giving(unit.text, drug.name, new RegExp(`${GIVEN.source}|${onDrug(drug.name).source}`, "i"))) continue;
@@ -208,7 +230,8 @@ export function givenDrug(units: Unit[], key: (typeof DRUGS)[number]["key"]): Fo
 }
 
 /** Units of red cells given: the largest count stated in a clear statement ("2 bags have gone on", "we are giving two"), never the sum of repeats; a statement with no count is one unit. */
-export function givenBlood(units: Unit[]): Found<number> | null {
+export function givenBlood(all: Unit[]): Found<number> | null {
+  const units = readable(all, "blood");
   let best: Found<number> | null = null;
   const keep = (n: number, unit: Unit) => { if (!best || n > best.value) best = { value: n, source: unit.source, t: unit.t }; };
   for (const unit of units) {
@@ -235,9 +258,9 @@ export function givenBlood(units: Unit[]): Found<number> | null {
   return best;
 }
 
-export function labsSent(units: Unit[]): Found<true> | null {
-  for (const unit of units) {
-    if (!LAB.test(unit.text) || OTHER_DAY.test(unit.text) || !stated(normalize(unit.text), LAB)) continue;
+export function labsSent(all: Unit[]): Found<true> | null {
+  for (const unit of readable(all, "lab")) {
+    if (!LAB.test(unit.text) || SPECIMEN.test(unit.text) || OTHER_DAY.test(unit.text) || !stated(normalize(unit.text), LAB)) continue;
     // Sent, back, or read; a request for the result ("Has my ABG report come?") shows the sample was taken.
     const asked = /\?\s*$/.test(unit.text) && /\b(?:report|result\w*|come|came|back|ready|value)\b/i.test(unit.text) && !NEGATION.test(unit.text);
     if (asked || giving(unit.text, LAB, LAB_DONE)) return { value: true, source: unit.source, t: unit.t };
@@ -245,8 +268,8 @@ export function labsSent(units: Unit[]): Found<true> | null {
   return null;
 }
 
-export function centralLineStated(units: Unit[]): Found<true> | null {
-  for (const unit of units) if (CENTRAL.test(unit.text) && positive(unit.text, CENTRAL_DONE)) return { value: true, source: unit.source, t: unit.t };
+export function centralLineStated(all: Unit[]): Found<true> | null {
+  for (const unit of readable(all, "line")) if (CENTRAL.test(unit.text) && positive(unit.text, CENTRAL_DONE)) return { value: true, source: unit.source, t: unit.t };
   return null;
 }
 

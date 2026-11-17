@@ -130,3 +130,13 @@ Served by Claude Sonnet 5.5 (`global.anthropic.claude-sonnet-5-5`).
 - W31: guard.ts `negations`: curly apostrophe, nothing, nobody, nowhere; fixtures.
 - W32: extras.ts `editLine` sets source "surgeon" when the text changes; new `NoteSeedSource` value; mark "Surgeon" in note-source-mark.tsx, SURGEON on the card (compose.ts, op-note-card.tsx). Untouched lines keep their origin.
 - Checks: rankChecks drives the Surgeon note view's own requests (open, set, edit, sign) on pack copies for W28, W29 (both) and W32 (the review's fixtures in kind, not line for line: C and E need heard lines accepted in the UI, which I cover with the file-store scenes). Empty store: time line rows and Handover text at case end equal cc15eb9 on all six cases (own run, two servers). HISTORY_ONLY=opnote 284 passed, 0 failed. Whole run 1120 passed, 22 failed = the same 22 as the base. build and tsc clean.
+
+## Round 10
+Served by Claude Sonnet 5.5 (`global.anthropic.claude-sonnet-5-5`).
+- W34: risk.ts `lineOrigin` (new; used by `resolveInputs`/savedAs and wanderer.ts `statementUnits`/originOf): "Surgeon note" only when signed; an unsigned line keeps heard, film, monitor or OT note; typed or edited reads new source `surgeon_draft`, "Surgeon draft, not signed" (SOURCE_NAME).
+- W35: wanderer.ts `SLOTS` + `readable` in `givenDrug`, `givenBlood`, `labsSent`, `centralLineStated`: note and seed lines read only from the slots that can state that fact (blood: blood_given, transfusion, blood_loss, steps, complications; drugs, lines: narrative slots; labs: narrative and blood slots); `SPECIMEN` words refuse a pathology line as a lab. Unsigned draft stays rank (c).
+- W36: risk.ts `rankedDrain` drops a leading "Drain:" (signed, hospital, draft).
+- W37: wanderer.ts `rankedBlood`: signed note's blood_given or transfusion line "no blood given" (`NO_BLOOD`) is 0 units above the hospital record; a positive signed statement wins.
+- W38: no change.
+- Checks: rankChecks adds W34 (2), W35 (1), W36 (1), W37 (4), built through the Surgeon note view's requests on pack copies. HISTORY_ONLY=opnote 292 passed, 0 failed. Whole HISTORY_STUB run 1128 passed, 22 failed = the same 22 as ea85939 (figures checks ON9 pass). build --webpack and tsc clean. check-packs RS7, RR1, R28-1 already fail on ea85939 (unsigned-draft rank of round 7; `noteEbl` missing); not touched.
+
