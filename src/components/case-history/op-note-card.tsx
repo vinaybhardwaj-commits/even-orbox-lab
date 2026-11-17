@@ -91,7 +91,7 @@ export function noteBlocks(note: OpNote, orders: string[][], open: boolean): { b
   return { blocks: cut, total, shown, more, behind: Math.max(0, behind) };
 }
 
-const MARK_TITLE: Record<NoteMark, string> = { PAC: "The pre-anaesthesia check", BOOKING: "The booking", "ROOM CLOCK": "The room clock", RECORD: "The record", MONITOR: "The monitor", HEARD: "Heard in the room", FILM: "Seen on the film", "OT NOTE": "The hospital OT note", "": "" };
+const MARK_TITLE: Record<NoteMark, string> = { PAC: "The pre-anaesthesia check", BOOKING: "The booking", "ROOM CLOCK": "The room clock", RECORD: "The record", MONITOR: "The monitor", HEARD: "Heard in the room", FILM: "Seen on the film", "OT NOTE": "The hospital OT note", SURGEON: "Words the surgeon wrote or edited", "": "" };
 
 export function OpNoteCard({ pack, note, orders, onSeek, switcher }: { pack: CasePack; note: OpNote; orders: string[][]; onSeek?: (ms: number) => void; switcher?: { showAi: boolean; onChange: (ai: boolean) => void } }) {
   const [open, setOpen] = useState(false);

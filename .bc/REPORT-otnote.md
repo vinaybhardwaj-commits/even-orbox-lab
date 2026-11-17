@@ -121,3 +121,12 @@ Served by Claude Sonnet 5.5 (`global.anthropic.claude-sonnet-5-5`).
 - W25: wanderer.ts `rankedBlood` (red cells; used by given.ts, handover/facts.ts, wanderer ICU input) and risk.ts `rankedDrain` (case-history/facts.ts): our signed note above the hospital record.
 - W26: note-agent.ts `signedAt` (set in route.ts at signing, kept by note-agent-store.ts); compose.ts shows it in IST ("17 Nov 2026 14:05"); a note with only a clock time reads "Signed".
 - Checks: rankChecks has 5 scenes (draft red cells with a hospital note that states none; signed note with red cells and drain). HISTORY_ONLY=opnote 278 passed, 0 failed. Whole run 1114 passed, 22 failed = the same 22 as the base; scores unchanged (ON9). build and tsc clean.
+
+## Round 9
+Served by Claude Sonnet 5.5 (`global.anthropic.claude-sonnet-5-5`).
+- W28: risk.ts `savedDrain` takes only lines that state a drain (drain, romovac, redivac, corrugated, "no drain"); a packing line never. Fixture: signed blend note with a packing line keeps "No drain".
+- W29: wanderer.ts `rankedBlood`: the hospital note's `blood_given === false` is a zero-unit statement that a lower source (draft, speech) cannot outrank; with nothing lower, nothing is drawn (empty store unchanged). FESS draft of 1 unit, unsigned: no 1 unit; signed: 1 unit.
+- W30: wanderer.ts `statementUnits`: "Surgeon note" only for a signed note; an unsigned draft sentence keeps heard or ot_note, typed words stay surgeon_note (the Unit type has no film origin).
+- W31: guard.ts `negations`: curly apostrophe, nothing, nobody, nowhere; fixtures.
+- W32: extras.ts `editLine` sets source "surgeon" when the text changes; new `NoteSeedSource` value; mark "Surgeon" in note-source-mark.tsx, SURGEON on the card (compose.ts, op-note-card.tsx). Untouched lines keep their origin.
+- Checks: rankChecks drives the Surgeon note view's own requests (open, set, edit, sign) on pack copies for W28, W29 (both) and W32 (the review's fixtures in kind, not line for line: C and E need heard lines accepted in the UI, which I cover with the file-store scenes). Empty store: time line rows and Handover text at case end equal cc15eb9 on all six cases (own run, two servers). HISTORY_ONLY=opnote 284 passed, 0 failed. Whole run 1120 passed, 22 failed = the same 22 as the base. build and tsc clean.

@@ -23,7 +23,7 @@ const SLOT_SECTION: Record<string, SectionKey> = {
   close: "closure", closure: "closure", skin_closure: "closure", dressing: "closure",
   postop: "postop", postop_plan: "postop",
 };
-const SEED_MARK: Record<string, NoteMark> = { ot_note: "OT NOTE", heard: "HEARD", film: "FILM", monitor: "MONITOR" };
+const SEED_MARK: Record<string, NoteMark> = { surgeon: "SURGEON", ot_note: "OT NOTE", heard: "HEARD", film: "FILM", monitor: "MONITOR" };
 
 const sectionsOf = (lines: Partial<Record<SectionKey, OpLine[]>>): OpSection[] => SECTIONS.map(({ key, title }) => ({ key, title, lines: lines[key] ?? [] })).filter((section) => section.lines.length > 0);
 

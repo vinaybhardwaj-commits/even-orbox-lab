@@ -3,7 +3,7 @@
 /** signed: the surgeon's signed note (ours, or the hospital's final note). draft: the surgeon's unsigned draft. ai: written by code and the model from what the room recorded. */
 export type NoteState = "signed" | "draft" | "ai";
 /** Where a line comes from. "" is the surgeon's own typed word: no mark. */
-export type NoteMark = "PAC" | "BOOKING" | "ROOM CLOCK" | "RECORD" | "MONITOR" | "HEARD" | "FILM" | "OT NOTE" | "";
+export type NoteMark = "PAC" | "BOOKING" | "ROOM CLOCK" | "RECORD" | "MONITOR" | "HEARD" | "FILM" | "OT NOTE" | "SURGEON" | "";
 export type SectionKey = "procedure" | "team" | "times" | "findings" | "steps" | "film" | "room" | "blood" | "drains" | "closure" | "postop";
 
 /** `t_ms`: the case time of the line (ms from the room clock t0), null when the line has no time of its own. */

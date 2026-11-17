@@ -22,8 +22,8 @@ export type CaseManifest = {
   note_agent?: { case: string; sheet: string };
 };
 
-/** ot_note: a fact from the written EMR file. heard: cites a transcript line (`cite`). film: a film event. monitor: a monitor or alarm event. none: cites nothing (generated orders, typed words), shown with no mark. */
-export type NoteSeedSource = "ot_note" | "heard" | "film" | "monitor" | "none";
+/** ot_note: a fact from the written EMR file. heard: cites a transcript line (`cite`). film: a film event. monitor: a monitor or alarm event. none: cites nothing (generated orders, typed words), shown with no mark. surgeon: a sentence whose text the surgeon edited (no longer the note's or the room's words). */
+export type NoteSeedSource = "ot_note" | "heard" | "film" | "monitor" | "none" | "surgeon";
 
 /** One sentence the record already holds for a note slot. `value` is set where two sources may disagree (blood loss). */
 export type NoteSeedItem = {

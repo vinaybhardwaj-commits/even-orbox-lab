@@ -42,13 +42,13 @@ const TALK_CUE = /\b(?:i'll|i will|we'll|we will|will|going to|gonna|let's|let u
 function negations(text: string): Map<string, number> {
   const out = new Map<string, number>();
   const add = (key: string, n: number) => { if (n > 0) out.set(key, (out.get(key) ?? 0) + n); };
-  const t = text.toLowerCase();
+  const t = text.toLowerCase().replace(/\u2019/g, "'");
   const n = (re: RegExp) => (t.match(re) ?? []).length;
   add("no longer", n(/\bno longer\b/g));
   add("free of", n(/\bfree of\b/g));
   add("no", n(/\bno\b/g) - n(/\bno longer\b/g));
   add("not", n(/\bnot\b/g) + n(/\b\w+n't\b/g));
-  for (const word of ["never", "without", "nil", "none", "neither", "nor", "absent", "negative"]) add(word, n(new RegExp(`\\b${word}\\b`, "g")));
+  for (const word of ["never", "without", "nil", "none", "neither", "nor", "absent", "negative", "nothing", "nobody", "nowhere"]) add(word, n(new RegExp(`\\b${word}\\b`, "g")));
   add("non", n(/\bnon[- ]?[a-z]*/g));
   return out;
 }

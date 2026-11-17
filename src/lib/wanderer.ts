@@ -122,7 +122,10 @@ const sentencesOf = (text: string) => text.split(/(?<=[.!?;])\s+|\n+/).map((part
 export function statementUnits(pack: CasePack, context: RiskContext): Unit[] {
   const units: Unit[] = [];
   // In the order of the rank, so the first sentence that states a fact is the highest source that states it: our signed note, the hospital's note, our unsigned draft, then the rest.
-  const savedUnits = (context.saved?.lines ?? []).flatMap((line) => sentencesOf(line.text).map((text) => ({ text, source: "surgeon_note" as const, t: null })));
+  // Signed: the surgeon's statement. Unsigned: each sentence keeps its own line origin (heard, record), as blood loss does.
+  const signedNote = context.saved?.signed === true;
+  const originOf = (source: string | undefined): RiskSource => (signedNote ? "surgeon_note" : source === "heard" ? "heard" : source === "ot_note" ? "ot_note" : "surgeon_note");
+  const savedUnits = (context.saved?.lines ?? []).flatMap((line) => sentencesOf(line.text).map((text) => ({ text, source: originOf(line.source), t: null })));
   if (context.saved?.signed) units.push(...savedUnits);
   for (const item of pack.noteSeed?.items ?? []) if (item.source === "ot_note") for (const text of sentencesOf(item.text)) units.push({ text, source: "ot_note", t: item.t_rel_ms });
   if (!context.saved?.signed) units.push(...savedUnits);
@@ -136,7 +139,10 @@ export function statementUnits(pack: CasePack, context: RiskContext): Unit[] {
 export function rankedBlood(pack: CasePack, units: Unit[], saved: RiskContext["saved"], ended: boolean): Found<number> | null {
   const signed = saved?.signed ? givenBlood(units.filter((unit) => unit.source === "surgeon_note")) : null;
   const rec = ended ? recordRbc(pack) : null;
-  return rankFact<Found<number>>({ signed, hospital: rec ? { value: rec.units, source: rec.source, t: null } : null, other: givenBlood(units) });
+  const other = givenBlood(units);
+  // The hospital note's own statement "no blood given" is a statement of the fact (zero units): a lower source cannot outrank it. With nothing lower to override, nothing is drawn, as before.
+  const none = ended && !rec && pack.meta.record?.ot_note?.blood_given === false && other ? { value: 0, source: "ot_note" as RiskSource, t: null } : null;
+  return rankFact<Found<number>>({ signed, hospital: rec ? { value: rec.units, source: rec.source, t: null } : none, other });
 }
 
 /** A clear statement (central line): the verb is there, no negation, condition or plan, and it is not a question. */

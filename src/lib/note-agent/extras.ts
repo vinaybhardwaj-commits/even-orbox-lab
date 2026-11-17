@@ -313,7 +313,7 @@ export function editLine(sheet: BeatSheet, state: NoteAgentState, lineId: string
   const index = placeOf(state, lineId);
   // The view the edit was made on must still be what the note holds: another tab may have changed this sentence since.
   if (lineOf(state)[index].text !== expectedText) throw new NoteStaleError("That sentence was changed by someone else. Reload to see the current note.");
-  return relayout(sheet, state, lineOf(state).map((line, at) => (at === index ? { ...line, text: clean } : line)), { ...state.picks });
+  return relayout(sheet, state, lineOf(state).map((line, at) => (at === index ? { ...line, text: clean, ...(clean !== line.text ? { source: "surgeon" as const } : {}) } : line)), { ...state.picks });
 }
 
 /** Take a sentence out, addressed by its id. Its proposal is offered again. */

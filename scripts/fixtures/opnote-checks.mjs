@@ -61,6 +61,7 @@ export async function opNoteChecks({ check, base, browser, root, casesDir, lib, 
   check("W16 a line that drops a negation of its input is refused", !g.checkSteps([{ ref: "H1", kind: "report", text: "Drain in situ" }], [{ ref: "H1", t_ms: 1, source: "HEARD", text: "No drain in situ." }]).ok && !g.checkSteps([{ ref: "F1", text: "The duct is clipped" }], [{ ref: "F1", t_ms: 1, source: "FILM", text: "The duct is not clipped." }]).ok && g.checkSteps([{ ref: "F1", text: "The duct is not clipped" }], [{ ref: "F1", t_ms: 1, source: "FILM", text: "The duct is not clipped." }]).ok);
   const neg = [["The clip isn't slipping.", "The clip is slipping"], ["Non viable tissue was removed.", "Viable tissue was removed"], ["None of the clips slipped.", "The clips slipped"], ["Bile leak absent.", "Bile leak"]];
   check("W23 four dropped negations (n't, non, none, absent) are each refused", neg.every(([input, text]) => !g.checkSteps([{ ref: "F1", text }], [{ ref: "F1", t_ms: 1, source: "FILM", text: input }]).ok), neg.filter(([input, text]) => g.checkSteps([{ ref: "F1", text }], [{ ref: "F1", t_ms: 1, source: "FILM", text: input }]).ok).map(([, t]) => t).join(" | "));
+  check("W31 a curly apostrophe (isn’t) and nothing, nobody, nowhere: a dropped negation is refused", [["The clip isn’t slipping.", "The clip is slipping"], ["Nothing was left behind.", "Was left behind"], ["Nobody touched the duct.", "Touched the duct"], ["The stone is nowhere in the duct.", "The stone is in the duct"]].every(([input, text]) => !g.checkSteps([{ ref: "F1", text }], [{ ref: "F1", t_ms: 1, source: "FILM", text: input }]).ok) && g.checkSteps([{ ref: "F1", text: "The clip isn’t slipping" }], [{ ref: "F1", t_ms: 1, source: "FILM", text: "The clip isn’t slipping." }]).ok);
   check("W23 two kept negations pass", g.checkSteps([{ ref: "F1", text: "Bile leak absent" }], [{ ref: "F1", t_ms: 1, source: "FILM", text: "Bile leak absent." }]).ok && g.checkSteps([{ ref: "F1", text: "The clip is not slipping" }], [{ ref: "F1", t_ms: 1, source: "FILM", text: "The clip isn't slipping." }]).ok);
   check("W13 the same input with its own words, hedge and order passes", g.checkSteps([{ ref: "H1", kind: "report", text: "Blood loss about 300 ml" }], [bad2[4][0]]).ok && g.checkSteps([{ ref: "F1", text: "The right trocar is placed first, then the left." }], [bad2[3][0]]).ok);
   check("W6 a line made of the input's own words, numbers with their units, passes", g.checkSteps([{ ref: "F1", text: "Fentanyl 100 mcg was given at induction." }], src).ok);
@@ -504,6 +505,74 @@ export async function rankChecks({ check, browser, root, casesDir, ids }) {
       if (cells) check(`R8 ${name}: ${cells}`, handover.includes(cells), (handover.match(/Red cells given[^|]{0,20}/g) ?? []).join(" || "));
       check(`R7 ${name}: the Handover tile and summary say Blood loss ${want} mL, not ${notWant} mL (the logged intervention rows keep the record own figure)`, handover.includes(`Blood loss ${want} mL`) && !handover.includes(`Blood loss ${notWant} mL`) && !handover.includes(`blood loss ${notWant} mL`), (handover.match(/.{30}\d+ mL.{20}/g) ?? []).join(" || "));
       await context.close();
+    }
+    // R9: stores built by driving the Surgeon note view's own requests (open, set, edit, sign) on pack copies, not by hand.
+    const drive = async (id, dirName, steps) => {
+      const dir = join(work, dirName);
+      mkdirSync(dir, { recursive: true });
+      symlinkSync(join(casesDir, id), join(dir, id));
+      const store = join(work, `store-${dirName}`);
+      const port = await freePort();
+      const env = { ...process.env, ORBOX_PRIVATE_CASES_DIR: dir, ORBOX_NOTE_STORE_DIR: store };
+      for (const key of ["LLM_POOL_URL", "LLM_POOL_TOKEN", "LLM_POOL_TOKEN_FILE", "AI_GATEWAY_API_KEY", "VERCEL_OIDC_TOKEN"]) delete env[key];
+      const child = spawn("npx", ["next", "start", "-p", String(port), "-H", "127.0.0.1"], { cwd: root, env, stdio: "ignore", detached: true });
+      servers.push(child);
+      const base = `http://127.0.0.1:${port}`;
+      for (let i = 0; i < 60; i += 1) { try { if ((await fetch(`${base}/api/cases/${id}`)).ok) break; } catch {} await new Promise((r) => setTimeout(r, 500)); }
+      const post = async (body) => (await fetch(`${base}/api/note-agent`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ sessionId: "fx", caseId: id, surgeon: true, ...body }) })).json();
+      let state = (await post({ action: "open" })).state;
+      for (const step of steps) { const r = await step(post, state); if (r?.state) state = r.state; }
+      return { base, state };
+    };
+    const look = async (base, id, role) => {
+      const context = await browser.newContext({ viewport: { width: 1600, height: 1000 } });
+      const page = await context.newPage();
+      await page.goto(base, { waitUntil: "networkidle" });
+      const first = await page.locator("#case-select option").first().getAttribute("value");
+      if (id !== first) await page.selectOption("#case-select", id);
+      await page.getByRole("button", { name: "Case history", exact: true }).click();
+      await page.waitForSelector("[data-op-note]", { timeout: 20000 });
+      await page.waitForTimeout(1500);
+      const out = { drain: (await page.locator("[data-history-row=drain]").innerText().catch(() => "")).replace(/\s+/g, " "), summary: (await page.locator("[data-history-summary]").innerText()).replace(/\s+/g, " ") };
+      await page.getByRole("button", { name: "Handover", exact: true }).click();
+      await page.locator('[data-jump="case-end"]').click();
+      await page.waitForTimeout(1500);
+      out.handover = (await page.locator("[data-handover]").innerText()).replace(/\s+/g, " ");
+      await context.close();
+      return out;
+    };
+    // W28: a signed note whose packing line names no drain leaves the hospital note's drain.
+    {
+      const { base } = await drive(ID, "w28", [(post) => post({ action: "set", slot: "packing_drain", text: "Gauze packed into the wound, bleeding controlled." }), (post) => post({ action: "sign" })]);
+      const seen = await look(base, ID);
+      check("W28 a signed note with a packing line and no drain line: the Drain row keeps the hospital note's drain", /No drain/i.test(seen.drain) && !/gauze|packed/i.test(seen.drain), seen.drain);
+    }
+    // W29: the hospital note's "no blood given" is a statement: an unsigned draft cannot outrank it; the same draft signed can.
+    const CASE1 = "ot3-20261111-case1";
+    if (ids.includes(CASE1)) {
+      for (const signed of [false, true]) {
+        const steps = [(post) => post({ action: "set", slot: "transfusion", text: "1 unit of red cells given." }), ...(signed ? [(post) => post({ action: "sign" })] : [])];
+        const { base } = await drive(CASE1, signed ? "w29s" : "w29u", steps);
+        const seen = await look(base, CASE1);
+        const cells = (seen.handover.match(/Red cells given[^|]{0,24}/) ?? [""])[0];
+        check(`W29 FESS draft edited to 1 unit, ${signed ? "signed: the Handover shows 1 unit" : "unsigned: the Handover shows no red cells from the draft"}`, signed ? /1 unit\b/.test(cells) : !/1 unit\b/.test(cells) && !/1 unit of red cells/.test(seen.summary), cells);
+      }
+    }
+    // W30/W32: an edited line reads SURGEON on the signed card; an untouched inserted line keeps its origin.
+    {
+      const E = "ot3-20261111-case2";
+      if (ids.includes(E)) {
+        let editedId = "";
+        const { base, state } = await drive(E, "w32", [
+          async (post, st) => { const line = st.lines.find((l) => l.source === "ot_note" && l.id && /\w{8,}/.test(l.text)) ?? st.lines.find((l) => l.id); editedId = line.id; return post({ action: "edit", lineId: line.id, expectedText: line.text, text: `${line.text.replace(/[.\s]+$/, "")} edited by the surgeon.` }); },
+          (post) => post({ action: "sign" }),
+        ]);
+        const line = state.lines.find((l) => l.id === editedId);
+        check("W32 an edited line's source becomes surgeon in the store", line?.source === "surgeon", String(line?.source));
+        const note = (await (await fetch(`${base}/api/note-agent?opnote=1&caseId=${E}`)).json()).note;
+        const marks = note.sections.flatMap((section) => section.lines.map((l) => ({ t: l.text, m: l.source })));
+        check("W32 on the signed card the edited line reads SURGEON and an untouched line keeps its own mark", marks.some((x) => /edited by the surgeon/.test(x.t) && x.m === "SURGEON") && marks.some((x) => x.m === "OT NOTE"), JSON.stringify(marks.filter((x) => /edited by/.test(x.t))));
+      }
     }
   } finally {
     for (const child of servers) { try { process.kill(-child.pid); } catch {} }

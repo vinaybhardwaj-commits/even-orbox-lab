@@ -338,10 +338,12 @@ export function rankFact<T>(fact: { signed?: T | null; hospital?: T | null; draf
   return fact.signed ?? fact.hospital ?? fact.draft ?? fact.other ?? null;
 }
 
+const STATES_DRAIN = /\b(?:drains?|romovac|redivac|corrugated)\b/i;
 const DRAIN_SLOTS = new Set(["drain", "drains", "packing_drain"]);
 /** The drain the saved note states: its last drain line. */
 export function savedDrain(saved: SavedNote | undefined): string | null {
-  const rows = (saved?.lines ?? []).filter((line) => DRAIN_SLOTS.has(line.slot) && line.text?.trim());
+  // A drain value comes only from a line that states a drain (or says there is none): a packing line is never the drain.
+  const rows = (saved?.lines ?? []).filter((line) => DRAIN_SLOTS.has(line.slot) && line.text?.trim() && STATES_DRAIN.test(line.text));
   return rows.length ? rows[rows.length - 1].text.trim() : null;
 }
 /** The drain on the screens: ranked per fact (our signed note, the hospital's note, our unsigned draft). */
