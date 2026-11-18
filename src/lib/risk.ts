@@ -4,16 +4,19 @@ import { cleanRows } from "./vitals";
 
 // Post-operative risk from the pack. Every number is computed here by rule; no model is called. Formulas and citations: docs/RISK-SCORES.md.
 
-/** Where an input came from. "ot_note" is the note of the hospital record; "surgeon_note" is the SIGNED note saved in this viewer; "surgeon_draft" is a line the surgeon typed or edited in an unsigned draft. "fill" carries no mark on screen. */
-export type RiskSource = Extract<NoteSeedSource, "ot_note" | "heard" | "film" | "monitor"> | "surgeon_note" | "surgeon_draft" | "anaesthesia" | "pac" | "fill";
-/** The origin of one line of our saved note. Signed: the surgeon's note, whatever the line first came from. Unsigned: the line keeps its own origin (heard, film, monitor, hospital note); only a line the surgeon typed or edited is "surgeon_draft". */
-export function lineOrigin(signed: boolean | undefined, source: string | undefined): RiskSource {
+/** Where an input came from. "ot_note" is the note of the hospital record; "surgeon_note" is the SIGNED note saved in this viewer; "surgeon_draft" is a line the surgeon typed or edited in an unsigned draft; "draft" is a line of an unsigned draft that the surgeon did not type (a seed line with no cite, an extras or unplaced item). "fill" carries no mark on screen. */
+export type RiskSource = Extract<NoteSeedSource, "ot_note" | "heard" | "film" | "monitor"> | "surgeon_note" | "surgeon_draft" | "draft" | "anaesthesia" | "pac" | "fill";
+/** The origin of one line of our saved note. Signed: the surgeon's note, whatever the line first came from. Unsigned: the line keeps its own origin (heard, film, monitor, hospital note); only a line the surgeon typed or edited (source "surgeon") is "surgeon_draft"; any other line keeps the neutral "draft". */
+export function lineOrigin(signed: boolean | undefined, source: string | undefined, from?: string): RiskSource {
   if (signed) return "surgeon_note";
-  return source === "heard" || source === "film" || source === "monitor" || source === "ot_note" ? source : "surgeon_draft";
+  // The surgeon's own words: an edited line, or typed words that came from no proposal of the pack (no `from`; a typed answer or committed words).
+  if ((source === "none" || source === undefined) && !from) return "surgeon_draft";
+  if (source === "heard" || source === "film" || source === "monitor" || source === "ot_note") return source;
+  return source === "surgeon" ? "surgeon_draft" : "draft";
 }
 
 /** One saved note sentence of the Blood loss slot, as the note store holds it. */
-export type SavedNote = { lines: { slot: string; text: string; value?: string; source?: string }[]; picks?: Record<string, number>; /** Our surgeon signed the note. An unsigned draft ranks below the hospital's note. */ signed?: boolean } | null;
+export type SavedNote = { lines: { slot: string; text: string; value?: string; source?: string; /** The id of the pack proposal the line came from (s<n> seed item, u<n> not placed); absent for words typed or committed in the note. */ from?: string }[]; picks?: Record<string, number>; /** Our surgeon signed the note. An unsigned draft ranks below the hospital's note. */ signed?: boolean } | null;
 
 /** What the pack file does not hold: the saved note (note store) and the blood loss said in the room (saidBloodLoss, "1.2 litres"). */
 export type RiskContext = {
@@ -359,7 +362,7 @@ export function rankedDrain(saved: SavedNote | undefined, hospital: string | nul
 }
 
 /** Blood loss in the saved note: the picked sentence, else the last one with a quantity. */
-export function savedEbl(saved: SavedNote | undefined): { ml: number; text: string; lineSource?: string } | null {
+export function savedEbl(saved: SavedNote | undefined): { ml: number; text: string; lineSource?: string; lineFrom?: string } | null {
   if (!saved) return null;
   const rows = saved.lines.map((line, index) => ({ line, index })).filter(({ line }) => line.slot === "blood_loss");
   const picked = saved.picks?.blood_loss;
@@ -367,7 +370,7 @@ export function savedEbl(saved: SavedNote | undefined): { ml: number; text: stri
   for (const { line } of ordered) {
     for (const text of [line.value, line.text]) {
       const ml = parseEblMl(text);
-      if (ml !== null) return { ml, text: (text as string).trim(), lineSource: line.source };
+      if (ml !== null) return { ml, text: (text as string).trim(), lineSource: line.source, lineFrom: line.from };
     }
   }
   return null;
@@ -384,7 +387,7 @@ export function resolveInputs(pack: CasePack, context: RiskContext = {}): RiskIn
   const parsed = (text: string | null | undefined, source: RiskSource): Ebl | null => { const ml = parseEblMl(text); return ml !== null ? { ml, text: text!.trim(), source } : null; };
   // The saved note: a figure of our signed note is the surgeon's statement whatever the line first came from; an unsigned draft keeps the origin of its line.
   const fromSaved = savedEbl(saved);
-  const savedAs = (signed: boolean): Ebl | null => (fromSaved ? { ml: fromSaved.ml, text: eblWords(fromSaved.ml), source: lineOrigin(signed, fromSaved.lineSource) } : null);
+  const savedAs = (signed: boolean): Ebl | null => (fromSaved ? { ml: fromSaved.ml, text: eblWords(fromSaved.ml), source: lineOrigin(signed, fromSaved.lineSource, fromSaved.lineFrom) } : null);
   const recEbl = recordEbl(pack);
   const seedEbl = (pack.noteSeed?.items ?? []).filter((item) => item.slot === "blood_loss" && item.source === "ot_note").map((item) => parsed(item.value ?? item.text, "ot_note")).find(Boolean) ?? null;
   const anaesthesia = pack.meta.anaesthesia?.ebl;
@@ -443,7 +446,7 @@ export function riskFor(pack: CasePack, context: RiskContext = {}): Risk {
 
 // ---- Words -------------------------------------------------------------------------------------------------------
 
-export const SOURCE_NAME: Record<RiskSource, string> = { ot_note: "Hospital OT note", surgeon_note: "Surgeon note", surgeon_draft: "Surgeon draft, not signed", film: "Film", monitor: "Monitor", anaesthesia: "Anaesthesia note", pac: "PAC", heard: "Heard in the room", fill: "" };
+export const SOURCE_NAME: Record<RiskSource, string> = { ot_note: "Hospital OT note", surgeon_note: "Surgeon note", surgeon_draft: "Surgeon draft, not signed", draft: "Draft", film: "Film", monitor: "Monitor", anaesthesia: "Anaesthesia note", pac: "PAC", heard: "Heard in the room", fill: "" };
 
 export const eblWords = (ml: number) => `${ml} mL`;
 /** A block median in words: whole numbers as they are, 64.5 with its decimal. */

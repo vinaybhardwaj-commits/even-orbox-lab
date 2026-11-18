@@ -433,7 +433,30 @@ export function roomFixtureChecks({ check, root, casesDir }) {
 const freePort = () => new Promise((resolve) => { const srv = createServer(); srv.listen(0, "127.0.0.1", () => { const p = srv.address().port; srv.close(() => resolve(p)); }); });
 
 /** R7: one rank for facts: our signed note, the hospital's note, our unsigned draft, then the rest. Own servers, a note-store fixture, a pack copy with no hospital note. No names and no transcript text are kept here. */
-export async function rankChecks({ check, browser, root, casesDir, ids }) {
+export async function rankChecks({ check, browser, root, casesDir, ids, lib }) {
+  // W39 (unit): a signed line of each kind in every slot id of the four sheets (and the slots the surgeon view adds): all kinds read, except in the slots that hold a list of items.
+  if (lib?.wanderer) {
+    const sheetDir = join(root, "lib/note-agent");
+    const slotIds = [...new Set([...["generic-operative-note-sheet", "lap-chole-beat-sheet", "open-facial-repair-beat-sheet", "tkr-beat-sheet"].flatMap((name) => JSON.parse(readFileSync(join(sheetDir, `${name}.json`), "utf8")).slots.map((slot) => slot.id)), "surgeon", "assistant", "anaesthetist", "steps", "blood_given", "operation_times", "procedure_performed", "transfusion"])];
+    const LISTED = new Set(["specimens", "implants", "implant", "drains", "drain"]);
+    const kinds = {
+      red_cells: (u) => lib.wanderer.givenBlood(u)?.value === 2,
+      pressor: (u) => lib.wanderer.givenDrug(u, "norepinephrine") !== null,
+      central_line: (u) => lib.wanderer.centralLineStated(u) !== null,
+      lab: (u) => lib.wanderer.labsSent(u) !== null,
+    };
+    const text = { red_cells: "2 units of red cells were given.", pressor: "Noradrenaline was started.", central_line: "Central line was placed.", lab: "ABG sent." };
+    const reads = (slot) => Object.keys(kinds).filter((kind) => kinds[kind]([{ text: text[kind], source: "surgeon_note", t: null, slot }]));
+    const narrative = slotIds.filter((id) => !LISTED.has(id));
+    check(`W39 slot probe: ${narrative.length} of ${slotIds.length} slot ids read all 4 kinds (red cells, pressor, central line, lab) from a signed line`, narrative.length === slotIds.length - 5 && narrative.every((id) => reads(id).length === 4), narrative.filter((id) => reads(id).length !== 4).map((id) => `${id}:${reads(id)}`).join(" "));
+    check("W39 slot probe: the list slots (specimens, implants, drains) read none of the 4 kinds", [...LISTED].every((id) => slotIds.includes(id) ? reads(id).length === 0 : true) && slotIds.filter((id) => LISTED.has(id)).length === 5, [...LISTED].map((id) => `${id}:${reads(id)}`).join(" "));
+    const unit = (source, slot, t) => [{ text: t, source, t: null, slot }];
+    check("W39 a blood culture sent outside the specimens slot is a lab statement; a pathology specimen sent to the lab is not", lib.wanderer.labsSent(unit("surgeon_note", "steps", "Blood culture and ABG sent.")) !== null && lib.wanderer.labsSent(unit("surgeon_note", "steps", "Specimen sent to the histopathology lab.")) === null);
+    // W41 (unit): the label "Surgeon draft, not signed" is for a line the surgeon typed or edited; a seed line with no cite or a proposal placed from the lists keeps a neutral origin.
+    const origin = lib.risk.lineOrigin;
+    check("W41 lineOrigin: unsigned seed line with no cite (source none, from s0) and a placed proposal are Draft; typed words (none, no from) and an edited line are Surgeon draft; heard, film, monitor and OT note keep their own", origin(false, "none", "s0") === "draft" && origin(false, "none", "u3") === "draft" && origin(false, undefined, "s1") === "draft" && origin(false, "none", undefined) === "surgeon_draft" && origin(false, "surgeon", "s0") === "surgeon_draft" && ["heard", "film", "monitor", "ot_note"].every((source) => origin(false, source, "s0") === source) && origin(true, "none", "s0") === "surgeon_note", [origin(false, "none", "s0"), origin(false, "none"), origin(false, "surgeon")].join());
+    check("W41 the neutral origin reads Draft on screen", lib.risk.SOURCE_NAME.draft === "Draft" && lib.risk.SOURCE_NAME.surgeon_draft === "Surgeon draft, not signed");
+  }
   const ID = "open-maxfac-hyled";
   if (!ids.includes(ID) || !existsSync(join(casesDir, ID, "meta.json"))) { console.log("SKIP R7 rank checks: no open-maxfac-hyled among the cases"); return; }
   const work = mkdtempSync(join(tmpdir(), "orbox-rank-"));
@@ -507,10 +530,10 @@ export async function rankChecks({ check, browser, root, casesDir, ids }) {
       await context.close();
     }
     // R9: stores built by driving the Surgeon note view's own requests (open, set, edit, sign) on pack copies, not by hand.
-    const drive = async (id, dirName, steps) => {
+    const drive = async (id, dirName, steps, prepare) => {
       const dir = join(work, dirName);
       mkdirSync(dir, { recursive: true });
-      symlinkSync(join(casesDir, id), join(dir, id));
+      if (prepare) { cpSync(join(casesDir, id), join(dir, id), { recursive: true, dereference: true, filter: (from) => !/\/media(\/|$)/.test(from) }); prepare(join(dir, id)); } else symlinkSync(join(casesDir, id), join(dir, id));
       const store = join(work, `store-${dirName}`);
       const port = await freePort();
       const env = { ...process.env, ORBOX_PRIVATE_CASES_DIR: dir, ORBOX_NOTE_STORE_DIR: store };
@@ -613,6 +636,46 @@ export async function rankChecks({ check, browser, root, casesDir, ids }) {
       const seen2 = await look(both.base, ID);
       const cells2 = (seen2.handover.match(/Red cells given[^|]{0,24}/) ?? [""])[0];
       check("W37 blend, signed note with 'No blood given.' and '1 unit of red cells given.': the positive statement wins (1 unit)", /\b1 unit\b/.test(cells2), cells2);
+    }
+    // R11 (W39): each of the four cases (the four private sheets), a signed note whose only lines are the four kinds of statement, typed in a narrative slot (read) and in the specimens, implants and drains slots (not read).
+    // The red cells say 3 units, a figure no hospital note of these cases states; the ICU chance of the adult cases moves when the lines are read and holds when they are not.
+    {
+      const ALL = "3 units of red cells were given. Noradrenaline was started. Central line was placed. ABG sent.";
+      const WHERE = [
+        { id: ID, base: "40.5 %", narrative: "deep_repair", listed: ["specimens", "implants"] },
+        { id: KNEE, base: "1.2 %", narrative: "postop_plan", listed: ["specimens", "implant", "drain"] },
+        { id: CASE1, base: null, narrative: "postop_plan", listed: ["specimens", "implants", "drains"] },
+        { id: CRANIO, base: "47.4 %", narrative: "postop_plan", listed: ["specimens", "implants", "drains"] },
+      ];
+      for (const { id, base: figure, narrative, listed } of WHERE) {
+        if (!ids.includes(id)) continue;
+        for (const kind of ["narrative", "listed"]) {
+          const sets = (kind === "narrative" ? [narrative] : listed).map((slot) => (post) => post({ action: "set", slot, text: ALL }));
+          const { base } = await drive(id, `w39-${kind}-${id.slice(0, 6)}`, [...sets, (post) => post({ action: "sign" })]);
+          const seen = await look(base, id);
+          const cells = (seen.handover.match(/Red cells given[^|]{0,24}/) ?? [""])[0];
+          const icu = icuOf(seen.handover);
+          if (kind === "narrative") check(`W39 ${id}: a signed note with the four statements in ${narrative} is read (3 units${figure ? `, ICU chance leaves ${figure}` : ""})`, /\b3 units\b/.test(cells) && (!figure || !icu.includes(figure)), `${cells} | ${icu}`);
+          else check(`W39 ${id}: the same four statements in ${listed.join(", ")} are not read (no 3 units${figure ? `, ICU chance stays ${figure}` : ""})`, !/\b3 units\b/.test(cells) && (!figure || icu.includes(figure)), `${cells} | ${icu}`);
+        }
+      }
+    }
+    // R11 (W41): an unsigned draft whose heard seed item has no cite (a pack with no hospital note): the Blood loss row says Draft, not Surgeon draft, not signed. Typed words keep Surgeon draft (W34).
+    {
+      // A note line elsewhere is set, so the draft is saved with the seed line in it (an unopened draft is not read as a note).
+      const { base } = await drive(ID, "w41", [(post) => post({ action: "set", slot: "indication_wound", text: "Facial wound repair." })], (dir) => {
+        const file = join(dir, "meta.json");
+        const m = JSON.parse(readFileSync(file, "utf8"));
+        for (const key of ["ot_note", "raw", "ebl_ml", "ebl_source", "rbc_units", "rbc_source", "drain", "drain_source"]) delete m.record?.[key];
+        delete m.ebl;
+        writeFileSync(file, JSON.stringify(m));
+        mkdirSync(join(dir, "derived"), { recursive: true });
+        for (const name of ["note_seed.json", "note_seed.json.before-fix6"]) if (existsSync(join(dir, "derived", name))) rmSync(join(dir, "derived", name));
+        writeFileSync(join(dir, "derived/note_seed.json"), JSON.stringify({ sheet: sheetId, items: [{ slot: "blood_loss", text: "Blood loss 700 mL.", source: "heard", t_rel_ms: null }] }));
+      });
+      const seen = await look(base, ID);
+      const ebl = /\(([^)]*)\)/.exec(seen.ebl)?.[1] ?? "";
+      check("W41 unsigned draft, a heard seed item with no cite states 700 mL: the Blood loss row reads (Draft), never Surgeon draft, not signed", /700 mL/.test(seen.ebl) && ebl === "Draft", seen.ebl);
     }
   } finally {
     for (const child of servers) { try { process.kill(-child.pid); } catch {} }

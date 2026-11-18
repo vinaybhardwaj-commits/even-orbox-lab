@@ -103,7 +103,7 @@ try {
   if (process.env.HISTORY_ONLY === "opnote") {
     // Only the Operative note checks (D41): the quick run while the card is worked on.
     await opNoteChecks({ check, base, browser, root, casesDir, lib: loadLib(), ids, modelPrompts: stub && !nomodel ? modelPrompts : null, oracleRead: null });
-    await rankChecks({ check, browser, root, casesDir, ids });
+    await rankChecks({ check, browser, root, casesDir, ids, lib: loadLib() });
     await browser.close();
     console.log(`${passes} passed, ${failures} failed (Operative note checks only)`);
     stop();
@@ -823,7 +823,7 @@ try {
   }
   // ---- D41: the Operative note ----------------------------------------------------------------------------------------------------------
   await opNoteChecks({ check, base, browser, root, casesDir, lib: loadLib(), ids, modelPrompts: stub && !nomodel ? modelPrompts : null, oracleRead: null });
-  await rankChecks({ check, browser, root, casesDir, ids });
+  await rankChecks({ check, browser, root, casesDir, ids, lib: loadLib() });
   await browser.close();
 } catch (error) {
   failures += 1;

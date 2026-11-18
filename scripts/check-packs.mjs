@@ -1788,20 +1788,22 @@ check("RS6 blood loss text: mL, cc, litres; an expected loss and a bare word are
   assert.deepEqual(["500 mL", "1.2 litres", "1 L", "150cc", "Blood loss 300 ml.", "250"].map(parseEblMl), [500, 1200, 1000, 150, 300, 250]);
   for (const bad of ["Not in this pack", "expected blood loss of 250 to 300 mL", "minimal", "", null]) assert.equal(parseEblMl(bad), null, String(bad));
 });
-check("RS7 source order: saved note beats note seed beats meta.ebl beats anaesthesia beats speech beats fill", () => {
+check("RS7 source order: our signed note beats the hospital's note seed beats meta.ebl; an unsigned draft ranks below the hospital note and above anaesthesia, speech, fill", () => {
   const { resolveInputs } = need();
   const seed = { sheet: "x", items: [{ slot: "blood_loss", text: "Blood loss 400 mL.", source: "ot_note", t_rel_ms: null, value: "400 mL" }, { slot: "blood_loss", text: "Expected blood loss 900 mL.", source: "heard", t_rel_ms: 1, cite: "r-1" }] };
   const full = synth({ meta: { ebl: "350 mL", anaesthesia: { ebl: "250 mL" }, fill: { ebl_ml: 150 } }, noteSeed: seed });
   const saved = { lines: [{ slot: "findings", text: "x" }, { slot: "blood_loss", text: "Blood loss 450 mL." }], picks: {} };
   const ebl = (pack, ctx) => { const e = resolveInputs(pack, ctx).ebl; return e && [e.ml, e.source]; };
-  assert.deepEqual(ebl(full, { saved, spoken: "1.2 litres" }), [450, "surgeon_note"]);
+  assert.deepEqual(ebl(full, { saved: { ...saved, signed: true }, spoken: "1.2 litres" }), [450, "surgeon_note"], "signed: the surgeon's note first");
+  assert.deepEqual(ebl(full, { saved, spoken: "1.2 litres" }), [400, "ot_note"], "unsigned draft: the hospital's note (round 7)");
   assert.deepEqual(ebl(full, { spoken: "1.2 litres" }), [400, "ot_note"]);
+  assert.deepEqual(ebl(synth({ meta: { anaesthesia: { ebl: "250 mL" }, fill: { ebl_ml: 150 } } }), { saved, spoken: "1.2 litres" }), [450, "surgeon_draft"], "unsigned draft, no hospital note: the draft, above anaesthesia and speech");
   assert.deepEqual(ebl(synth({ meta: { ebl: "350 mL", anaesthesia: { ebl: "250 mL" }, fill: { ebl_ml: 150 } } }), { spoken: "1.2 litres" }), [350, "ot_note"]);
   assert.deepEqual(ebl(synth({ meta: { ebl: "Not in this pack", anaesthesia: { ebl: "250 mL" }, fill: { ebl_ml: 150 } } }), { spoken: "1.2 litres" }), [250, "anaesthesia"]);
   assert.deepEqual(ebl(synth({ meta: { ebl: null, fill: { ebl_ml: 150 } } }), { spoken: "1.2 litres" }), [1200, "heard"]);
   assert.deepEqual(ebl(synth({ meta: { fill: { ebl_ml: 150 } } }), {}), [150, "fill"]);
   assert.equal(ebl(synth({ meta: { ebl: "Not in this pack" } }), {}), null);
-  assert.deepEqual(ebl(full, { saved: { lines: [{ slot: "blood_loss", text: "Blood loss 100 mL." }, { slot: "blood_loss", text: "Blood loss 700 mL." }], picks: { blood_loss: 0 } } }), [100, "surgeon_note"], "the picked sentence");
+  assert.deepEqual(ebl(full, { saved: { lines: [{ slot: "blood_loss", text: "Blood loss 100 mL." }, { slot: "blood_loss", text: "Blood loss 700 mL." }], picks: { blood_loss: 0 }, signed: true } }), [100, "surgeon_note"], "the picked sentence of the signed note");
 });
 check("RS8 ASA: the record before the fill; a record that does not parse falls to the fill; none gives none", () => {
   const { resolveInputs } = need();
@@ -2059,12 +2061,13 @@ const recordRows = (map = 60, hr = 73, n = 460) => Array.from({ length: n }, (_,
 const WINDOW = [{ id: "a", kind: "patient_on_table", t_rel_ms: 0, label: "" }, { id: "b", kind: "table_empty", t_rel_ms: 225 * MINUTE, label: "" }];
 const withRecord = (record, extra = {}) => synth({ physio: recordRows(), milestones: WINDOW, ...extra, meta: { procedure: "Craniotomy", ...(extra.meta ?? {}), record } });
 const ICU_RECORD = { age_years: 50, asa: 3, asa_source: "PAC, 11 Nov 2026 11:11", ebl_ml: 1800, ebl_source: "OT note, final 11 Nov 2026 21:51", rbc_units: 2, rbc_source: "OT note", icu_planned: true, after: { icu_transfer_at: "2026-11-11T22:59:41+05:30", ward: "ICU", bed: "Bed 2 (ICU)", reason: "Special Care" } };
-check("RR1 blood loss source order: saved note, meta.record, meta.ebl, meta.anaesthesia, speech, fill; the mark follows the record's own source", () => {
+check("RR1 blood loss source order: signed note, meta.record, unsigned draft, meta.ebl, meta.anaesthesia, speech, fill; the mark follows the record's own source", () => {
   const { resolveInputs } = need();
   const meta = { ebl: "500 mL", anaesthesia: { ebl: "400 mL" }, fill: { ebl_ml: 150 } };
   const saved = { lines: [{ slot: "blood_loss", text: "Blood loss 700 mL." }] };
   const pick = (extra, context) => { const e = resolveInputs(withRecord(ICU_RECORD, { meta: { ...meta, ...extra } }), context).ebl; return e && [e.ml, e.source]; };
-  assert.deepEqual(pick({}, { saved, spoken: "1.2 litres" }), [700, "surgeon_note"]);
+  assert.deepEqual(pick({}, { saved: { ...saved, signed: true }, spoken: "1.2 litres" }), [700, "surgeon_note"], "signed: above the record");
+  assert.deepEqual(pick({}, { saved, spoken: "1.2 litres" }), [1800, "ot_note"], "unsigned draft: below the record (round 7)");
   assert.deepEqual(pick({}, { spoken: "1.2 litres" }), [1800, "ot_note"]);
   assert.deepEqual(resolveInputs(withRecord({ ...ICU_RECORD, ebl_source: "PAC, 11 Nov" }), {}).ebl.source, "pac");
   const bare = (m, context) => { const e = resolveInputs(synth({ physio: recordRows(), milestones: WINDOW, meta: m }), context).ebl; return e && [e.ml, e.source]; };
@@ -2359,22 +2362,21 @@ check("R24-5 the header EBL tile reads the saved note first, only for a Blood lo
   assert.equal(headerAsa(synth({ meta: { asa: "Not in this pack" } })), null);
 });
 
-check("R28-1 one blood loss resolver for the tile and the block: a saved Blood loss line with a quantity is the note (typed or heard source) and outranks meta.record; a line with no quantity is no value", () => {
-  const { noteEbl, resolveInputs } = need();
+check("R28-1 one blood loss resolver for the tile and the block: a signed Blood loss line with a quantity is the surgeon's note and outranks meta.record; an unsigned one ranks below the record and keeps its line origin; a line with no quantity is no value", () => {
+  const { resolveInputs } = need();
   const ui = readFileSync(join(root, "src/lib/handover/asof.ts"), "utf8");
   assert.ok(/resolveInputs\(/.test(ui) && !/lineSource/.test(ui), "the Handover reads the one resolver and does not exclude heard lines");
   const pack = withRecord(ICU_RECORD);
-  // R69: only a line the surgeon said or typed (no source of the record or the room) is the Surgeon note; a line from the record keeps its name, a spoken figure is heard in the room.
-  for (const [source, named] of [["ot_note", "ot_note"], ["heard", "heard"], [undefined, "surgeon_note"], ["none", "surgeon_note"]]) {
-    const saved = { lines: [{ slot: "blood_loss", text: "Blood loss 900 mL", source }] };
-    assert.deepEqual(noteEbl(pack, saved), { ml: 900, source: named }, String(source));
-    const block = resolveInputs(pack, { saved }).ebl;
-    assert.equal(block.ml, 900); assert.equal(block.source, named);
-  }
+  const bare = synth({ physio: recordRows(), milestones: WINDOW, meta: { procedure: "Craniotomy" } });
+  const ebl = (p, saved) => { const e = resolveInputs(p, { saved }).ebl; return e && [e.ml, e.source]; };
+  // Signed (rounds 7 and 8): the surgeon's note whatever the line first came from, above the record.
+  for (const source of ["ot_note", "heard", undefined, "none", "surgeon"]) assert.deepEqual(ebl(pack, { lines: [{ slot: "blood_loss", text: "Blood loss 900 mL", source }], signed: true }), [900, "surgeon_note"], `signed ${source}`);
+  // Unsigned: below the hospital record; with no record the line keeps its origin (round 10): record note, heard, typed or edited words = Surgeon draft, a seed or proposal line = Draft (round 11).
+  for (const source of ["ot_note", "heard", undefined, "none", "surgeon"]) assert.deepEqual(ebl(pack, { lines: [{ slot: "blood_loss", text: "Blood loss 900 mL", source }] }), [1800, "ot_note"], `unsigned ${source} below the record`);
+  for (const [source, from, named] of [["ot_note", undefined, "ot_note"], ["heard", "s0", "heard"], [undefined, undefined, "surgeon_draft"], ["none", undefined, "surgeon_draft"], ["surgeon", "s0", "surgeon_draft"], ["none", "s0", "draft"]]) assert.deepEqual(ebl(bare, { lines: [{ slot: "blood_loss", text: "Blood loss 900 mL", source, ...(from ? { from } : {}) }] }), [900, named], `unsigned ${source} ${from ?? "typed"}`);
   const heardOnly = { lines: [{ slot: "blood_loss", text: "The bleeding was controlled", source: "heard" }] };
-  assert.deepEqual(noteEbl(pack, heardOnly), { ml: 1800, source: "ot_note" }, "a heard sentence with no quantity falls to the record");
-  assert.equal(noteEbl(pack, null).ml, 1800);
-  assert.equal(noteEbl({ meta: {} }, heardOnly), null);
+  assert.deepEqual(ebl(pack, heardOnly), [1800, "ot_note"], "a heard sentence with no quantity falls to the record");
+  assert.equal(resolveInputs(synth({ meta: {} }), { saved: heardOnly }).ebl, null);
 });
 
 // ---- Record contract v2 (meta.record): shape of the facts the three surfaces read ----------------------------------------------

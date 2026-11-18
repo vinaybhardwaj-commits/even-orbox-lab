@@ -33,6 +33,8 @@ export function loadLib() {
     request: require(join(BUILD, "src/lib/op-note/request.js")),
     inputs: require(join(BUILD, "src/lib/op-note/inputs.js")),
     read: require(join(BUILD, "src/lib/read-case.js")),
+    wanderer: require(join(BUILD, "src/lib/wanderer.js")),
+    risk: require(join(BUILD, "src/lib/risk.js")),
   };
 }
 

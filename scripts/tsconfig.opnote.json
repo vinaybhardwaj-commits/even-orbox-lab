@@ -12,5 +12,5 @@
     "paths": { "@/*": ["src/*"] },
     "types": ["node"]
   },
-  "files": ["../src/lib/op-note/hard.ts", "../src/lib/op-note/compose.ts", "../src/lib/op-note/guard.ts", "../src/lib/op-note/request.ts", "../src/lib/op-note/inputs.ts", "../src/lib/read-case.ts"]
+  "files": ["../src/lib/op-note/hard.ts", "../src/lib/op-note/compose.ts", "../src/lib/op-note/guard.ts", "../src/lib/op-note/request.ts", "../src/lib/op-note/inputs.ts", "../src/lib/read-case.ts", "../src/lib/wanderer.ts"]
 }

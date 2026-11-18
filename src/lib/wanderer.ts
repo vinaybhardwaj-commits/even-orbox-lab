@@ -124,8 +124,8 @@ export function statementUnits(pack: CasePack, context: RiskContext): Unit[] {
   const units: Unit[] = [];
   // In the order of the rank, so the first sentence that states a fact is the highest source that states it: our signed note, the hospital's note, our unsigned draft, then the rest.
   // Signed: the surgeon's statement. Unsigned: each sentence keeps its own line origin (heard, record), as blood loss does.
-  const originOf = (source: string | undefined): RiskSource => lineOrigin(context.saved?.signed === true, source);
-  const savedUnits = (context.saved?.lines ?? []).flatMap((line) => sentencesOf(line.text).map((text) => ({ text, source: originOf(line.source), t: null, slot: line.slot })));
+  const originOf = (source: string | undefined, from?: string): RiskSource => lineOrigin(context.saved?.signed === true, source, from);
+  const savedUnits = (context.saved?.lines ?? []).flatMap((line) => sentencesOf(line.text).map((text) => ({ text, source: originOf(line.source, line.from), t: null, slot: line.slot })));
   if (context.saved?.signed) units.push(...savedUnits);
   for (const item of pack.noteSeed?.items ?? []) if (item.source === "ot_note") for (const text of sentencesOf(item.text)) units.push({ text, source: "ot_note", t: item.t_rel_ms, slot: item.slot });
   if (!context.saved?.signed) units.push(...savedUnits);
@@ -135,22 +135,14 @@ export function statementUnits(pack: CasePack, context: RiskContext): Unit[] {
   return units;
 }
 
-// What each kind of statement may be read from. A line of the note or the note seed is read only from the slots that can state the fact, and only
-// through the words of that kind (below). The anaesthesia note and the speech carry no slot and are read as before.
-const NARRATIVE = ["steps", "findings", "exploration", "approach", "procedure_performed", "extra_procedures", "mucosal_repair", "deep_repair", "debridement_irrigation", "bone_cuts", "bone_dental", "skin_closure", "anaesthesia", "anaesthesia_airway", "complications"];
-const SLOTS = {
-  /** Red cells: the blood slots, blood loss (where "2 units given" is often typed), the steps, complications. Words: a blood product or container with a count and a giving verb. */
-  blood: new Set(["blood_given", "transfusion", "blood_loss", "steps", "complications"]),
-  /** Vasopressors: the narrative slots. Words: the drug name with a giving verb, no negation, plan or local-anaesthetic mix. */
-  drug: new Set(NARRATIVE),
-  /** Central line: the narrative slots. Words: a central line name with a done word (placed, inserted, in situ ...). */
-  line: new Set(NARRATIVE),
-  /** Labs: the narrative slots and the blood slots. Words: a laboratory test name with a sent or result word. A specimen sent to pathology is not one. */
-  lab: new Set([...NARRATIVE, "blood_given", "transfusion", "blood_loss"]),
-};
-const readable = (units: Unit[], kind: keyof typeof SLOTS) => units.filter((unit) => unit.slot === undefined || SLOTS[kind].has(unit.slot));
+// A line of the note or the note seed is read from every slot that states what was done (steps, findings, closure, blood, anaesthesia, plan and the rest),
+// through the words of its kind (below). It is not read from the slots whose content is a list of items put there, not a statement: the specimens, the implants
+// and the drains. A red cell bag typed in the drain slot, a lab in the implant slot, a pressor in the specimens: these name the item, not what was done.
+// The anaesthesia note and the speech carry no slot and are read as before.
+const LISTED_SLOTS = new Set(["specimens", "implants", "implant", "drains", "drain"]);
+const readable = (units: Unit[], _kind?: "blood" | "drug" | "line" | "lab") => units.filter((unit) => unit.slot === undefined || !LISTED_SLOTS.has(unit.slot));
 /** A specimen for pathology (or a culture) is not a laboratory test sent during the operation. */
-const SPECIMEN = /\b(?:histo\w*|patholog\w*|specimens?|biops\w*|cytolog\w*|frozen section|formalin|cultures?|hpe)\b/i;
+const SPECIMEN = /\b(?:histo\w*|patholog\w*|specimens?|biops\w*|cytolog\w*|frozen section|formalin|hpe)\b|(?<!blood )\bcultures?\b/i;
 /** The note's own statement that no blood was given. */
 const NO_BLOOD = /\b(?:no|nil|zero|none|not any)\b[^.;]{0,30}\b(?:blood|red (?:blood )?cells?|prbc|transfus\w*|units?)\b|\b(?:blood|red (?:blood )?cells?|prbc)\b[^.;]{0,20}\b(?:not|never|nil|none|wasn't|was not)\b[^.;]{0,15}\b(?:given|transfused|needed|required)\b/i;
 
