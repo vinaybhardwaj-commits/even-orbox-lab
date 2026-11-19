@@ -458,7 +458,7 @@ export async function rankChecks({ check, browser, root, casesDir, ids, lib }) {
     const unit = (source, slot, t) => [{ text: t, source, t: null, slot }];
     check("W39 a pathology specimen sent to the lab is not a lab statement", lib.wanderer.labsSent(unit("surgeon_note", "steps", "Specimen sent to the histopathology lab.")) === null);
     // W44: the culture words alone (no ABG in the line) make a lab statement outside the specimens slot; in the specimens slot, or with a pathology word, they do not.
-    check("W44 'Blood culture sent.', 'Culture sent.', 'Sent for culture.' (no ABG) in steps read as a lab", ["Blood culture sent.", "Culture sent.", "Sent for culture."].every((t) => lib.wanderer.labsSent(unit("surgeon_note", "steps", t)) !== null), "");
+    check("W44 'Blood culture sent.', 'Blood sent for culture.' (no ABG) in steps read as a lab; 'Culture sent.', 'Sent for culture.' do not (not a blood culture)", ["Blood culture sent.", "Blood sent for culture."].every((t) => lib.wanderer.labsSent(unit("surgeon_note", "steps", t)) !== null) && ["Culture sent.", "Sent for culture."].every((t) => lib.wanderer.labsSent(unit("surgeon_note", "steps", t)) === null), "");
     check("W44 the same words in the specimens slot, and a histopathology line with a culture, read no lab", lib.wanderer.labsSent(unit("surgeon_note", "specimens", "Blood culture sent.")) === null && lib.wanderer.labsSent(unit("surgeon_note", "steps", "Specimen sent for histopathology and culture.")) === null, "");
     // W42 (unit): the verdict's lines. An order or a plan is not a done act; history is not an event of this operation. The same facts written as done acts in a narrative slot are read.
     const rbcOf = (slot, t) => lib.wanderer.givenBlood(unit("surgeon_note", slot, t))?.value ?? null;
@@ -471,8 +471,16 @@ export async function rankChecks({ check, browser, root, casesDir, ids, lib }) {
     check("W42 the verdict's order, plan and history lines read no red cells, pressor or lab in their own slots", orders.every(([slot, t]) => rbcOf(slot, t) === null && !norOf(slot, t) && !labOf(slot, t)), orders.filter(([slot, t]) => rbcOf(slot, t) !== null || norOf(slot, t) || labOf(slot, t)).map(([slot, t]) => `${slot}:${t}`).join(" | "));
     check("W42 the same imperative lines in a narrative slot (steps) are no done act: no red cells, pressor or lab", orders.slice(0, 7).every(([, t]) => rbcOf("steps", t) === null && !norOf("steps", t) && !labOf("steps", t)), orders.slice(0, 7).filter(([, t]) => rbcOf("steps", t) !== null || norOf("steps", t) || labOf("steps", t)).map(([, t]) => t).join(" | "));
     check("W42 done acts in the steps narrative are read: transfused 1 unit, noradrenaline started, ABG sent, CBC and Hb sent, noradrenaline infusion started, two units of packed cells given", rbcOf("steps", "Transfused 1 unit PRBC.") === 1 && rbcOf("steps", "Two units of packed cells were given.") === 2 && norOf("steps", "Noradrenaline infusion started.") && labOf("steps", "ABG sent.") && labOf("steps", "CBC, Hb and electrolytes sent.") && labOf("steps", "ABG was sent and the result came back."), "");
-    check("W42 an order that also states the done act is read ('Transfuse 1 unit PRBC, given at 10:15')", rbcOf("steps", "Transfuse 1 unit PRBC, given at 10:15.") === 1, String(rbcOf("steps", "Transfuse 1 unit PRBC, given at 10:15.")));
+    check("W45 an order is no statement even when a done word follows ('Transfuse 1 unit PRBC, given at 10:15'): prefer missing a true act to reading a false one", rbcOf("steps", "Transfuse 1 unit PRBC, given at 10:15.") === null, String(rbcOf("steps", "Transfuse 1 unit PRBC, given at 10:15.")));
     check("W42 negation, question, if, tomorrow and kept ready still block (rounds 10 and 11)", rbcOf("steps", "No blood was given.") === null && rbcOf("steps", "Was any blood given?") === null && rbcOf("steps", "Give blood if needed.") === null && rbcOf("steps", "Transfusion will be given tomorrow.") === null && !norOf("steps", "Noradrenaline kept ready.") && !norOf("steps", "Noradrenaline was not started."), "");
+    // W44, W45, W46 (unit): the fixed line table of scripts/probe-lines.mjs, every line in three narrative slots, read through statementUnits from a signed note.
+    {
+      const probe = await import("../probe-lines.mjs");
+      probe.use(lib.wanderer);
+      const bad = [];
+      for (const [t, want] of probe.TABLE) for (const slot of probe.SLOTS) { const got = probe.read(slot, t); if (got !== want) bad.push(`${slot}: ${t} wants "${want}" got "${got}"`); }
+      check(`W44 W45 W46 line table: ${probe.TABLE.length} lines x ${probe.SLOTS.length} slots, every one reads exactly the kinds expected (orders, plans, advice, other specimens, pre-op history read nothing; the done acts read)`, probe.TABLE.length >= 80 && bad.length === 0, bad.slice(0, 5).join(" | "));
+    }
     // W41 (unit): the label "Surgeon draft, not signed" is for a line the surgeon typed or edited; a seed line with no cite or a proposal placed from the lists keeps a neutral origin.
     const origin = lib.risk.lineOrigin;
     check("W41 lineOrigin: unsigned seed line with no cite (source none, from s0) and a placed proposal are Draft; typed words (none, no from) and an edited line are Surgeon draft; heard, film, monitor and OT note keep their own", origin(false, "none", "s0") === "draft" && origin(false, "none", "u3") === "draft" && origin(false, undefined, "s1") === "draft" && origin(false, "none", undefined) === "surgeon_draft" && origin(false, "surgeon", "s0") === "surgeon_draft" && ["heard", "film", "monitor", "ot_note"].every((source) => origin(false, source, "s0") === source) && origin(true, "none", "s0") === "surgeon_note", [origin(false, "none", "s0"), origin(false, "none"), origin(false, "surgeon")].join());
@@ -721,6 +729,18 @@ export async function rankChecks({ check, browser, root, casesDir, ids, lib }) {
         const dc = icuOf(d.handover);
         check(`W42 ${id}: the same facts written as done acts in ${narrative} are read (3 units shown, the ICU chance leaves ${figure})`, given(d.handover, d.rbc) && !dc.includes(figure), `${d.rbc} | ${dc}`);
       }
+    }
+    // R13 (W44, W45, W46): knee, signed, one line in complications. Orders, advice, other specimens and pre-op history set no given row and leave the ICU chance at 1.2 %; the done lines are read.
+    if (ids.includes(KNEE)) {
+      const NOTHING = ["Pus sent for culture and sensitivity.", "Kindly transfuse 2 units PRBC.", "Advised 2 units PRBC transfusion.", "ICU: noradrenaline infusion to continue.", "ABG done in casualty."];
+      for (const text of NOTHING) {
+        const { base } = await drive(KNEE, `w13n-${NOTHING.indexOf(text)}`, [(post) => post({ action: "set", slot: "complications", text }), (post) => post({ action: "sign" })]);
+        const seen = await look(base, KNEE);
+        check(`W44 W45 W46 knee, signed complications "${text}": no Red cells given, no Norepinephrine given, ICU chance stays 1.2 %`, !/Red cells given/.test(seen.handover) && !/Norepinephrine given/.test(seen.handover) && !/Norepinephrine given/.test(seen.summary) && icuOf(seen.handover).includes("1.2 %"), `${seen.rbc} | ${icuOf(seen.handover)}`);
+      }
+      const { base } = await drive(KNEE, "w13t", [(post) => post({ action: "set", slot: "findings", text: "2 units PRBC transfused. ABG sent: pH 7.31." }), (post) => post({ action: "set", slot: "complications", text: "Noradrenaline infusion started at 0.05. Right IJ central line inserted." }), (post) => post({ action: "sign" })]);
+      const seen = await look(base, KNEE);
+      check("W45 knee, signed true done lines (2 units PRBC transfused, ABG sent, noradrenaline started, line inserted): read, 2 units shown, ICU chance leaves 1.2 %", /\b2 units\b/.test(seen.rbc) && !icuOf(seen.handover).includes("1.2 %"), `${seen.rbc} | ${icuOf(seen.handover)}`);
     }
     // R12 (W43): the figure of an edited line is the figure of the text the surgeon saved. Blend, the heard blood-loss line (1.2 liters) edited to 750 mL.
     {

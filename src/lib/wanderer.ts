@@ -96,7 +96,7 @@ const BLOOD_CONTAINER = /\b(?:bags?|units?|pints?)\b/i;
 const NOT_BLOOD = /\b(?:saline|fluid|ringer|crystalloid|colloid|albumin|plasma|ffp|platelets?|cryo|heparin|insulin|oxytocin|mannitol|urine|drain|antibiotic|paracetamol|garbage|dustbin|specimen|oxygen|icu|burn)\b/i;
 const BLOOD_DEVICE = /\bblood (?:pump|warmer|set|line)\b/i;
 const BLOOD_GIVEN = /\b(?:transfus\w*|giv(?:en|ing|e)|gave|start(?:ed|ing)?|running|run|hung|put|received|infus\w*|going(?: in| on)?|gone (?:in|on)|went (?:in|on)|on flow|flowing|on the way in|connect(?:ed|ing)?|continu\w*|still (?:on|running|going))\b/i;
-const LAB = /\b(?:abg|apg|blood gas|labs?|hb check|hb|haemoglobin|hemoglobin|lactate|sugar report|electrolytes?|sample sent|(?:blood )?cultures?)\b/i; // "apg" is how the transcript renders ABG
+const LAB = /\b(?:abg|apg|blood gas|labs?|hb check|hb|haemoglobin|hemoglobin|lactate|sugar report|electrolytes?|sample sent|blood (?:sample )?cultures?|blood (?:samples? )?sent for cultures?|cultures? of (?:the )?blood)\b/i; // "apg" is how the transcript renders ABG
 /** Words that take the drug, blood or lab that follows them out of this patient's record: "except norad", "hold norad", "without blood". Read in the same clause, before the word. */
 const EXCLUDE = /\b(?:except|excluding|exclude|other than|apart from|without|not|no|hold|holding|stop|stopped|stopping|off)\b/i;
 /** Blood going away from the patient, or never used. */
@@ -110,10 +110,10 @@ const EQUIPMENT = /\b(?:pumps?|syringes?|giving sets?|sets?|vials?|ampoules?|pri
 const WEAK_GIVEN = /^(?:going|goes|connect\w*|hung)$/i;
 const LAB_DONE = /\b(?:sent|done|came|come|back|got|result\w*|report\w*|checked|drawn|taken|send|ready)\b/i;
 const CENTRAL = /\b(?:central line|central venous|cvc|cvp line|triple lumen|ij(?:v)? line|subclavian line|picc)\b/i;
-const CENTRAL_DONE = /\b(?:placed|inserted|in situ|secured|already|has|had|there is|present|put in|fixed|cvp)\b/i;
+const CENTRAL_DONE = /\b(?:placed|inserted|cannulated|in situ|secured|already|has|had|there is|present|put in|fixed|cvp)\b/i;
 
 /** `slot`: the slot of the note line or note-seed item the sentence comes from; absent for the anaesthesia note and the speech. */
-type Unit = { text: string; source: RiskSource; t: number | null; slot?: string };
+type Unit = { text: string; source: RiskSource; t: number | null; slot?: string; before?: boolean };
 type Found<T> = { value: T; source: RiskSource; t: number | null };
 
 /** Sentences of a text, each judged alone: a negation in one sentence does not cancel a statement in the next. */
@@ -125,9 +125,11 @@ export function statementUnits(pack: CasePack, context: RiskContext): Unit[] {
   // In the order of the rank, so the first sentence that states a fact is the highest source that states it: our signed note, the hospital's note, our unsigned draft, then the rest.
   // Signed: the surgeon's statement. Unsigned: each sentence keeps its own line origin (heard, record), as blood loss does.
   const originOf = (source: string | undefined, from?: string): RiskSource => lineOrigin(context.saved?.signed === true, source, from);
-  const savedUnits = (context.saved?.lines ?? []).flatMap((line) => sentencesOf(line.text).map((text) => ({ text, source: originOf(line.source, line.from), t: null, slot: line.slot })));
+  const day = operationDay(pack);
+  const before = (text: string) => beforeOperation(text, day);
+  const savedUnits = (context.saved?.lines ?? []).flatMap((line) => sentencesOf(line.text).map((text) => ({ text, source: originOf(line.source, line.from), t: null, slot: line.slot, before: before(text) })));
   if (context.saved?.signed) units.push(...savedUnits);
-  for (const item of pack.noteSeed?.items ?? []) if (item.source === "ot_note") for (const text of sentencesOf(item.text)) units.push({ text, source: "ot_note", t: item.t_rel_ms, slot: item.slot });
+  for (const item of pack.noteSeed?.items ?? []) if (item.source === "ot_note") for (const text of sentencesOf(item.text)) units.push({ text, source: "ot_note", t: item.t_rel_ms, slot: item.slot, before: before(text) });
   if (!context.saved?.signed) units.push(...savedUnits);
   const anaesthesia = pack.meta.anaesthesia;
   if (anaesthesia && typeof anaesthesia === "object") for (const value of Object.values(anaesthesia)) for (const text of Array.isArray(value) ? value.map(String) : typeof value === "string" ? sentencesOf(value) : []) units.push({ text, source: "anaesthesia", t: null });
@@ -145,15 +147,70 @@ const LISTED_SLOTS = new Set(["specimens", "implants", "implant", "drains", "dra
 // History slots: pre_op_diagnosis (generic), indication_side (knee), indication_wound (facial), diagnosis (lap chole, the pre-operative one), history, indication.
 const PLAN_SLOTS = new Set(["postop_plan", "postop", "post_op_orders", "postop_orders", "post_op_plan", "orders", "plan"]);
 const HISTORY_SLOTS = new Set(["pre_op_diagnosis", "preop_diagnosis", "indication_side", "indication_wound", "indication", "diagnosis", "history"]);
-/** An imperative order that opens a line ("Transfuse 1 unit", "Send ABG", "Continue noradrenaline", "To be repeated"). */
-const ORDER_OPEN = /^\W*(?:please\s+|pls\s+)?(?:transfuse|give|send|check|start|continue|monitor|repeat|keep|plan|to be)\b/i;
-/** A past or done form of the act: the line then states it was done. */
-const DONE_FORM = /\b(?:transfused|given|gave|sent|started|inserted|placed|was given|were given|was started|was sent|done|checked|drawn|taken|continued|running|hung|put in)\b/i;
+// A line of the note sets a fact only when the act's own verb is in a done form and governs that act (in the same clause as the drug, the blood, the line or the lab).
+// A line that is an order, a plan, advice, a consent or a request sets nothing; neither does a line about the time before the operation. Prefer missing a true act to reading a false one.
+const ORDER_VERB = /\b(?:transfuse|give|send|start|continue|check|insert|repeat|keep|monitor|infuse|run|hang|draw|cannulate|place|arrange|order|restart|resume|commence|begin|increase|wean|titrate|prepare|ensure|review|consider|recheck|re-check|organi[sz]e|book|request|ask|advise|reserve|get|bring)\b/i;
+const ORDER_WORD = /\b(?:advis\w*|advice|kindly|please|pls|needs?|required?|requires?|requirement|consent\w*|plan(?:s|ned)?|will|shall|should|if|when|once|after|pending|await\w*|to be|recommend\w*|suggest\w*)\b/i;
+const ORDER_LEAD = /\b(?:post-?op(?:erative)?|icu|ward|advice|orders?|plan|instructions?)\s*:|\b(?:post-?op(?:erative)?|icu|ward|advice|orders?)\s+[-\u2013\u2014]\s/i;
+const TO_NOT_VERB = /\b(?:due|owing|up|according|secondary|related|compared|similar|prior|close|next|back|sent|taken|shifted|moved|transferred|went|gone|goes|going)\s+to\b/gi;
+const TO_VERB = /\bto\s+(?:be\s+)?(?!(?:the|a|an|his|her|its|their|this|that|icu|hdu|pacu|ccu|sicu|nicu|ward|lab|laboratory|theatre|recovery|ot|bank|patient|me|us|them|him)\b)[a-z]{3,}/i;
+const isOrderText = (text: string) => ORDER_VERB.test(text) || ORDER_WORD.test(text) || ORDER_LEAD.test(text) || TO_VERB.test(text.replace(TO_NOT_VERB, " "));
+/** The done form of each kind of act. */
+const DONE_BLOOD = /\b(?:transfused|given|gave|received|infused|started|running|went in|gone in)\b/i;
+const DONE_DRUG = /\b(?:started|running|infused|given|gave)\b/i;
+const DONE_LINE = /\b(?:inserted|placed|cannulated)\b/i;
+const DONE_LAB = /\b(?:sent|drawn|done|checked)\b/i;
+const BLOOD_NAME = new RegExp(`${BLOOD_PRODUCT.source}|${BLOOD_CONTAINER.source}`, "i");
+const DRUG_NAME = new RegExp(DRUGS.map((item) => item.name.source).join("|"), "i");
+/** A clause that names the act and holds its done verb (a lab: or a result figure after the lab word). */
+function actDone(raw: string, name: RegExp, done: RegExp, result = false): boolean {
+  const text = normalize(raw);
+  if (result && new RegExp(`(?:${name.source})[^.;]{0,40}\\d`, "i").test(text)) return true;
+  return text.split(CLAUSE).some((clause) => name.test(clause) && done.test(clause));
+}
+const DONE_OF = { blood: [BLOOD_NAME, DONE_BLOOD], drug: [DRUG_NAME, DONE_DRUG], line: [CENTRAL, DONE_LINE], lab: [LAB, DONE_LAB] } as const;
+/** Time before the operation: where it happened (casualty, the ward, outside) or when (admission, yesterday, pre-op, a date before the operation day). */
+const PRE_OPERATIVE = /\b(?:(?:in|at|from) (?:the )?(?:casualty|er|ed|emergency(?: room| department)?|ward|opd|clinic|home)|(?:at|on|during|since) (?:the )?(?:admission|presentation|arrival)|pre-?op\w*|pre-?operative\w*|before (?:the )?(?:surgery|operation|procedure|induction|theatre)|yesterday|last (?:night|week|month|time)|day before|days? ago|weeks? ago|earlier|previous\w*|outside|referring|referred|old (?:report|result|abg|lab|labs|sample)s?)\b/i;
+const MONTH = "jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec";
+const DAY_MS = 86400000;
+/** Calendar days (UTC day numbers) named in a text: 17/11, 17/11/2026, 17-11-2026, 2026-11-17, 17 Nov, 17 Nov 2026, Nov 17. */
+function datesIn(text: string, year: number | null): number[] {
+  const out: number[] = [];
+  const add = (y: number | null, m: number, d: number) => { if (m >= 1 && m <= 12 && d >= 1 && d <= 31) out.push(Math.floor(Date.UTC(y ?? year ?? 1970, m - 1, d) / DAY_MS)); };
+  const mon = (name: string) => MONTH.split("|").indexOf(name.slice(0, 3).toLowerCase()) + 1;
+  const full = (y: string) => (y.length === 2 ? 2000 + Number(y) : Number(y));
+  for (const m of text.matchAll(/\b(\d{4})-(\d{2})-(\d{2})\b/g)) add(Number(m[1]), Number(m[2]), Number(m[3]));
+  for (const m of text.matchAll(/\b(\d{1,2})[/.-](\d{1,2})[/.-](\d{4}|\d{2})\b/g)) add(full(m[3]), Number(m[2]), Number(m[1]));
+  for (const m of text.matchAll(/\b(\d{1,2})\/(\d{1,2})\b(?![/.-]\d)/g)) add(null, Number(m[2]), Number(m[1]));
+  for (const m of text.matchAll(new RegExp(`\\b(\\d{1,2})(?:st|nd|rd|th)?\\s+(${MONTH})[a-z]*\\.?(?:,?\\s+(\\d{4}))?`, "gi"))) add(m[3] ? Number(m[3]) : null, mon(m[2]), Number(m[1]));
+  for (const m of text.matchAll(new RegExp(`\\b(${MONTH})[a-z]*\\.?\\s+(\\d{1,2})(?:st|nd|rd|th)?(?:,?\\s+(\\d{4}))?\\b`, "gi"))) add(m[3] ? Number(m[3]) : null, mon(m[1]), Number(m[2]));
+  return out;
+}
+/** The operation day of the pack (UTC day number), or null when the pack's date is unreadable. */
+function operationDay(pack: CasePack): { day: number; year: number } | null {
+  const raw = String(pack.meta.date ?? "");
+  const year = /\b(20\d{2})\b/.exec(raw)?.[1];
+  const found = datesIn(raw, year ? Number(year) : null)[0];
+  if (found !== undefined && year) return { day: found, year: Number(year) };
+  const parsed = Date.parse(raw);
+  return Number.isNaN(parsed) ? null : { day: Math.floor(parsed / DAY_MS), year: new Date(parsed).getUTCFullYear() };
+}
+/** Whether a line speaks of the time before the operation. A date other than the operation day counts as before (an unreadable operation day reads every date as before). */
+function beforeOperation(text: string, day: { day: number; year: number } | null): boolean {
+  if (PRE_OPERATIVE.test(text)) return true;
+  return datesIn(text, day?.year ?? null).some((d) => day === null || d < day.day);
+}
 const refused = (unit: Unit) => unit.slot !== undefined && (LISTED_SLOTS.has(unit.slot) || PLAN_SLOTS.has(unit.slot) || HISTORY_SLOTS.has(unit.slot));
-const isOrder = (unit: Unit) => unit.slot !== undefined && ORDER_OPEN.test(unit.text) && !DONE_FORM.test(unit.text);
-const readable = (units: Unit[], _kind?: "blood" | "drug" | "line" | "lab") => units.filter((unit) => !refused(unit) && !isOrder(unit));
-/** A specimen for pathology (or a culture) is not a laboratory test sent during the operation. */
-const SPECIMEN = /\b(?:histo\w*|patholog\w*|specimens?|biops\w*|cytolog\w*|frozen section|formalin|hpe)\b/i;
+/** A sentence of the note or the note seed is read only when it is a statement of a done act of this operation. The anaesthesia note and the speech carry no slot and are read as before. */
+const readable = (units: Unit[], kind: "blood" | "drug" | "line" | "lab") => units.filter((unit) => {
+  if (unit.slot === undefined) return true;
+  if (refused(unit) || unit.before || isOrderText(unit.text)) return false;
+  const [name, done] = DONE_OF[kind];
+  return actDone(unit.text, name, done, kind === "lab");
+});
+/** A specimen for pathology, or pus, tissue, a swab or any material sent for culture, Gram stain or sensitivity, is not a laboratory test sent during the operation. Only a BLOOD culture is a lab. */
+const SPECIMEN = /\b(?:histo\w*|patholog\w*|specimens?|biops\w*|cytolog\w*|frozen section|formalin|hpe|cultures?|gram|sensitivit\w*|swabs?|pus|c ?(?:&|\/|and) ?s)\b/i;
+const BLOOD_CULTURE = /\bblood (?:sample )?cultures?\b|\bblood (?:samples? )?sent for cultures?\b|\bcultures? of (?:the )?blood\b/gi;
 /** The note's own statement that no blood was given. */
 const NO_BLOOD = /\b(?:no|nil|zero|none|not any)\b[^.;]{0,30}\b(?:blood|red (?:blood )?cells?|prbc|transfus\w*|units?)\b|\b(?:blood|red (?:blood )?cells?|prbc)\b[^.;]{0,20}\b(?:not|never|nil|none|wasn't|was not)\b[^.;]{0,15}\b(?:given|transfused|needed|required)\b/i;
 
@@ -263,7 +320,7 @@ export function givenBlood(all: Unit[]): Found<number> | null {
 
 export function labsSent(all: Unit[]): Found<true> | null {
   for (const unit of readable(all, "lab")) {
-    if (!LAB.test(unit.text) || SPECIMEN.test(unit.text) || OTHER_DAY.test(unit.text) || !stated(normalize(unit.text), LAB)) continue;
+    if (!LAB.test(unit.text) || SPECIMEN.test(unit.text.replace(BLOOD_CULTURE, " ")) || OTHER_DAY.test(unit.text) || !stated(normalize(unit.text), LAB)) continue;
     // Sent, back, or read; a request for the result ("Has my ABG report come?") shows the sample was taken.
     const asked = /\?\s*$/.test(unit.text) && /\b(?:report|result\w*|come|came|back|ready|value)\b/i.test(unit.text) && !NEGATION.test(unit.text);
     if (asked || giving(unit.text, LAB, LAB_DONE)) return { value: true, source: unit.source, t: unit.t };
