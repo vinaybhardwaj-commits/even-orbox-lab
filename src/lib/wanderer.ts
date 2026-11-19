@@ -96,7 +96,7 @@ const BLOOD_CONTAINER = /\b(?:bags?|units?|pints?)\b/i;
 const NOT_BLOOD = /\b(?:saline|fluid|ringer|crystalloid|colloid|albumin|plasma|ffp|platelets?|cryo|heparin|insulin|oxytocin|mannitol|urine|drain|antibiotic|paracetamol|garbage|dustbin|specimen|oxygen|icu|burn)\b/i;
 const BLOOD_DEVICE = /\bblood (?:pump|warmer|set|line)\b/i;
 const BLOOD_GIVEN = /\b(?:transfus\w*|giv(?:en|ing|e)|gave|start(?:ed|ing)?|running|run|hung|put|received|infus\w*|going(?: in| on)?|gone (?:in|on)|went (?:in|on)|on flow|flowing|on the way in|connect(?:ed|ing)?|continu\w*|still (?:on|running|going))\b/i;
-const LAB = /\b(?:abg|apg|blood gas|labs?|hb check|hb|haemoglobin|hemoglobin|lactate|sugar report|electrolytes?|sample sent)\b/i; // "apg" is how the transcript renders ABG
+const LAB = /\b(?:abg|apg|blood gas|labs?|hb check|hb|haemoglobin|hemoglobin|lactate|sugar report|electrolytes?|sample sent|(?:blood )?cultures?)\b/i; // "apg" is how the transcript renders ABG
 /** Words that take the drug, blood or lab that follows them out of this patient's record: "except norad", "hold norad", "without blood". Read in the same clause, before the word. */
 const EXCLUDE = /\b(?:except|excluding|exclude|other than|apart from|without|not|no|hold|holding|stop|stopped|stopping|off)\b/i;
 /** Blood going away from the patient, or never used. */
@@ -140,9 +140,20 @@ export function statementUnits(pack: CasePack, context: RiskContext): Unit[] {
 // and the drains. A red cell bag typed in the drain slot, a lab in the implant slot, a pressor in the specimens: these name the item, not what was done.
 // The anaesthesia note and the speech carry no slot and are read as before.
 const LISTED_SLOTS = new Set(["specimens", "implants", "implant", "drains", "drain"]);
-const readable = (units: Unit[], _kind?: "blood" | "drug" | "line" | "lab") => units.filter((unit) => unit.slot === undefined || !LISTED_SLOTS.has(unit.slot));
+// An order or a plan says what is to be done after the operation, never what was done in theatre; history says what was before it. Neither is an event of this operation.
+// Plan and order slots: postop_plan (generic, facial, knee), postop (lap chole), post_op_orders (the form's own key) and the same under other spellings.
+// History slots: pre_op_diagnosis (generic), indication_side (knee), indication_wound (facial), diagnosis (lap chole, the pre-operative one), history, indication.
+const PLAN_SLOTS = new Set(["postop_plan", "postop", "post_op_orders", "postop_orders", "post_op_plan", "orders", "plan"]);
+const HISTORY_SLOTS = new Set(["pre_op_diagnosis", "preop_diagnosis", "indication_side", "indication_wound", "indication", "diagnosis", "history"]);
+/** An imperative order that opens a line ("Transfuse 1 unit", "Send ABG", "Continue noradrenaline", "To be repeated"). */
+const ORDER_OPEN = /^\W*(?:please\s+|pls\s+)?(?:transfuse|give|send|check|start|continue|monitor|repeat|keep|plan|to be)\b/i;
+/** A past or done form of the act: the line then states it was done. */
+const DONE_FORM = /\b(?:transfused|given|gave|sent|started|inserted|placed|was given|were given|was started|was sent|done|checked|drawn|taken|continued|running|hung|put in)\b/i;
+const refused = (unit: Unit) => unit.slot !== undefined && (LISTED_SLOTS.has(unit.slot) || PLAN_SLOTS.has(unit.slot) || HISTORY_SLOTS.has(unit.slot));
+const isOrder = (unit: Unit) => unit.slot !== undefined && ORDER_OPEN.test(unit.text) && !DONE_FORM.test(unit.text);
+const readable = (units: Unit[], _kind?: "blood" | "drug" | "line" | "lab") => units.filter((unit) => !refused(unit) && !isOrder(unit));
 /** A specimen for pathology (or a culture) is not a laboratory test sent during the operation. */
-const SPECIMEN = /\b(?:histo\w*|patholog\w*|specimens?|biops\w*|cytolog\w*|frozen section|formalin|hpe)\b|(?<!blood )\bcultures?\b/i;
+const SPECIMEN = /\b(?:histo\w*|patholog\w*|specimens?|biops\w*|cytolog\w*|frozen section|formalin|hpe)\b/i;
 /** The note's own statement that no blood was given. */
 const NO_BLOOD = /\b(?:no|nil|zero|none|not any)\b[^.;]{0,30}\b(?:blood|red (?:blood )?cells?|prbc|transfus\w*|units?)\b|\b(?:blood|red (?:blood )?cells?|prbc)\b[^.;]{0,20}\b(?:not|never|nil|none|wasn't|was not)\b[^.;]{0,15}\b(?:given|transfused|needed|required)\b/i;
 

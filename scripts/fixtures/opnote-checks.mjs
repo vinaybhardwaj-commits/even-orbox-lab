@@ -439,6 +439,9 @@ export async function rankChecks({ check, browser, root, casesDir, ids, lib }) {
     const sheetDir = join(root, "lib/note-agent");
     const slotIds = [...new Set([...["generic-operative-note-sheet", "lap-chole-beat-sheet", "open-facial-repair-beat-sheet", "tkr-beat-sheet"].flatMap((name) => JSON.parse(readFileSync(join(sheetDir, `${name}.json`), "utf8")).slots.map((slot) => slot.id)), "surgeon", "assistant", "anaesthetist", "steps", "blood_given", "operation_times", "procedure_performed", "transfusion"])];
     const LISTED = new Set(["specimens", "implants", "implant", "drains", "drain"]);
+    // W42: the plan and order slots and the history slots of the four sheets (and the form's own keys) read none of the 4 kinds.
+    const PLAN = new Set(["postop_plan", "postop", "post_op_orders"]);
+    const HISTORY = new Set(["pre_op_diagnosis", "indication_side", "indication_wound", "diagnosis", "history", "indication"]);
     const kinds = {
       red_cells: (u) => lib.wanderer.givenBlood(u)?.value === 2,
       pressor: (u) => lib.wanderer.givenDrug(u, "norepinephrine") !== null,
@@ -447,11 +450,29 @@ export async function rankChecks({ check, browser, root, casesDir, ids, lib }) {
     };
     const text = { red_cells: "2 units of red cells were given.", pressor: "Noradrenaline was started.", central_line: "Central line was placed.", lab: "ABG sent." };
     const reads = (slot) => Object.keys(kinds).filter((kind) => kinds[kind]([{ text: text[kind], source: "surgeon_note", t: null, slot }]));
-    const narrative = slotIds.filter((id) => !LISTED.has(id));
-    check(`W39 slot probe: ${narrative.length} of ${slotIds.length} slot ids read all 4 kinds (red cells, pressor, central line, lab) from a signed line`, narrative.length === slotIds.length - 5 && narrative.every((id) => reads(id).length === 4), narrative.filter((id) => reads(id).length !== 4).map((id) => `${id}:${reads(id)}`).join(" "));
+    const refusedIds = slotIds.filter((id) => LISTED.has(id) || PLAN.has(id) || HISTORY.has(id));
+    const narrative = slotIds.filter((id) => !LISTED.has(id) && !PLAN.has(id) && !HISTORY.has(id));
+    check(`W39 slot probe: ${narrative.length} of ${slotIds.length} slot ids read all 4 kinds (red cells, pressor, central line, lab) from a signed line`, narrative.length === slotIds.length - refusedIds.length && narrative.every((id) => reads(id).length === 4), narrative.filter((id) => reads(id).length !== 4).map((id) => `${id}:${reads(id)}`).join(" "));
+    check(`W42 slot probe: the ${refusedIds.length - 5} plan, order and history slots (${refusedIds.filter((id) => !LISTED.has(id)).join(", ")}) read none of the 4 kinds from a signed line, as the list slots do`, refusedIds.length - 5 >= 6 && [...PLAN, ...HISTORY].every((id) => reads(id).length === 0) && refusedIds.every((id) => reads(id).length === 0), refusedIds.map((id) => `${id}:${reads(id)}`).join(" "));
     check("W39 slot probe: the list slots (specimens, implants, drains) read none of the 4 kinds", [...LISTED].every((id) => slotIds.includes(id) ? reads(id).length === 0 : true) && slotIds.filter((id) => LISTED.has(id)).length === 5, [...LISTED].map((id) => `${id}:${reads(id)}`).join(" "));
     const unit = (source, slot, t) => [{ text: t, source, t: null, slot }];
-    check("W39 a blood culture sent outside the specimens slot is a lab statement; a pathology specimen sent to the lab is not", lib.wanderer.labsSent(unit("surgeon_note", "steps", "Blood culture and ABG sent.")) !== null && lib.wanderer.labsSent(unit("surgeon_note", "steps", "Specimen sent to the histopathology lab.")) === null);
+    check("W39 a pathology specimen sent to the lab is not a lab statement", lib.wanderer.labsSent(unit("surgeon_note", "steps", "Specimen sent to the histopathology lab.")) === null);
+    // W44: the culture words alone (no ABG in the line) make a lab statement outside the specimens slot; in the specimens slot, or with a pathology word, they do not.
+    check("W44 'Blood culture sent.', 'Culture sent.', 'Sent for culture.' (no ABG) in steps read as a lab", ["Blood culture sent.", "Culture sent.", "Sent for culture."].every((t) => lib.wanderer.labsSent(unit("surgeon_note", "steps", t)) !== null), "");
+    check("W44 the same words in the specimens slot, and a histopathology line with a culture, read no lab", lib.wanderer.labsSent(unit("surgeon_note", "specimens", "Blood culture sent.")) === null && lib.wanderer.labsSent(unit("surgeon_note", "steps", "Specimen sent for histopathology and culture.")) === null, "");
+    // W42 (unit): the verdict's lines. An order or a plan is not a done act; history is not an event of this operation. The same facts written as done acts in a narrative slot are read.
+    const rbcOf = (slot, t) => lib.wanderer.givenBlood(unit("surgeon_note", slot, t))?.value ?? null;
+    const norOf = (slot, t) => lib.wanderer.givenDrug(unit("surgeon_note", slot, t), "norepinephrine") !== null;
+    const labOf = (slot, t) => lib.wanderer.labsSent(unit("surgeon_note", slot, t)) !== null;
+    const orders = [
+      ["postop_plan", "Transfuse 1 unit PRBC post-op."], ["postop_plan", "Send ABG and Hb post-op."], ["postop_plan", "Start noradrenaline infusion."], ["postop_plan", "Send CBC, Hb, electrolytes."], ["postop_plan", "Check ABG and report."], ["postop_plan", "Continue noradrenaline infusion in ICU."], ["postop", "Transfuse two units of packed cells."],
+      ["indication_side", "Hb 8 checked at admission."], ["pre_op_diagnosis", "ABG done in casualty."],
+    ];
+    check("W42 the verdict's order, plan and history lines read no red cells, pressor or lab in their own slots", orders.every(([slot, t]) => rbcOf(slot, t) === null && !norOf(slot, t) && !labOf(slot, t)), orders.filter(([slot, t]) => rbcOf(slot, t) !== null || norOf(slot, t) || labOf(slot, t)).map(([slot, t]) => `${slot}:${t}`).join(" | "));
+    check("W42 the same imperative lines in a narrative slot (steps) are no done act: no red cells, pressor or lab", orders.slice(0, 7).every(([, t]) => rbcOf("steps", t) === null && !norOf("steps", t) && !labOf("steps", t)), orders.slice(0, 7).filter(([, t]) => rbcOf("steps", t) !== null || norOf("steps", t) || labOf("steps", t)).map(([, t]) => t).join(" | "));
+    check("W42 done acts in the steps narrative are read: transfused 1 unit, noradrenaline started, ABG sent, CBC and Hb sent, noradrenaline infusion started, two units of packed cells given", rbcOf("steps", "Transfused 1 unit PRBC.") === 1 && rbcOf("steps", "Two units of packed cells were given.") === 2 && norOf("steps", "Noradrenaline infusion started.") && labOf("steps", "ABG sent.") && labOf("steps", "CBC, Hb and electrolytes sent.") && labOf("steps", "ABG was sent and the result came back."), "");
+    check("W42 an order that also states the done act is read ('Transfuse 1 unit PRBC, given at 10:15')", rbcOf("steps", "Transfuse 1 unit PRBC, given at 10:15.") === 1, String(rbcOf("steps", "Transfuse 1 unit PRBC, given at 10:15.")));
+    check("W42 negation, question, if, tomorrow and kept ready still block (rounds 10 and 11)", rbcOf("steps", "No blood was given.") === null && rbcOf("steps", "Was any blood given?") === null && rbcOf("steps", "Give blood if needed.") === null && rbcOf("steps", "Transfusion will be given tomorrow.") === null && !norOf("steps", "Noradrenaline kept ready.") && !norOf("steps", "Noradrenaline was not started."), "");
     // W41 (unit): the label "Surgeon draft, not signed" is for a line the surgeon typed or edited; a seed line with no cite or a proposal placed from the lists keeps a neutral origin.
     const origin = lib.risk.lineOrigin;
     check("W41 lineOrigin: unsigned seed line with no cite (source none, from s0) and a placed proposal are Draft; typed words (none, no from) and an edited line are Surgeon draft; heard, film, monitor and OT note keep their own", origin(false, "none", "s0") === "draft" && origin(false, "none", "u3") === "draft" && origin(false, undefined, "s1") === "draft" && origin(false, "none", undefined) === "surgeon_draft" && origin(false, "surgeon", "s0") === "surgeon_draft" && ["heard", "film", "monitor", "ot_note"].every((source) => origin(false, source, "s0") === source) && origin(true, "none", "s0") === "surgeon_note", [origin(false, "none", "s0"), origin(false, "none"), origin(false, "surgeon")].join());
@@ -643,9 +664,9 @@ export async function rankChecks({ check, browser, root, casesDir, ids, lib }) {
       const ALL = "3 units of red cells were given. Noradrenaline was started. Central line was placed. ABG sent.";
       const WHERE = [
         { id: ID, base: "40.5 %", narrative: "deep_repair", listed: ["specimens", "implants"] },
-        { id: KNEE, base: "1.2 %", narrative: "postop_plan", listed: ["specimens", "implant", "drain"] },
-        { id: CASE1, base: null, narrative: "postop_plan", listed: ["specimens", "implants", "drains"] },
-        { id: CRANIO, base: "47.4 %", narrative: "postop_plan", listed: ["specimens", "implants", "drains"] },
+        { id: KNEE, base: "1.2 %", narrative: "complications", listed: ["specimens", "implant", "drain"] },
+        { id: CASE1, base: null, narrative: "complications", listed: ["specimens", "implants", "drains"] },
+        { id: CRANIO, base: "47.4 %", narrative: "complications", listed: ["specimens", "implants", "drains"] },
       ];
       for (const { id, base: figure, narrative, listed } of WHERE) {
         if (!ids.includes(id)) continue;
@@ -676,6 +697,53 @@ export async function rankChecks({ check, browser, root, casesDir, ids, lib }) {
       const seen = await look(base, ID);
       const ebl = /\(([^)]*)\)/.exec(seen.ebl)?.[1] ?? "";
       check("W41 unsigned draft, a heard seed item with no cite states 700 mL: the Blood loss row reads (Draft), never Surgeon draft, not signed", /700 mL/.test(seen.ebl) && ebl === "Draft", seen.ebl);
+    }
+    // R12 (W42): orders, plans and history are not events of this operation. A signed note whose plan or history slot holds the verdict's lines moves no score and shows no "given" row;
+    // the same facts written as done acts in a narrative slot are read.
+    {
+      const ORDERS = "Transfuse 3 units PRBC post-op. Send ABG and Hb post-op. Start noradrenaline infusion. Send CBC, Hb, electrolytes. Check ABG and report. Continue noradrenaline infusion in ICU.";
+      const DONE = "Transfused 3 units PRBC. Noradrenaline infusion started. ABG sent.";
+      const given = (handover, rbc) => /\b3 units\b/.test((handover.match(/Red cells given[^|]{0,24}/) ?? [""])[0]) || /\b3 units\b/.test(rbc);
+      const WHERE12 = [
+        { id: KNEE, base: "1.2 %", plan: "postop_plan", history: "indication_side", histText: "Hb 8 checked at admission.", narrative: "complications" },
+        { id: CRANIO, base: "47.4 %", plan: "postop_plan", history: "pre_op_diagnosis", histText: "ABG done in casualty.", narrative: "complications" },
+        { id: ID, base: "40.5 %", plan: "postop_plan", history: "indication_wound", histText: "ABG done in casualty.", narrative: "deep_repair" },
+      ];
+      for (const { id, base: figure, plan, history, histText, narrative } of WHERE12) {
+        if (!ids.includes(id)) continue;
+        const tag = id.slice(0, 6);
+        const orders = await drive(id, `w42o-${tag}`, [(post) => post({ action: "set", slot: plan, text: ORDERS }), (post) => post({ action: "set", slot: history, text: histText }), (post) => post({ action: "sign" })]);
+        const o = await look(orders.base, id);
+        const oc = icuOf(o.handover);
+        check(`W42 ${id}: a signed note with orders in ${plan} and a history line in ${history}: no 3 units given (Case history, Handover), the ICU chance stays ${figure}, no pressor, line or lab row from them`, !given(o.handover, o.rbc) && oc.includes(figure) && !/Norepinephrine given/.test(o.handover) && !/Norepinephrine given/.test(o.summary), `${o.rbc} | ${oc}`);
+        const done = await drive(id, `w42d-${tag}`, [(post) => post({ action: "set", slot: narrative, text: DONE }), (post) => post({ action: "sign" })]);
+        const d = await look(done.base, id);
+        const dc = icuOf(d.handover);
+        check(`W42 ${id}: the same facts written as done acts in ${narrative} are read (3 units shown, the ICU chance leaves ${figure})`, given(d.handover, d.rbc) && !dc.includes(figure), `${d.rbc} | ${dc}`);
+      }
+    }
+    // R12 (W43): the figure of an edited line is the figure of the text the surgeon saved. Blend, the heard blood-loss line (1.2 liters) edited to 750 mL.
+    {
+      const edit750 = (post, st) => { const line = st.lines.find((l) => l.slot === "blood_loss" && l.value); return post({ action: "edit", lineId: line.id, expectedText: line.text, text: "Blood loss 750 mL." }); };
+      for (const signed of [false, true]) {
+        // The hospital's own figure is taken out of the copy, so an unsigned draft is the highest source that states blood loss.
+        const noHospital = (dir) => { const file = join(dir, "meta.json"); const m = JSON.parse(readFileSync(file, "utf8")); for (const key of ["ot_note", "raw", "ebl_ml", "ebl_source", "rbc_units", "rbc_source", "drain", "drain_source"]) delete m.record?.[key]; delete m.ebl; writeFileSync(file, JSON.stringify(m)); };
+        const { base, state } = await drive(ID, `w43-${signed ? "s" : "u"}`, [edit750, ...(signed ? [(post) => post({ action: "sign" })] : [])], noHospital);
+        const line = state.lines.find((l) => l.slot === "blood_loss");
+        check(`W43 the edited blood-loss line holds no old figure (${signed ? "signed" : "unsigned"})`, line.text === "Blood loss 750 mL." && (line.value === undefined || /^750 mL$/.test(line.value)), JSON.stringify([line.text, line.value]));
+        const seen = await look(base, ID);
+        const label = signed ? "Surgeon note" : "Surgeon draft, not signed";
+        check(`W43 ${signed ? "signed" : "unsigned"}: Case history says 750 mL (${label})`, /750 mL/.test(seen.ebl) && seen.ebl.includes(`(${label})`) && !/1200 mL|1\.2 l/i.test(seen.ebl), seen.ebl);
+        check(`W43 ${signed ? "signed" : "unsigned"}: the Handover says Blood loss 750 mL, not 1200 mL`, seen.handover.includes("Blood loss 750 mL") && !seen.handover.includes("Blood loss 1200 mL"), (seen.handover.match(/.{20}\d+ mL.{20}/g) ?? []).join(" || "));
+        // The ICU input: the Surgical Apgar blood-loss input the Handover prints is 750 mL in the same words.
+        check(`W43 ${signed ? "signed" : "unsigned"}: the score input (summary) names 750 mL`, !/1200 mL/.test(seen.summary), seen.summary.slice(0, 160));
+      }
+      // An old saved note: value and text disagree, the text is read (a store written by an earlier server).
+      if (lib?.risk?.savedEbl) {
+        const old = lib.risk.savedEbl({ lines: [{ slot: "blood_loss", text: "Blood loss 750 mL.", value: "1200 mL", source: "heard" }], picks: {}, signed: false });
+        const edited = lib.risk.savedEbl({ lines: [{ slot: "blood_loss", text: "Blood loss as noted.", value: "1200 mL", source: "surgeon" }], picks: {}, signed: false });
+        check("W43 an old saved line whose value (1200 mL) and text (750 mL) disagree reads the text; an edited line with no figure in its text reads none", old?.ml === 750 && edited === null, JSON.stringify([old?.ml, edited]));
+      }
     }
   } finally {
     for (const child of servers) { try { process.kill(-child.pid); } catch {} }

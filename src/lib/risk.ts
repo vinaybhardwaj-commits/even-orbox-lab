@@ -368,7 +368,8 @@ export function savedEbl(saved: SavedNote | undefined): { ml: number; text: stri
   const picked = saved.picks?.blood_loss;
   const ordered = [...rows.filter(({ index }) => index === picked), ...[...rows].reverse().filter(({ index }) => index !== picked)];
   for (const { line } of ordered) {
-    for (const text of [line.value, line.text]) {
+    // The text the surgeon saved is the statement; a proposal's `value` is read only when the text holds no figure and the line was not edited (an old note may hold a value that disagrees with its text).
+    for (const text of line.source === "surgeon" ? [line.text] : [line.text, line.value]) {
       const ml = parseEblMl(text);
       if (ml !== null) return { ml, text: (text as string).trim(), lineSource: line.source, lineFrom: line.from };
     }
