@@ -439,6 +439,7 @@ function Plan({ facts, ordersInWard, lines, closed, draftLine, onDraft, onAdd, e
               {scores.msas && <p data-item data-risk="msas"><span className="text-zinc-500">Surgical Apgar Score, time-adjusted</span> <span className="font-semibold">{scores.msas}</span></p>}
               {scores.icu && <p data-item data-risk="wanderer"><span className="text-zinc-500">Calculated chance of unplanned ICU admission</span> <span className="font-semibold" data-wanderer-p>{scores.icu}</span></p>}
             </div>
+            {scores.eblUsed && <p data-item data-risk="ebl-source">{scores.eblUsed}</p>}
             {scores.band && <p data-item data-risk="band">{scores.band}</p>}
             {scores.planned && <p data-item data-risk="icu-planned" className="font-semibold">ICU admission planned before surgery{scores.after ? <span className="font-normal">. {scores.after}</span> : null}</p>}
             {!scores.planned && scores.after && <p data-item data-risk="after">{scores.after}</p>}
