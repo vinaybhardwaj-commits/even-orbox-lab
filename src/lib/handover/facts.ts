@@ -3,7 +3,7 @@ import { hasVentilator, modeAt, modeRuns, type ModeRun } from "@/lib/vent";
 import { latestVital } from "@/lib/physio";
 import { isMilestoneEcho, roomClock } from "@/lib/milestones";
 import { cleanRows } from "@/lib/vitals";
-import { afterLine, bandWords, eblWords, headerAsa, icuPlanned, medianWords, packAge, riskFor, type Risk, type RiskContext } from "@/lib/risk";
+import { afterLine, bandWords, eblStatement, eblWords, headerAsa, icuPlanned, medianWords, packAge, riskFor, SOURCE_NAME, type Risk, type RiskContext } from "@/lib/risk";
 import { centralLineStated, givenDrug, rankedBlood, labsSent, statementUnits, wandererFor, type Wanderer } from "@/lib/wanderer";
 import { recordV2, type RecordCourseEntry } from "../record-v2";
 import { courseOf, dischargedMs } from "./record";
@@ -15,7 +15,7 @@ import type { LiveExtras } from "./feed";
 /** Everything the eight zones show, as of `now`. One pure function of (pack, now, context): the screen only lays it out. */
 
 export type Mark = { t: number; label: string };
-export type Z7Scores = { sas: string | null; sasa: string | null; msas: string | null; band: string | null; icu: string | null; planned: boolean; after: string | null; aged: string | null };
+export type Z7Scores = { sas: string | null; sasa: string | null; msas: string | null; band: string | null; icu: string | null; planned: boolean; after: string | null; aged: string | null; /** Set only when the surgeon's words state blood loss without a figure: the figure the score used and where it came from. */ eblUsed?: string | null };
 
 export type HandoverFacts = {
   now: number;
@@ -335,7 +335,7 @@ export function handoverFacts(pack: CasePack, now: number, context: FactsContext
     drugs: [...drugs, ...fluidEvents.map((event) => ({ text: event.label, t: event.t_start }))],
     fluids: extras?.fluids?.filter((item) => item.t <= now).map((item) => `${item.text}`) ?? [],
     blood: bloodUnits !== null ? `${bloodUnits} ${bloodUnits === 1 ? "unit" : "units"}` : null,
-    bloodLoss: inputs.ebl ? eblWords(inputs.ebl.ml) : null,
+    bloodLoss: eblStatement(inputs),
     urine: extras?.urine_ml != null ? `${extras.urine_ml} mL` : null,
     labs: labs ? { t: labs.t } : null,
   };
@@ -351,7 +351,7 @@ export function handoverFacts(pack: CasePack, now: number, context: FactsContext
   const parts: HandoverFacts["z7"]["parts"] = [];
   if (inputs.map) parts.push({ label: LOWEST_MAP, value: `${medianWords(inputs.map.value)} mmHg`, t: inputs.map.t });
   if (inputs.hr) parts.push({ label: LOWEST_HR, value: `${medianWords(inputs.hr.value)} per minute`, t: inputs.hr.t });
-  if (inputs.ebl) parts.push({ label: "Blood loss", value: eblWords(inputs.ebl.ml) });
+  if (inputs.ebl) parts.push({ label: "Blood loss", value: `${eblWords(inputs.ebl.ml)}${inputs.eblSaid ? ` (${SOURCE_NAME[inputs.ebl.source] || "the case record"})` : ""}` });
   if (minutes !== null) parts.push({ label: "Minutes on the table", value: `${minutes} min` });
   let scores: Z7Scores | null = null;
   if (moment.ended) {
@@ -368,6 +368,7 @@ export function handoverFacts(pack: CasePack, now: number, context: FactsContext
       // The record's own transfers say where the patient is (Z1 and Z8); the flat key states only the first move.
       after: courseOf(pack).some((entry) => entry.kind === "transfer") ? null : movedLine(pack, now),
       aged: risk.childAge !== null ? `Patient aged ${risk.childAge}. Adult scores not applied.` : null,
+      eblUsed: risk.sas && risk.inputs.eblSaid && risk.inputs.ebl ? `Blood loss for the score: ${eblWords(risk.inputs.ebl.ml)} (${SOURCE_NAME[risk.inputs.ebl.source] || "the case record"})` : null,
     };
   }
   const lines = firedTriggers(pack, now, { saved: moment.ended ? context.saved : null, cvp: context.cvp }, context.draft === true);

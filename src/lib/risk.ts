@@ -278,6 +278,8 @@ export type Reading = { value: number; /** Start of the 5-minute block, case ms.
 
 export type RiskInputs = {
   ebl: { ml: number; text: string; source: RiskSource } | null;
+  /** The surgeon's words on blood loss when the line holds no figure ("Blood loss minimal."), with their origin. Shown on the screens; the score uses `ebl`, the next source with a figure. */
+  eblSaid?: { text: string; source: RiskSource } | null;
   map: Reading | null;
   hr: Reading | null;
   /** Time on the table, minutes (patient window). */
@@ -365,12 +367,29 @@ export function savedEbl(saved: SavedNote | undefined): { ml: number; text: stri
   const picked = saved.picks?.blood_loss;
   const ordered = [...rows.filter(({ index }) => index === picked), ...[...rows].reverse().filter(({ index }) => index !== picked)];
   for (const { line } of ordered) {
-    for (const text of [line.value, line.text]) {
+    // The text the surgeon saved is the statement; a proposal's `value` is read only when the text holds no figure and the line was not edited (an old note may hold a value that disagrees with its text).
+    for (const text of line.source === "surgeon" ? [line.text] : [line.text, line.value]) {
       const ml = parseEblMl(text);
       if (ml !== null) return { ml, text: (text as string).trim(), lineSource: line.source };
     }
   }
   return null;
+}
+
+/** The words of the saved note's blood-loss line that holds no figure (picked line first, else the last one), without its final full stop. */
+export function savedEblWords(saved: SavedNote | undefined): { text: string; lineSource?: string } | null {
+  if (!saved) return null;
+  const rows = saved.lines.map((line, index) => ({ line, index })).filter(({ line }) => line.slot === "blood_loss" && line.text?.trim());
+  const picked = saved.picks?.blood_loss;
+  const ordered = [...rows.filter(({ index }) => index === picked), ...[...rows].reverse().filter(({ index }) => index !== picked)];
+  const found = ordered[0];
+  return found ? { text: found.line.text.trim().replace(/[.\s]+$/, ""), lineSource: found.line.source } : null;
+}
+
+/** What the screens say about blood loss: the surgeon's words with their origin when the line has no figure, else the figure. */
+export function eblStatement(inputs: Pick<RiskInputs, "ebl" | "eblSaid">): string | null {
+  if (inputs.eblSaid) return `${inputs.eblSaid.text} (${SOURCE_NAME[inputs.eblSaid.source]})`;
+  return inputs.ebl ? eblWords(inputs.ebl.ml) : null;
 }
 
 /**
@@ -388,9 +407,13 @@ export function resolveInputs(pack: CasePack, context: RiskContext = {}): RiskIn
   const recEbl = recordEbl(pack);
   const seedEbl = (pack.noteSeed?.items ?? []).filter((item) => item.slot === "blood_loss" && item.source === "ot_note").map((item) => parsed(item.value ?? item.text, "ot_note")).find(Boolean) ?? null;
   const anaesthesia = pack.meta.anaesthesia?.ebl;
+  const hospitalEbl = (recEbl?.source === "ot_note" ? { ml: recEbl.ml, text: eblWords(recEbl.ml), source: "ot_note" as RiskSource } : null) ?? seedEbl ?? (held(pack.meta.ebl) ? parsed(pack.meta.ebl, "ot_note") : null);
+  // A line with no figure still states the fact in words: our signed note's words win; an unsigned draft's words come after the hospital's note. Only the screens say them: the score takes the next source with a figure.
+  const words = saved && !fromSaved ? savedEblWords(saved) : null;
+  const eblSaid = words && (saved?.signed || !hospitalEbl) ? { text: words.text, source: lineOrigin(saved?.signed, words.lineSource) } : null;
   let ebl: RiskInputs["ebl"] = rankFact<Ebl>({
     signed: saved?.signed ? savedAs(true) : null,
-    hospital: (recEbl?.source === "ot_note" ? { ml: recEbl.ml, text: eblWords(recEbl.ml), source: "ot_note" as RiskSource } : null) ?? seedEbl ?? (held(pack.meta.ebl) ? parsed(pack.meta.ebl, "ot_note") : null),
+    hospital: hospitalEbl,
     draft: saved && !saved.signed ? savedAs(false) : null,
     other: (recEbl && recEbl.source !== "ot_note" ? { ml: recEbl.ml, text: eblWords(recEbl.ml), source: recEbl.source as RiskSource } : null) ?? (held(anaesthesia) ? parsed(anaesthesia, "anaesthesia") : null) ?? parsed(spoken, "heard"),
   });
@@ -416,6 +439,7 @@ export function resolveInputs(pack: CasePack, context: RiskContext = {}): RiskIn
   const asaFromRecord = recordAsa(pack);
   return {
     ebl,
+    ...(eblSaid ? { eblSaid } : {}),
     map,
     hr: hrLow ? { ...hrLow } : null,
     minutes: window === null ? null : Math.round(window / 60000),

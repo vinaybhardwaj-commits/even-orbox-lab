@@ -4,7 +4,7 @@ import { entryKey, lineOf, sourceWord, totalsAt, words } from "./interventions";
 import { packAsOf } from "./asof";
 import type { GivenMark } from "./timeline";
 import { inputsAt, momentOf, riskContextAt } from "./asof";
-import { eblWords, type SavedNote } from "@/lib/risk";
+import { eblStatement, type SavedNote } from "@/lib/risk";
 import { rankedBlood, statementUnits } from "@/lib/wanderer";
 import { roomClock } from "@/lib/milestones";
 
@@ -63,7 +63,7 @@ export function bloodFactsAt(pack: CasePack, t: number, context: { saved?: Saved
   const { view, inputs } = inputsAt(pack, t, known);
   const units = statementUnits(view, riskContextAt(view, known)).filter((unit) => moment.ended || (unit.t !== null && unit.t <= t));
   const cells = rankedBlood(pack, units, known.saved, moment.ended)?.value ?? null;
-  return { loss: inputs.ebl ? eblWords(inputs.ebl.ml) : null, blood: cells !== null ? `${cells} ${cells === 1 ? "unit" : "units"}` : null };
+  return { loss: eblStatement(inputs), blood: cells !== null ? `${cells} ${cells === 1 ? "unit" : "units"}` : null };
 }
 
 /** The marks of the Given and lost lane for blood loss and red cells: one at each time the facts change, so the lane, the column and the summary say one thing. */
@@ -81,7 +81,7 @@ export function bloodMarks(pack: CasePack, context: { saved?: SavedNote; cvp?: b
   for (const t of [...times].sort((a, b) => a - b)) {
     const now = bloodFactsAt(pack, t, context);
     const source = t >= left ? "Hospital OT note" : "Heard in the room";
-    if (now.loss !== null && now.loss !== loss) marks.push({ id: `fact-loss-${stamp(t)}`, t, group: "loss", line: `Blood loss ${now.loss}`, source });
+    if (now.loss !== null && now.loss !== loss) marks.push({ id: `fact-loss-${stamp(t)}`, t, group: "loss", line: /^blood loss/i.test(now.loss) ? now.loss : `Blood loss ${now.loss}`, source });
     if (now.blood !== null && now.blood !== blood) marks.push({ id: `fact-blood-${stamp(t)}`, t, group: "blood", line: `Red cells given ${now.blood}`, source });
     loss = now.loss ?? loss;
     blood = now.blood ?? blood;

@@ -457,13 +457,13 @@ export async function rankChecks({ check, browser, root, casesDir, ids }) {
     cpSync(join(casesDir, ID), join(dir, ID), { recursive: true, dereference: true, filter: (from) => !/\/media(\/|$)/.test(from) });
     const file = join(dir, ID, "meta.json");
     const m = JSON.parse(readFileSync(file, "utf8"));
-    // "all": no hospital note at all. "norbc": the hospital note states blood loss but no red cells.
-    const keys = strip === "all" ? ["ot_note", "raw", "ebl_ml", "ebl_source", "rbc_units", "rbc_source", "drain", "drain_source"] : ["rbc_units", "rbc_source"];
+    // "all": no hospital note at all (and no note seed). "hosp": no hospital figure, the note seed (the heard lines) kept. "norbc": the hospital note states blood loss but no red cells.
+    const keys = strip === "all" || strip === "hosp" ? ["ot_note", "raw", "ebl_ml", "ebl_source", "rbc_units", "rbc_source", "drain", "drain_source"] : ["rbc_units", "rbc_source"];
     for (const key of keys) delete m.record?.[key];
     if (strip === "norbc" && m.record?.ot_note) delete m.record.ot_note.blood_given;
-    if (strip === "all") delete m.ebl;
+    if (strip === "all" || strip === "hosp") delete m.ebl;
     writeFileSync(file, JSON.stringify(m));
-    for (const seed of ["note_seed.json", "note_seed.json.before-fix6"]) if (existsSync(join(dir, ID, "derived", seed))) rmSync(join(dir, ID, "derived", seed));
+    for (const seed of strip === "hosp" ? [] : ["note_seed.json", "note_seed.json.before-fix6"]) if (existsSync(join(dir, ID, "derived", seed))) rmSync(join(dir, ID, "derived", seed));
     return dir;
   };
   const scenes = [
@@ -507,10 +507,14 @@ export async function rankChecks({ check, browser, root, casesDir, ids }) {
       await context.close();
     }
     // R9: stores built by driving the Surgeon note view's own requests (open, set, edit, sign) on pack copies, not by hand.
-    const drive = async (id, dirName, steps) => {
-      const dir = join(work, dirName);
-      mkdirSync(dir, { recursive: true });
-      symlinkSync(join(casesDir, id), join(dir, id));
+    const drive = async (id, dirName, steps, packDir) => {
+      // packDir: a pack copy made by priv(), for a case with no hospital note.
+      let dir = packDir;
+      if (!dir) {
+        dir = join(work, dirName);
+        mkdirSync(dir, { recursive: true });
+        symlinkSync(join(casesDir, id), join(dir, id));
+      }
       const store = join(work, `store-${dirName}`);
       const port = await freePort();
       const env = { ...process.env, ORBOX_PRIVATE_CASES_DIR: dir, ORBOX_NOTE_STORE_DIR: store };
@@ -613,6 +617,50 @@ export async function rankChecks({ check, browser, root, casesDir, ids }) {
       const seen2 = await look(both.base, ID);
       const cells2 = (seen2.handover.match(/Red cells given[^|]{0,24}/) ?? [""])[0];
       check("W37 blend, signed note with 'No blood given.' and '1 unit of red cells given.': the positive statement wins (1 unit)", /\b1 unit\b/.test(cells2), cells2);
+    }
+    // W43 and W47 (hotfix): a blood-loss line edited to a figure carries that figure; a signed line with no figure states the fact in words.
+    {
+      const heard = (st) => st.lines.find((l) => l.slot === "blood_loss" && l.source === "heard");
+      const editTo = (text) => async (post, st) => { const line = heard(st); return post({ action: "edit", lineId: line.id, expectedText: line.text, text }); };
+      const sign = (post) => post({ action: "sign" });
+      const sasOf = (handover) => /Surgical Apgar Score (\d+) \/ 10/.exec(handover)?.[1] ?? "";
+      const used = (handover) => /Blood loss for the score: ([^|]*?mL \([^)]*\))/.exec(handover)?.[1] ?? "";
+      const run = async (name, dirName, steps, packDir) => { const { base, state } = await drive(ID, dirName, steps, packDir); return { seen: await look(base, ID), state, base }; };
+      // W43: unsigned, no hospital figure.
+      const u = await run("u", "w43u", [editTo("Blood loss 750 mL.")], priv("w43nonea", "hosp"));
+      check("W43 blend, heard line edited to 750 mL, unsigned, no hospital figure: the row says 750 mL (Surgeon draft, not signed)", /750 mL \(Surgeon draft, not signed\)/.test(u.seen.ebl) && !/1200/.test(u.seen.ebl), u.seen.ebl);
+      check("W43 same: the Handover says Blood loss 750 mL, not 1200", u.seen.handover.includes("Blood loss 750 mL") && !u.seen.handover.includes("Blood loss 1200 mL"), (u.seen.handover.match(/.{20}\d+ mL.{10}/g) ?? []).join(" || "));
+      // W43: signed, hospital figure held: the surgeon's signed figure outranks it.
+      const sg = await run("s", "w43s", [editTo("Blood loss 750 mL."), sign]);
+      check("W43 same, signed: the row says 750 mL (Surgeon note)", /750 mL \(Surgeon note\)/.test(sg.seen.ebl), sg.seen.ebl);
+      check("W43 same, signed: the summary and the Handover say 750 mL, the SAS input is 750 (score 5)", sg.seen.summary.includes("750 mL") && sg.seen.handover.includes("Blood loss 750 mL") && !sg.seen.handover.includes("Blood loss 1200 mL") && sasOf(sg.seen.handover) === "5", `${sasOf(sg.seen.handover)} ${(sg.seen.summary.match(/.{20}750 mL.{10}/) ?? [""])[0]}`);
+      // W43: an old saved note holds value 1200 and text 750 (the stored value patched): it reads 750.
+      const old = await drive(ID, "w43o", [editTo("Blood loss 750 mL."), sign]);
+      {
+        const dir = join(work, "store-w43o");
+        for (const name of readdirSync(dir).filter((x) => x.endsWith(".json"))) {
+          const file = join(dir, name);
+          const doc = JSON.parse(readFileSync(file, "utf8"));
+          for (const line of doc.state.lines) if (line.slot === "blood_loss") line.value = "1200 mL";
+          writeFileSync(file, JSON.stringify(doc));
+        }
+      }
+      const oldSeen = await look(old.base, ID);
+      check("W43 an old saved note (value 1200 mL, text 750 mL): the row, the Handover and the SAS read 750", /750 mL \(Surgeon note\)/.test(oldSeen.ebl) && oldSeen.handover.includes("Blood loss 750 mL") && sasOf(oldSeen.handover) === "5", `${oldSeen.ebl} | SAS ${sasOf(oldSeen.handover)}`);
+      // W47: signed "Blood loss minimal.", the hospital figure held (1800): words on the row and the Handover, the SAS takes the hospital figure and the score block names it.
+      const m1 = await run("m1", "w47a", [editTo("Blood loss minimal."), sign]);
+      check("W47 blend, signed 'Blood loss minimal.', hospital figure held: the row says 'Blood loss minimal (Surgeon note)'", /Blood loss minimal \(Surgeon note\)/.test(m1.seen.ebl) && !/\d+ mL/.test(m1.seen.ebl), m1.seen.ebl);
+      check("W47 same: the Handover says 'Blood loss minimal (Surgeon note)'", m1.seen.handover.includes("Blood loss minimal (Surgeon note)"), (m1.seen.handover.match(/.{20}minimal.{30}/) ?? [""])[0]);
+      check("W47 same: the SAS is 4 (from 1800 mL) and the score block names 1800 mL (Hospital OT note)", sasOf(m1.seen.handover) === "4" && used(m1.seen.handover) === "1800 mL (Hospital OT note)", `${sasOf(m1.seen.handover)} | ${used(m1.seen.handover)}`);
+      // W47: no hospital figure: the heard figure scores, and is named.
+      const m2 = await run("m2", "w47b", [editTo("Blood loss minimal."), sign], priv("w47none", "hosp"));
+      check("W47 same, no hospital figure: the row and the Handover keep the surgeon's words", /Blood loss minimal \(Surgeon note\)/.test(m2.seen.ebl) && m2.seen.handover.includes("Blood loss minimal (Surgeon note)"), m2.seen.ebl);
+      check("W47 same, no hospital figure: the SAS is 4 from the heard 1200 mL, named", sasOf(m2.seen.handover) === "4" && used(m2.seen.handover) === "1200 mL (Heard in the room)", `${sasOf(m2.seen.handover)} | ${used(m2.seen.handover)}`);
+      // W47: an unsigned line with no figure behaves the same way with its draft label (no hospital figure; the hospital's note would outrank it).
+      const m3 = await run("m3", "w47c", [editTo("Negligible blood loss.")], priv("w47noneb", "hosp"));
+      check("W47 unsigned 'Negligible blood loss.', no hospital figure: 'Negligible blood loss (Surgeon draft, not signed)' on the row and the Handover; the SAS names the heard 1200 mL", /Negligible blood loss \(Surgeon draft, not signed\)/.test(m3.seen.ebl) && m3.seen.handover.includes("Negligible blood loss (Surgeon draft, not signed)") && used(m3.seen.handover) === "1200 mL (Heard in the room)", `${m3.seen.ebl} | ${used(m3.seen.handover)}`);
+      const m4 = await run("m4", "w47d", [editTo("Negligible blood loss.")]);
+      check("W47 unsigned words, hospital figure held: the hospital's 1800 mL keeps the row", /1800 mL \(Hospital OT note\)/.test(m4.seen.ebl) && !/Negligible/.test(m4.seen.ebl) && !/Blood loss for the score/.test(m4.seen.handover), m4.seen.ebl);
     }
   } finally {
     for (const child of servers) { try { process.kill(-child.pid); } catch {} }

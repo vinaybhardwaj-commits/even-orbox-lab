@@ -1,4 +1,5 @@
 import nabhJson from "../../../lib/note-agent/nabh-elements.json";
+import { parseEblMl } from "@/lib/risk";
 import type { CaseEvent, CaseManifest, NoteSeed, NoteSeedSource, TranscriptLine } from "@/lib/case-types";
 import { englishText, hasEnglish, isClinical } from "@/lib/transcript";
 import {
@@ -313,7 +314,14 @@ export function editLine(sheet: BeatSheet, state: NoteAgentState, lineId: string
   const index = placeOf(state, lineId);
   // The view the edit was made on must still be what the note holds: another tab may have changed this sentence since.
   if (lineOf(state)[index].text !== expectedText) throw new NoteStaleError("That sentence was changed by someone else. Reload to see the current note.");
-  return relayout(sheet, state, lineOf(state).map((line, at) => (at === index ? { ...line, text: clean, ...(clean !== line.text ? { source: "surgeon" as const } : {}) } : line)), { ...state.picks });
+  // A valued line (a blood loss figure) carries the figure of its new wording: the proposal's old figure is dropped, or replaced by the figure the new text states.
+  const edited = (line: NoteLineEx): NoteLineEx => {
+    if (clean === line.text) return line;
+    const { value: _old, ...rest } = line;
+    const ml = line.value ? parseEblMl(clean) : null;
+    return { ...rest, text: clean, source: "surgeon" as const, ...(ml !== null ? { value: `${ml} mL` } : {}) };
+  };
+  return relayout(sheet, state, lineOf(state).map((line, at) => (at === index ? edited(line) : line)), { ...state.picks });
 }
 
 /** Take a sentence out, addressed by its id. Its proposal is offered again. */

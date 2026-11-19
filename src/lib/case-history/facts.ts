@@ -1,6 +1,6 @@
 import type { CaseEvent, CasePack, Citation } from "../case-types";
 import { patientWindowMs, processKind, roomClock } from "../milestones";
-import { bandWords, childWords, eblWords, headerAsa, medianWords, packAge, rankedDrain, recordDrain, riskFor, SOURCE_NAME, type RiskContext } from "../risk";
+import { bandWords, childWords, eblStatement, eblWords, headerAsa, medianWords, packAge, rankedDrain, recordDrain, riskFor, SOURCE_NAME, type RiskContext } from "../risk";
 import { wandererFor } from "../wanderer";
 import { saidBloodLoss, recordFacts } from "../note-agent/extras";
 import { englishText, speakerPrefix } from "../transcript";
@@ -195,7 +195,8 @@ export function buildHistory(pack: CasePack, nowValue: NowValue, context: RiskCo
   for (const phase of phases) add({ id: `ph-${phase.id}`, kind: "theatre", group: "theatre", label: "Phase", text: sentence(`${phase.label} from ${stamp(start + phase.t_start)} to ${stamp(start + phase.t_end)}`), sort: start + phase.t_start, at: start + phase.t_start, cite: { t_start: phase.t_start, t_end: phase.t_end, artefact_id: phase.id, label: phase.label } });
 
   const source = (name: string | undefined) => (name ? ` (${name})` : "");
-  if (risk.inputs.ebl) add({ id: "ebl", kind: "record", group: "theatre", label: "Blood loss", text: sentence(`${eblWords(risk.inputs.ebl.ml)}${source(SOURCE_NAME[risk.inputs.ebl.source])}`), detail: `Blood loss ${eblWords(risk.inputs.ebl.ml)}. Source: ${SOURCE_NAME[risk.inputs.ebl.source] || "the case record"}.`, sort: end - 2, at: null, own: true });
+  if (risk.inputs.eblSaid) add({ id: "ebl", kind: "record", group: "theatre", label: "Blood loss", text: sentence(eblStatement(risk.inputs) as string), detail: `${risk.inputs.eblSaid.text}. Source: ${SOURCE_NAME[risk.inputs.eblSaid.source]}.`, sort: end - 2, at: null, own: true });
+  else if (risk.inputs.ebl) add({ id: "ebl", kind: "record", group: "theatre", label: "Blood loss", text: sentence(`${eblWords(risk.inputs.ebl.ml)}${source(SOURCE_NAME[risk.inputs.ebl.source])}`), detail: `Blood loss ${eblWords(risk.inputs.ebl.ml)}. Source: ${SOURCE_NAME[risk.inputs.ebl.source] || "the case record"}.`, sort: end - 2, at: null, own: true });
   const given = wanderer?.inputs.filter((item) => item.held) ?? [];
   const red = given.find((item) => item.key === "eryUnits");
   if (red) add({ id: "rbc", kind: "record", group: "theatre", label: "Red cells given", text: sentence(Number(red.text) === 0 ? `None${source(red.source ? SOURCE_NAME[red.source] : undefined)}` : `${inWords(Number(red.text), "unit", "units")}${source(red.source ? SOURCE_NAME[red.source] : undefined)}`), sort: end - 3, at: null, own: true });
@@ -282,7 +283,7 @@ export function buildHistory(pack: CasePack, nowValue: NowValue, context: RiskCo
   if (risk.childAge !== null) ownRisk({ id: "risk-child", label: "Risk", text: childWords(pack, risk), sort: end, at: null });
   if (risk.inputs.map) ownRisk({ id: "risk-map", kind: "theatre", label: "Lowest MAP (5-minute median)", text: sentence(`${medianWords(risk.inputs.map.value)} mmHg at ${at(risk.inputs.map.t)}`), sort: start + risk.inputs.map.t, at: start + risk.inputs.map.t, cite: momentCite(pack, "risk-map", risk.inputs.map.t, `Lowest MAP (5-minute median) ${medianWords(risk.inputs.map.value)}`, 300000) });
   if (risk.inputs.hr) ownRisk({ id: "risk-hr", kind: "theatre", label: "Lowest heart rate (5-minute median)", text: sentence(`${medianWords(risk.inputs.hr.value)} per minute at ${at(risk.inputs.hr.t)}`), sort: start + risk.inputs.hr.t, at: start + risk.inputs.hr.t, cite: momentCite(pack, "risk-hr", risk.inputs.hr.t, `Lowest heart rate (5-minute median) ${medianWords(risk.inputs.hr.value)}`, 300000) });
-  if (risk.childAge === null && risk.sas) ownRisk({ id: "risk-sas", label: "Surgical Apgar Score", text: sentence(`${risk.sas.total} of 10. Blood loss ${risk.sas.ebl} points, lowest MAP ${risk.sas.map} points, lowest heart rate ${risk.sas.hr} points`), sort: end, at: null });
+  if (risk.childAge === null && risk.sas) ownRisk({ id: "risk-sas", label: "Surgical Apgar Score", text: sentence(`${risk.sas.total} of 10. Blood loss ${risk.sas.ebl} points${risk.inputs.eblSaid && risk.inputs.ebl ? ` (from ${eblWords(risk.inputs.ebl.ml)}, ${SOURCE_NAME[risk.inputs.ebl.source] || "the case record"})` : ""}, lowest MAP ${risk.sas.map} points, lowest heart rate ${risk.sas.hr} points`), sort: end, at: null });
   if (risk.childAge === null && risk.sasa !== null && risk.inputs.asa) ownRisk({ id: "risk-sasa", label: "Surgical Apgar Score with ASA", text: sentence(`${risk.sasa} of 20, with ASA ${risk.inputs.asa.value}`), sort: end, at: null });
   if (risk.childAge === null && risk.msas !== null && risk.inputs.minutes !== null) ownRisk({ id: "risk-msas", label: "Surgical Apgar Score, time-adjusted", text: sentence(`${risk.msas} of 10 over ${risk.inputs.minutes} minutes on the table`), sort: end, at: null });
   if (risk.childAge === null && risk.band && bandWords(risk.band)) ownRisk({ id: "risk-band", label: "Risk of complication", text: sentence(bandWords(risk.band).replace(/ within 30 days/, "")), sort: end, at: null });
