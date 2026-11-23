@@ -9,6 +9,7 @@ import { bySlot, type BeatSheet, type NoteAgentState } from "@/lib/note-agent";
 import { buildCandidates, recordFacts, resolveSheet, startState } from "@/lib/note-agent/extras";
 import { plainCaseLabel } from "@/lib/case-label";
 import { openingLine, preload, recordCandidates, resolveSurgeonSheet, surgeonFacts } from "@/lib/note-agent/surgeon";
+import { OPENING_LINE } from "@/lib/note-agent/sort";
 import { WorkingNoteView, type WorkingActions } from "@/components/note-sections";
 import type { WorkingNote } from "@/lib/op-note/working";
 
@@ -75,10 +76,9 @@ type Props = {
   /** The Talk / Type switch, drawn in the header card. */
   modeSwitch?: ReactNode;
 };
-const VOICE_LINE = "Voice needs the model. Type the note.";
-type Turn = { who: "agent" | "you"; text: string };
-const ALL_DONE = "Every field has a value. Save the note when you are ready.";
-type FieldView = { id: string; status: "note" | "proposal" | "open" }[];
+/** The model does not answer: the note can still be edited, commands still work, and what is said is kept whole under Not placed. */
+const MODEL_DOWN_LINE = "The model is not answering. You can still edit the note; what you say is kept under Not placed.";
+type Turn = { who: "agent" | "you"; text: string; /** The sections an answer was read from. */ cites?: string[] };
 
 /** The agent block for the sheet the manifest names; nothing at all when there is none. */
 export default function NoteAgent(props: Props) {
@@ -87,7 +87,7 @@ export default function NoteAgent(props: Props) {
   return <Agent key={`${props.pack.manifest.case_id}:${resolved.sheet.id}`} {...props} sheet={resolved.sheet} noteCase={resolved.noteCase} />;
 }
 
-function Agent({ pack, sheet, noteCase, onSigned, onSeek, onForm, surgeon, form, carried, modeSwitch }: Props & { sheet: BeatSheet; noteCase: string }) {
+function Agent({ pack, sheet, noteCase, onSigned, onSeek, onForm, surgeon, form, modeSwitch }: Props & { sheet: BeatSheet; noteCase: string }) {
   const caseId = pack.manifest.case_id;
   const layout = bySlot(sheet);
   const facts = useMemo(() => surgeonFacts(pack.manifest, pack.meta), [pack.manifest, pack.meta]);
@@ -111,7 +111,9 @@ function Agent({ pack, sheet, noteCase, onSigned, onSeek, onForm, surgeon, form,
   const [showAll, setShowAll] = useState(false);
   const [working, setWorking] = useState<WorkingNote | null>(null);
   const openedRef = useRef(false);
-  const say = useCallback((text: string | null | undefined) => { if (text) setTurns((all) => (all.at(-1)?.who === "agent" && all.at(-1)?.text === text ? all : [...all, { who: "agent", text }])); }, []);
+  const say = useCallback((text: string | null | undefined, cites?: string[]) => { if (text) setTurns((all) => (all.at(-1)?.who === "agent" && all.at(-1)?.text === text ? all : [...all, { who: "agent", text, ...(cites?.length ? { cites } : {}) }])); }, []);
+  /** The ids of the lines the last reply placed: they flash in the note for a moment. */
+  const [flash, setFlash] = useState<string[]>([]);
   const openingSpokenRef = useRef(false);
   const rootRef = useRef<HTMLElement | null>(null);
   const speakingRef = useRef(false);
@@ -129,8 +131,9 @@ function Agent({ pack, sheet, noteCase, onSigned, onSeek, onForm, surgeon, form,
   const browserRef = useRef<BrowserRecognition | null>(null);
   const lastTranscriptRef = useRef("");
   // The question on screen is the one the server is waiting on: it comes back after a reload and goes when the question is withdrawn.
-  const gap = state.signed ? null : (sheet.slots.find((slot) => slot.id === state.pendingQuestionSlot)?.mouth.say ?? null);
+  const gap = state.signed || surgeon ? null : (sheet.slots.find((slot) => slot.id === state.pendingQuestionSlot)?.mouth.say ?? null);
   const stateRef = useRef(state);
+  const stopListeningRef = useRef<() => void>(() => undefined);
   const queueRef = useRef<string[]>([]);
   const drainingRef = useRef(false);
 
@@ -151,7 +154,7 @@ function Agent({ pack, sheet, noteCase, onSigned, onSeek, onForm, surgeon, form,
       });
   }, [caseId, surgeon]);
 
-  /** The surgeon session opens loaded: the record is in the note, the first line states the patient and the operation, then the first question. */
+  /** The surgeon session opens loaded: the record is in the note and the agent says the draft is ready. It asks nothing at open (P3). */
   const openSession = useCallback(async () => {
     if (!surgeon || openedRef.current) return;
     openedRef.current = true;
@@ -166,17 +169,15 @@ function Agent({ pack, sheet, noteCase, onSigned, onSeek, onForm, surgeon, form,
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ ...exRef.current, action: "open", sessionId: sessionIdRef.current, caseId, currentState: stateRef.current }),
       });
-      const data = await response.json() as { state?: NoteAgentState; say?: string | null; opening?: string; fields?: FieldView };
+      const data = await response.json() as { state?: NoteAgentState; say?: string | null };
       if (!response.ok || !data.state) return;
       stateRef.current = data.state;
       setState(data.state);
-      setTurns((all) => (all.length ? all : [{ who: "agent", text: data.opening ?? openingLine(facts) }]));
-      say(data.say);
-      if (!data.say && data.fields?.every((field) => field.status !== "open")) say(ALL_DONE);
+      setTurns((all) => (all.length ? all : [{ who: "agent", text: data.say ?? OPENING_LINE }]));
     } catch {
       openedRef.current = false;
     }
-  }, [surgeon, caseId, facts, say]);
+  }, [surgeon, caseId, facts]);
 
   useEffect(() => {
     sessionIdRef.current = getSessionId(caseId);
@@ -246,10 +247,13 @@ function Agent({ pack, sheet, noteCase, onSigned, onSeek, onForm, surgeon, form,
         state?: NoteAgentState;
         say?: string | null;
         error?: string;
-        fields?: FieldView;
         mode?: string;
         words?: string;
         slot?: string;
+        command?: string;
+        answer?: { text: string; cites: string[] };
+        placed?: { ids: string[] };
+        speak?: boolean;
       } | null;
       if (!data) throw new Error(PLAIN_FAILURE);
       if (response.status === 409 && data.mode === "form" && onForm) {
@@ -258,19 +262,28 @@ function Agent({ pack, sheet, noteCase, onSigned, onSeek, onForm, surgeon, form,
       }
       if (!response.ok || !data.state) throw new Error(PLAIN_FAILURE);
       if (surgeon) setTurns((all) => [...all, { who: "you", text: clean }]);
-      say(data.say);
-      if (surgeon && !data.say && data.fields && !data.state.pendingQuestionSlot && data.fields.every((field) => field.status !== "open")) say(ALL_DONE);
+      say(data.say, data.answer?.cites);
       stateRef.current = data.state;
       setState(data.state);
       setInput("");
       setLiveText("");
-      if (data.say) void speakGap(data.say);
+      if (data.placed?.ids?.length) {
+        setFlash(data.placed.ids);
+        setTimeout(() => setFlash((now) => (now === data.placed!.ids ? [] : now)), 4000);
+      }
+      if (data.command === "stop") stopListeningRef.current();
+      if (data.state.signed) {
+        stopListeningRef.current();
+        queueRef.current = [];
+        onSigned?.();
+      }
+      if (data.say && data.speak !== false) void speakGap(data.say);
       return true;
     } catch {
       setError(PLAIN_FAILURE);
       return false;
     }
-  }, [speakGap, caseId, surgeon, say, onForm]);
+  }, [speakGap, caseId, surgeon, say, onForm, onSigned]);
 
   // Pauses run one at a time so the server always merges against the state the
   // previous pause returned. A pause spoken while one is still in flight is
@@ -366,9 +379,10 @@ function Agent({ pack, sheet, noteCase, onSigned, onSeek, onForm, surgeon, form,
     lastTranscriptRef.current = "";
     if (surgeon && !openingSpokenRef.current) {
       openingSpokenRef.current = true;
-      await speakGap(openingLine(facts));
+      await speakGap(OPENING_LINE);
     }
-    await askQuestion();
+    // The Surgeon note asks nothing when Talk is pressed (P3): the agent speaks its opening line and listens.
+    if (!surgeon) await askQuestion();
     if (!speechAvailable) {
       startBrowserSpeech();
       return;
@@ -415,7 +429,7 @@ function Agent({ pack, sheet, noteCase, onSigned, onSeek, onForm, surgeon, form,
       setSpeechAvailable(false);
       startBrowserSpeech();
     }
-  }, [speechAvailable, startBrowserSpeech, submitTranscript, sheet, askQuestion, surgeon, facts, speakGap]);
+  }, [speechAvailable, startBrowserSpeech, submitTranscript, sheet, askQuestion, surgeon, speakGap]);
 
   /** From the press until the microphone is live the button reads "Starting…" and a second press does nothing. */
   const startListening = useCallback(async () => {
@@ -438,6 +452,7 @@ function Agent({ pack, sheet, noteCase, onSigned, onSeek, onForm, surgeon, form,
     lastTranscriptRef.current = "";
     setListening(false);
   };
+  useEffect(() => { stopListeningRef.current = stopListening; });
 
   /** Stop: a question nobody can answer any more is withdrawn on the server, so no later sentence is filed under it. */
   const stopAndWithdraw = async () => {
@@ -586,8 +601,8 @@ function Agent({ pack, sheet, noteCase, onSigned, onSeek, onForm, surgeon, form,
             {modeSwitch}
             <Button
               data-sign
-              onClick={() => void sign()}
-              disabled={busy || locked || !working?.canSign}
+              onClick={() => (working?.canSign ? void sign() : void commit("Sign the note"))}
+              disabled={busy || locked || !working}
               className="h-9 rounded-sm bg-zinc-950 px-5 text-white hover:bg-zinc-800"
             >
               <FileCheck2 />
@@ -601,68 +616,70 @@ function Agent({ pack, sheet, noteCase, onSigned, onSeek, onForm, surgeon, form,
 
       {locked ? null : (
         <div data-agent-bar className="mt-2 border border-zinc-300 bg-white px-5 py-3">
-          {form ? <p data-voice-line className="text-xs text-zinc-700">{VOICE_LINE}{carried?.say && carried.say !== VOICE_LINE ? ` ${carried.say}` : ""}</p> : null}
-          {form && carried?.words ? <p data-carried className="mt-1 text-xs text-zinc-600">Your words, not stored: {carried.words}</p> : null}
-          {form ? null : (
-            <>
-              {typed ? null : (
-                <div className="flex flex-wrap items-center gap-3">
-                  <Button
-                    data-talk
-                    onClick={listening ? () => void stopAndWithdraw() : startListening}
-                    disabled={busy || starting || (!listening && secureAt !== "")}
-                    className={`h-9 rounded-sm text-xs font-semibold ${listening ? "bg-red-500 text-white hover:bg-red-400" : "bg-emerald-300 text-zinc-950 hover:bg-emerald-200"}`}
-                  >
-                    {listening ? <MicOff /> : <Mic />}
-                    {listening ? "Stop listening" : starting ? "Starting…" : "Talk operative note"}
-                  </Button>
-                  {liveText ? <p data-live className="min-w-0 flex-1 border-l border-emerald-400 pl-3 text-sm leading-5 text-zinc-700">{liveText}</p> : null}
-                </div>
-              )}
-              {!typed && !listening && secureAt ? <p data-voice-insecure className="mt-2 text-xs text-zinc-600">Voice needs the secure address. <a href={secureAt} className="font-semibold text-emerald-800 underline">{secureAt}</a></p> : null}
-              {gap && !typed ? (
-                <p data-question-line className="mt-2 flex items-start gap-2 text-sm text-sky-950">
-                  {speechAvailable ? <Volume2 className="mt-0.5 size-4 shrink-0 text-sky-700" /> : <Mic className="mt-0.5 size-4 shrink-0 text-sky-700" />}
-                  <span><span className="mr-1.5 font-mono text-[9px] font-bold uppercase tracking-wider text-sky-700">Question</span><span data-question>{gap}</span></span>
-                </p>
-              ) : null}
-              {turns.length ? (
-                <div className="mt-2">
-                  <ol data-chat aria-label="Conversation" className="space-y-1">
-                    {shownTurns.map((turn, at) => (gap && !typed && turn.who === "agent" && turn.text === gap && turn === turns.at(-1) ? null : (
-                      <li key={`${turns.length - shownTurns.length + at}`} data-turn={turn.who} className={`max-w-[92%] border px-3 py-1.5 text-sm ${turn.who === "agent" ? "border-sky-200 bg-sky-50 text-sky-950" : "ml-auto border-zinc-300 bg-white text-zinc-900"}`}>{turn.text}</li>
-                    )))}
-                  </ol>
-                  {turns.length > 2 ? <button type="button" data-chat-toggle onClick={() => setShowAll((all) => !all)} className="mt-1 text-xs font-semibold text-sky-800 hover:underline">{showAll ? "Hide conversation" : "Show conversation"}</button> : null}
-                </div>
-              ) : null}
-              <form
-                className="mt-2"
-                onSubmit={(event) => {
-                  event.preventDefault();
-                  void commit(input);
-                }}
+          {form ? <p data-voice-line className="mb-2 text-xs text-zinc-700">{MODEL_DOWN_LINE}</p> : null}
+          <>
+          {typed ? null : (
+            <div className="flex flex-wrap items-center gap-3">
+              <Button
+                data-talk
+                onClick={listening ? () => void stopAndWithdraw() : startListening}
+                disabled={busy || starting || (!listening && secureAt !== "")}
+                className={`h-9 rounded-sm text-xs font-semibold ${listening ? "bg-red-500 text-white hover:bg-red-400" : "bg-emerald-300 text-zinc-950 hover:bg-emerald-200"}`}
               >
-                <div className="flex items-end gap-2">
-                  <Textarea
-                    id="note-pause"
-                    aria-label="Type an operative note"
-                    value={input}
-                    onChange={(event) => setInput(event.target.value)}
-                    placeholder="Type your answer, or dictate the note…"
-                    className="min-h-12 rounded-sm border-zinc-300 text-sm"
-                  />
-                  <Button type="submit" size="icon-lg" disabled={!input.trim() || busy} aria-label="Commit pause" className="size-9 shrink-0 rounded-sm">
-                    {busy ? <LoaderCircle className="animate-spin" /> : <Send />}
-                  </Button>
-                </div>
-              </form>
-            </>
+                {listening ? <MicOff /> : <Mic />}
+                {listening ? "Stop listening" : starting ? "Starting…" : "Talk operative note"}
+              </Button>
+              {liveText ? <p data-live className="min-w-0 flex-1 border-l border-emerald-400 pl-3 text-sm leading-5 text-zinc-700">{liveText}</p> : null}
+            </div>
           )}
+          {!typed && !listening && secureAt ? <p data-voice-insecure className="mt-2 text-xs text-zinc-600">Voice needs the secure address. <a href={secureAt} className="font-semibold text-emerald-800 underline">{secureAt}</a></p> : null}
+          {gap && !typed ? (
+            <p data-question-line className="mt-2 flex items-start gap-2 text-sm text-sky-950">
+              {speechAvailable ? <Volume2 className="mt-0.5 size-4 shrink-0 text-sky-700" /> : <Mic className="mt-0.5 size-4 shrink-0 text-sky-700" />}
+              <span><span className="mr-1.5 font-mono text-[9px] font-bold uppercase tracking-wider text-sky-700">Question</span><span data-question>{gap}</span></span>
+            </p>
+          ) : null}
+          {surgeon ? (
+            <div className="mt-2 flex flex-wrap items-center gap-2">
+              <button type="button" data-missing-button disabled={busy} onClick={() => void commit("What's missing?")} className="inline-flex min-h-8 items-center rounded-sm border border-zinc-300 bg-white px-2.5 text-xs font-semibold text-zinc-900 hover:bg-zinc-50 disabled:opacity-50">What&apos;s missing?</button>
+            </div>
+          ) : null}
+          {turns.length ? (
+            <div className="mt-2">
+              <ol data-chat aria-label="Conversation" className="space-y-1">
+                {shownTurns.map((turn, at) => (gap && !typed && turn.who === "agent" && turn.text === gap && turn === turns.at(-1) ? null : (
+                  <li key={`${turns.length - shownTurns.length + at}`} data-turn={turn.who} className={`max-w-[92%] border px-3 py-1.5 text-sm ${turn.who === "agent" ? "border-sky-200 bg-sky-50 text-sky-950" : "ml-auto border-zinc-300 bg-white text-zinc-900"}`}>{turn.text}{turn.cites?.length ? <span data-turn-cites className="mt-0.5 block text-[11px] text-sky-800">From: {turn.cites.join(", ")}</span> : null}</li>
+                )))}
+              </ol>
+              {turns.length > 2 ? <button type="button" data-chat-toggle onClick={() => setShowAll((all) => !all)} className="mt-1 text-xs font-semibold text-sky-800 hover:underline">{showAll ? "Hide conversation" : "Show conversation"}</button> : null}
+            </div>
+          ) : null}
+          <form
+            className="mt-2"
+            onSubmit={(event) => {
+              event.preventDefault();
+              void commit(input);
+            }}
+          >
+            <div className="flex items-end gap-2">
+              <Textarea
+                id="note-pause"
+                aria-label="Type an operative note"
+                value={input}
+                onChange={(event) => setInput(event.target.value)}
+                placeholder="Type your answer, or dictate the note…"
+                className="min-h-12 rounded-sm border-zinc-300 text-sm"
+              />
+              <Button type="submit" size="icon-lg" disabled={!input.trim() || busy} aria-label="Commit pause" className="size-9 shrink-0 rounded-sm">
+                {busy ? <LoaderCircle className="animate-spin" /> : <Send />}
+              </Button>
+            </div>
+          </form>
+          </>
         </div>
       )}
 
-      {working ? <WorkingNoteView pack={pack} working={working} actions={actions} onSeek={onSeek} /> : <p data-note-loading className="mt-2 border border-zinc-300 bg-white px-5 py-4 text-sm text-zinc-500">Opening the note…</p>}
+      {working ? <WorkingNoteView pack={pack} working={working} actions={actions} onSeek={onSeek} flash={flash} /> : <p data-note-loading className="mt-2 border border-zinc-300 bg-white px-5 py-4 text-sm text-zinc-500">Opening the note…</p>}
     </section>
   );
 }

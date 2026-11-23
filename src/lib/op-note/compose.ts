@@ -1,6 +1,6 @@
 import type { CasePack } from "@/lib/case-types";
 import { calm, nameCase } from "@/lib/case-history/calm";
-import { TEAM_SLOTS, isRoomFact, matchSlot } from "@/lib/note-agent/extras";
+import { TEAM_SLOTS, isRoomFact, matchSlot, roomSection, type RoomLookup } from "@/lib/note-agent/extras";
 import { resolveSurgeonSheet } from "@/lib/note-agent/surgeon";
 import { recordV2 } from "@/lib/record-v2";
 import type { SavedNote } from "@/lib/risk";
@@ -264,13 +264,15 @@ export function operativeNoteFor(pack: CasePack, stores: OpNoteStores, context: 
   const words = (text: string) => (text.replace(/^(?:Order|Plan|Question|Report): /, "").match(/[A-Za-z]{4,}/g) ?? []).map((w) => w.toLowerCase().replace(/(?:ing|ed|es|s)$/, ""));
   const held = new Set(words(codeText));
   const said = (line: OpLine) => { const w = words(line.text); return w.length >= 2 && w.filter((x) => held.has(x)).length / w.length >= 0.5; };
-  const room = roomLines([...heardDrugLines(pack), ...steps.filter((line) => line.source === "HEARD")].filter((line) => line.refs?.[0] === "drug" || !said(line)));
+  const classes = stores.roomClasses;
+  const room = roomLines([...heardDrugLines(pack), ...steps.filter((line) => line.source === "HEARD")].filter((line) => line.refs?.[0] === "drug" || !said(line)), classes);
   // A room line that passed the relevance check goes in the section its slot maps to, marked HEARD with its time (the AI state only; never a team slot).
   const sheet = resolveSurgeonSheet(pack.manifest)?.sheet ?? null;
   for (const line of room) {
     const plain = line.text.replace(/^Report: /, "");
-    const slot = sheet ? matchSlot(sheet, plain, TEAM_SLOTS) : null;
-    const key = slot ? sectionOf(slot) : null;
+    // With the classifier the section is the one the model gave the line; a drug line (no sentence) has no classification and goes by its words, as before.
+    const slot = classes === undefined || line.refs?.[0] === "drug" ? (sheet ? matchSlot(sheet, plain, TEAM_SLOTS) : null) : null;
+    const key = classes === undefined || line.refs?.[0] === "drug" ? (slot ? sectionOf(slot) : null) : roomSection(classes?.(plain) ?? null);
     if (!key || key === "team" || key === "signature") continue;
     push(lines, key, { ...line, text: plain.replace(/^./, (c) => c.toUpperCase()) });
   }
@@ -295,10 +297,12 @@ const FIRST: RegExp[] = [
 /** The heard lines the AI builder wrote as an order, a plan or a question are not statements of fact. */
 const NOT_A_REPORT = /^(?:Order|Plan|Question): /;
 /** Four lines at most, only those that state a fact (isRoomFact; the builder's own Order, Plan and Question lines are refused): the ones that say one of the first things first, then the others; shown in time order. */
-export function roomLines(heard: OpLine[]): OpLine[] {
+export function roomLines(heard: OpLine[], classes?: RoomLookup | null): OpLine[] {
   const rank = (text: string) => { const i = FIRST.findIndex((re) => re.test(text)); return i < 0 ? FIRST.length : i; };
   // A drug said in the room ("Report: fentanyl 100") is a drug line, not a sentence: it is not read for four words.
-  const facts = heard.filter((line) => !NOT_A_REPORT.test(line.text) && (line.refs?.[0] === "drug" || isRoomFact(line.text.replace(/^Report: /, ""))));
+  // With the room classifier (P3) a sentence is kept when the model called it a fact (never a rule); with none held, no sentence is kept. Undefined: the relevance rules.
+  const states = (text: string) => (classes === undefined ? isRoomFact(text) : roomSection(classes?.(text) ?? null) !== null);
+  const facts = heard.filter((line) => !NOT_A_REPORT.test(line.text) && (line.refs?.[0] === "drug" || states(line.text.replace(/^Report: /, ""))));
   return facts.map((line, index) => ({ line, index, rank: line.refs?.[0] === "drug" ? -1 : rank(line.text) })).sort((a, b) => a.rank - b.rank || a.index - b.index).slice(0, 4).map((item) => item.line).sort((a, b) => (a.t_ms ?? 0) - (b.t_ms ?? 0));
 }
 

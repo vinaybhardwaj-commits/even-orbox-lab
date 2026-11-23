@@ -5,6 +5,8 @@ import type { CaseManifest } from "@/lib/case-types";
 import { tidyCase } from "@/lib/op-note/normalise";
 import { NOT_AN_OPERATION, V2_SECTIONS, slotForSection, type V2Key } from "@/lib/op-note/sections";
 import { recordOfMeta, type OtNoteFacts, type PacFacts } from "@/lib/record-v2";
+import { OPENING_LINE, MISSING_ASK } from "./sort";
+import { wasSaid } from "./said";
 
 /**
  * The surgeon's note agent: the same session logic for voice and for typing. This file holds what both share:
@@ -169,9 +171,15 @@ export function resolveSurgeonSheet(manifest: Pick<CaseManifest, "note_agent" | 
   return resolved ? { ...resolved, sheet: extendSheet(resolved.sheet) } : null;
 }
 
+/** The lines the agent may speak that are fixed: its question lines, the opening line and the questions of the missing-items pass. */
+class SpokenLines extends Set<string> {
+  /** A line the agent returned lately (an answer, a reading of a section) may be voiced too, and nothing else. */
+  override has(value: string): boolean { return super.has(value) || wasSaid(value); }
+}
+
 /** Every line the surgeon agent may speak, for the speech route. */
 export function surgeonLines(): Set<string> {
-  return new Set(EXTRA_SLOTS.map((entry) => entry.make().mouth.say!).concat("Was any blood given?", "What were the main steps of the operation?"));
+  return new SpokenLines(EXTRA_SLOTS.map((entry) => entry.make().mouth.say!).concat("Was any blood given?", "What were the main steps of the operation?", OPENING_LINE, ...Object.values(MISSING_ASK).filter((line): line is string => Boolean(line))));
 }
 
 // ---- What the record already says, as sentences of the note ------------------------------------------------------

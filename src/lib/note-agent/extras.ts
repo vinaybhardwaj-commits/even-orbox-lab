@@ -2,7 +2,7 @@ import nabhJson from "../../../lib/note-agent/nabh-elements.json";
 import { parseEblMl } from "@/lib/risk";
 import type { CaseEvent, CaseManifest, NoteSeed, NoteSeedSource, TranscriptLine } from "@/lib/case-types";
 import { SPEECH_LEAD, classifyRoom, fitsPostop } from "./relevance";
-import { NOT_AN_OPERATION, sectionOf } from "@/lib/op-note/sections";
+import { NOT_AN_OPERATION, sectionOf, slotForSection, type V2Key } from "@/lib/op-note/sections";
 import { englishText, hasEnglish, isClinical } from "@/lib/transcript";
 import {
   LAP_SHEET_ID,
@@ -197,6 +197,33 @@ export function isRoomFact(text: string): boolean {
 /** True when the line states a fact the note can take: short, one sentence of fact, not a question, an order or a plan. */
 export const isNoteFact = (text: string, slot?: BeatSlot | null): boolean => factOf(text, slot) !== null;
 
+// ---- Room speech classified by the model (P3): the classes replace the relevance rules for proposals and AI-draft HEARD lines ---------------------------------
+
+export type RoomClassName = "fact" | "question" | "order" | "plan" | "chat";
+/** What the room classifier said of one line: its class and the section of the note it belongs to (null: none). */
+export type RoomEntry = { class: RoomClassName; section: V2Key | null };
+/** The class of a line of room speech by its text, or null when no classification is held for it (no model answer yet): such a line becomes nothing. */
+export type RoomLookup = (text: string) => RoomEntry | null;
+/** A lookup that holds nothing: used where no classification is available, so no room line is offered. */
+export const NO_ROOM_CLASSES: RoomLookup = () => null;
+
+/** The section a classified line goes to, or null. Facts go to their section; plans and orders only to Post-operative instructions. The team and the signature never take room speech. */
+export function roomSection(entry: RoomEntry | null): V2Key | null {
+  if (!entry?.section || entry.section === "team" || entry.section === "signature") return null;
+  if (entry.class === "fact") return entry.section;
+  return (entry.class === "plan" || entry.class === "order") && entry.section === "postop" ? "postop" : null;
+}
+
+const TRANSFUSION_WORDS = /transfus|\bprbc\b|\bprpc\b|units? of (?:blood|red)|bags? of blood|red cells?|blood given|no blood/i;
+/** The slot of the sheet a line of the section goes to; blood given and blood loss share one section, and a transfusion line goes to the blood-given slot when the sheet has one. */
+export function slotForFact(sheet: Pick<BeatSheet, "slots">, section: V2Key, text: string): string | null {
+  if (section === "blood" && TRANSFUSION_WORDS.test(text)) {
+    const given = ["blood_given", "transfusion"].find((id) => sheet.slots.some((slot) => slot.id === id));
+    if (given) return given;
+  }
+  return slotForSection(sheet, section);
+}
+
 const MONITOR_EVENT_KINDS = new Set(["physio", "alarm"]);
 const sentenceCase = (text: string) => text.trim().replace(/\s+/g, " ").replace(/^./, (c) => c.toUpperCase());
 
@@ -210,8 +237,21 @@ export function buildCandidates(
   transcript: TranscriptLine[] | null | undefined,
   events: CaseEvent[] | null | undefined,
   record?: RecordFacts | null,
+  /** The room classifier's verdicts. Undefined: the relevance rules of relevance.ts (the risk and Case history readers, scripts). Given (even empty): only a line classified as a fact is offered, in its classified section; never a rule. */
+  classes?: RoomLookup | null,
 ): Candidate[] {
   const known = new Set(sheet.slots.map((slot) => slot.id));
+  const legacy = classes === undefined;
+  const lookup: RoomLookup = classes ?? NO_ROOM_CLASSES;
+  /** The slot and the one-sentence fact of a line the classifier took; null when it did not (or no classification is held). */
+  const classed = (whole: string): { slot: string; text: string } | null => {
+    const section = roomSection(lookup(whole));
+    const slot = section ? slotForFact(sheet, section, whole) : null;
+    const slotObj = slot ? sheet.slots.find((item) => item.id === slot) : null;
+    if (!slot || TEAM_SLOTS.has(slot)) return null;
+    const fact = factSentence(whole, slotObj);
+    return fact.replace(SPEECH_LEAD, "").trim() && fact.length <= MAX_FACT ? { slot, text: fact } : null;
+  };
   const out: Candidate[] = [];
   const citedLines = new Set<string>();
   const seededTimes = new Set<number>();
@@ -246,13 +286,15 @@ export function buildCandidates(
   // element by its listen terms, so a blood loss said aloud is offered under Blood loss. A span that only repeats a longer one is left out.
   if (!(seed && seed.sheet === sheet.id)) {
     const spans = (events ?? []).filter((event) => event.lines?.length && !MONITOR_EVENT_KINDS.has(event.kind) && event.kind !== "process" && event.label?.trim());
+    const slotOfSpan = (event: CaseEvent) => (legacy ? spokenSlot(sheet, event.kind, sentenceCase(event.label), TEAM_SLOTS) : classed(sentenceCase(event.label))?.slot ?? null);
     for (const event of spans) {
-      const slot = spokenSlot(sheet, event.kind, sentenceCase(event.label), TEAM_SLOTS);
       const lines = event.lines as string[];
-      const text = slot ? factOf(sentenceCase(event.label), sheet.slots.find((item) => item.id === slot)) : null;
+      const found = legacy ? null : classed(sentenceCase(event.label));
+      const slot = legacy ? slotOfSpan(event) : found?.slot ?? null;
+      const text = legacy ? (slot ? factOf(sentenceCase(event.label), sheet.slots.find((item) => item.id === slot)) : null) : found?.text ?? null;
       // A slot the record's own facts already fill (the procedure, the team) is not offered a spoken sentence as well.
       if (!slot || !text || text.split(/\s+/).length < 4 || out.some((item) => item.slot === slot && item.source === "ot_note")) continue;
-      const longer = spans.some((other) => other !== event && other.lines!.length > lines.length && lines.every((id) => other.lines!.includes(id)) && spokenSlot(sheet, other.kind, sentenceCase(other.label), TEAM_SLOTS) === slot);
+      const longer = spans.some((other) => other !== event && other.lines!.length > lines.length && lines.every((id) => other.lines!.includes(id)) && slotOfSpan(other) === slot);
       if (longer) continue;
       lines.forEach((id) => citedLines.add(id));
       out.push({ id: `v${event.id}`, slot, text, source: "heard", t_rel_ms: event.t_start, cite: lines[0], cites: [event.id, ...lines] });
@@ -264,20 +306,54 @@ export function buildCandidates(
     if (!hasEnglish(line) && line.lang !== "en") continue;
     const whole = sentenceCase(withoutProfanity(englishText(line)));
     if (whole.split(/\s+/).length < 4 || !/[a-z]/i.test(whole) || isFiller(whole)) continue;
-    const slot = matchSlot(sheet, whole, TEAM_SLOTS);
-    const text = factOf(whole, slot ? sheet.slots.find((item) => item.id === slot) : null);
+    const found = legacy ? null : classed(whole);
+    const slot = legacy ? matchSlot(sheet, whole, TEAM_SLOTS) : found?.slot ?? null;
+    const text = legacy ? factOf(whole, slot ? sheet.slots.find((item) => item.id === slot) : null) : found?.text ?? null;
     if (!text || text.split(/\s+/).length < 4) continue;
+    if (!legacy && !slot) continue;
     out.push({ id: `l${line.id}`, slot, text, source: "heard", t_rel_ms: line.t_rel_ms, cite: line.id, cites: [line.id], role: line.role });
   }
   for (const event of events ?? []) {
     if (!MONITOR_EVENT_KINDS.has(event.kind) || !event.note?.trim() || seededTimes.has(event.t_start)) continue;
-    const slot = matchSlot(sheet, sentenceCase(event.note), TEAM_SLOTS);
-    const text = slot ? factOf(sentenceCase(event.note), sheet.slots.find((item) => item.id === slot)) : null;
+    const found = legacy ? null : classed(sentenceCase(event.note));
+    const slot = legacy ? matchSlot(sheet, sentenceCase(event.note), TEAM_SLOTS) : found?.slot ?? null;
+    const text = legacy ? (slot ? factOf(sentenceCase(event.note), sheet.slots.find((item) => item.id === slot)) : null) : found?.text ?? null;
     if (!slot || !text) continue;
     out.push({ id: `e${event.id}`, slot, text, source: "monitor", t_rel_ms: event.t_start, cites: [event.id] });
   }
   // Complications are offered only from the Hospital OT note and from a room line: monitor alarms and events never fill them.
   return out.filter((candidate) => candidate.slot !== "complications" || candidate.source === "ot_note" || candidate.source === "heard");
+}
+
+/**
+ * The lines of room speech buildCandidates may offer, as the exact texts it looks up: event spans (a pack with no seed for the sheet), clinical English transcript lines of four words or more,
+ * and monitor notes. These are what the room classifier is asked about.
+ */
+export function roomLineTexts(
+  sheet: BeatSheet,
+  seed: NoteSeed | null | undefined,
+  transcript: TranscriptLine[] | null | undefined,
+  events: CaseEvent[] | null | undefined,
+): string[] {
+  const out: string[] = [];
+  const seeded = Boolean(seed && seed.sheet === sheet.id);
+  const seededTimes = new Set<number>(seeded ? (seed!.items.filter((item) => item.source === "monitor" && item.t_rel_ms !== null).map((item) => item.t_rel_ms as number)) : []);
+  if (!seeded) {
+    for (const event of events ?? []) {
+      if (event.lines?.length && !MONITOR_EVENT_KINDS.has(event.kind) && event.kind !== "process" && event.label?.trim()) out.push(sentenceCase(event.label));
+    }
+  }
+  for (const line of transcript ?? []) {
+    if (!isClinical(line)) continue;
+    if (!hasEnglish(line) && line.lang !== "en") continue;
+    const whole = sentenceCase(withoutProfanity(englishText(line)));
+    if (whole.split(/\s+/).length < 4 || !/[a-z]/i.test(whole) || isFiller(whole)) continue;
+    out.push(whole);
+  }
+  for (const event of events ?? []) {
+    if (MONITOR_EVENT_KINDS.has(event.kind) && event.note?.trim() && !seededTimes.has(event.t_start)) out.push(sentenceCase(event.note));
+  }
+  return [...new Set(out)];
 }
 
 /** Candidates that are not in the note yet, by slot, and the clinical lines that belong to no slot. */
@@ -313,7 +389,7 @@ export class NoteEditError extends Error {}
 /** The sentence the caller meant is no longer in the note (another tab or a voice line changed it). The note is left alone. */
 export class NoteStaleError extends NoteEditError {}
 
-function relayout(sheet: BeatSheet, state: NoteAgentState, lines: NoteLineEx[], picks: Record<string, number>): NoteAgentState {
+export function relayout(sheet: BeatSheet, state: NoteAgentState, lines: NoteLineEx[], picks: Record<string, number>): NoteAgentState {
   const slots = { ...state.slots };
   for (const slot of sheet.slots) {
     const has = lines.some((line) => line.slot === slot.id);

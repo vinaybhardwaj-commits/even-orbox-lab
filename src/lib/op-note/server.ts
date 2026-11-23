@@ -3,6 +3,7 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { loadSession } from "@/lib/note-agent-store";
 import { resolveSurgeonSheet } from "@/lib/note-agent/surgeon";
+import { ensureRoomClasses } from "@/lib/note-agent/room-class";
 import { privateCaseBase, readCase, readNoteContext } from "@/lib/read-case";
 import { operativeNoteFor } from "./compose";
 import type { AiOpNote, OpLine, OpNote, SurgeonStore } from "./types";
@@ -65,5 +66,12 @@ export async function opNoteFor(caseId: string, sessionId: string, forceAi: bool
   const pack = await readCase(caseId).catch(() => null);
   if (!pack) return null;
   const [surgeon, ai, rawNote] = await Promise.all([readStore(caseId, sessionId), readAiFile(caseId), readRawNote(caseId)]);
-  return operativeNoteFor(pack, { surgeon, ai, forceAi, rawNote: rawNote?.note ?? null, rawFields: rawNote?.fields ?? null });
+  // The AI draft's HEARD lines are shown only when the room classifier called them a fact (P3); the classes are asked for here, once per line, and kept per case.
+  const roomClasses = await ensureRoomClasses(caseId, heardTexts(ai), { deadlineMs: 20_000 });
+  return operativeNoteFor(pack, { surgeon, ai, forceAi, rawNote: rawNote?.note ?? null, rawFields: rawNote?.fields ?? null, roomClasses });
+}
+
+/** The sentences of the AI draft's HEARD lines as the note reads them (the builder's own Order, Plan and Question lines are not asked about). */
+export function heardTexts(ai: AiOpNote | null): string[] {
+  return (ai?.steps ?? []).filter((line) => line.source === "HEARD" && !/^(?:Order|Plan|Question): /.test(line.text)).map((line) => line.text.replace(/^Report: /, ""));
 }

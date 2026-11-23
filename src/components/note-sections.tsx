@@ -23,15 +23,17 @@ export type LineEditing = {
   onRemove: (line: OpLine) => void;
 };
 
-function LineRow({ pack, shown, onSeek, editing }: { pack: CasePack; shown: ShownLine; onSeek?: (ms: number) => void; editing?: LineEditing }) {
+function LineRow({ pack, shown, onSeek, editing, flash }: { pack: CasePack; shown: ShownLine; onSeek?: (ms: number) => void; editing?: LineEditing; flash?: ReadonlySet<string> }) {
   const { key, line, pointer } = shown;
   const [open, setOpen] = useState(false);
   const [text, setText] = useState("");
   const stamp = roomClock(pack, line.t_ms ?? 0, line.source === "FILM") ?? "";
   if (line.notRecorded) return null;
   const controls = editing && !pointer && !open;
+  // A line the agent has just placed flashes for a moment.
+  const flashing = Boolean(flash?.size) && [line.id, ...(line.dups ?? [])].some((id) => id && flash!.has(id));
   return (
-    <li data-note-line={line.source || "own"} {...(line.origin ? { "data-note-origin": line.origin } : {})} {...(pointer ? { "data-note-pointer": "" } : {})} className="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-x-3 py-0.5 text-sm leading-5 text-zinc-900">
+    <li {...(flashing ? { "data-flash": "" } : {})} data-note-line={line.source || "own"} {...(line.origin ? { "data-note-origin": line.origin } : {})} {...(pointer ? { "data-note-pointer": "" } : {})} className={`grid grid-cols-[minmax(0,1fr)_auto] items-start gap-x-3 py-0.5 text-sm leading-5 text-zinc-900 transition-colors duration-700 ${flashing ? "bg-emerald-100" : ""}`}>
       {open && editing ? (
         <form
           className="col-span-2 flex flex-wrap items-end gap-2"
@@ -68,7 +70,7 @@ function LineRow({ pack, shown, onSeek, editing }: { pack: CasePack; shown: Show
 }
 
 /** One section: its heading and its lines. `required` shows the mark of a section that must be filled to sign. `notRecorded` is drawn after the "Not recorded" line (the Add and None buttons). */
-export function NoteSection({ pack, sectionKey, title, required, lines, onSeek, editing, notRecorded, children, className }: {
+export function NoteSection({ pack, sectionKey, title, required, lines, onSeek, editing, notRecorded, children, className, flash }: {
   pack: CasePack;
   sectionKey: string;
   title: string;
@@ -79,6 +81,8 @@ export function NoteSection({ pack, sectionKey, title, required, lines, onSeek, 
   notRecorded?: ReactNode;
   children?: ReactNode;
   className?: string;
+  /** Ids of the lines the agent just placed. */
+  flash?: ReadonlySet<string>;
 }) {
   return (
     <div className={className ?? "mt-2.5 first:mt-0"} data-note-section={sectionKey} {...(required ? { "data-required": "" } : {})}>
@@ -93,7 +97,7 @@ export function NoteSection({ pack, sectionKey, title, required, lines, onSeek, 
             {notRecorded}
           </li>
         ) : (
-          <LineRow key={shown.key} pack={pack} shown={shown} onSeek={onSeek} editing={editing} />
+          <LineRow key={shown.key} pack={pack} shown={shown} onSeek={onSeek} editing={editing} flash={flash} />
         ))}
       </ul>
       {children}
@@ -159,7 +163,8 @@ function PickBlock({ pick, actions }: { pick: PickRow; actions: WorkingActions }
 }
 
 /** The working note: the 18 sections, each with its lines, its Add and None, its picks and its room proposals; Not placed at the end. Read-only once signed. */
-export function WorkingNoteView({ pack, working, actions, onSeek }: { pack: CasePack; working: WorkingNote; actions: WorkingActions; onSeek?: (ms: number) => void }) {
+export function WorkingNoteView({ pack, working, actions, onSeek, flash }: { pack: CasePack; working: WorkingNote; actions: WorkingActions; onSeek?: (ms: number) => void; flash?: string[] }) {
+  const flashing = flash?.length ? new Set(flash) : undefined;
   const locked = working.state === "signed";
   const editing: LineEditing | undefined = locked ? undefined : { busy: actions.busy, onEdit: () => Promise.resolve(false), onRemove: actions.onRemove };
   return (
@@ -177,6 +182,7 @@ export function WorkingNoteView({ pack, working, actions, onSeek }: { pack: Case
             lines={lines}
             onSeek={onSeek}
             editing={own}
+            flash={flashing}
             notRecorded={!locked && !section.pick ? <AddActions kind="empty" section={section} samePreop={working.samePreop} actions={actions} /> : undefined}
             className="mt-3 border-t border-zinc-100 pt-2 first:mt-0 first:border-t-0 first:pt-0"
           >

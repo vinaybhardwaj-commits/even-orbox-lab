@@ -24,6 +24,8 @@ import {
   dismissQuestion,
   lineIndex,
   buildCandidates,
+  roomLineTexts,
+  NO_ROOM_CLASSES,
   editLine,
   insertCandidate,
   markAsked,
@@ -36,6 +38,12 @@ import {
   type NoteLineEx,
 } from "@/lib/note-agent/extras";
 import { classifyReply } from "@/lib/note-agent/reply";
+import { agentReply } from "@/lib/note-agent/agent-reply";
+import { OPENING_LINE } from "@/lib/note-agent/sort";
+import { rememberSaid } from "@/lib/note-agent/said";
+import { diffUndo, pushUndo } from "@/lib/note-agent/place";
+import { ensureRoomClasses } from "@/lib/note-agent/room-class";
+import { answerFromSources } from "@/lib/case-history/ask";
 import { askModel, classifierName, isAnswer as judgeAnswer, modelAnswer, modelRoute, rulesAnswer } from "@/lib/note-agent/answer";
 import { openProposals } from "@/lib/note-agent/extras";
 import { acceptOne, acceptProposals, addSectionLine, classGuard, complicationsQuestion, fieldName, filmCandidates, fieldStates, isGuardWordText, nextFieldQuestion, openingLine, pointerContent, preload, recordCandidates, replyClass, resolveSurgeonSheet, shapeOf, surgeonFacts, twinOf, withOverlay, withTwin, fieldOfSlot, type Guard, type Overlay, type SurgeonFacts } from "@/lib/note-agent/surgeon";
@@ -44,7 +52,7 @@ import { join } from "node:path";
 import type { NoteSeed } from "@/lib/case-types";
 import { readCase, readNoteContext } from "@/lib/read-case";
 import { NoteFileError, loadSession, saveSession } from "@/lib/note-agent-store";
-import { asksOf, splitView, viewFor } from "@/lib/note-agent/session";
+import { asksOf, splitView, viewFor, type SessionExtra } from "@/lib/note-agent/session";
 import { opNoteFor, readRawNote } from "@/lib/op-note/server";
 import { workingNoteFor } from "@/lib/op-note/working";
 import { V2_SECTIONS, type V2Key } from "@/lib/op-note/sections";
@@ -186,14 +194,18 @@ function overlayFor(on: boolean | undefined): Overlay | null {
   }
 }
 
-/** Proposals come from the pack (seed, transcript, events), never from the request. A pack that cannot be read gives the seed alone. */
-async function candidatesFor(caseId: string, sheet: BeatSheet, seed: NoteSeed | null, manifest: { procedure?: string }): Promise<Candidate[]> {
+/**
+ * Proposals come from the pack (seed, transcript, events), never from the request. A pack that cannot be read gives the seed alone.
+ * `classed` (the Surgeon note): room lines are offered only when the room classifier called them a fact (P3); with no verdict held for a line it is not offered, and no rule stands in for it.
+ */
+async function candidatesFor(caseId: string, sheet: BeatSheet, seed: NoteSeed | null, manifest: { procedure?: string }, classed = false): Promise<Candidate[]> {
   if (!bySlot(sheet)) return [];
   try {
     const pack = await readCase(caseId);
-    return buildCandidates(sheet, seed, pack.transcript, pack.events, recordFacts(manifest, pack.meta));
+    const classes = classed ? await ensureRoomClasses(caseId, roomLineTexts(sheet, seed, pack.transcript, pack.events), { deadlineMs: 20_000 }) : undefined;
+    return buildCandidates(sheet, seed, pack.transcript, pack.events, recordFacts(manifest, pack.meta), classes);
   } catch {
-    return buildCandidates(sheet, seed, null, null, recordFacts(manifest, null));
+    return buildCandidates(sheet, seed, null, null, recordFacts(manifest, null), classed ? NO_ROOM_CLASSES : undefined);
   }
 }
 
@@ -209,7 +221,7 @@ async function contextFor(caseId: string | null | undefined, surgeon = false, ov
     const facts = surgeonFacts(found.manifest, meta);
     const records = recordCandidates(resolved.sheet, facts);
     // The record's sentences replace the two summary proposals the plain sheet makes from the same facts.
-    const base = (await candidatesFor(caseId, resolved.sheet, found.seed, found.manifest)).filter((candidate) => candidate.id !== "mprocedure" && candidate.id !== "mteam");
+    const base = (await candidatesFor(caseId, resolved.sheet, found.seed, found.manifest, true)).filter((candidate) => candidate.id !== "mprocedure" && candidate.id !== "mteam");
     const film = filmCandidates(resolved.sheet, pack?.captions?.cues);
     return { sheet: resolved.sheet, noteCase: resolved.noteCase, storeKey: resolved.storeKey, simulated: resolved.simulated, seed: found.seed, candidates: [...base, ...records, ...film], surgeon: { facts, records } };
   }
@@ -387,10 +399,13 @@ async function applyOnce(body: RequestBody, sessionId: string, context: Context)
   const baseState = stored ? viewFor(stored.state, mine) : safeClientState(context, body.currentState);
   const priorText = stored?.committedText ?? "";
   /** Writes this session's view as the note (false: the note moved on, nothing written). */
-  const persist = (view: NoteAgentState, committedText: string, committed = 0, touches = committed > 0) => {
-    const { state, asks } = splitView(view, stored, sessionId, committed);
+  const persist = (view: NoteAgentState, committedText: string, committed = 0, touches = committed > 0, extra: SessionExtra = {}) => {
+    const { state, asks } = splitView(view, stored, sessionId, committed, extra);
     return saveSession(key, { state, committedText, commits: (stored?.commits ?? 0) + committed, asks, ...(stored?.touched || touches || view.signed ? { touched: true } : {}) }, expected, durable);
   };
+
+  /** The session's undo stack with this change added (undefined when no line or Not placed entry changed: the stack is kept as it was). */
+  const undoExtra = (view: NoteAgentState): SessionExtra => { const stack = pushUndo(mine.undo, diffUndo(baseState, view)); return stack ? { undo: stack } : {}; };
 
   // A signed note is closed: nothing changes.
   if (baseState.signed && body.action !== "sign" && body.action !== "finish") return bad("This note is signed", 409);
@@ -419,15 +434,11 @@ async function applyOnce(body: RequestBody, sessionId: string, context: Context)
 
   if (body.action === "open") {
     if (!surgeon) return bad("open is for the surgeon note");
-    // The record goes in the note first; then the first question. A question already waiting is repeated, not counted again.
-    let opened = preload(machineSheet, baseState, surgeon.records);
-    const waiting = opened.pendingQuestionSlot ? machineSheet.slots.find((slot) => slot.id === opened.pendingQuestionSlot) : null;
-    // A form session asks nothing: the fields are filled by typing.
-    const form = await inForm();
-    const question = form ? null : (waiting ?? upNext(opened));
-    if (question && question !== waiting) opened = markAsked(opened, question);
-    if (opened !== baseState && !(await persist(opened, priorText))) return null;
-    return Response.json({ state: opened, say: questionLine(question, opened), mode: form ? "form" : "keyword", ...surgeonView(context, opened) });
+    // The record goes in the note first. The agent asks nothing at open (P3): its opening line says the draft is ready, and no question is pending.
+    const loaded = preload(machineSheet, baseState, surgeon.records);
+    const opened: NoteAgentState = loaded.pendingQuestionSlot ? { ...loaded, pendingQuestionSlot: null, askedTimes: undefined } : loaded;
+    if (opened !== baseState && !(await persist(opened, priorText, 0, false, { passed: [] }))) return null;
+    return Response.json({ state: opened, say: OPENING_LINE, mode: "keyword", ...surgeonView(context, opened) });
   }
 
   if (body.action === "pick") {
@@ -483,7 +494,7 @@ async function applyOnce(body: RequestBody, sessionId: string, context: Context)
       const waitingSlot = next.pendingQuestionSlot;
       next = answerQuestion(machineSheet, { ...next, pendingQuestionSlot: slot.id }, typedText);
       next = { ...next, pendingQuestionSlot: waitingSlot === slot.id ? null : waitingSlot };
-      if (!(await persist(next, priorText, 1))) return null;
+      if (!(await persist(next, priorText, 1, true, undoExtra(next)))) return null;
       return Response.json({ state: next, say: null, mode: "keyword", ...surgeonView(context, next) });
     } catch (error) {
       if (error instanceof NoteStaleError) return bad(error.message, 409);
@@ -502,7 +513,7 @@ async function applyOnce(body: RequestBody, sessionId: string, context: Context)
     if (isGuardWordText(typedText)) return bad("State the words of the sentence");
     try {
       const added = addSectionLine(machineSheet, baseState, section, typedText);
-      if (!(await persist(added, priorText, 0, true))) return null;
+      if (!(await persist(added, priorText, 0, true, undoExtra(added)))) return null;
       return Response.json({ state: added, say: null, mode: "keyword", ...surgeonView(context, added) });
     } catch (error) {
       if (error instanceof NoteStaleError) return bad(error.message, 409);
@@ -525,7 +536,7 @@ async function applyOnce(body: RequestBody, sessionId: string, context: Context)
       } else {
         edited = removeLine(machineSheet, baseState, body.lineId ?? "");
       }
-      if (!(await persist(edited, priorText, 0, true))) return null;
+      if (!(await persist(edited, priorText, 0, true, undoExtra(edited)))) return null;
       return Response.json({ state: edited, say: null, mode: "keyword", ...surgeonView(context, edited) });
     } catch (error) {
       if (error instanceof NoteStaleError) return bad(error.message, 409);
@@ -562,6 +573,47 @@ async function applyOnce(body: RequestBody, sessionId: string, context: Context)
   //  1. the whole reply is one listed phrase (a pointer, an acceptance, a none word, a stall)   2. the whole reply is a strict format (times, blood loss, red cells, counts)
   //  3. one typed model verdict (the stored text is the surgeon's whole reply; only a pointer_with_addition on a field with a held twin is split, by the fixed form)
   // No verdict after one retry: the reply is not stored and the field is asked once more; the second no verdict in a row, or a failed health test, makes the session a form (S-2).
+  // The Surgeon note on a slot sheet (P3): filler, a command, then one model call. A question is answered from the note and never filed; a dictation is placed; anything else, and any failure of the model, is kept whole under Not placed.
+  if (surgeon && slotQuestions) {
+    const working = async (view: NoteAgentState) => workingNote(body.caseId ?? "", context, view, true);
+    const model = async (system: string, prompt: string): Promise<string | null> => {
+      if (!modelRoute()) return null;
+      // A call that stalls is cut at 4 s and asked again (the pool's slow replies are rare and the second try is usually fast); the second try waits 6 s.
+      for (const ms of [4_000, 6_000]) {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), ms);
+        try {
+          const raw = await askModel(system, prompt, controller.signal, { maxTokens: 1200, caller: "orbox-note-sort" });
+          if (raw.trim()) return raw;
+        } catch { /* one more try */ } finally { clearTimeout(timer); }
+      }
+      return null;
+    };
+    // The answer is asked for at most 4 s, and once more when it did not come: a slow route answers "could not answer", never holds the reply.
+    const answerFrom = async (question: string, sources: { n: number; text: string }[]) => {
+      const once = () => Promise.race([answerFromSources(question, sources), new Promise<{ status: "unavailable" }>((resolve) => setTimeout(() => resolve({ status: "unavailable" }), 4_000))]);
+      const first = await once();
+      return first.status === "unavailable" ? once() : first;
+    };
+    const result = await agentReply({ sheet: machineSheet, state: baseState, extra: { undo: mine.undo, passed: mine.passed }, text: latestCommit, working, model, answerFrom });
+    rememberSaid(result.say);
+    const reply = (state: NoteAgentState, over: Record<string, unknown> = {}) => Response.json({
+      state, say: result.say, speak: result.speak !== false, kind: result.kind, ...(result.command ? { command: result.command } : {}), ...(result.answer ? { answer: result.answer } : {}),
+      ...(result.placed ? { placed: result.placed } : {}), ...(result.why ? { why: result.why } : {}), ...(result.missing ? { missing: result.missing } : {}), mode: "keyword", ...over, ...surgeonView(context, state),
+    });
+    if (result.sign) {
+      // The same checks as the Sign button: nothing blocks it (the working note said so), then the note is signed.
+      if (unresolvedConflicts(baseState).length) return reply(baseState, { say: "Pick a value for each row that shows two before signing.", sign: undefined });
+      const signed = { ...baseState, signed: true, signedAt: new Date().toISOString(), signedClock: new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit", hour12: false, timeZone: "Asia/Kolkata" }).format(new Date()), pendingQuestionSlot: null, compiledVisualList: compileVisualList(machineSheet, baseState, priorText) };
+      if (!(await persist(signed, priorText))) return null;
+      return reply(signed, { mode: "signed" });
+    }
+    if (!result.write) return reply(result.state);
+    const text = result.changed && result.kind !== "command" ? [priorText, latestCommit].filter(Boolean).join(" ") : priorText;
+    const committed = result.kind === "dictation" || result.kind === "unplaced" ? 1 : 0;
+    if (!(await persist(result.state, text, committed, result.changed || committed > 0, { undo: result.extra.undo, passed: result.extra.passed }))) return null;
+    return reply(result.state);
+  }
   if (surgeon && (await inForm())) return formRefusal(baseState, null);
   const guarded = surgeon && baseState.pendingQuestionSlot ? machineSheet.slots.find((item) => item.id === baseState.pendingQuestionSlot) : null;
   if (surgeon && guarded && slotQuestions) {
@@ -620,7 +672,10 @@ async function applyOnce(body: RequestBody, sessionId: string, context: Context)
         if (!(await persist(again, priorText))) return null;
         return reply(again, AGAIN_LINE);
       }
-      return reply(baseState, null);
+      // The field was asked twice already: the reply is the surgeon's words, so it is kept whole under Not placed (v2p1c T6), never dropped.
+      const kept = keepUnplaced(baseState, latestCommit);
+      if (kept !== baseState && !(await persist(kept, priorText, 1))) return null;
+      return reply(kept, null);
     }
     if (side.misses) sides.set(sideKey, { ...side, misses: 0 });
     const closeWith = async (done: NoteAgentState) => {

@@ -70,4 +70,9 @@ export type OpNoteStores = {
   rawFields?: Record<string, string> | null;
   /** The demo option ?note=ai. */
   forceAi?: boolean;
+  /**
+   * The room classifier's verdicts (P3): a HEARD line of the AI draft is shown only when classified as a fact, in the classified section. Null: no classification is held, so no HEARD line is shown.
+   * Undefined (scripts and fixtures that do not pass it): the relevance rules of relevance.ts, as before.
+   */
+  roomClasses?: import("@/lib/note-agent/extras").RoomLookup | null;
 };
