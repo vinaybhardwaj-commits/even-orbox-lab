@@ -19,6 +19,10 @@ const T = [
   ["the surgeon is Dr O'Brien", "Dr O'Brien"],
   ["Surgeon with two assistants", null],
   ["", null],
+  // v2p1d T1/T4
+  ["Me", null], ["Myself", null], ["Yes", null], ["Unknown", null], ["Same as booked", null], ["Not Recorded", null], ["i", null], ["N/A", null],
+  ["Dr Rao/Dr Iyer", null], ["Dr Rao/Iyer", null], ["S/N Iyer", "S/N Iyer"], ["Dr A.G. Rao", "Dr A.G. Rao"],
+  ["Rao", null], ["Dr Rao MS", "Dr Rao"], ["Dr Rao Consultant", "Dr Rao"], ["Dr Rao MS Consultant", "Dr Rao"], ["Dr Rao MCh", "Dr Rao"],
 ];
 let bad = 0;
 for (const [input, want] of T) {

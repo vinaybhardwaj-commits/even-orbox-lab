@@ -18,19 +18,28 @@ export function calm(text: string): string {
   if (!shouts(text)) return text;
   let afterDr = false;
   let afterRoman = false;
-  const word = (token: string, next: string | undefined): string => {
+  const word = (token: string, next: string | undefined, nextWord?: string): string => {
     const upper = token.toUpperCase();
     // "ASA II/III": a Roman numeral joined to the next token by "/" or "-" lets that one stay a numeral too.
     if (afterRoman && upper && ROMAN.test(upper) && token === upper) { afterRoman = next === "/" || next === "-"; return upper; }
     afterRoman = BEFORE_ROMAN.has(upper);
+    if (upper === "WHO" && nextWord && /^(?:grade|classification)$/i.test(nextWord)) { afterDr = false; return upper; }
     if (KEEP.has(upper)) { afterDr = false; return SPECIAL[upper] ?? upper; }
     const lower = token.toLowerCase();
     const named = afterDr;
     afterDr = upper === "DR";
     return named ? lower.replace(/[a-z]/, (c) => c.toUpperCase()) : lower;
   };
-  const parts = text.split(/([^A-Za-z0-9]+)/);
-  const words = parts.map((part, index) => (index % 2 === 1 || !part ? part : word(part, parts[index + 1]))).join("");
+  // A dotted run (T.T., B.P., I.V., I.C.U., A.G.) is tested as a whole: kept as typed when its letters form a short form or are 2 to 4 capital initials.
+  const runs = text.split(/((?<![A-Za-z0-9])[A-Za-z](?:\.[A-Za-z])+\.?(?![A-Za-z0-9]))/);
+  const words = runs.map((run, r) => {
+    if (r % 2 === 1) {
+      const letters = run.replace(/\./g, "");
+      if (KEEP.has(letters.toUpperCase()) || (letters.length >= 2 && letters.length <= 4 && letters === letters.toUpperCase())) { afterRoman = false; return run; }
+    }
+    const parts = run.split(/([^A-Za-z0-9]+)/);
+    return parts.map((part, index) => (index % 2 === 1 || !part ? part : word(part, parts[index + 1], parts[index + 2]))).join("");
+  }).join("");
   const units = words.replace(/\b(\d+(?:\.\d+)?)\s*ml\b/gi, "$1 mL").replace(/\b(\d+(?:\.\d+)?)\s*(gm|mg|mcg|kg)\b/gi, (_m, n: string, u: string) => `${n} ${u.toLowerCase()}`);
   // Capital after a full stop, a line break or a colon that starts a line.
   return units.replace(/(^|[.!?]\s+|\n\s*)([a-z])/g, (_m, lead: string, c: string) => `${lead}${c.toUpperCase()}`);
@@ -43,7 +52,7 @@ export const hasShouting = (text: string) => (text.match(/\b[A-Z]{4,}\b/g) ?? []
 function nameWord(word: string): string {
   let out = word.toLowerCase().replace(/(^|[-'\u2019])([a-z])/g, (_m, lead: string, c: string) => `${lead}${c.toUpperCase()}`);
   if (/^Mc[a-z]/.test(out)) out = `Mc${out.charAt(2).toUpperCase()}${out.slice(3)}`;
-  else if (/^Mac[a-z]/.test(out) && out.length >= 6 && !/^Mac[hk]/.test(out)) out = `Mac${out.charAt(3).toUpperCase()}${out.slice(4)}`;
+  else if (out.length >= 6 && /^Mac(?:[bcdfgjklmnpqrstvwz][aeiouy]|int)/.test(out) && !/^Mach/.test(out)) out = `Mac${out.charAt(3).toUpperCase()}${out.slice(4)}`;
   return out;
 }
 
