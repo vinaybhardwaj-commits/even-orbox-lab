@@ -44,12 +44,22 @@ const fillFor = (type, key, working) => {
 const COMMON = [
   { id: "blood about 250", say: ["Blood loss about 250 ml, no transfusion."], allowed: ["blood"], must: ["blood"], verify: (c) => /250/.test(c.text("blood")) },
   { id: "correction actually 400", say: ["Blood loss 300 ml.", "Actually 400."], allowed: ["blood"], must: ["blood"], verify: (c) => c.own("blood").length === 1 && /\b400\b/.test(c.own("blood")[0].text) && c.own("blood")[0].value === "400 mL" && !/\b300\b/.test(c.text("blood")) },
-  { id: "two figures make a pick", say: ["Blood loss 300 ml.", "Blood loss was 700 ml."], allowed: ["blood"], must: ["blood"], after: "pick500" },
+  // A note that holds a hospital figure makes a pick at the first dictated figure; the surgeon settles it ("Mine.") and the next figure makes the pick this item replies to.
+  { id: "two figures make a pick", say: (hospital) => (hospital ? ["Blood loss 300 ml.", "Mine.", "Blood loss was 700 ml."] : ["Blood loss 300 ml.", "Blood loss was 700 ml."]), allowed: ["blood"], must: ["blood"], after: "pick-figure" },
+  { id: "pick settled by a sentence", say: (hospital) => (hospital ? ["Blood loss 300 ml.", "Mine.", "Blood loss was 700 ml."] : ["Blood loss 300 ml.", "Blood loss was 700 ml."]), allowed: ["blood"], must: ["blood"], after: "pick-sentence" },
+  { id: "figure in words", say: ["Blood loss three hundred ml."], allowed: ["blood"], must: ["blood"], verify: (c) => c.own("blood").some((line) => line.value === "300 mL" && /\b300\b/.test(line.text)) && (!c.hospital || Boolean(c.pick("blood"))) },
+  { id: "figure in words, Hindi-English", say: ["Blood loss teen sau ml."], allowed: ["blood"], must: ["blood"], verify: (c) => c.own("blood").some((line) => line.value === "300 mL") && (!c.hospital || Boolean(c.pick("blood"))) },
+  { id: "apology is no correction", say: ["Sorry for the delay, blood loss was 200 ml."], allowed: ["blood"], must: ["blood"], verify: (c) => c.own("blood").some((line) => line.value === "200 mL") && (!c.hospital || (Boolean(c.pick("blood")) && c.heldFigure())) },
+  { id: "rather less is no correction", say: ["Blood loss was rather less, about 200 ml."], allowed: ["blood"], must: ["blood"], verify: (c) => c.own("blood").some((line) => line.value === "200 mL") && (!c.hospital || (Boolean(c.pick("blood")) && c.heldFigure())) },
+  { id: "drain restated without a correction word", say: ["A 14 French drain placed.", "The drain is 16 French."], allowed: ["drains"], must: ["drains"], verify: (c) => c.ownLines("drains").length === 1 && /\b16\b/.test(c.ownLines("drains")[0]) },
+  { id: "drain in words", say: ["A fourteen French drain placed."], allowed: ["drains"], must: ["drains"], verify: (c) => c.ownLines("drains").some((line) => /\b14\b/.test(line)) },
+  { id: "correction in closure", say: ["Skin closed with 3-0 ethilon.", "Sorry, skin was closed with staples, not ethilon."], allowed: ["closure"], must: ["closure"], verify: (c) => c.ownLines("closure").length === 1 && /staple/i.test(c.ownLines("closure")[0]) && !/ethilon/i.test(c.ownLines("closure").join(" ")) },
+  { id: "correction in findings", say: ["Findings: no abnormality seen.", "Correction, findings were dense adhesions and inflamed tissue."], allowed: ["findings"], must: ["findings"], verify: (c) => c.ownLines("findings").length === 1 && /adhesions/i.test(c.ownLines("findings")[0]) && !/no abnormality/i.test(c.ownLines("findings").join(" ")) },
   { id: "correction sorry 350", say: ["Blood loss 300 ml.", "Sorry, blood loss was 350 ml."], allowed: ["blood"], must: ["blood"], verify: (c) => c.own("blood").length === 1 && /\b350\b/.test(c.own("blood")[0].text) && !/\b300\b/.test(c.text("blood")) },
   { id: "no drain no specimen", say: ["No drain, no specimen."], allowed: ["drains", "specimens"], must: ["specimens"] },
   { id: "hindi drain specimen", say: ["Drain nahi dala, specimen histopathology ke liye bheja."], allowed: ["drains", "specimens"], must: ["specimens"] },
   { id: "closure sutures", say: ["Closed in layers with 2-0 vicryl and skin with 3-0 ethilon."], allowed: ["closure"], must: ["closure"], verify: (c) => /2-0/.test(c.text("closure")) && /3-0/.test(c.text("closure")) },
-  { id: "question inside dictation", say: ["Haemostasis achieved and wound washed with saline. What was the blood loss?"], allowed: ["steps"], must: ["steps"], verify: (c) => (Boolean(c.last.json?.answer?.text) || /could not find that/.test(c.last.json?.say ?? "")) && /Placed in/.test(c.last.json?.say ?? "") && c.unplacedSame },
+  { id: "question inside dictation", say: ["Haemostasis achieved and wound washed with saline. What was the blood loss?"], allowed: ["steps"], must: ["steps"], verify: (c) => { const say = c.last.json?.say ?? ""; const holds = c.lines("blood").some((line) => hasFigure({ text: line })); const answered = Boolean(c.last.json?.answer?.text); return /Placed in/.test(say) && c.unplacedSame && (holds ? answered && !/could not find/.test(say) : answered || /could not find/.test(say)); } },
   { id: "filler only", say: ["Umm, okay, haan, one second."], allowed: [], must: [], verify: (c) => c.last.json?.kind === "filler" },
   { id: "extubated shifted", say: ["Patient extubated and shifted to recovery in stable condition."], allowed: ["steps"], must: ["steps"] },
   { id: "postop instructions", say: ["Continue IV antibiotics for 48 hours and start oral fluids after 6 hours."], allowed: ["postop"], must: ["postop"], verify: (c) => /48/.test(c.text("postop")) && /\b6\b/.test(c.text("postop")) },
@@ -68,7 +78,8 @@ const BY_TYPE = {
     { id: "lap: findings", say: ["Gallbladder was distended with dense omental adhesions, multiple stones inside."], allowed: ["findings"], must: ["findings"] },
   ],
   knee: [
-    { id: "knee: tourniquet", say: ["Tourniquet inflated to 300 mmHg, total tourniquet time 75 minutes."], allowed: ["steps", "times"], must: ["steps"], verify: (c) => /300/.test(c.text("steps") + c.text("times")) && /75/.test(c.text("steps") + c.text("times")) },
+    { id: "knee: tourniquet", say: ["Tourniquet inflated to 300 mmHg, total tourniquet time 75 minutes."], allowed: ["steps"], must: ["steps"], verify: (c) => /300/.test(c.text("steps")) && /75/.test(c.text("steps")) },
+    { id: "knee: tourniquet in words", say: ["Tourniquet time was seventy five minutes at three hundred mmHg."], allowed: ["steps"], must: ["steps"], verify: (c) => /\b75\b/.test(c.text("steps")) && /\b300\b/.test(c.text("steps")) },
     { id: "knee: components", say: ["Femoral component size 5, tibial size 4, 10 mm poly insert, all cemented."], allowed: ["implants"], must: ["implants"], verify: (c) => /\b5\b/.test(c.text("implants")) && /\b4\b/.test(c.text("implants")) },
     { id: "knee: approach", say: ["Medial parapatellar approach on the right knee."], allowed: ["approach"], must: ["approach"] },
     { id: "knee: arthritis", say: ["Severe tricompartmental arthritis with ACL deficient knee and large osteophytes."], allowed: ["findings", "preop_dx", "postop_dx"], must: [] },
@@ -141,10 +152,10 @@ async function probe(caseId, type, check, item, restoreStore) {
   const { get, send, say } = makeSession(caseId, sessionId);
   await send({ action: "open" });
   const first = await get();
-  const hospital = realOf(first.working, "blood").some((line) => line.source === "OT NOTE" && hasFigure(line));
+  const hospital = realOf(first.working, "blood").some((line) => line.source !== "SURGEON" && hasFigure(line));
   const unplacedBefore = JSON.stringify((first.state.unplaced ?? []).map((entry) => entry.id));
   let last = null;
-  for (const text of item.say) last = await say(text);
+  for (const text of typeof item.say === "function" ? item.say(hospital) : item.say) last = await say(text);
   let data = await get();
   const before = textsOf(first.working);
   const after = textsOf(data.working);
@@ -155,6 +166,7 @@ async function probe(caseId, type, check, item, restoreStore) {
   const storedAfter = stored(data.state);
   const changed = Object.keys(after).filter((key) => JSON.stringify(before[key]) !== JSON.stringify(after[key]) || JSON.stringify(storedBefore[key] ?? []) !== JSON.stringify(storedAfter[key] ?? []));
   const unplacedChanged = JSON.stringify((data.state.unplaced ?? []).map((entry) => entry.id)) !== unplacedBefore;
+  const slotOf = (key) => data.working.sections.find((section) => section.key === key)?.slot ?? key;
   const context = {
     last,
     hospital,
@@ -163,21 +175,29 @@ async function probe(caseId, type, check, item, restoreStore) {
     lines: (key) => after[key] ?? [],
     own: (key) => data.state.lines.filter((line) => line.slot === (key === "blood" ? "blood_loss" : key) && line.source === "surgeon" && (key !== "blood" || line.value)),
     pick: (key) => data.working.sections.find((section) => section.key === key)?.pick ?? null,
+    ownLines: (key) => data.state.lines.filter((line) => line.slot === slotOf(key) && line.source === "surgeon").map((line) => line.text),
+    // A figure that is not the surgeon's is still held beside the dictated one (the pick keeps the hospital's).
+    heldFigure: () => data.state.lines.some((line) => line.slot === "blood_loss" && line.source !== "surgeon" && line.value),
   };
   const outside = changed.filter((key) => !item.allowed.includes(key));
   const missed = item.must.filter((key) => !changed.includes(key));
   let ok = outside.length === 0 && missed.length === 0 && !unplacedChanged && last?.status === 200;
-  let why = `${last?.status} changed ${changed.join() || "-"} outside ${outside.join() || "-"} missed ${missed.join() || "-"} unplaced ${unplacedChanged ? "changed" : "same"}`;
+  let why = `${last?.status} changed ${changed.join() || "-"} outside ${outside.join() || "-"} missed ${missed.join() || "-"} unplaced ${unplacedChanged ? "changed" : "same"} reply ${last?.json?.kind ?? "-"} ${last?.json?.why ?? ""}`;
   if (ok && item.verify) { ok = Boolean(item.verify(context)); if (!ok) why = `lines ${JSON.stringify(Object.fromEntries(changed.map((key) => [key, (after[key] ?? []).length])))} say ${(last?.json?.say ?? "").slice(0, 40)}`; }
   check(`${item.id}`, ok, why);
-  // After the two figures: a pick is open, Sign is refused, and a reply naming one figure settles it.
-  if (item.after === "pick500") {
+  // After the two figures: a pick is open, Sign is refused, and a reply naming one figure settles it (a bare figure, or a sentence).
+  if (item.after === "pick-figure" || item.after === "pick-sentence") {
     const picks = Boolean(context.pick("blood"));
     const refused = await send({ action: "sign" });
-    const reply = await say("700");
+    // A figure that is in no option is not stored: the pick stays open and the agent repeats the options.
+    const wrong = await say("Use 450.");
+    const stillOpen = Boolean((await get()).working.sections.find((section) => section.key === "blood")?.pick);
+    const notStored = wrong.json?.kind === "command" && stillOpen && /Which is right/.test(wrong.json?.say ?? "");
+    const reply = await say(item.after === "pick-figure" ? "700" : "Go with 700.");
     data = await get();
     const blood = realOf(data.working, "blood").filter((line) => line.source !== "HEARD");
-    check("pick: open, Sign refused, settled by a reply", picks && refused.status === 409 && reply.json?.kind === "command" && !data.working.sections.find((section) => section.key === "blood")?.pick && blood.some((line) => /\b700\b/.test(line.text)) && !blood.some((line) => /\b300\b/.test(line.text)), `pick ${picks} sign ${refused.status} reply ${reply.json?.kind} pick-after ${Boolean(data.working.sections.find((section) => section.key === "blood")?.pick)}`);
+    const done = picks && refused.status === 409 && reply.json?.kind === "command" && !data.working.sections.find((section) => section.key === "blood")?.pick && blood.some((line) => /\b700\b/.test(line.text)) && !blood.some((line) => /\b300\b/.test(line.text)) && !blood.some((line) => /\b450\b/.test(line.text));
+    check(item.after === "pick-figure" ? "pick: open, Sign refused, wrong figure not stored, settled by a figure" : "pick: settled by a sentence", done && notStored, `pick ${picks} sign ${refused.status} wrong-kept-out ${notStored} reply ${reply.json?.kind} pick-after ${Boolean(data.working.sections.find((section) => section.key === "blood")?.pick)}`);
   }
 }
 
@@ -189,16 +209,16 @@ async function hospitalProbe(caseId, check, restoreStore) {
     const { get, send, say } = makeSession(caseId, sessionId);
     await send({ action: "open" });
     const first = await get();
-    const held = realOf(first.working, "blood").filter((line) => hasFigure(line) && line.origin !== "case");
-    const fromHospital = held.some((line) => line.source === "OT NOTE");
+    const held = realOf(first.working, "blood").filter((line) => hasFigure(line) && line.source !== "SURGEON");
+    const fromRoom = held.some((line) => line.source === "HEARD") && !held.some((line) => line.source !== "HEARD");
     const reply = await say("Blood loss 300 ml.");
     let data = await get();
     const open = data.working.sections.find((section) => section.key === "blood")?.pick;
     const name = `hospital figure pick: settled by ${choice === "300" ? "the figure" : "the hospital"}`;
     if (!held.length) { check(name, !open && /Placed in/.test(reply.json?.say ?? ""), "no hospital figure on this note, and a pick or no placement"); continue; }
-    const named = fromHospital ? /The hospital note says/.test(reply.json?.say ?? "") : /two figures/.test(reply.json?.say ?? "");
+    const named = /The hospital note says|There are \w+ figures/.test(reply.json?.say ?? "");
     const shownThird = realOf(data.working, "blood").some((line) => line.source === "RECORD");
-    const settled = await say(choice);
+    const settled = await say(choice === "300" ? choice : fromRoom ? "the room's" : choice);
     data = await get();
     const picked = data.state.lines[data.state.picks?.blood_loss];
     const blood = [picked].filter(Boolean);
@@ -262,7 +282,7 @@ async function runCase(browser, caseId) {
     const before = async () => { const d = await get(); return { d, snap: snap(d) }; };
     let r;
     // 1 blood loss: the surgeon's figure; a note that holds a hospital figure makes a pick, settled by a reply
-    const hospitalFigure = real(data.working, "blood").some((line) => hasFigure(line) && line.origin !== "case");
+    const hospitalFigure = real(data.working, "blood").some((line) => hasFigure(line) && line.source !== "SURGEON");
     r = await say("Blood loss was about 275 mL.");
     data = await get();
     if (hospitalFigure && data.working.sections.find((section) => section.key === "blood").pick) { await say("275"); data = await get(); }
@@ -381,6 +401,16 @@ async function runCase(browser, caseId) {
     // A public case keeps its note per session, so the Handover (which reads the case's shared note) has none to read: not applicable there.
     const shared = (await call(`/api/note-agent?sessionId=risk-block&caseId=${encodeURIComponent(caseId)}`)).json?.saved === true;
     check("handover blood loss figure and source", !shared || (Boolean(signedFigure) && row.includes(signedFigure) && /\(Surgeon note\)/.test(row)), `row ${row ? "shown" : "missing"} figure ${signedFigure || "-"} source ${/\(([^)]+)\)/.exec(row)?.[1] ?? "-"}`);
+    // Every case that shows a blood figure names where it comes from (a public case shows the case's own).
+    check("handover blood loss row names its source", !row.trim() || !/\d\s*mL/.test(row) || /\([A-Za-z][^)]*\)\s*$/.test(row.trim()), `row "${row.replace(/\d+/g, "#").slice(0, 60)}"`);
+    // Risk scores after signing: the Surgical Apgar tile follows the signed figure. Total = the points of the signed figure + the points of lowest MAP and lowest heart rate, which are the case's own (the cases that have a
+    // tile: values of the unsigned store, BRIEF-v2p1 item 7, minus their blood-loss points). The cases where the hospital's figure scores differently from the signed one (1.2 litres, 1800 mL) prove the tile moved.
+    const pageLines = ((await page.locator("body").innerText().catch(() => "")) ?? "").split("\n").map((line) => line.trim());
+    const tile = pageLines.map((line) => /^Surgical Apgar Score\s+(\d+) \/ 10$/.exec(line)).find(Boolean);
+    const points = (ml) => (ml > 1000 ? 0 : ml > 600 ? 1 : ml > 100 ? 2 : 3);
+    const OTHER_POINTS = { "open-maxfac-hyled": 4, x7TDbyB4H9FOgRwUZDWl: 5, "ot3-20261111-case2": 4 };
+    const expectedTotal = shared && signedFigure && caseId in OTHER_POINTS ? points(Number(signedFigure)) + OTHER_POINTS[caseId] : null;
+    check("risk scores follow the signed figure", expectedTotal === null || (tile !== null && tile !== undefined && Number(tile[1]) === expectedTotal), `figure ${signedFigure || "-"} expected ${expectedTotal ?? "-"} tile ${tile?.[1] ?? "-"}`);
   } catch (error) {
     check("no exception", false, String(error).slice(0, 200));
   } finally {

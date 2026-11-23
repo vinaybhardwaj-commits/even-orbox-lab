@@ -94,7 +94,7 @@ export function HandoverSurface({ pack, now, onSeek, extras = null, showDraft = 
   const clock = useCallback((t: number) => roomClock(pack, t) ?? `${Math.floor(t / 60000)} min`, [pack]);
   const monitor = useMemo(() => monitorAt(samples, cursor), [samples, cursor]);
   const oldNumbers = useMemo(() => oldAt(samples, cursor, monitor), [samples, cursor, monitor]);
-  const given = useMemo(() => givenAt(pack, facts, at), [pack, facts, at]);
+  const given = useMemo(() => givenAt(pack, facts, at, { saved: savedNote, cvp: cvpAt !== null }), [pack, facts, at, savedNote, cvpAt]);
   const bloodMarkList = useMemo(() => bloodMarks(pack, { saved: savedNote, cvp: cvpAt !== null }), [pack, savedNote, cvpAt]);
   const around = useMemo(() => aroundAt(pack, at), [pack, at]);
   // The film panel: the picture at the cursor itself (not the deferred time), so the picture never lags the cursor line.
@@ -195,7 +195,7 @@ export function HandoverSurface({ pack, now, onSeek, extras = null, showDraft = 
   const givenThin = givenCount <= 1 && given.last.length === 0;
   const showGiven = (holdsGiven(pack) || givenCount > 0) && !givenThin && givenCount > 0;
   const notes = [
-    givenThin && givenCount === 1 ? (given.lines.length ? `Lines in place ${given.lines.join(", ")}` : given.position ? `Position ${given.position}` : given.rows.length ? `${given.rows[0].label} ${given.rows[0].value}` : "") : "",
+    givenThin && givenCount === 1 ? (given.lines.length ? `Lines in place ${given.lines.join(", ")}` : given.position ? `Position ${given.position}` : given.rows.length ? `${given.rows[0].label} ${given.rows[0].value}${given.rows[0].source ? ` (${given.rows[0].source})` : ""}` : "") : "",
     !ventHeld && facts.z2.airway ? `Airway before surgery ${facts.z2.airway}` : "",
   ].filter(Boolean);
   const showFilm = holdsFilm && !after; // after theatre the panel is not drawn

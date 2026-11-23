@@ -593,21 +593,24 @@ async function applyOnce(body: RequestBody, sessionId: string, context: Context)
   // The Surgeon note on a slot sheet (P3): filler, a command, then one model call. A question is answered from the note and never filed; a dictation is placed; anything else, and any failure of the model, is kept whole under Not placed.
   if (surgeon && slotQuestions) {
     const working = async (view: NoteAgentState) => workingNote(body.caseId ?? "", context, view, true);
-    // One reply has one budget for the model: the sort is tried once, for at most 5 s; a second call (numbers left out of the facts) runs only on what is left of it, and when the first call gave nothing there is no second try.
-    const budget = { left: 5_000 };
+    // One reply has one time budget of 6 s per reply (5.7 s for the model calls, so the reply itself is under 6 s), shared by the sort and the answer: the sort is tried once (at most 5.3 s, none when under 1.5 s is left), the answer gets what is left, and a call
+    // that cannot finish in what is left is not made. The answer says "could not answer" and the question is kept; nothing is held past the budget.
+    const deadline = Date.now() + 5_700;
+    const left = () => Math.max(0, deadline - Date.now());
     const model = async (system: string, prompt: string): Promise<string | null> => {
-      if (!modelRoute() || budget.left < 1_500) return null;
+      if (!modelRoute() || left() < 1_500) return null;
       const controller = new AbortController();
-      const began = Date.now();
-      const timer = setTimeout(() => controller.abort(), budget.left);
+      const timer = setTimeout(() => controller.abort(), Math.min(5_300, left()));
       try {
         const raw = await askModel(system, prompt, controller.signal, { maxTokens: 1200, caller: "orbox-note-sort" });
         return raw.trim() ? raw : null;
-      } catch { return null; } finally { clearTimeout(timer); budget.left = Math.max(0, budget.left - (Date.now() - began)); }
+      } catch { return null; } finally { clearTimeout(timer); }
     };
-    // The answer is asked for once, for at most 5 s: a slow route answers "could not answer", never holds the reply.
-    const answerFrom = async (question: string, sources: { n: number; text: string }[]) =>
-      Promise.race([answerFromSources(question, sources), new Promise<{ status: "unavailable" }>((resolve) => setTimeout(() => resolve({ status: "unavailable" }), 5_000))]);
+    const answerFrom = async (question: string, sources: { n: number; text: string }[]) => {
+      const room = left();
+      if (room < 1_000) return { status: "unavailable" } as const;
+      return Promise.race([answerFromSources(question, sources), new Promise<{ status: "unavailable" }>((resolve) => setTimeout(() => resolve({ status: "unavailable" }), room))]);
+    };
     // The case record the note draws on (hospital OT note fields, PAC, booking, interventions, room clock), one sentence each, for the questions the note's own lines cannot answer.
     const records = async (): Promise<string[]> => {
       const pack = await readCase(body.caseId ?? "").catch(() => null);

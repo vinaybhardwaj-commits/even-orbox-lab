@@ -4,7 +4,7 @@ import { entryKey, lineOf, sourceWord, totalsAt, words } from "./interventions";
 import { packAsOf } from "./asof";
 import type { GivenMark } from "./timeline";
 import { inputsAt, momentOf, riskContextAt } from "./asof";
-import { eblStatement, eblWords, SOURCE_NAME, type SavedNote } from "@/lib/risk";
+import { eblStatement, SOURCE_NAME, type SavedNote } from "@/lib/risk";
 import { rankedBlood, statementUnits } from "@/lib/wanderer";
 import { roomClock } from "@/lib/milestones";
 
@@ -27,7 +27,9 @@ const units = (n: number) => `${n} ${n === 1 ? "unit" : "units"}`;
  * (blood loss and red cells from risk.ts, fluids and urine from the live board, drugs and fluids said in the room).
  * A figure of the file wins over the figure of the facts for the same thing: the two are never both shown.
  */
-export function givenAt(pack: CasePack, facts: HandoverFacts, now: number): GivenView {
+export function givenAt(pack: CasePack, facts: HandoverFacts, now: number, context: { saved?: SavedNote; cvp?: boolean } = {}): GivenView {
+  // The saved note counts once the case has ended, as in the facts.
+  const known = { saved: momentOf(pack, now).ended ? context.saved ?? null : null, cvp: context.cvp };
   // Only what is known at `now`: items up to now, and the record's items of the OT note not before the case ends.
   const items = packAsOf(pack, now).interventions ?? [];
   const totals = totalsAt(items, now);
@@ -35,11 +37,11 @@ export function givenAt(pack: CasePack, facts: HandoverFacts, now: number): Give
   const add = (id: string, label: string, value: string | null | undefined) => { if (value) rows.push({ id, label, value }); };
   // Blood loss and red cells are the figures of the facts at the cursor (risk.ts: the OT note after its time, the room before it): one source for this column, the summary and the warning lines.
   add("blood-loss", "Blood loss", facts.z5.bloodLoss);
-  // The row names where its figure comes from, as the other rows of the Handover do. The figure the case holds on its own has its own source; a figure that differs from it is the Surgeon note's.
+  // The row names where its figure comes from, as the other rows of the Handover do: `inputs.ebl.source` of the same inputs the figure came from (Surgeon note, Surgeon draft not signed, Hospital OT note, Anaesthesia note, Heard in the room).
   const bloodRow = rows.find((row) => row.id === "blood-loss");
   if (bloodRow && !/\([^)]+\)\s*$/.test(bloodRow.value)) {
-    const own = inputsAt(pack, now, {}).inputs.ebl;
-    const named = own && eblWords(own.ml) === bloodRow.value ? SOURCE_NAME[own.source] : SOURCE_NAME.surgeon_note;
+    const own = inputsAt(pack, now, known).inputs.ebl;
+    const named = own ? SOURCE_NAME[own.source] : "";
     if (named) bloodRow.source = named;
   }
   add("blood", "Red cells given", facts.z5.blood);

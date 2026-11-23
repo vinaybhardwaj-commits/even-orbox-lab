@@ -2,7 +2,8 @@ import { parseEblMl } from "@/lib/risk";
 import { V2_SECTIONS, type V2Key } from "@/lib/op-note/sections";
 import { layoutDraft, unresolvedConflicts, withIds, type BeatSheet, type NoteAgentState } from "@/lib/note-agent";
 import { relayout, slotForFact, type NoteLineEx } from "./extras";
-import { CORRECTION, plain, type Fact } from "./sort";
+import { contentWords, isCorrection, plain, type Fact } from "./sort";
+import { wordsToDigits } from "./numwords";
 
 // Placing the facts of one utterance in the note (P3): each fact goes to slotForSection of its section; a "replace" takes out the line it corrects, and everything this session changes is
 // kept as a small undo entry (the lines it added, the lines it took out and where they were).
@@ -52,36 +53,56 @@ export type Placement = {
 
 /** The unit a bare figure takes from the line it corrects: litres when that line says litres, else mL. */
 const unitOf = (line: { text: string } | undefined) => (line && /\b(?:litres?|liters?)\b|\d\s*l\b/i.test(line.text) ? "litres" : "mL");
-const LEAD_CORRECTION = /^(?:actually|correction|sorry|i meant|make that|rather|no wait)\b[\s,.:;-]*/i;
+const LEAD_CORRECTION = /^(?:actually|correction|sorry|i meant|make that|no wait)\b[\s,.:;-]*/i;
+/** A blood-loss statement that is only a figure ("Blood loss was about 300 ml", "ebl 1.2 litres", "300"): stored as "Blood loss <figure>." (Y10). */
+const SIMPLE_LOSS = /^(?:the\s+)?(?:(?:estimated\s+)?blood\s+loss|ebl|bleeding)?\s*(?:was|is|of)?\s*(?:about|around|approximately|approx\.?|~)?\s*(\d+(?:\.\d+)?)\s*(ml|mls|millilit(?:re|er)s?|cc|l|litres?|liters?)?\s*\.?$/i;
+/** The blood-loss line as the note stores it: millilitres unit-normalised; litres kept as said. */
+export function lossLine(text: string): string {
+  const hit = SIMPLE_LOSS.exec(text.trim());
+  if (!hit) return text;
+  const unit = hit[2]?.toLowerCase();
+  if (unit && (unit === "l" || /^lit/.test(unit))) return `Blood loss ${hit[1]} litres.`;
+  const ml = parseEblMl(text);
+  return ml === null ? text : `Blood loss ${ml} mL.`;
+}
+/** True when two lines are the same kind of fact (they share a content word that is not a number): "A 14 French drain placed." and "The drain is 16 French.". */
+const sameKind = (a: string, b: string) => { const words = new Set(contentWords(a).filter((word) => !/^\d+$/.test(word))); return contentWords(b).some((word) => !/^\d+$/.test(word) && words.has(word)); };
+
+/** A blood figure the case holds that is not in the store (the hospital OT note's, the room's): it takes part in a pick when the surgeon dictates another figure. */
+export type CaseFigure = { text: string; ml: number; source: "ot_note" | "heard" | "monitor" };
 
 /**
- * Puts the facts in the note. `utterance` is what the surgeon said. A correction word in it makes the fact replace the line it corrects: the line the model named (when it is in that section),
- * else the section's last line placed in this session (`recent`, newest last). A bare figure after a correction word in Blood loss takes the unit of that line.
- * A blood-loss figure that differs from the figure the note holds stays beside it (a pick) unless the surgeon corrects.
+ * Puts the facts in the note. `utterance` is what the surgeon said. A correction word at the start of a clause (or "not <old>" naming something the section holds) makes the fact replace the line it corrects:
+ * the line the model named (when it is in that section), else the section's last line placed in this session (`recent`, newest last). A bare figure after a correction word in Blood loss takes the unit of that line.
+ * A blood-loss figure that differs from a figure the note or the case holds stays beside it (a pick) unless the surgeon corrects. A restatement of a line of the same kind (model mode replace with the line's id) replaces it.
  */
-export function placeFacts(sheet: BeatSheet, start: NoteAgentState, facts: Fact[], utterance: string, recent: string[] = []): Placement {
+export function placeFacts(sheet: BeatSheet, start: NoteAgentState, facts: Fact[], utterance: string, recent: string[] = [], caseFigure?: CaseFigure | null, allowBare = false): Placement {
   let state = withIds(start);
   let lines = [...(state.lines as NoteLineEx[])];
   let counter = state.nextLineId ?? 1;
   const ids: string[] = [];
   const sections: V2Key[] = [];
   const skipped: Fact[] = [];
-  const correcting = CORRECTION.test(utterance);
   const touched = new Set<string>();
   for (const fact of facts) {
-    const slot = slotForFact(sheet, fact.section, fact.text);
+    // A bare figure ("500.") is a blood-loss figure only as a correction ("Actually 400") or as the answer to the question asked about blood; anywhere else ("Go with 500." with no pick open) it is no fact.
+    const bareFigure = fact.section === "blood" && /^\d+(?:\.\d+)?\.?$/.test(wordsToDigits(fact.text).replace(LEAD_CORRECTION, "").trim());
+    if (bareFigure && !allowBare && !isCorrection(utterance)) { skipped.push(fact); continue; }
+    const slot = slotForFact(sheet, fact.section, bareFigure ? "Blood loss mL" : fact.text);
     if (!slot) { skipped.push(fact); continue; }
     const def = V2_SECTIONS.find((item) => item.key === fact.section);
     const inSlot = lines.filter((line) => line.slot === slot);
+    const correcting = isCorrection(utterance, inSlot.map((line) => `${line.text} ${line.value ?? ""}`).join(" "));
     // The line a correction replaces.
-    const named = correcting && fact.corrects ? inSlot.find((line) => line.id === fact.corrects) : undefined;
+    const named = fact.corrects ? inSlot.find((line) => line.id === fact.corrects) : undefined;
     const latest = correcting ? [...recent].reverse().map((id) => inSlot.find((line) => line.id === id)).find(Boolean) : undefined;
-    const target = named ?? latest;
-    let text = fact.text;
-    if (fact.section === "blood" && slot === "blood_loss" && correcting) {
-      // "Actually 400." is a figure in the unit of the line it corrects.
+    const target = correcting ? named ?? latest : undefined;
+    let text = fact.section === "blood" && slot === "blood_loss" ? wordsToDigits(fact.text) : fact.text;
+    if (fact.section === "blood" && slot === "blood_loss") {
+      // "Actually 400." is a figure in the unit of the line it corrects (mL when none).
       const bare = /^(\d+(?:\.\d+)?)\.?$/.exec(text.replace(LEAD_CORRECTION, "").trim());
-      if (bare) text = `Blood loss ${bare[1]} ${unitOf(target ?? inSlot.find((line) => figureOf(line) !== null))}.`;
+      if (bare) text = `Blood loss ${bare[1]} ${correcting ? unitOf(target ?? inSlot.find((line) => figureOf(line) !== null)) : "mL"}.`;
+      text = lossLine(text);
     }
     const same = inSlot.find((line) => plain(line.text) === plain(text));
     if (same?.id) { ids.push(same.id); sections.push(fact.section); continue; }
@@ -94,12 +115,20 @@ export function placeFacts(sheet: BeatSheet, start: NoteAgentState, facts: Fact[
       if (equal?.id) { ids.push(equal.id); sections.push(fact.section); continue; }
       // Two figures from different sources are a pick; a correction word replaces the figure it corrects (the surgeon's own), or every figure when no line was placed this session.
       if (correcting) remove = target && figureOf(target) !== null ? [target] : inSlot.filter((line) => figureOf(line) !== null);
+      // A figure the case holds (the hospital note, the room) is another source even when the store does not hold it: the first figure that differs opens a pick (Y4).
+      else if (caseFigure && caseFigure.ml !== ml && !inSlot.some((line) => figureOf(line) !== null)) {
+        lines.push({ id: `n${counter++}`, slot, text: caseFigure.text, source: caseFigure.source, t_rel_ms: null, value: `${caseFigure.ml} mL` });
+      }
     } else {
       const none = isNoneLine(text);
       // A positive fact takes out a "None." the surgeon or the hospital note put there.
       if (def?.noneAllowed && !none) remove.push(...inSlot.filter((line) => isNoneLine(line.text)));
       if (fact.mode === "replace" && (SINGLE.has(fact.section) || (def?.noneAllowed && none))) remove.push(...inSlot);
-      else if (correcting && fact.mode === "replace" && target) remove.push(target);
+      else if (fact.mode === "replace") {
+        // A correction replaces the line it corrects; a restatement with no correction word replaces a line of the same kind that the model named.
+        const hit = correcting ? target : named && sameKind(named.text, text) ? named : undefined;
+        if (hit) remove.push(hit);
+      }
     }
     if (remove.length) lines = lines.filter((line) => !remove.includes(line));
     const id = `n${counter++}`;
@@ -158,25 +187,54 @@ export function undoWords(undo: Undo, before: NoteAgentState): string {
   return ["Undone.", ...bits].join(" ");
 }
 
+const PICK_FILLER = new Set(["go", "with", "use", "take", "is", "right", "the", "it", "that", "this", "correct", "ok", "okay", "yes", "please", "i", "say", "choose", "pick", "keep", "final", "figure", "blood", "loss", "ebl", "was", "be", "would", "like", "one", "a", "of", "and", "so", "then", "its", "it's", "that's", "thats", "mine", "my"]);
+const BLOOD_UNIT = /\d\s*(?:ml|mls|millilit(?:re|er)s?|cc|l|litres?|liters?)\b/i;
+
+/** The figures of a reply, as millilitres: each number, and the number times 1000 when it is a small decimal or said in litres. */
+function replyFigures(text: string): number[] {
+  const out: number[] = [];
+  for (const hit of text.matchAll(/(\d+(?:\.\d+)?)\s*(ml|mls|millilit(?:re|er)s?|cc|l|litres?|liters?)?\b/gi)) {
+    const n = Number(hit[1]);
+    const litres = hit[2] ? /^l/i.test(hit[2]) : false;
+    out.push(litres ? Math.round(n * 1000) : Math.round(n));
+    if (!hit[2] && !Number.isInteger(n) && n < 20) out.push(Math.round(n * 1000));
+  }
+  return out;
+}
+
 /**
- * A reply that names one of the figures of an open pick ("300", "mine", "the hospital's", "1800") settles it, by code. The pick is for the slot with two valued lines and none chosen.
- * Null when no pick is open or the reply names no one figure.
+ * A short reply (at most 8 words) settles an open pick, by code, when it holds exactly one of the pick's figures ("300", "go with 500", "500 is right", "use 500") or one of the words mine / my figure, the hospital's /
+ * hospital, the record's, first, second, the room's. A short reply with a figure that is in no option is not stored: `repeat` is true and the agent says the options again. Null when no pick is open or the reply is
+ * something else (it goes on to the model).
  */
-export function resolvePick(sheet: BeatSheet, state: NoteAgentState, text: string): { state: NoteAgentState; say: string } | null {
+export function resolvePick(sheet: BeatSheet, state: NoteAgentState, text: string): { state: NoteAgentState; say: string; repeat?: boolean } | null {
   const open = unresolvedConflicts(state)[0];
   if (!open) return null;
   const said = plain(text);
-  if (!said || said.split(" ").length > 8) return null;
-  const mine = /\b(?:mine|my|surgeon|i said)\b/.test(said);
-  const theirs = /\b(?:hospital|hospitals|theirs|their|record|ot note|original)\b/.test(said);
+  if (!said || said.split(" ").length > 8 || isCorrection(text)) return null;
+  const ordered = [...open.options].sort((a, b) => a.index - b.index);
+  const mine = /\b(?:mine|my figure|my|surgeon|i said)\b/.test(said);
+  const theirs = /\b(?:hospital|hospitals|hospital's|theirs|their|record|records|record's|ot note|original)\b/.test(said);
+  const room = /\b(?:room|rooms|room's|heard)\b/.test(said);
   const early = /\b(?:first|earlier|older|old|previous)\b/.test(said);
   const late = /\b(?:second|later|latest|new|newer|last)\b/.test(said);
-  const figure = mine || theirs || early || late ? null : parseEblMl(text);
-  const ordered = [...open.options].sort((a, b) => a.index - b.index);
-  const chosen = early !== late ? [early ? ordered[0] : ordered[ordered.length - 1]] : open.options.filter((option) => {
-    if (mine !== theirs) return mine ? option.line.source === "surgeon" : option.line.source !== "surgeon";
-    return figure !== null && figureOf(option.line) === figure;
-  });
+  const words = Number(mine) + Number(theirs) + Number(room) + Number(early || late);
+  let chosen: typeof ordered = [];
+  if (words > 0) {
+    if (words > 1 || (early && late)) return null;
+    if (early || late) chosen = [early ? ordered[0] : ordered[ordered.length - 1]];
+    else if (mine) chosen = ordered.filter((option) => option.line.source === "surgeon");
+    else if (room) chosen = ordered.filter((option) => option.line.source === "heard");
+    else chosen = ordered.filter((option) => option.line.source !== "surgeon" && option.line.source !== "heard");
+  } else {
+    const figures = replyFigures(said);
+    if (!figures.length) return null;
+    // A figure counts as a reply to the pick when it has a blood unit or the reply holds nothing but the figure and little words.
+    const rest = said.replace(/\d+(?:\.\d+)?|\b(?:ml|mls|cc|l|litres?|liters?|millilit(?:re|er)s?)\b/g, " ").split(" ").filter((word) => word && !PICK_FILLER.has(word));
+    if (!BLOOD_UNIT.test(said) && rest.length) return null;
+    chosen = ordered.filter((option) => { const mlOption = figureOf(option.line); return mlOption !== null && figures.includes(mlOption); });
+    if (!chosen.length) return { state, say: "", repeat: true };
+  }
   if (chosen.length !== 1) return null;
   const picked: NoteAgentState = { ...state, picks: { ...state.picks, [open.slot]: chosen[0].index } };
   picked.draftNote = layoutDraft(sheet, picked);

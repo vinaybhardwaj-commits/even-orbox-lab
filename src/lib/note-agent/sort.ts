@@ -83,6 +83,32 @@ export const MISSING_ASK: Partial<Record<V2Key, string>> = {
   complications: "Complications are not recorded. Were there any?",
 };
 
+/** The words of a question that name a section the note can answer from its own lines (Y5), in plain form with a space on each side. */
+export const QUESTION_SECTIONS: [RegExp, V2Key][] = [
+  [/\s(?:blood loss|ebl|bleeding|blood)\s/, "blood"],
+  [/\s(?:anaesthetists?|anesthetists?|anaesthesia|anesthesia|surgeons?|assistants?)\s/, "team"],
+  [/\s(?:antibiotics?|prophylaxis)\s/, "prophylaxis"],
+  [/\s(?:drains?)\s/, "drains"],
+  [/\s(?:implants?)\s/, "implants"],
+  [/\s(?:findings?)\s/, "findings"],
+  [/\s(?:complications?)\s/, "complications"],
+  [/\s(?:times|timings)\s/, "times"],
+  [/\s(?:procedure)\s/, "procedure"],
+  [/\s(?:specimens?)\s/, "specimens"],
+];
+
+const QUESTION_WORD = /^(?:what|who|whom|whose|which|when|where|why|how|was|were|did|do|does|is|are|has|have|had|can|could|kya|kaun|kaunsa|kaunsi|kitna|kitni|kitne|kab|kahan|kisne|tell me|show me)\b/i;
+/** Without a "?" only these open a question ("Do the counts" or "Is this" may be an order or a remark, and go to the sort). */
+const WH_WORD = /^(?:what|who|whom|whose|which|when|where|why|how|kya|kaun|kaunsa|kaunsi|kitna|kitni|kitne|kab|kahan|kisne|tell me|show me)\b/i;
+
+/** True when the whole utterance is one question and no fact: one sentence that ends in "?" (with no comma, or opening with a question word), or opens with a question word, has no figure and no comma. Compound "fact, and question" lines go to the sort. */
+export function isQuestionOnly(text: string): boolean {
+  const said = text.replace(/\s+/g, " ").trim();
+  if (!said || /[.!?]\s+\S/.test(said.replace(/\?$/, ""))) return false;
+  if (/\?$/.test(said)) return QUESTION_WORD.test(plain(said)) || !/,/.test(said);
+  return WH_WORD.test(plain(said)) && !/[,\d]/.test(said) && said.split(" ").length <= 16;
+}
+
 /** A bare "none" for a section that allows it ("None.", "No.", "Nil", "Nothing"): the answer to a missing-item question about specimens, implants, drains or complications. */
 export const isBareNone = (text: string) => /^(?:no|none|nil|nothing|nahi|nahin|negative|no thanks)$/.test(plain(text));
 
@@ -103,11 +129,11 @@ export const SORT_SYSTEM = [
   "kind question: the surgeon asks the record something (\"what was the blood loss?\", \"who assisted?\", \"was an antibiotic given?\"). facts is empty.",
   "kind dictation: the surgeon states facts for the note. Split them into one fact per item and give each the section it belongs to.",
   "kind other: anything else: chat, an order to staff (\"suction please\"), a remark about the talk, words that state no fact about this operation. facts is empty.",
-  "What each section holds: procedure: the operation done. team: surgeon, assistant, anaesthetist, anaesthesia type. times: clock times. preop_dx and postop_dx: the diagnoses. approach: incision, position, side, ports, access. findings: what was seen or found. steps: what was done in the operation (dissection, clipping, critical view of safety achieved, haemostasis, washing). extra: an extra procedure and why. specimens: tissue removed or sent. implants: implants, prostheses, cement, sizes. closure: sutures, layers closed, counts, dressings. drains: a drain, tube or pack left in, with its site and size. blood: blood loss, blood and fluids given. complications: complications. prophylaxis: antibiotic, tranexamic acid, thromboprophylaxis. postop: orders and instructions for after the operation.",
+  "What each section holds: procedure: the operation done. team: surgeon, assistant, anaesthetist, anaesthesia type. times: clock times of day only (in theatre, incision, closure); a duration (tourniquet time, operating time in minutes) goes to the section of the thing timed (tourniquet time: steps). preop_dx and postop_dx: the diagnoses. approach: incision, position, side, ports, access. findings: what was seen or found. steps: what was done in the operation (dissection, clipping, critical view of safety achieved, haemostasis, washing). extra: an extra procedure and why. specimens: tissue removed or sent. implants: implants, prostheses, cement, sizes. closure: sutures, layers closed, counts, dressings. drains: a drain, tube or pack left in, with its site and size. blood: blood loss, blood and fluids given. complications: complications. prophylaxis: antibiotic, tranexamic acid, thromboprophylaxis. postop: orders and instructions for after the operation.",
   "Each fact's text is made only of the surgeon's own words: copy them with every detail (each number, size, side, name and unit), trim the lead-in and any label (\"Findings:\"), do not reword, do not add a word or a fact that was not said, do not use the note's existing lines as a source.",
   "A dictation may also hold a question (\"Haemostasis achieved. What was the blood loss?\"): put the facts in facts and the question, in the surgeon's words, in question. Without a question leave question out.",
-  "A correction carries a word such as actually, correction, sorry, I meant, make that, or says not X but Y or not 14. The fact then has mode replace and corrects: the id of the note line it corrects, taken from the lines given with their ids (leave corrects out when no line fits). Its text states the corrected fact in the surgeon's own words only, without the old value (\"16 French drain\" for \"the drain is 16 French not 14\"); a bare figure stays bare (\"400\").",
-  "section is one of the keys given. mode replace only when the fact corrects or restates a value the note already holds for that section (a blood-loss figure, a single value such as the procedure, a diagnosis or a time, or a plain \"None.\" or \"No drain.\" line); otherwise add.",
+  "A correction opens with a word such as actually, correction, sorry, I meant, make that, or says not X but Y or not 14. The fact then has mode replace and corrects: the id of the note line it corrects, taken from the lines given with their ids (leave corrects out when no line fits). Its text states the corrected fact in the surgeon's own words only, without the old value (\"16 French drain\" for \"the drain is 16 French not 14\"); a bare figure stays bare (\"400\").",
+  "section is one of the keys given. mode replace only when the fact corrects or restates a value the note already holds for that section (a blood-loss figure, a single value such as the procedure, a diagnosis or a time, a plain \"None.\" or \"No drain.\" line, or a line of the same kind as one the section holds: \"the drain is 16 French\" after \"a 14 French drain placed\"); then give corrects, the id of that line. Otherwise add.",
   "Section postop holds only orders and instructions for after the operation (\"antibiotics for three days\", \"nil by mouth\"). What was done by the end of the operation (extubated, woken, shifted, counts correct, dressing applied) is a step or a closure fact, not postop.",
   "A reply to a question the agent has just asked (given as \"asked\") is for that section when it states something that fits it, including \"none\".",
   "Replies may be in English, Hindi or mixed; keep the words as said. Write the JSON once, with no remark before or after it.",
@@ -184,7 +210,9 @@ export function parseSort(raw: string, utterance: string): Sorted | null {
       rejected.push(text);
       continue;
     }
-    facts.push({ text: tidyFact(text), section: row.section as V2Key, mode: row.mode === "replace" ? "replace" : "add", ...(typeof row.corrects === "string" && /^n\d{1,6}$/.test(row.corrects) ? { corrects: row.corrects } : {}) });
+    // A duration (tourniquet time, minutes of operating) is not a clock time: it goes to the section of the thing timed, never to Times (Y7).
+    const section = row.section === "times" && /\b\d+(?:\.\d+)?\s*(?:min(?:ute)?s?|hours?|hrs?)\b/i.test(text) && !/\b\d{1,2}[:.]\d{2}\b/.test(text) ? "steps" : row.section;
+    facts.push({ text: tidyFact(text), section: section as V2Key, mode: row.mode === "replace" ? "replace" : "add", ...(typeof row.corrects === "string" && /^n\d{1,6}$/.test(row.corrects) ? { corrects: row.corrects } : {}) });
   }
   const said = typeof value.question === "string" ? value.question.replace(/\s+/g, " ").trim().slice(0, 300) : "";
   const question = said || (value.kind === "question" ? utterance.replace(/\s+/g, " ").trim().slice(0, 300) : "");
@@ -222,12 +250,36 @@ export function clausesFor(utterance: string, rejected: string[]): string {
   return [...keep].join(" ").trim() || utterance.trim();
 }
 
-/** The blood-loss "correction" words (spec 3): a second figure with one of them replaces the first; without, it becomes a pick. */
-export const CORRECTION = /\b(?:correction|actually|sorry|i meant|make that|rather|no wait)\b|\bnot\s+\d|\bnot\s+[\w\s.-]{1,30}?\s+but\b/i;
+/** A correction word at the start of a clause: "actually", "correction", "sorry" (not "sorry for the delay"), "no wait", "I meant", "make that". */
+const LEAD = /^(?:actually|correction|sorry(?!\s+(?:for|about|to|i)\b)|no wait|i meant|make that)\b/i;
+
+/** The words of a text that count as content for a correction check (figures and words of three letters or more). */
+const keyWords = (text: string) => (plain(text).match(/[a-z0-9]+/g) ?? []).filter((word) => /^\d+$/.test(word) || (word.length >= 3 && !STOPWORDS.has(word)));
+
+/**
+ * Whether an utterance corrects what the note holds (Y3). A correction word counts only at the start of a clause: the first two words of the utterance, or after a comma or full stop.
+ * Or the utterance says "not <old> but <new>", or "<new>, not <old>" / "<new> not <figure>", where <old> is a figure or word `held` (the lines the note holds in that section) already holds.
+ */
+export function isCorrection(utterance: string, held = ""): boolean {
+  const clauses = utterance.split(/[,.;!?]+\s*/).map((part) => part.trim()).filter(Boolean);
+  for (const [index, clause] of clauses.entries()) {
+    if (LEAD.test(clause)) return true;
+    // The first clause may open with one little word ("so sorry, ...", "okay actually ...").
+    if (index === 0 && LEAD.test(clause.replace(/^\S+\s+/, ""))) return true;
+  }
+  const heldWords = new Set(keyWords(held));
+  const holds = (old: string) => keyWords(old).some((word) => heldWords.has(word));
+  const butForm = /\bnot\s+(.{1,40}?)\s+but\b/i.exec(utterance);
+  if (butForm && holds(butForm[1])) return true;
+  const figure = /\bnot\s+(?:an?\s+|the\s+)?(\d+(?:\.\d+)?)/i.exec(utterance);
+  if (figure && holds(figure[1])) return true;
+  const comma = /,\s*not\s+(?:an?\s+|the\s+)?([^,.;!?]{1,40})/i.exec(utterance);
+  return Boolean(comma && holds(comma[1]));
+}
 
 /** "Actually 400." and the like: a correction that is a bare figure, with a unit or none. */
 export function bareFigureCorrection(text: string): { n: number; unit: string | null } | null {
-  const hit = /^\s*(?:actually|correction|sorry|i meant|make that|rather|no wait)\b[\s,.:;-]*(?:it\s+(?:was|is)\s+|that\s+(?:was|is)\s+|(?:the\s+)?(?:blood\s+loss|figure|ebl)\s+(?:was|is)\s+)?(\d+(?:\.\d+)?)\s*(ml|mls|millilit(?:re|er)s?|cc|l|litres?|liters?)?\s*[.!]?\s*$/i.exec(text);
+  const hit = /^\s*(?:actually|correction|sorry|i meant|make that|no wait)\b[\s,.:;-]*(?:it\s+(?:was|is)\s+|that\s+(?:was|is)\s+|(?:the\s+)?(?:blood\s+loss|figure|ebl)\s+(?:was|is)\s+)?(\d+(?:\.\d+)?)\s*(ml|mls|millilit(?:re|er)s?|cc|l|litres?|liters?)?\s*[.!]?\s*$/i.exec(text);
   return hit ? { n: Number(hit[1]), unit: hit[2]?.toLowerCase() ?? null } : null;
 }
 

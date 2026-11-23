@@ -4,8 +4,10 @@ import type { WorkingNote } from "@/lib/op-note/working";
 import { V2_SECTIONS, sectionOf, slotForSection, type V2Key } from "@/lib/op-note/sections";
 import type { HistoryAnswer } from "@/lib/case-history/ask";
 import { isAcknowledgement, isFiller, keepUnplaced } from "./extras";
-import { MISSING_ASK, SORT_SYSTEM, bareFigureCorrection, clausesFor, commandOf, isBareNone, parseSort, plain, sortPrompt, type Command, type Fact } from "./sort";
-import { applyUndo, diffUndo, placeFacts, pushUndo, resolvePick, undoWords, type Undo } from "./place";
+import { MISSING_ASK, QUESTION_SECTIONS, SORT_SYSTEM, bareFigureCorrection, clausesFor, commandOf, isBareNone, isQuestionOnly, parseSort, plain, sortPrompt, type Command, type Fact } from "./sort";
+import { wordsToDigits } from "./numwords";
+import { parseEblMl } from "@/lib/risk";
+import { applyUndo, diffUndo, placeFacts, pushUndo, resolvePick, undoWords, type CaseFigure, type Undo } from "./place";
 import { unresolvedConflicts } from "@/lib/note-agent";
 import type { SessionExtra } from "./session";
 
@@ -74,8 +76,30 @@ function askNext(sheet: BeatSheet, state: NoteAgentState, extra: SessionExtra, w
 const join = (...parts: (string | null | undefined)[]) => parts.filter(Boolean).join(" ");
 
 type Answer = { say: string; answer?: { text: string; cites: string[] }; failed?: boolean };
+
+const MARK_NAME: Record<string, string> = { "SURGEON": "Surgeon note", "OT NOTE": "Hospital OT note", "HEARD": "Heard in the room", "RECORD": "Record", "PAC": "PAC", "BOOKING": "Booking", "ROOM CLOCK": "Room clock", "MONITOR": "Monitor", "FILM": "Film" };
+
+/** A question that names sections the note holds lines for (blood loss, anaesthetist, drain, ...): answered by code, from those lines with their sources. No model call. Null when it names none, or one of them is empty. */
+function sectionAnswer(working: WorkingNote | null, question: string): Answer | null {
+  if (!working) return null;
+  const said = ` ${plain(question)} `;
+  const keys = [...new Set(QUESTION_SECTIONS.filter(([pattern]) => pattern.test(said)).map(([, key]) => key))];
+  if (!keys.length) return null;
+  const parts: string[] = [];
+  for (const key of keys) {
+    const section = working.sections.find((item) => item.key === key);
+    const lines = section?.lines.filter((line) => !line.notRecorded) ?? [];
+    if (!section || !lines.length) return null;
+    parts.push(`${section.title}: ${lines.map((line) => `${line.text.replace(/[.\s]+$/, "")}${MARK_NAME[line.source] ? ` (${MARK_NAME[line.source]})` : ""}`).join("; ")}.`);
+  }
+  const say = parts.join(" ");
+  return { say, answer: { text: say, cites: keys.map(titleOf) } };
+}
+
 /** A question answered from the note's lines and the case record the note draws on. The "not found" reply is said only when both were searched. */
 async function answer(deps: Deps, working: WorkingNote | null, question: string): Promise<Answer> {
+  const byCode = sectionAnswer(working, question);
+  if (byCode) return byCode;
   const lines = (working?.sections ?? []).flatMap((section) => realLines(working!, section.key as V2Key).map((line) => ({ title: section.title, text: `${section.title}: ${line}` })));
   const record = deps.records ? await deps.records().catch(() => []) : [];
   const sources = [...lines.map((line) => line.text), ...record.map((line) => `Record: ${line}`)].map((line, index) => ({ n: index + 1, text: line }));
@@ -89,19 +113,28 @@ async function answer(deps: Deps, working: WorkingNote | null, question: string)
   return { say: "I could not answer that just now.", failed: true };
 }
 
-/** Two figures wait for a pick: the agent asks which is right. */
-function pickWords(state: NoteAgentState): string | null {
+/** Figures wait for a pick: the agent lists every one once and asks which is right. */
+export function pickWords(state: NoteAgentState): string | null {
   const open = unresolvedConflicts(state).find((entry) => entry.slot === "blood_loss");
   if (!open) return null;
-  const figure = (line: { value?: string; text: string }) => line.value ?? line.text;
+  // A surgeon line keeps the unit as said ("1.2 litres"); the others read as their value.
+  const figure = (line: { value?: string; text: string; source?: string }) => {
+    const litres = line.source === "surgeon" ? /(\d+(?:\.\d+)?)\s*(?:litres?|liters?|l)\b/i.exec(line.text) : null;
+    return litres ? `${litres[1]} ${Number(litres[1]) === 1 ? "litre" : "litres"}` : line.value ?? line.text;
+  };
+  const figures = [...new Set(open.options.map((option) => figure(option.line)))];
   const hospital = open.options.find((option) => option.line.source === "ot_note");
-  const other = open.options.find((option) => option !== hospital);
-  if (hospital && other) return `The hospital note says ${figure(hospital.line)}. Which is right?`;
-  return `There are two figures, ${open.options.map((option) => figure(option.line)).join(" and ")}. Which is right?`;
+  if (hospital && open.options.length === 2) return `The hospital note says ${figure(hospital.line)}. Which is right?`;
+  const count = ["zero", "one", "two", "three", "four", "five", "six"][figures.length] ?? String(figures.length);
+  const list = figures.length > 1 ? `${figures.slice(0, -1).join(", ")} and ${figures.at(-1)}` : figures[0];
+  return `There are ${count} figures: ${list}. Which is right?`;
 }
 
 export async function agentReply(deps: Deps): Promise<Result> {
-  const { sheet, text } = deps;
+  const { sheet } = deps;
+  // Numbers said in words are read as digits before anything else looks at the utterance (Y1); Not placed keeps the surgeon's own words.
+  const raw = deps.text;
+  const text = wordsToDigits(raw);
   const base = deps.state;
   let state = base;
   let extra = deps.extra;
@@ -113,7 +146,7 @@ export async function agentReply(deps: Deps): Promise<Result> {
   const allowsNone = Boolean(waiting && V2_SECTIONS.find((section) => section.key === waiting)?.noneAllowed);
   const bareNone = Boolean(waiting && allowsNone && isBareNone(text));
   if (!bareNone && (isFiller(text) || isAcknowledgement(text)) && !(waiting && isBareNone(text))) return nothing("filler");
-  if (waiting && !allowsNone && isBareNone(text)) return nothing("filler", `${titleOf(waiting)} needs words. Say what it was, or say skip.`);
+  if (waiting && !allowsNone && isBareNone(text)) return nothing("filler", `${titleOf(waiting)}: please say what it was, or say skip.`);
   if (waiting && /^(?:skip|skip it|skip this|next|pass|leave it)$/.test(plain(text))) {
     extra = { ...extra, passed: [...new Set([...(extra.passed ?? []), waiting])] };
     const working = await deps.working(state);
@@ -124,6 +157,7 @@ export async function agentReply(deps: Deps): Promise<Result> {
 
   // A blood-loss pick is open and the reply names one figure ("300", "mine", "the hospital's"): by code, no model.
   const picked = resolvePick(sheet, state, text);
+  if (picked?.repeat) return { kind: "command", state, extra, say: join("That is not one of the figures.", pickWords(state)), changed: false, write: false };
   if (picked) return { kind: "command", state: picked.state, extra, say: picked.say, changed: true, write: true };
 
   // b. A command, by code.
@@ -168,6 +202,14 @@ export async function agentReply(deps: Deps): Promise<Result> {
     }
   }
 
+  // A question asked on its own: answered, never filed. When no answer can be had in time, the words are kept under Not placed (nothing said leaves no trace).
+  const asked_ = (verdict: Answer): Result => {
+    if (!verdict.failed) return { kind: "question", state, extra, say: verdict.say, changed: false, write: false, ...(verdict.answer ? { answer: verdict.answer } : {}) };
+    const kept = keepUnplaced(state, raw);
+    const entry = diffUndo(base, kept);
+    return { kind: "unplaced", state: kept, extra: entry ? { ...extra, undo: pushUndo(extra.undo, entry) } : extra, say: "I could not answer that just now. Kept under Not placed.", changed: entry !== null, write: true, why: "no answer", speak: true };
+  };
+
   // c. One model call for everything else.
   const asked = waiting;
   let facts: Fact[] = [];
@@ -190,6 +232,10 @@ export async function agentReply(deps: Deps): Promise<Result> {
     facts = [{ text: unit ? `Blood loss ${bare.n} ${unit}.` : `${bare.n}.`, section: "blood", mode: "replace", corrects: lastBlood.id }];
   } else {
     const working = await deps.working(state);
+    // A line that is only a question skips the sort: it is answered at once (from the note's lines when it names a section, else by the model with what is left of the reply's time).
+    if (deps.modelOn !== false && !asked && isQuestionOnly(text)) {
+      return asked_(await answer(deps, working, text));
+    }
     const lines: Partial<Record<V2Key, { id: string; text: string }[]>> = {};
     for (const section of working?.sections ?? []) lines[section.key as V2Key] = idLines(working!, section.key as V2Key);
     const prompt = sortPrompt(text, lines, asked);
@@ -203,8 +249,7 @@ export async function agentReply(deps: Deps): Promise<Result> {
     }
     // A question asked on its own, or with no fact beside it: answered from the note and the record, never filed.
     if (sorted?.kind === "question" || (sorted?.kind === "dictation" && !sorted.facts.length && sorted.question)) {
-      const verdict = await answer(deps, working, text);
-      return { kind: "question", state, extra, say: verdict.say, changed: false, write: false, ...(verdict.answer ? { answer: verdict.answer } : {}) };
+      return asked_(await answer(deps, working, text));
     }
     if (sorted?.kind === "dictation" && sorted.facts.length) {
       kind = "dictation";
@@ -223,7 +268,14 @@ export async function agentReply(deps: Deps): Promise<Result> {
   let say: string | null = null;
   let answered: { text: string; cites: string[] } | undefined;
   if (kind === "dictation") {
-    const placed = placeFacts(sheet, state, facts, text, recent);
+    // A blood figure the case holds that the store does not (the hospital OT note's, the room's) is another source for a figure dictated now (Y4).
+    let caseFigure: CaseFigure | null = null;
+    if (facts.some((fact) => fact.section === "blood")) {
+      const held = (await deps.working(state))?.sections.find((section) => section.key === "blood")?.lines.find((line) => line.origin === "case" && !line.notRecorded && /blood loss|ebl/i.test(line.text) && parseEblMl(line.text) !== null);
+      const ml = held ? parseEblMl(held.text) : null;
+      if (held && ml !== null) caseFigure = { text: `${held.text.replace(/[.\s]+$/, "")}.`, ml, source: held.source === "HEARD" ? "heard" : held.source === "MONITOR" ? "monitor" : "ot_note" };
+    }
+    const placed = placeFacts(sheet, state, facts, text, recent, caseFigure, asked === "blood");
     state = placed.state;
     ids = placed.ids;
     sections = placed.sections;
@@ -243,7 +295,7 @@ export async function agentReply(deps: Deps): Promise<Result> {
     }
   }
   if (kind === "other") {
-    state = keepUnplaced(state, text);
+    state = keepUnplaced(state, raw);
     say = why === "no verdict" && deps.modelOn !== false ? "The assistant is slow. Kept under Not placed." : "Kept under Not placed.";
   }
 
