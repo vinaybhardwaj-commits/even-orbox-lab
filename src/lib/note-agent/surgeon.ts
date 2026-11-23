@@ -2,6 +2,7 @@ import type { BeatSheet, BeatSlot, NoteAgentState } from "@/lib/note-agent";
 import { GENERIC_SHEET_ID, bySlot, layoutDraft, sheetById, withIds } from "@/lib/note-agent";
 import { openProposals, resolveSheet, type Candidate, type NoteLineEx } from "@/lib/note-agent/extras";
 import type { CaseManifest } from "@/lib/case-types";
+import { tidyCase } from "@/lib/op-note/normalise";
 import { recordOfMeta, type OtNoteFacts, type PacFacts } from "@/lib/record-v2";
 
 /**
@@ -158,26 +159,30 @@ export function recordCandidates(sheet: BeatSheet, facts: SurgeonFacts): Candida
     const slot = slotOf(sheet, ask);
     if (slot && line) out.push({ id: `rec-${id}`, slot, text: line, source: "ot_note", t_rel_ms: null, cites: [] });
   };
+  // Hospital text (the OT note and the PAC) is typed in capitals and with stray spacing: it is tidied here as it is in the Case history, words unchanged.
+  const own = (value: string) => tidyCase(value);
+  const person = (value: string) => tidyCase(value, true);
   const named = facts.team.filter((member) => member.name?.trim());
   const roleName = (pattern: RegExp) => named.find((member) => pattern.test(member.role))?.name?.trim();
   const surgeon = facts.ot.surgeon ?? roleName(/^surgeon$/i);
   const assistant = facts.ot.assistants ?? roleName(/^assistant/i);
   const anaesthetist = facts.ot.anaesthetist ?? roleName(/^anaesthetist/i);
-  add("surgeon", ["surgeon"], surgeon ? sentence(surgeon) : null);
-  add("assistant", ["assistant"], assistant ? sentence(assistant) : null);
-  add("anaesthetist", ["anaesthetist"], anaesthetist ? sentence(anaesthetist) : null);
-  add("anaesthesia", ["anaesthesia", "anaesthesia_airway"], facts.pac.anaesthesia_plan ? sentence(`${upper(facts.pac.anaesthesia_plan)} planned at the PAC`) : null);
-  add("operation", ["procedure_performed"], facts.operation ? sentence(upper(facts.operation)) : null);
-  add("findings", ["findings", "exploration"], facts.ot.findings ? sentence(upper(facts.ot.findings)) : null);
-  add("steps", ["steps"], facts.ot.steps ? sentence(upper(facts.ot.steps)) : null);
-  add("implants", ["implants", "implant"], facts.ot.implants ? sentence(upper(facts.ot.implants)) : null);
-  add("specimens", ["specimens"], facts.ot.specimens ? sentence(upper(facts.ot.specimens)) : null);
-  add("drains", ["drains", "drain", "packing_drain"], facts.drain ? sentence(`Drain: ${facts.drain}`) : null);
+  add("surgeon", ["surgeon"], surgeon ? sentence(person(surgeon)) : null);
+  add("assistant", ["assistant"], assistant ? sentence(person(assistant)) : null);
+  add("anaesthetist", ["anaesthetist"], anaesthetist ? sentence(person(anaesthetist)) : null);
+  add("anaesthesia", ["anaesthesia", "anaesthesia_airway"], facts.pac.anaesthesia_plan ? sentence(`${upper(own(facts.pac.anaesthesia_plan))} planned at the PAC`) : null);
+  add("operation", ["procedure_performed"], facts.operation ? sentence(upper(own(facts.operation))) : null);
+  add("findings", ["findings", "exploration"], facts.ot.findings ? sentence(upper(own(facts.ot.findings))) : null);
+  add("steps", ["steps"], facts.ot.steps ? sentence(upper(own(facts.ot.steps))) : null);
+  add("implants", ["implants", "implant"], facts.ot.implants ? sentence(upper(own(facts.ot.implants))) : null);
+  add("specimens", ["specimens"], facts.ot.specimens ? sentence(upper(own(facts.ot.specimens))) : null);
+  // The "Drain:" label stays in the stored line: risk.ts reads a drain from a line that says "drain". The Case history card drops it under Drains.
+  add("drains", ["drains", "drain", "packing_drain"], facts.drain ? sentence(`Drain: ${own(facts.drain)}`) : null);
   add("blood_loss", ["blood_loss"], facts.eblMl != null ? `Blood loss ${mlText(facts.eblMl)}.` : null);
   add("blood_given", ["blood_given", "transfusion"], facts.rbcUnits != null ? (facts.rbcUnits === 0 ? "No blood given." : `${facts.rbcUnits} ${facts.rbcUnits === 1 ? "unit" : "units"} of red cells given.`) : facts.ot.blood_given === false ? "No blood given." : facts.ot.blood_given === true ? "Blood given." : null);
-  add("preop", ["pre_op_diagnosis", "indication_side", "indication_wound", "diagnosis"], facts.pac.diagnosis ? sentence(upper(facts.pac.diagnosis)) : null);
-  add("complications", ["complications"], facts.ot.complications ? sentence(upper(facts.ot.complications)) : null);
-  add("postop_orders", ["postop_plan"], facts.ot.post_op_orders?.length ? facts.ot.post_op_orders.map(sentence).join(" ") : null);
+  add("preop", ["pre_op_diagnosis", "indication_side", "indication_wound", "diagnosis"], facts.pac.diagnosis ? sentence(upper(own(facts.pac.diagnosis))) : null);
+  add("complications", ["complications"], facts.ot.complications ? sentence(upper(own(facts.ot.complications))) : null);
+  add("postop_orders", ["postop_plan"], facts.ot.post_op_orders?.length ? facts.ot.post_op_orders.map((order) => sentence(own(order))).join(" ") : null);
   return out;
 }
 

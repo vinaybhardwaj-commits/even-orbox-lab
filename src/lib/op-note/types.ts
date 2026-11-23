@@ -4,13 +4,15 @@
 export type NoteState = "signed" | "draft" | "ai";
 /** Where a line comes from. "" is the surgeon's own typed word: no mark. */
 export type NoteMark = "PAC" | "BOOKING" | "ROOM CLOCK" | "RECORD" | "MONITOR" | "HEARD" | "FILM" | "OT NOTE" | "SURGEON" | "";
-export type SectionKey = "procedure" | "team" | "times" | "findings" | "steps" | "film" | "room" | "blood" | "drains" | "closure" | "postop";
+export type { SectionKey, V2Key } from "./sections";
+import type { SectionKey } from "./sections";
 
 /** `t_ms`: the case time of the line (ms from the room clock t0), null when the line has no time of its own. */
 /** `refs`: ids of the time-line rows or events the line is made from; in the AI state those rows are not drawn twice. */
-export type OpLine = { text: string; source: NoteMark; t_ms: number | null; refs?: string[] };
-/** "form" and "note": a hospital note shown as written (a field of its form, or its raw text). */
-export type OpSection = { key: SectionKey | "form" | "note" | "other"; title: string; lines: OpLine[] };
+/** `notRecorded`: the line "Not recorded" that stands in a section nothing filled. */
+export type OpLine = { text: string; source: NoteMark; t_ms: number | null; refs?: string[]; notRecorded?: boolean };
+/** Every one of the 18 sections is present in every state; "other" follows them only when the hospital note has lines no field covered. */
+export type OpSection = { key: SectionKey; title: string; lines: OpLine[] };
 
 export type OpNote = {
   state: NoteState;
@@ -22,8 +24,10 @@ export type OpNote = {
   /** "11 Nov 2026 21:51": when a signed note was signed, as written. Null otherwise or when no time is held. */
   at: string | null;
   sections: OpSection[];
-  /** The sheet items no source gave. Listed in the AI state only. */
+  /** The required sections that are empty (the words the card names under "Missing before signing"), in every state. */
   notRecorded: string[];
+  /** Room speech that passed the relevance check, kept for the evidence and the chat. It is not a section of the note. */
+  room?: OpLine[];
   /** AI state: film claims that PeskaVLP rejected and the step lines left out. */
   leftOut?: number;
 };
@@ -65,33 +69,4 @@ export type OpNoteStores = {
   rawFields?: Record<string, string> | null;
   /** The demo option ?note=ai. */
   forceAi?: boolean;
-};
-
-export const SECTIONS: { key: SectionKey; title: string }[] = [
-  { key: "procedure", title: "Procedure" },
-  { key: "team", title: "Team and anaesthesia" },
-  { key: "times", title: "Times" },
-  { key: "findings", title: "Findings" },
-  { key: "steps", title: "Steps" },
-  { key: "film", title: "Steps seen on film" },
-  { key: "room", title: "Said in the room" },
-  { key: "blood", title: "Blood loss and fluids" },
-  { key: "drains", title: "Drains, specimen and counts" },
-  { key: "closure", title: "Closure" },
-  { key: "postop", title: "Post-operative orders" },
-];
-
-/** What each section is called in the line "Not recorded". */
-export const NOT_RECORDED_WORDS: Record<SectionKey, string> = {
-  procedure: "procedure",
-  team: "team and anaesthesia",
-  times: "times",
-  findings: "findings",
-  steps: "operative steps",
-  film: "steps seen on film",
-  room: "said in the room",
-  blood: "blood loss and fluids",
-  drains: "drains",
-  closure: "closure",
-  postop: "post-operative orders",
 };

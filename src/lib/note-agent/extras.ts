@@ -127,9 +127,10 @@ export function termHits(slot: BeatSlot, text: string) {
 }
 
 /** The slot a free sentence belongs to: the most listen terms, the earlier slot on a tie; null when none. */
-export function matchSlot(sheet: BeatSheet, text: string): string | null {
+export function matchSlot(sheet: BeatSheet, text: string, skip?: ReadonlySet<string>): string | null {
   let best: { id: string; hits: number } | null = null;
   for (const slot of sheet.slots) {
+    if (skip?.has(slot.id)) continue;
     const hits = termHits(slot, text);
     if (hits > (best?.hits ?? 0)) best = { id: slot.id, hits };
   }
@@ -140,14 +141,49 @@ export function matchSlot(sheet: BeatSheet, text: string): string | null {
  * The element a spoken span belongs to: its listen terms, and Blood loss only when the span is a blood-loss or haemostasis event or says
  * blood, bleeding, loss or EBL. A volume alone (a 30 mL IV order) is never blood loss. A transfusion is not blood loss either.
  */
-export function spokenSlot(sheet: BeatSheet, kind: string | undefined, text: string): string | null {
-  const slot = matchSlot(sheet, text);
+export function spokenSlot(sheet: BeatSheet, kind: string | undefined, text: string, skip?: ReadonlySet<string>): string | null {
+  const slot = matchSlot(sheet, text, skip);
   if (slot !== "blood_loss") return slot;
   const bloodKind = /blood ?loss|haemostasis|hemostasis/i.test(kind ?? "");
   const says = /\b(?:blood|bleed\w*|bled|loss|ebl)\b/i.test(text);
   if (/transfus|\bprbc\b|\bprpc\b|units? of blood|bags? of blood/i.test(text) && sheet.slots.some((item) => item.id === "transfusion")) return "transfusion";
   return bloodKind || says ? slot : null;
 }
+
+/**
+ * The team slots. Words spoken in the room never place into them: the surgeon, the assistant and the anaesthetist come from the record,
+ * the booking and meta.team only (a listen term such as "incision" or "count" also matched a person word and sent operative events to Team).
+ */
+export const TEAM_SLOTS: ReadonlySet<string> = new Set(["surgeon_assistants", "surgeon", "assistant", "anaesthetist"]);
+
+// ---- The relevance check for room speech (spec 3): a short statement of fact, not chat, a question, an order or a plan ------------------------------------
+
+/** The longest line the note takes from speech, after trimming to the sentence that carries the fact. */
+export const MAX_FACT = 200;
+const SPEECH_LEAD = /^(?:(?:okay|ok|so|well|right|alright|yes|yeah|and|now|then|um+|uh+|er+m?|hmm+)[\s,.;:!-]+)+/i;
+const QUESTION_START = /^(?:what|who|when|where|why|how|is|are|was|were|do|does|did|can|could|shall|should|will|would|have|has)\b/i;
+const REQUEST_START = /^(?:please|can you|could you|let['\u2019]?s|give me|pass|take|keep|hold|start|stop|call|bring|put)\b/i;
+const PLAN = /\b(?:will|going to|shall|we['\u2019]ll|i['\u2019]ll|later|tomorrow)\b/i;
+
+/** The first sentence of the text that carries one of the slot's listen terms (the first sentence when the slot is unknown or none carries one). */
+function factSentence(text: string, slot?: BeatSlot | null): string {
+  const clean = text.replace(/\s+/g, " ").trim();
+  const parts = clean.split(/(?<=[.!?])\s+/).filter(Boolean);
+  if (parts.length <= 1) return clean;
+  return (slot && parts.find((part) => termHits(slot, part) > 0)) || parts[0];
+}
+
+/** The fact a line of speech states for the slot, trimmed to one sentence, or null when the line is a question, a request or order, a plan, or too long. */
+export function factOf(text: string, slot?: BeatSlot | null): string | null {
+  const fact = factSentence(text, slot);
+  const bare = fact.replace(SPEECH_LEAD, "").trim();
+  if (!bare || fact.length > MAX_FACT) return null;
+  if (/\?[\s"')\]]*$/.test(fact) || QUESTION_START.test(bare) || REQUEST_START.test(bare) || PLAN.test(bare)) return null;
+  return fact;
+}
+
+/** True when the line states a fact the note can take: short, one sentence of fact, not a question, an order or a plan. */
+export const isNoteFact = (text: string, slot?: BeatSlot | null): boolean => factOf(text, slot) !== null;
 
 const MONITOR_EVENT_KINDS = new Set(["physio", "alarm"]);
 const sentenceCase = (text: string) => text.trim().replace(/\s+/g, " ").replace(/^./, (c) => c.toUpperCase());
@@ -199,12 +235,12 @@ export function buildCandidates(
   if (!(seed && seed.sheet === sheet.id)) {
     const spans = (events ?? []).filter((event) => event.lines?.length && !MONITOR_EVENT_KINDS.has(event.kind) && event.kind !== "process" && event.label?.trim());
     for (const event of spans) {
-      const text = sentenceCase(event.label);
-      const slot = spokenSlot(sheet, event.kind, text);
+      const slot = spokenSlot(sheet, event.kind, sentenceCase(event.label), TEAM_SLOTS);
       const lines = event.lines as string[];
+      const text = slot ? factOf(sentenceCase(event.label), sheet.slots.find((item) => item.id === slot)) : null;
       // A slot the record's own facts already fill (the procedure, the team) is not offered a spoken sentence as well.
-      if (!slot || text.split(/\s+/).length < 4 || out.some((item) => item.slot === slot && item.source === "ot_note")) continue;
-      const longer = spans.some((other) => other !== event && other.lines!.length > lines.length && lines.every((id) => other.lines!.includes(id)) && spokenSlot(sheet, other.kind, sentenceCase(other.label)) === slot);
+      if (!slot || !text || text.split(/\s+/).length < 4 || out.some((item) => item.slot === slot && item.source === "ot_note")) continue;
+      const longer = spans.some((other) => other !== event && other.lines!.length > lines.length && lines.every((id) => other.lines!.includes(id)) && spokenSlot(sheet, other.kind, sentenceCase(other.label), TEAM_SLOTS) === slot);
       if (longer) continue;
       lines.forEach((id) => citedLines.add(id));
       out.push({ id: `v${event.id}`, slot, text, source: "heard", t_rel_ms: event.t_start, cite: lines[0], cites: [event.id, ...lines] });
@@ -214,15 +250,18 @@ export function buildCandidates(
     if (!isClinical(line) || citedLines.has(line.id)) continue;
     // Only a line with an English rendering (or one spoken in English) can be a sentence of the note.
     if (!hasEnglish(line) && line.lang !== "en") continue;
-    const text = sentenceCase(withoutProfanity(englishText(line)));
-    if (text.split(/\s+/).length < 4 || !/[a-z]/i.test(text) || isFiller(text)) continue;
-    out.push({ id: `l${line.id}`, slot: matchSlot(sheet, text), text, source: "heard", t_rel_ms: line.t_rel_ms, cite: line.id, cites: [line.id], role: line.role });
+    const whole = sentenceCase(withoutProfanity(englishText(line)));
+    if (whole.split(/\s+/).length < 4 || !/[a-z]/i.test(whole) || isFiller(whole)) continue;
+    const slot = matchSlot(sheet, whole, TEAM_SLOTS);
+    const text = factOf(whole, slot ? sheet.slots.find((item) => item.id === slot) : null);
+    if (!text || text.split(/\s+/).length < 4) continue;
+    out.push({ id: `l${line.id}`, slot, text, source: "heard", t_rel_ms: line.t_rel_ms, cite: line.id, cites: [line.id], role: line.role });
   }
   for (const event of events ?? []) {
     if (!MONITOR_EVENT_KINDS.has(event.kind) || !event.note?.trim() || seededTimes.has(event.t_start)) continue;
-    const text = sentenceCase(event.note);
-    const slot = matchSlot(sheet, text);
-    if (!slot) continue;
+    const slot = matchSlot(sheet, sentenceCase(event.note), TEAM_SLOTS);
+    const text = slot ? factOf(sentenceCase(event.note), sheet.slots.find((item) => item.id === slot)) : null;
+    if (!slot || !text) continue;
     out.push({ id: `e${event.id}`, slot, text, source: "monitor", t_rel_ms: event.t_start, cites: [event.id] });
   }
   // Complications are offered only from the Hospital OT note and from a room line: monitor alarms and events never fill them.
@@ -380,7 +419,10 @@ export function isAcknowledgement(text: string): boolean {
 /** Dictated words that fit no section, kept in Not placed with an id of their own (the same counter as the sentences). */
 export function keepUnplaced(state: NoteAgentState, text: string): NoteAgentState {
   if (isFiller(text)) return state;
-  const clean = sentenceCase(withoutProfanity(text)).slice(0, MAX_LINE);
+  // A question, an order, a plan or a long run of words is not a fact for the note: it is not kept (Not placed shows facts).
+  const fact = factOf(withoutProfanity(text));
+  if (!fact) return state;
+  const clean = sentenceCase(fact).slice(0, MAX_LINE);
   const list = state.unplaced ?? [];
   if (!clean || list.length >= 40 || list.some((item) => item.text === clean)) return state;
   const number = state.nextLineId ?? 1;

@@ -7,6 +7,7 @@ import { roomClock } from "@/lib/milestones";
 import { afterTheatreMs } from "@/lib/record-v2";
 import { recordDrain, recordRbc, type SavedNote } from "@/lib/risk";
 import { recordV2 } from "@/lib/record-v2";
+import { tidyCase } from "./normalise";
 import type { NoteMark, OpLine, SectionKey } from "./types";
 
 // The fields code fills: the same function builds them for the AI draft and for the lines every state takes from the room and the facts
@@ -48,6 +49,8 @@ export function withoutNote(pack: CasePack): CasePack {
   return { ...pack, meta, noteSeed };
 }
 
+/** The rows of the Handover given-column that are blood loss or blood given. */
+const BLOOD_ROWS = new Set(["blood-loss", "blood", "plasma", "platelets"]);
 const NOT_AN_OPERATION = /monitor export|physio|not in this (?:pack|record)/i;
 
 export function hardSections(full: CasePack, context: HardContext = {}): Hard {
@@ -71,7 +74,8 @@ export function hardSections(full: CasePack, context: HardContext = {}): Hard {
   const people = (pack.meta.team ?? []).filter((member) => member.name?.trim()).map((member) => `${member.role} ${member.name}`.trim());
   if (people.length) team.push({ text: `Team: ${people.join(", ")}`, source: "BOOKING", t_ms: null });
   for (const item of items.filter((entry) => entry.group === "technique")) team.push({ text: headOf(item), source: SOURCE_MARK[item.source], t_ms: item.t_rel_ms, refs: eventRefs(item) });
-  const pacParts = [pac?.anaesthesia_plan ? `anaesthesia plan: ${pac.anaesthesia_plan.replace(/\s*\n+\s*/g, "; ")}` : "", pac?.airway ? `airway assessment: ${pac.airway}` : "", pac?.asa != null ? `ASA ${pac.asa}` : ""].filter(Boolean);
+  // The PAC is hospital text: tidied for case and spacing, words unchanged.
+  const pacParts = [pac?.anaesthesia_plan ? `anaesthesia plan: ${tidyCase(pac.anaesthesia_plan.replace(/\s*\n+\s*/g, "; "))}` : "", pac?.airway ? `airway assessment: ${tidyCase(pac.airway)}` : "", pac?.asa != null ? `ASA ${pac.asa}` : ""].filter(Boolean);
   if (pacParts.length) team.push({ text: cap(pacParts.join("; ")), source: "PAC", t_ms: null, refs: ["pac-main", "pac-airway"] });
   else if (facts.z2.asa) team.push({ text: facts.z2.asa, source: "RECORD", t_ms: null, refs: ["pac-main"] });
   // An airway event said in the room as "oxygen by mask" is speech to the patient or a request: it is not drawn.
@@ -101,7 +105,7 @@ export function hardSections(full: CasePack, context: HardContext = {}): Hard {
   }
   if (times.length) out.times = times;
 
-  // ---- Blood loss and fluids: the Handover facts without the hospital note; each line carries the true source -------
+  // ---- Blood loss and blood given: the Handover facts without the hospital note; each line carries the true source -------
   const blood: OpLine[] = [];
   const { inputs } = inputsAt(pack, now, { saved: null, cvp: context.cvp });
   const before = inputsAt(full, now, { saved: null, cvp: context.cvp }).inputs;
@@ -109,8 +113,10 @@ export function hardSections(full: CasePack, context: HardContext = {}): Hard {
   const rbc = recordRbc(pack);
   const groupMark = (group: string) => { const mine = items.filter((item) => item.group === group); return mine.length ? markOf(mine) : "RECORD"; };
   for (const row of givenAt(pack, facts, now).rows) {
+    // Fluids, urine and vasopressors are not lines of the operative note (v2): only blood loss and blood given stay in this section.
+    if (!BLOOD_ROWS.has(row.id)) continue;
     if (row.id === "blood-loss") { if (eblMark) blood.push({ text: `${row.label} ${row.value}`, source: eblMark, t_ms: null, refs: before.ebl?.source === inputs.ebl?.source ? ["ebl"] : [] }); continue; }
-    const mark: NoteMark = row.id === "blood" ? (rbc ? "PAC" : "HEARD") : row.id === "crystalloid" || row.id === "colloid" ? groupMark("fluid") : row.id === "urine" ? groupMark("loss") : row.id === "vasopressor" ? groupMark("drug") : row.id === "plasma" || row.id === "platelets" ? groupMark("blood") : "RECORD";
+    const mark: NoteMark = row.id === "blood" ? (rbc ? "PAC" : "HEARD") : groupMark("blood");
     blood.push({ text: `${row.label} ${row.value}`, source: mark, t_ms: null, refs: row.id === "blood" && !recordRbc(full) === !rbc ? ["rbc"] : [] });
   }
   if (blood.length) out.blood = blood;
@@ -119,22 +125,6 @@ export function hardSections(full: CasePack, context: HardContext = {}): Hard {
   const drain = recordDrain(pack) ?? held(pack.meta.drain);
   if (drain) out.drains = [{ text: `Drain: ${drain}`, source: "RECORD", t_ms: null, refs: recordDrain(full) === recordDrain(pack) ? ["drain"] : [] }];
   return out;
-}
-
-/** The sheet items of the AI draft that nothing gave. Specimen and counts have no source in a pack. `lines` are the sections as drawn. */
-export function notRecordedOf(sections: Partial<Record<SectionKey, OpLine[]>>): string[] {
-  const none: string[] = [];
-  if (!sections.procedure?.length) none.push("procedure");
-  if (!sections.team?.some((line) => line.source === "BOOKING")) none.push("team");
-  if (!sections.findings?.length) none.push("findings");
-  if (!sections.film?.length) none.push("operative steps");
-  if (!sections.drains?.length) none.push("drains");
-  if (!sections.blood?.some((line) => /^Blood loss/.test(line.text))) none.push("blood loss");
-  if (!sections.blood?.some((line) => /^Red cells/.test(line.text))) none.push("red cells");
-  none.push("specimen", "counts");
-  if (!sections.closure?.length) none.push("closure");
-  if (!sections.postop?.length) none.push("post-operative orders");
-  return none;
 }
 
 /** Drugs heard in the room as room lines: "Report: fentanyl 100", the time of the speech, the words as said, a unit only if said. They come first in the choice of room lines. */

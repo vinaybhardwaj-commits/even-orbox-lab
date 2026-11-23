@@ -1,31 +1,42 @@
 import type { CasePack } from "@/lib/case-types";
 import { calm, nameCase } from "@/lib/case-history/calm";
+import { isNoteFact } from "@/lib/note-agent/extras";
 import { recordV2 } from "@/lib/record-v2";
 import type { SavedNote } from "@/lib/risk";
-import { hardSections, heardDrugLines, notRecordedOf, type Hard } from "./hard";
-import { SECTIONS, type NoteMark, type NoteState, type OpLine, type OpNote, type OpNoteStores, type OpSection, type SectionKey, type SurgeonStore } from "./types";
+import { hardSections, heardDrugLines, type Hard } from "./hard";
+import { tidyHospital, tidySpacing, withoutOwnLabel } from "./normalise";
+import { HARD_TO_V2, MISSING_WORD, OTHER_SECTION, V2_SECTIONS, sectionOf, type SectionKey, type V2Key } from "./sections";
+import type { NoteMark, OpLine, OpNote, OpNoteStores, OpSection, SurgeonStore } from "./types";
 
 /**
  * The one source of the operative note: the Case history card and the chat both read this.
  * Order of sources: (1) a note signed in our Surgeon note; (2) the hospital's OT note held in the pack record, shown as the surgeon's note;
  * (3) the unsigned draft in the Surgeon note store; (4) the AI draft. `stores.forceAi` (the page option ?note=ai) takes the fourth for any case.
- * Times come from the room clock and blood loss, red cells and fluids from the Handover facts in every state: no note is a source of them.
+ * Times come from the room clock and blood loss and red cells from the Handover facts in the AI draft: no note is a source of them there.
+ * Every state is laid out on the 18 sections of sections.ts, in that order; a section nothing filled holds one line "Not recorded" (V's ruling D3).
  */
 
-/** The Surgeon note slots of every sheet, and the section of this note each belongs to. A slot not named here is a step. */
-const SLOT_SECTION: Record<string, SectionKey> = {
-  procedure_performed: "procedure", pre_op_diagnosis: "procedure", indication_side: "procedure", indication_wound: "procedure", elective_emergency: "procedure", diagnosis: "procedure",
-  surgeon_assistants: "team", surgeon: "team", assistant: "team", anaesthetist: "team", anaesthesia: "team", anaesthesia_airway: "team", antibiotic: "team", antibiotic_prophylaxis: "team", antibiotic_txa: "team",
-  operation_times: "times",
-  findings: "findings", exploration: "findings", adhesions: "findings", complications: "findings", postop_diagnosis: "findings",
-  blood_loss: "blood", transfusion: "blood", blood_given: "blood",
-  drain: "drains", drains: "drains", packing_drain: "drains", specimens: "drains", counts: "drains",
-  close: "closure", closure: "closure", skin_closure: "closure", dressing: "closure",
-  postop: "postop", postop_plan: "postop",
-};
 const SEED_MARK: Record<string, NoteMark> = { surgeon: "SURGEON", ot_note: "OT NOTE", heard: "HEARD", film: "FILM", monitor: "MONITOR" };
+const PERSON_SLOTS = new Set(["surgeon", "assistant", "anaesthetist"]);
 
-const sectionsOf = (lines: Partial<Record<SectionKey, OpLine[]>>): OpSection[] => SECTIONS.map(({ key, title }) => ({ key, title, lines: lines[key] ?? [] })).filter((section) => section.lines.length > 0);
+type Lines = Partial<Record<SectionKey, OpLine[]>>;
+/** The lines of a state by section, and the two facts the section lists cannot say alone: a surgeon is named, a blood loss is stated. */
+type Built = { lines: Lines; surgeon: boolean; bloodLoss: boolean };
+
+const notRecordedLine = (): OpLine => ({ text: "Not recorded", source: "", t_ms: null, notRecorded: true });
+const push = (lines: Lines, key: SectionKey, line: OpLine) => { (lines[key] ??= []).push(line); };
+
+/** The 18 sections in order, each with its lines or the line "Not recorded"; the signature line as given; "other" last when it has lines. */
+function layout(built: Built, signature: OpLine): { sections: OpSection[]; missing: string[] } {
+  const sections: OpSection[] = V2_SECTIONS.map(({ key, title }) => {
+    const list = key === "signature" ? [signature] : built.lines[key] ?? [];
+    return { key, title, lines: list.length ? list : [notRecordedLine()] };
+  });
+  if (built.lines.other?.length) sections.push({ key: OTHER_SECTION.key, title: OTHER_SECTION.title, lines: built.lines.other });
+  const empty = (key: V2Key) => (key === "team" ? !built.surgeon : key === "blood" ? !built.bloodLoss : !(built.lines[key]?.length));
+  const missing = V2_SECTIONS.filter((section) => section.required && empty(section.key)).map((section) => MISSING_WORD[section.key] ?? section.title);
+  return { sections, missing };
+}
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 /** "2026-11-11T21:51:31+05:30" as "11 Nov 2026 21:51", in the clock digits the text carries. */
@@ -44,25 +55,30 @@ export function surgeonName(pack: CasePack): string | null {
   return member?.name ? nameCase(member.name) : null;
 }
 
-const asLines = (text: string | null | undefined, source: NoteMark, split = false): OpLine[] => {
-  const body = (text ?? "").trim();
-  if (!body) return [];
-  const parts = split ? body.split(/\n+|(?<=[.;])\s+(?=[A-Z0-9])/).map((part) => part.trim().replace(/[;]+$/, "")).filter(Boolean) : [body.replace(/\s*\n+\s*/g, "; ")];
-  return parts.map((part) => ({ text: calm(part), source, t_ms: null }));
-};
-
-/** The fields of the hospital's OT note form, in the form's order, with the form's own labels. `extra`: a field of the raw note beside its text. */
-const FORM: { key: string; label: string; extra?: string }[] = [
-  { key: "procedure", label: "Procedure" }, { key: "surgeon", label: "Surgeon" }, { key: "assistants", label: "Assistants" }, { key: "anaesthetist", label: "Anaesthetist" },
-  { key: "from", label: "OT time" }, { key: "equipment", label: "Equipment" }, { key: "ebl", label: "Blood loss" }, { key: "blood_given", label: "Blood given" },
-  { key: "position", label: "Position" }, { key: "raw:scrubbing", label: "Skin preparation", extra: "scrubbing" }, { key: "raw:pat-a-drap", label: "Draping", extra: "pat-a-drap" },
-  { key: "side", label: "Side" }, { key: "incision", label: "Incision" }, { key: "findings", label: "Findings" }, { key: "steps", label: "Steps" },
-  { key: "drains", label: "Drains" }, { key: "specimens", label: "Specimens" }, { key: "implants", label: "Implants" }, { key: "complications", label: "Complications" }, { key: "post_op_orders", label: "Post-operative orders" },
+/**
+ * The fields of the hospital's OT note form, in the form's order, with the form's own labels. `extra`: a field of the raw note beside its text.
+ * `label`: the line starts with the form's label when the field shares its section with others or its title says more than the section's.
+ */
+const FORM: { key: string; title: string; extra?: string; label?: boolean; person?: boolean }[] = [
+  { key: "procedure", title: "Procedure" }, { key: "surgeon", title: "Surgeon", label: true, person: true }, { key: "assistants", title: "Assistants", label: true, person: true }, { key: "anaesthetist", title: "Anaesthetist", label: true, person: true },
+  { key: "from", title: "OT time", label: true }, { key: "equipment", title: "Equipment", label: true }, { key: "ebl", title: "Blood loss", label: true }, { key: "blood_given", title: "Blood given", label: true },
+  { key: "position", title: "Position", label: true }, { key: "raw:scrubbing", title: "Skin preparation", extra: "scrubbing", label: true }, { key: "raw:pat-a-drap", title: "Draping", extra: "pat-a-drap", label: true },
+  { key: "side", title: "Side", label: true }, { key: "incision", title: "Incision", label: true }, { key: "findings", title: "Findings" }, { key: "steps", title: "Steps" },
+  { key: "drains", title: "Drains" }, { key: "specimens", title: "Specimens" }, { key: "implants", title: "Implants" }, { key: "complications", title: "Complications" }, { key: "post_op_orders", title: "Post-operative orders" },
 ];
 const collapse = (text: string) => text.replace(/\s+/g, " ").trim();
 
-/** The hospital's OT note as the form draws it: each field with its label, in the form's order, under it that field's own value split on its own line breaks. Placement comes from the fields only. */
-function fromRecord(pack: CasePack, rawNote: string | null | undefined, rawFields: Record<string, string> | null | undefined): OpSection[] | null {
+/** A field's lines as one text for the case check: the field's own typed capitals read as sentences together, so "UNDER GA" next to a long shouted line is cased too. */
+function casedTogether(texts: string[], person: boolean): string[] {
+  const spaced = texts.map(tidySpacing);
+  if (person) return spaced.map((text) => nameCase(text).replace(/\bS\/n\b/g, "S/N"));
+  const joined = calm(spaced.join("\n")).split("\n");
+  // A bare YES or NO typed in capitals (the blood-given field) reads Yes or No.
+  return joined.map((text) => (/^(?:YES|NO|NIL|NONE)\.?$/.test(text) ? text.charAt(0) + text.slice(1).toLowerCase() : text));
+}
+
+/** The hospital's OT note as the form draws it, each field placed in its v2 section (the form's order within a section), the fields tidied for case and spacing and never reworded. */
+function fromRecord(pack: CasePack, rawNote: string | null | undefined, rawFields: Record<string, string> | null | undefined): Built | null {
   const mark: NoteMark = "OT NOTE";
   const note = (recordV2(pack).otNote ?? {}) as Record<string, unknown>;
   const rawLines = (rawNote && rawNote.trim() ? rawNote.split(/\r?\n/) : []).map((l) => l.trim()).filter((l) => l && !/^\d+\.\s*$/.test(l) && !/^ot time$/i.test(l));
@@ -73,7 +89,7 @@ function fromRecord(pack: CasePack, rawNote: string | null | undefined, rawField
     if (hit) { hit.used = true; return hit.text; }
     return text;
   };
-  const line = (text: string) => ({ text, source: mark, t_ms: null }) as OpLine;
+  const line = (text: string): OpLine => ({ text, source: mark, t_ms: null });
   const valueLines = (key: string): string[] => {
     if (key.startsWith("raw:")) return [];
     const value = key === "ebl" ? (note.ebl_text ?? note.ebl_ml) : key === "blood_given" ? (typeof note.blood_given === "boolean" ? (note.blood_given ? "Yes" : "No") : undefined) : note[key];
@@ -81,8 +97,11 @@ function fromRecord(pack: CasePack, rawNote: string | null | undefined, rawField
     const parts = Array.isArray(value) ? value.map(String) : key === "from" || key === "to" ? [isoStamp(String(value)) ?? String(value)] : String(value).split(/\r?\n/);
     return parts.map((part) => part.trim()).filter(Boolean);
   };
-  const out: OpSection[] = [];
-  for (const { key, label, extra } of FORM) {
+  const lines: Lines = {};
+  let any = false;
+  let surgeon = false;
+  let bloodLoss = false;
+  for (const { key, title, extra, label, person } of FORM) {
     let texts: string[];
     if (extra) {
       const v = rawFields?.[extra]?.trim();
@@ -97,32 +116,51 @@ function fromRecord(pack: CasePack, rawNote: string | null | undefined, rawField
       const [f, t] = [valueLines("from")[0], valueLines("to")[0]];
       texts = f && t ? [`${f} to ${t}`] : f ? [f] : t ? [t] : [];
     } else texts = valueLines(key).map((text) => (key === "from" || key === "to" ? text : cover(text)));
+    if (!texts.length) continue;
+    const section = sectionOf(extra ?? key);
     // A bare number in the pack's mL field is a number of mL: the label says so, the value stays.
-    const title = key === "ebl" && texts.length === 1 && /^\d+(?:\.\d+)?$/.test(texts[0]) ? "Blood loss (mL)" : label;
-    if (texts.length) out.push({ key: key === "post_op_orders" ? "postop" : "form", title, lines: texts.map(line) });
+    const name = key === "ebl" && texts.length === 1 && /^\d+(?:\.\d+)?$/.test(texts[0]) ? "Blood loss (mL)" : title;
+    const cased = key === "from" ? texts : casedTogether(texts, Boolean(person));
+    for (const text of cased) {
+      const own = withoutOwnLabel(text, section);
+      push(lines, section, line(label ? `${name}: ${own}` : own));
+    }
+    any = true;
+    if (key === "surgeon") surgeon = true;
+    if (key === "ebl") bloodLoss = true;
   }
   const other = free.filter((l) => !l.used).map((l) => l.text);
-  if (other.length) out.push({ key: "other", title: "Other lines in the note", lines: other.map(line) });
-  return out.length ? out : null;
+  if (other.length) { for (const text of casedTogether(other, false)) push(lines, "other", line(text)); any = true; }
+  return any ? { lines, surgeon, bloodLoss } : null;
 }
 
-/** The lines of the surgeon's note in our store, by section. Blood loss and fluids are the facts' own and are left to them. */
-function fromStore(store: NonNullable<SurgeonStore>): Partial<Record<SectionKey, OpLine[]>> {
-  const out: Partial<Record<SectionKey, OpLine[]>> = {};
+/** The lines of the surgeon's note in our store, by v2 section (the slot's section, a slot not listed is a step). Blood loss and fluids are the facts' own and are left to them. */
+function fromStore(store: NonNullable<SurgeonStore>): Built {
+  const lines: Lines = {};
+  let surgeon = false;
+  let bloodLoss = false;
   store.lines.forEach((line, index) => {
-    const key = SLOT_SECTION[line.slot] ?? "steps";
+    const key = sectionOf(line.slot);
     // A slot with two conflicting values shows the one the surgeon picked.
     const pick = store.picks?.[line.slot];
     if (line.value && pick !== undefined && pick !== index) return;
-    const text = (line.text ?? "").trim();
+    let text = (line.text ?? "").trim();
     if (!text) return;
-    (out[key] ??= []).push({ text, source: line.source ? SEED_MARK[line.source] ?? "" : "", t_ms: typeof line.t_rel_ms === "number" ? line.t_rel_ms : null });
+    // The hospital's words (the OT note's lines preloaded into the Surgeon note) read as the Case history shows them: tidied, and without a label the section already says.
+    if (line.source === "ot_note") text = tidyHospital(text, key, PERSON_SLOTS.has(line.slot)) || text;
+    push(lines, key, { text, source: line.source ? SEED_MARK[line.source] ?? "" : "", t_ms: typeof line.t_rel_ms === "number" ? line.t_rel_ms : null });
+    if (line.slot === "surgeon" || (line.slot === "surgeon_assistants" && /\bsurgeon\b/i.test(text))) surgeon = true;
+    if (line.slot === "blood_loss") bloodLoss = true;
   });
-  return out;
+  return { lines, surgeon, bloodLoss };
 }
 
-const hasLines = (lines: Partial<Record<SectionKey, OpLine[]>>) => Object.values(lines).some((list) => list && list.length);
+const hasLines = (built: Built) => Object.values(built.lines).some((list) => list && list.length);
 const FINAL_AT = /(\d{1,2} [A-Z][a-z]{2} \d{4} \d\d:\d\d)/;
+
+/** "Signed by <name> at <time>" with what is known; "Signed" alone when nothing is. */
+const signedLine = (name: string | null, at: string | null, source: NoteMark): OpLine => ({ text: ["Signed", name ? `by ${name}` : "", at ? `at ${at}` : ""].filter(Boolean).join(" "), source, t_ms: null });
+const NOT_SIGNED: OpLine = { text: "Not signed", source: "", t_ms: null };
 
 export function operativeNoteFor(pack: CasePack, stores: OpNoteStores, context: { saved?: SavedNote; cvp?: boolean } = {}): OpNote {
   const store = stores.surgeon;
@@ -136,7 +174,8 @@ export function operativeNoteFor(pack: CasePack, stores: OpNoteStores, context: 
     // The real moment of signing in IST; a note that holds only a clock time is "Signed" with no time.
     const when = store.signedAt ? new Date(store.signedAt) : null;
     const at = when && Number.isFinite(when.getTime()) ? new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit", hour12: false, timeZone: "Asia/Kolkata" }).format(when).replace(",", "") : null;
-    return { state: "signed", origin: "store", author, at, stateLine: ["Signed", author, at].filter(Boolean).join(" · "), sections: sectionsOf(kept), notRecorded: [] };
+    const { sections, missing } = layout(kept, signedLine(author, at, "SURGEON"));
+    return { state: "signed", origin: "store", author, at, stateLine: ["Signed", author, at].filter(Boolean).join(" · "), sections, notRecorded: missing };
   }
   if (recorded) {
     const note = recordV2(pack).otNote;
@@ -145,28 +184,35 @@ export function operativeNoteFor(pack: CasePack, stores: OpNoteStores, context: 
     const at = isoStamp(note?.source) ?? FINAL_AT.exec(note?.source ?? "")?.[1] ?? null;
     const final = /\bfinal\b/i.test(note?.source ?? "");
     const stateLine = signer ? ["Signed", nameCase(signer), at].filter(Boolean).join(" · ") : final ? ["Hospital OT note", "final", at].filter(Boolean).join(" · ") : ["Hospital OT note", at].filter(Boolean).join(" · ");
-    return { state: "signed", origin: "record", author: signer ? nameCase(signer) : "Hospital OT note", at, stateLine, sections: recorded, notRecorded: [] };
+    // The signature section: the signer, else the note's surgeon; the time is the end of the OT time, else the moment the note was finalised.
+    const who = signer ? nameCase(signer) : surgeonName(pack);
+    const ended = note?.to ? isoStamp(String(note.to)) : null;
+    const { sections, missing } = layout(recorded, signedLine(who, ended ?? at, "OT NOTE"));
+    return { state: "signed", origin: "record", author: signer ? nameCase(signer) : "Hospital OT note", at, stateLine, sections, notRecorded: missing };
   }
   if (!stores.forceAi && store?.saved && kept && hasLines(kept)) {
     const author = surgeonName(pack) ?? "the surgeon";
-    return { state: "draft", origin: "store", author, at: null, stateLine: `Draft by ${author} · not signed`, sections: sectionsOf(kept), notRecorded: [] };
+    const { sections, missing } = layout(kept, NOT_SIGNED);
+    return { state: "draft", origin: "store", author, at: null, stateLine: `Draft by ${author} · not signed`, sections, notRecorded: missing };
   }
 
   // The AI draft: composed from the room and the record, without the hospital's note.
   const hard: Hard = hardSections(pack, { saved, cvp: context.cvp });
-  const lines: Partial<Record<SectionKey, OpLine[]>> = { ...hard };
+  const lines: Lines = {};
+  for (const [key, list] of Object.entries(hard)) for (const line of list ?? []) push(lines, HARD_TO_V2[key] ?? "steps", line);
   const steps = stores.ai?.steps ?? [];
-  const film = steps.filter((line) => line.source === "FILM");
-  if (film.length) lines.film = film;
+  for (const line of steps.filter((item) => item.source === "FILM")) push(lines, HARD_TO_V2.film, line);
   // One fact once inside the card: a room line that a code line already states is left out (the code line stays).
-  const codeText = Object.entries(lines).filter(([key]) => key !== "film").flatMap(([, list]) => (list ?? []).map((line) => line.text)).join(" ");
+  const codeText = Object.values(lines).flatMap((list) => (list ?? []).map((line) => line.text)).join(" ");
   const words = (text: string) => (text.replace(/^(?:Order|Plan|Question|Report): /, "").match(/[A-Za-z]{4,}/g) ?? []).map((w) => w.toLowerCase().replace(/(?:ing|ed|es|s)$/, ""));
   const held = new Set(words(codeText));
   const said = (line: OpLine) => { const w = words(line.text); return w.length >= 2 && w.filter((x) => held.has(x)).length / w.length >= 0.5; };
   const room = roomLines([...heardDrugLines(pack), ...steps.filter((line) => line.source === "HEARD")].filter((line) => line.refs?.[0] === "drug" || !said(line)));
-  if (room.length) lines.room = room;
-  const sections = sectionsOf(lines).map((section) => (section.key === "team" && !section.lines.some((line) => line.source === "BOOKING") ? { ...section, title: "Anaesthesia" } : section));
-  const note: OpNote = { state: "ai", origin: "ai", author: null, at: null, stateLine: "AI draft · not written or signed by the surgeon", sections, notRecorded: notRecordedOf(lines) };
+  const surgeon = (pack.meta.team ?? []).some((member) => /surgeon/i.test(member.role) && !/assistant/i.test(member.role) && member.name?.trim());
+  const bloodLoss = (lines.blood ?? []).some((line) => /^Blood loss/.test(line.text));
+  const { sections, missing } = layout({ lines, surgeon, bloodLoss }, NOT_SIGNED);
+  const note: OpNote = { state: "ai", origin: "ai", author: null, at: null, stateLine: "AI draft · not written or signed by the surgeon", sections, notRecorded: missing };
+  if (room.length) note.room = room;
   if (stores.ai) note.leftOut = stores.ai.left_out;
   return note;
 }
@@ -181,14 +227,22 @@ const FIRST: RegExp[] = [
   /\b(?:specimen|sample|histopathology|biopsy)\b/i,
   /\b(?:bleed\w*|injury|tear|leak|complication|arrest|spike|hypotension|unstable)\b/i,
 ];
-/** Four lines at most: the ones that say one of those things first (the earlier the kind of thing, the earlier the line), then the others; shown in time order. */
+/** The heard lines the AI builder wrote as an order, a plan or a question are not statements of fact. */
+const NOT_A_REPORT = /^(?:Order|Plan|Question): /;
+/** Four lines at most, only those that state a fact (isNoteFact; the builder's own Order, Plan and Question lines are refused): the ones that say one of the first things first, then the others; shown in time order. */
 export function roomLines(heard: OpLine[]): OpLine[] {
   const rank = (text: string) => { const i = FIRST.findIndex((re) => re.test(text)); return i < 0 ? FIRST.length : i; };
-  return heard.map((line, index) => ({ line, index, rank: line.refs?.[0] === "drug" ? -1 : rank(line.text) })).sort((a, b) => a.rank - b.rank || a.index - b.index).slice(0, 4).map((item) => item.line).sort((a, b) => (a.t_ms ?? 0) - (b.t_ms ?? 0));
+  const facts = heard.filter((line) => !NOT_A_REPORT.test(line.text) && isNoteFact(line.text.replace(/^Report: /, "")));
+  return facts.map((line, index) => ({ line, index, rank: line.refs?.[0] === "drug" ? -1 : rank(line.text) })).sort((a, b) => a.rank - b.rank || a.index - b.index).slice(0, 4).map((item) => item.line).sort((a, b) => (a.t_ms ?? 0) - (b.t_ms ?? 0));
 }
 
-/** The note as lines of text for the chat: "Section: line" with the state first. Marks name where each line comes from. */
+/** The note as lines of text for the chat: "Section: line" with the state first. Marks name where each line comes from. "Not recorded" is not a source; the room lines stay a source of their own. */
 export function noteAsSources(note: OpNote): { label: string; text: string }[] {
   const state = note.state === "ai" ? "AI draft, not written or signed by the surgeon" : note.state === "draft" ? `Draft by ${note.author ?? "the surgeon"}, not signed` : `Signed operative note${note.author ? ` by ${note.author}` : ""}`;
-  return note.sections.map((section) => ({ label: `Operative note (${state}), ${section.title}`, text: section.lines.map((line) => line.text).join(" ") }));
+  const rows = note.sections.flatMap((section) => {
+    const real = section.lines.filter((line) => !line.notRecorded);
+    return real.length ? [{ label: `Operative note (${state}), ${section.title}`, text: real.map((line) => line.text).join(" ") }] : [];
+  });
+  if (note.room?.length) rows.push({ label: `Operative note (${state}), Said in the room`, text: note.room.map((line) => line.text).join(" ") });
+  return rows;
 }

@@ -51,8 +51,14 @@ const plain = (text: string) => text.toLowerCase().replace(/[.!?;\s]+$/g, "").re
 type Shown = { key: string; line: OpLine; pointer?: boolean };
 type Block = { section: OpSection; lines: Shown[] };
 
-/** The sections to draw: the post-operative orders only in the opened note; an order already written under "Do at this check-in" is one pointer line, never said twice. */
-export function noteBlocks(note: OpNote, orders: string[][], open: boolean): { blocks: Block[]; total: number; shown: number; more: boolean; behind: number } {
+/** The lines that count toward the fold: "Not recorded" lines cost nothing. */
+const realCount = (block: Block) => block.lines.filter((shown) => !shown.line.notRecorded).length;
+
+/**
+ * The sections to draw. All 18 are always in the note; an order already written under "Do at this check-in" is one pointer line, never said twice.
+ * Folded: the first sections while their real lines (never "Not recorded") fit in FOLD_LINES; the rest are "n more sections". Opened: every section.
+ */
+export function noteBlocks(note: OpNote, orders: string[][], open: boolean): { blocks: Block[]; hidden: number; partial: boolean } {
   const written = new Set(orders.flat().map(plain));
   const all: Block[] = note.sections.map((section) => {
     const lines: Shown[] = [];
@@ -65,35 +71,22 @@ export function noteBlocks(note: OpNote, orders: string[][], open: boolean): { b
       lines.push({ key: `${section.key}-${index}`, line });
     });
     return { section, lines };
-  }).filter((block) => block.lines.length > 0);
-  const notRecorded: Block | null = note.state === "ai" && note.notRecorded.length ? { section: { key: "closure", title: "", lines: [] }, lines: [{ key: "not-recorded", line: { text: `Not recorded: ${note.notRecorded.join(", ")}.`, source: "", t_ms: null } }] } : null;
-  const blocks = [...all, ...(notRecorded ? [notRecorded] : [])];
-  const body = blocks.filter((block) => block.section.key !== "postop");
-  const total = blocks.reduce((sum, block) => sum + block.lines.length, 0);
-  if (open) return { blocks, total, shown: total, more: false, behind: 0 };
-  // Folded: a field is never cut in the middle; one that does not fit goes whole behind "Show whole note". The orders wait in the opened note.
-  // A hospital note shows its Procedure field and the start of its Steps field (6 lines, then "more in the whole note") first, then the other fields in the form's order while they fit.
-  const pick = new Map<Block, number>();
+  });
+  if (open) return { blocks: all, hidden: 0, partial: false };
+  const blocks: Block[] = [];
   let left = FOLD_LINES;
-  const take = (block: Block, count: number) => { pick.set(block, count); left -= count; };
-  let more = false;
-  if (note.origin === "record") {
-    const procedure = body.find((block) => block.section.title === "Procedure");
-    const steps = body.find((block) => block.section.title === "Steps");
-    if (procedure) take(procedure, Math.min(procedure.lines.length, left));
-    if (steps) { const n = Math.min(steps.lines.length, 6, left); take(steps, n); if (n < steps.lines.length) more = true; }
-    for (const block of body) { if (pick.has(block)) continue; if (block.lines.length > left) break; take(block, block.lines.length); }
-  } else {
-    for (const block of body) {
-      if (block.lines.length > left) { if (pick.size === 0) { take(block, left); more = true; } break; }
-      take(block, block.lines.length);
+  let partial = false;
+  for (const block of all) {
+    const real = realCount(block);
+    if (real > left) {
+      // A section is never cut in the middle, except when it is the first one that has lines and does not fit by itself.
+      if (blocks.every((item) => realCount(item) === 0)) { blocks.push({ section: block.section, lines: block.lines.slice(0, left) }); partial = true; }
+      break;
     }
+    blocks.push(block);
+    left -= real;
   }
-  const cut: Block[] = body.filter((block) => pick.has(block)).map((block) => ({ section: block.section, lines: block.lines.slice(0, pick.get(block)) }));
-  const shown = cut.reduce((sum, block) => sum + block.lines.length, 0);
-  // Behind the fold: lines not shown, not counting a field of order pointers (it says nothing new).
-  const behind = blocks.reduce((sum, block) => sum + (block.lines.every((l) => l.pointer) ? 0 : block.lines.length), 0) - cut.reduce((sum, block) => sum + block.lines.length, 0);
-  return { blocks: cut, total, shown, more, behind: Math.max(0, behind) };
+  return { blocks, hidden: all.length - blocks.length, partial };
 }
 
 const MARK_TITLE: Record<NoteMark, string> = { PAC: "The pre-anaesthesia check", BOOKING: "The booking", "ROOM CLOCK": "The room clock", RECORD: "The record", MONITOR: "The monitor", HEARD: "Heard in the room", FILM: "Seen on the film", "OT NOTE": "The hospital OT note", SURGEON: "Words the surgeon wrote or edited", "": "" };
@@ -103,7 +96,7 @@ export function OpNoteCard({ pack, note, orders, onSeek, switcher }: { pack: Cas
   // The fold closes when the version changes; the card itself stays in place (no remount, so the page keeps its scroll).
   useEffect(() => { setOpen(false); }, [note.state]);
   const ai = note.state === "ai";
-  const { blocks, shown, total, more, behind } = noteBlocks(note, orders, open);
+  const { blocks, hidden, partial } = noteBlocks(note, orders, open);
   const stamp = (line: OpLine) => roomClock(pack, line.t_ms ?? 0, line.source === "FILM" || line.source === "HEARD") ?? "";
   return (
     <section data-op-note data-note-state={note.state} data-note-origin={note.origin} className={`relative border border-zinc-300 ${ai ? "border-l-4 border-l-amber-500 bg-amber-50" : "bg-white"}`}>
@@ -120,10 +113,12 @@ export function OpNoteCard({ pack, note, orders, onSeek, switcher }: { pack: Cas
       </div>
       <div className="px-5 py-3">
         {blocks.map(({ section, lines }) => (
-          <div key={section.key + section.title} className="mt-2.5 first:mt-0" data-note-section={section.title ? section.key : "not-recorded"}>
-            {section.title && <h3 className="mb-0.5 font-mono text-[10px] font-bold uppercase tracking-[0.14em] text-zinc-500">{section.title}</h3>}
+          <div key={section.key} className="mt-2.5 first:mt-0" data-note-section={section.key}>
+            <h3 className="mb-0.5 font-mono text-[10px] font-bold uppercase tracking-[0.14em] text-zinc-500">{section.title}</h3>
             <ul>
-              {lines.map(({ key, line, pointer }) => (
+              {lines.map(({ key, line, pointer }) => line.notRecorded ? (
+                <li key={key} data-note-line="not-recorded" className="py-0.5 text-sm italic leading-5 text-zinc-400">{line.text}</li>
+              ) : (
                 <li key={key} data-note-line={line.source || "own"} {...(pointer ? { "data-note-pointer": "" } : {})} className="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-x-3 py-0.5 text-sm leading-5 text-zinc-900">
                   <span className="min-w-0 break-words">
                     {line.t_ms !== null && !pointer && (onSeek
@@ -135,10 +130,14 @@ export function OpNoteCard({ pack, note, orders, onSeek, switcher }: { pack: Cas
                 </li>
               ))}
             </ul>
-            {more && !open && section.title === "Steps" && <p data-note-more className="py-0.5 text-xs text-zinc-500">… more in the whole note</p>}
           </div>
         ))}
-        {(behind > 0 || open) && (
+        {partial && !open && <p data-note-more className="py-0.5 text-xs text-zinc-500">… more in the whole note</p>}
+        {hidden > 0 && !open && <p data-note-hidden={hidden} className="mt-2.5 text-xs text-zinc-500">{hidden} more {hidden === 1 ? "section" : "sections"}</p>}
+        {ai && note.notRecorded.length > 0 && (
+          <p data-note-missing className="mt-2.5 text-sm text-zinc-900">Missing before signing: {note.notRecorded.join(", ")}.</p>
+        )}
+        {(hidden > 0 || partial || open) && (
           <button type="button" data-note-fold onClick={() => setOpen((value) => !value)} className="mt-2 font-mono text-[11px] font-semibold text-sky-800 hover:underline">{open ? "Show less" : "Show whole note"}</button>
         )}
       </div>
