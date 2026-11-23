@@ -11,13 +11,18 @@ export const FOLD_LINES = 12;
 export const AI_STATE_LINE = "AI draft · not written or signed by the surgeon";
 const POINTER = "Written under Do at this check-in";
 
+/** The session the Surgeon note view uses in this browser for the case (a public case keeps its note per session; a private case ignores it). "opnote" when this browser has none. */
+function noteSessionId(caseId: string): string {
+  try { return sessionStorage.getItem(`ot-note-agent:session:${caseId}`) || "opnote"; } catch { return "opnote"; }
+}
+
 /** The two versions of the note of the open case, read from the server: the doctor's note (the signed note, the hospital note or our unsigned draft, else the AI draft) and the AI draft. `ai` is the same note when the case has only an AI draft. Null until read. */
 export function useOperativeNotes(pack: CasePack): { doctor: OpNote; ai: OpNote } | null {
   const [seen, setSeen] = useState<{ forCase: string; doctor: OpNote; ai: OpNote } | null>(null);
   const caseId = pack.manifest.case_id;
   useEffect(() => {
     let active = true;
-    const get = (ai: boolean) => fetch(`/api/note-agent?opnote=1&caseId=${encodeURIComponent(caseId)}&sessionId=opnote${ai ? "&ai=1" : ""}`, { cache: "no-store" })
+    const get = (ai: boolean) => fetch(`/api/note-agent?opnote=1&caseId=${encodeURIComponent(caseId)}&sessionId=${encodeURIComponent(noteSessionId(caseId))}${ai ? "&ai=1" : ""}`, { cache: "no-store" })
       .then(async (response) => { const text = await response.text(); if (!response.ok) return null; try { return (JSON.parse(text) as { note?: OpNote }).note ?? null; } catch { return null; } })
       .catch(() => null);
     void Promise.all([get(false), get(true)]).then(([doctor, ai]) => { if (active && doctor) setSeen({ forCase: caseId, doctor, ai: doctor.state === "ai" ? doctor : ai ?? doctor }); });

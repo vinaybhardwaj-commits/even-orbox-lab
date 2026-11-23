@@ -351,7 +351,10 @@ export async function POST(request: Request) {
   } catch (error) {
     // A saved note that cannot be read is never replaced by an empty one: the request fails, nothing is written.
     if (error instanceof NoteFileError) return bad(error.message, 500);
-    throw error;
+    // A refused edit is the caller's: a plain message, never an empty body.
+    if (error instanceof NoteEditError || error instanceof NoteStaleError) return bad(error.message, error instanceof NoteStaleError ? 409 : 400);
+    console.error("Note Agent request failed:", error);
+    return bad("The note agent could not take that.", 500);
   }
   return bad("The note is being changed by someone else. Try again.", 409);
 }
@@ -524,7 +527,7 @@ async function applyOnce(body: RequestBody, sessionId: string, context: Context)
   // No verdict after one retry: the reply is not stored and the field is asked once more; the second no verdict in a row, or a failed health test, makes the session a form (S-2).
   if (surgeon && (await inForm())) return formRefusal(baseState, null);
   const guarded = surgeon && baseState.pendingQuestionSlot ? machineSheet.slots.find((item) => item.id === baseState.pendingQuestionSlot) : null;
-  if (surgeon && guarded) {
+  if (surgeon && guarded && slotQuestions) {
     const prior = sides.get(sideKey);
     const side: Side = prior && prior.slot === guarded.id ? prior : { slot: guarded.id, stalls: 0, misses: 0 };
     const candidates = withUnplaced(context.candidates, baseState);

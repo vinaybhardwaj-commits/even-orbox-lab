@@ -3,8 +3,14 @@ import { listCases, readCase } from "@/lib/read-case";
 
 export const dynamic = "force-dynamic";
 
-export default async function Home() {
+/** The case the demo opens on when the address names none. */
+const DEFAULT_CASE = "open-maxfac-hyled";
+
+export default async function Home({ searchParams }: { searchParams: Promise<{ [key: string]: string | string[] | undefined }> }) {
   const cases = await listCases();
-  const initialPack = await readCase(cases[0].id);
+  const asked = (await searchParams).case;
+  const wanted = typeof asked === "string" ? asked : "";
+  const first = cases.find((item) => item.id === wanted) ?? cases.find((item) => item.id === DEFAULT_CASE) ?? cases[0];
+  const initialPack = await readCase(first.id);
   return <OrBox initialPack={initialPack} cases={cases} />;
 }

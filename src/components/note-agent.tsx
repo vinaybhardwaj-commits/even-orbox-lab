@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { Check, FileCheck2, LoaderCircle, Mic, MicOff, Pencil, Send, Volume2, X } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -60,6 +60,16 @@ const SLOT_LABELS: Record<string, string> = {
   close: "Closure",
   postop: "Postop",
 };
+
+/** The one line a failed reply shows: never the text of an exception. */
+const PLAIN_FAILURE = "The note agent could not take that. Please say it again.";
+const SECURE_ADDRESS = "https://eta-lab-t4.taild457f9.ts.net:8443";
+const never = () => () => undefined;
+/** Empty when this page can use the microphone; else the same path on the secure address. */
+function secureLink(): string {
+  const ok = window.isSecureContext && Boolean(navigator.mediaDevices);
+  return ok ? "" : `${SECURE_ADDRESS}${window.location.pathname}${window.location.search}`;
+}
 
 function fingerprint(text: string) {
   return text.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
@@ -131,6 +141,9 @@ function Agent({ pack, sheet, noteCase, onSigned, onSeek, onForm, surgeon }: Pro
   const [liveText, setLiveText] = useState("");
   const [listening, setListening] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [starting, setStarting] = useState(false);
+  const startingRef = useRef(false);
+  const secureAt = useSyncExternalStore(never, secureLink, () => "");
   const [error, setError] = useState("");
   const [speechAvailable, setSpeechAvailable] = useState(false);
   const sessionIdRef = useRef("");
@@ -251,7 +264,7 @@ function Agent({ pack, sheet, noteCase, onSigned, onSeek, onForm, surgeon }: Pro
           currentState: stateRef.current,
         }),
       });
-      const data = await response.json() as {
+      const data = await response.json().catch(() => null) as {
         state?: NoteAgentState;
         say?: string | null;
         error?: string;
@@ -259,12 +272,13 @@ function Agent({ pack, sheet, noteCase, onSigned, onSeek, onForm, surgeon }: Pro
         mode?: string;
         words?: string;
         slot?: string;
-      };
+      } | null;
+      if (!data) throw new Error(PLAIN_FAILURE);
       if (response.status === 409 && data.mode === "form" && onForm) {
         onForm({ say: data.say ?? null, words: data.words ?? clean, slot: data.slot ?? null });
         return false;
       }
-      if (!response.ok || !data.state) throw new Error(data.error ?? "This pause could not be committed.");
+      if (!response.ok || !data.state) throw new Error(PLAIN_FAILURE);
       if (surgeon) setTurns((all) => [...all, { who: "you", text: clean }]);
       say(data.say);
       if (surgeon && !data.say && data.fields && !data.state.pendingQuestionSlot && data.fields.every((field) => field.status !== "open")) say(ALL_DONE);
@@ -274,8 +288,8 @@ function Agent({ pack, sheet, noteCase, onSigned, onSeek, onForm, surgeon }: Pro
       setLiveText("");
       if (data.say) void speakGap(data.say);
       return true;
-    } catch (reason) {
-      setError(reason instanceof Error ? reason.message : "This pause could not be committed.");
+    } catch {
+      setError(PLAIN_FAILURE);
       return false;
     }
   }, [speakGap, caseId, surgeon, say, onForm]);
@@ -369,7 +383,7 @@ function Agent({ pack, sheet, noteCase, onSigned, onSeek, onForm, surgeon }: Pro
     }
   }, [layout, caseId, speakGap, say]);
 
-  const startListening = useCallback(async () => {
+  const beginListening = useCallback(async () => {
     setError("");
     lastTranscriptRef.current = "";
     if (surgeon && !openingSpokenRef.current) {
@@ -425,6 +439,19 @@ function Agent({ pack, sheet, noteCase, onSigned, onSeek, onForm, surgeon }: Pro
     }
   }, [speechAvailable, startBrowserSpeech, submitTranscript, sheet, askQuestion, surgeon, facts, speakGap]);
 
+  /** From the press until the microphone is live the button reads "Starting…" and a second press does nothing. */
+  const startListening = useCallback(async () => {
+    if (startingRef.current) return;
+    startingRef.current = true;
+    setStarting(true);
+    try {
+      await beginListening();
+    } finally {
+      startingRef.current = false;
+      setStarting(false);
+    }
+  }, [beginListening]);
+
   const stopListening = () => {
     realtimeRef.current?.close();
     realtimeRef.current = null;
@@ -461,7 +488,7 @@ function Agent({ pack, sheet, noteCase, onSigned, onSeek, onForm, surgeon }: Pro
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ ...exRef.current, sessionId: sessionIdRef.current, caseId, currentState: stateRef.current, ...body }),
       });
-      const data = await response.json() as { state?: NoteAgentState; error?: string };
+      const data = (await response.json().catch(() => ({}))) as { state?: NoteAgentState; error?: string };
       if (!response.ok || !data.state) {
         if (response.status === 409) {
           // The note on the server is not what this view showed: show the note as it is, and close an edit made on the old wording.
@@ -499,7 +526,7 @@ function Agent({ pack, sheet, noteCase, onSigned, onSeek, onForm, surgeon }: Pro
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ ...exRef.current, action: surgeon ? "finish" : "sign", sessionId: sessionIdRef.current, caseId, currentState: stateRef.current }),
       });
-      const data = await response.json() as { state?: NoteAgentState; error?: string; emptyLine?: string };
+      const data = (await response.json().catch(() => ({}))) as { state?: NoteAgentState; error?: string; emptyLine?: string };
       if (!response.ok || !data.state) throw new Error(data.error ?? "The note could not be signed.");
       stopListening();
       if (surgeon && data.emptyLine) say(data.emptyLine);
@@ -563,12 +590,13 @@ function Agent({ pack, sheet, noteCase, onSigned, onSeek, onForm, surgeon }: Pro
         </div>
         {typed ? null : <Button
           onClick={listening ? () => void stopAndWithdraw() : startListening}
-          disabled={busy || state.signed}
+          disabled={busy || state.signed || starting || (!listening && secureAt !== "")}
           className={`mt-4 h-12 w-full rounded-sm text-sm font-semibold ${listening ? "bg-red-500 text-white hover:bg-red-400" : "bg-emerald-300 text-zinc-950 hover:bg-emerald-200"}`}
         >
           {listening ? <MicOff /> : <Mic />}
-          {listening ? "Stop listening" : "Talk operative note"}
+          {listening ? "Stop listening" : starting ? "Starting…" : "Talk operative note"}
         </Button>}
+        {!typed && !listening && secureAt ? <p data-voice-insecure className="mt-2 text-xs text-zinc-300">Voice needs the secure address. <a href={secureAt} className="font-semibold text-emerald-300 underline">{secureAt}</a></p> : null}
         {liveText && !typed ? <p className="mt-3 border-l border-emerald-400 pl-3 text-sm leading-5 text-zinc-200">{liveText}</p> : null}
       </div>
 
