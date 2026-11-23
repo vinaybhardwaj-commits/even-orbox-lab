@@ -3,6 +3,7 @@ import { GENERIC_SHEET_ID, bySlot, layoutDraft, sheetById, withIds } from "@/lib
 import { openProposals, resolveSheet, type Candidate, type NoteLineEx } from "@/lib/note-agent/extras";
 import type { CaseManifest } from "@/lib/case-types";
 import { tidyCase } from "@/lib/op-note/normalise";
+import { NOT_AN_OPERATION } from "@/lib/op-note/sections";
 import { recordOfMeta, type OtNoteFacts, type PacFacts } from "@/lib/record-v2";
 
 /**
@@ -171,7 +172,7 @@ export function recordCandidates(sheet: BeatSheet, facts: SurgeonFacts): Candida
   add("assistant", ["assistant"], assistant ? sentence(person(assistant)) : null);
   add("anaesthetist", ["anaesthetist"], anaesthetist ? sentence(person(anaesthetist)) : null);
   add("anaesthesia", ["anaesthesia", "anaesthesia_airway"], facts.pac.anaesthesia_plan ? sentence(`${upper(own(facts.pac.anaesthesia_plan))} planned at the PAC`) : null);
-  add("operation", ["procedure_performed"], facts.operation ? sentence(upper(own(facts.operation))) : null);
+  add("operation", ["procedure_performed"], facts.operation && !NOT_AN_OPERATION.test(facts.operation) ? sentence(upper(own(facts.operation))) : null);
   add("findings", ["findings", "exploration"], facts.ot.findings ? sentence(upper(own(facts.ot.findings))) : null);
   add("steps", ["steps"], facts.ot.steps ? sentence(upper(own(facts.ot.steps))) : null);
   add("implants", ["implants", "implant"], facts.ot.implants ? sentence(upper(own(facts.ot.implants))) : null);

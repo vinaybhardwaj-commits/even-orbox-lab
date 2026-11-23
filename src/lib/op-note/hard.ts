@@ -8,6 +8,7 @@ import { afterTheatreMs } from "@/lib/record-v2";
 import { recordDrain, recordRbc, type SavedNote } from "@/lib/risk";
 import { recordV2 } from "@/lib/record-v2";
 import { tidyCase } from "./normalise";
+import { NOT_AN_OPERATION } from "./sections";
 import type { NoteMark, OpLine, SectionKey } from "./types";
 
 // The fields code fills: the same function builds them for the AI draft and for the lines every state takes from the room and the facts
@@ -16,6 +17,8 @@ import type { NoteMark, OpLine, SectionKey } from "./types";
 export type HardContext = { saved?: SavedNote; cvp?: boolean };
 export type Hard = Partial<Record<SectionKey, OpLine[]>>;
 
+/** The antibiotics the note names from the interventions file. */
+const ANTIBIOTIC = /\b(?:cefuroxime|cefazolin|ceftriaxone|amoxicillin[- ]?clavulanate|co-?amoxiclav|metronidazole|gentamicin|vancomycin|clindamycin|piperacillin|meropenem)\b/i;
 const NONE = /^(?:not in this (?:pack|record)|none in pack|nil|none|-|—)\.?$/i;
 const held = (value: string | null | undefined) => (value && !NONE.test(value.trim()) ? value.trim() : null);
 const SOURCE_MARK: Record<InterventionSource, NoteMark> = { log: "RECORD", chart: "RECORD", record: "RECORD", heard: "HEARD" };
@@ -51,7 +54,6 @@ export function withoutNote(pack: CasePack): CasePack {
 
 /** The rows of the Handover given-column that are blood loss or blood given. */
 const BLOOD_ROWS = new Set(["blood-loss", "blood", "plasma", "platelets"]);
-const NOT_AN_OPERATION = /monitor export|physio|not in this (?:pack|record)/i;
 
 export function hardSections(full: CasePack, context: HardContext = {}): Hard {
   const pack = withoutNote(full);
@@ -105,11 +107,19 @@ export function hardSections(full: CasePack, context: HardContext = {}): Hard {
   }
   if (times.length) out.times = times;
 
+  // ---- Pre-operative diagnosis: the PAC's ---------------------------------------------------------------------------
+  if (held(pac?.diagnosis)) out.preop_dx = [{ text: cap(tidyCase(pac!.diagnosis!.replace(/\s*\n+\s*/g, "; "))), source: "PAC", t_ms: null, refs: ["pac-main"] }];
+
+  // ---- Antibiotic: an intra-op drug of the interventions file whose name is on the antibiotic list, with its dose and time ----
+  const antibiotics = drugs.filter((item) => ANTIBIOTIC.test(item.name!));
+  if (antibiotics.length) out.prophylaxis = antibiotics.map((item) => ({ text: `${cap(item.name!)} ${item.dose !== undefined ? `${item.dose}${item.unit ? ` ${item.unit}` : ""} ` : ""}at ${clock(item.t_rel_ms)}`.replace(/\s+/g, " "), source: SOURCE_MARK[item.source], t_ms: item.t_rel_ms, refs: eventRefs(item) }));
+
   // ---- Blood loss and blood given: the Handover facts without the hospital note; each line carries the true source -------
   const blood: OpLine[] = [];
   const { inputs } = inputsAt(pack, now, { saved: null, cvp: context.cvp });
   const before = inputsAt(full, now, { saved: null, cvp: context.cvp }).inputs;
-  const eblMark: NoteMark | null = inputs.ebl ? ({ heard: "HEARD", pac: "PAC", anaesthesia: "RECORD" } as Record<string, NoteMark>)[inputs.ebl.source] ?? null : null;
+  // A figure still marked as the note's after withoutNote is the pack's own (a case with no hospital note: its blood loss is a record figure).
+  const eblMark: NoteMark | null = inputs.ebl ? ({ heard: "HEARD", pac: "PAC", anaesthesia: "RECORD", fill: "RECORD", ot_note: "RECORD" } as Record<string, NoteMark>)[inputs.ebl.source] ?? null : null;
   const rbc = recordRbc(pack);
   const groupMark = (group: string) => { const mine = items.filter((item) => item.group === group); return mine.length ? markOf(mine) : "RECORD"; };
   for (const row of givenAt(pack, facts, now).rows) {

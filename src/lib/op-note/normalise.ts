@@ -3,20 +3,15 @@ import type { V2Key } from "./sections";
 
 // Hospital text for the note: case, spacing and doubled labels are tidied, words are never changed (spec 3).
 
-/** A leading label that only repeats the field's own title ("Drain: No drain." under Drains). Per section, the words it may say. */
+/** A leading label is dropped only when it is the section's own label word; every other label ("Packing:", "Surgeon:", "Assistant:") stays. */
 const OWN_LABEL: Partial<Record<V2Key, RegExp>> = {
-  procedure: /^(?:procedure|operation)(?:\s+performed)?/i,
-  team: /^(?:surgeon|assistants?|anaesthetist|team)/i,
-  preop_dx: /^(?:pre[- ]?op(?:erative)?\s+diagnosis|diagnosis)/i,
-  postop_dx: /^post[- ]?op(?:erative)?\s+diagnosis/i,
-  findings: /^(?:operative\s+)?findings?/i,
-  steps: /^(?:steps(?:\s+of\s+the\s+operation)?|operative\s+(?:steps|details))/i,
-  specimens: /^specimens?/i,
-  implants: /^implants?/i,
-  drains: /^(?:drains?|packing)/i,
-  blood: /^(?:blood\s+loss|ebl|blood\s+given|red\s+cells(?:\s+given)?)/i,
+  drains: /^drains?/i,
+  blood: /^(?:blood\s+loss|ebl)/i,
   complications: /^complications?/i,
-  postop: /^post[- ]?op(?:erative)?\s+(?:orders|instructions|plan)/i,
+  implants: /^implants?/i,
+  specimens: /^specimens?/i,
+  findings: /^findings?/i,
+  steps: /^(?:steps|procedure\s+details)/i,
 };
 
 /** Spaces collapsed, ".." made ".", a space before a stop or comma removed. Ellipses stay. */

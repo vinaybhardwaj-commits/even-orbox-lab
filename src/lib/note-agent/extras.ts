@@ -1,6 +1,7 @@
 import nabhJson from "../../../lib/note-agent/nabh-elements.json";
 import { parseEblMl } from "@/lib/risk";
 import type { CaseEvent, CaseManifest, NoteSeed, NoteSeedSource, TranscriptLine } from "@/lib/case-types";
+import { NOT_AN_OPERATION, sectionOf } from "@/lib/op-note/sections";
 import { englishText, hasEnglish, isClinical } from "@/lib/transcript";
 import {
   LAP_SHEET_ID,
@@ -164,6 +165,8 @@ const SPEECH_LEAD = /^(?:(?:okay|ok|so|well|right|alright|yes|yeah|and|now|then|
 const QUESTION_START = /^(?:what|who|when|where|why|how|is|are|was|were|do|does|did|can|could|shall|should|will|would|have|has)\b/i;
 const REQUEST_START = /^(?:please|can you|could you|let['\u2019]?s|give me|pass|take|keep|hold|start|stop|call|bring|put)\b/i;
 const PLAN = /\b(?:will|going to|shall|we['\u2019]ll|i['\u2019]ll|later|tomorrow)\b/i;
+/** A line that says something was done or is so: a done marker (was, were, is, are, has been, have been, done, given, achieved, completed, a word ending in -ed) or a number with a unit. */
+const DONE = /\b(?:was|were|is|are|has been|have been|done|given|achieved|completed)\b|\b[a-z]{2,}ed\b|\d(?:\.\d+)?\s*(?:mg|mcg|gm|g|kg|ml|l|cc|units?|pints?|bags?|min|mins|minutes?|hrs?|hours?|days?|weeks?|cm|mm|%|mmhg|fr|f|french|litres?|liters?)\b/i;
 
 /** The first sentence of the text that carries one of the slot's listen terms (the first sentence when the slot is unknown or none carries one). */
 function factSentence(text: string, slot?: BeatSlot | null): string {
@@ -173,12 +176,21 @@ function factSentence(text: string, slot?: BeatSlot | null): string {
   return (slot && parts.find((part) => termHits(slot, part) > 0)) || parts[0];
 }
 
-/** The fact a line of speech states for the slot, trimmed to one sentence, or null when the line is a question, a request or order, a plan, or too long. */
+/**
+ * The fact a line of room speech states for the slot, trimmed to one sentence, or null when the line is a question, a request or order, a plan, or too long.
+ * A done marker keeps a line ("Take down of adhesions done", "Has been extubated in theatre", "Later the cystic artery was clipped"): a question word, an order word
+ * or a plan word refuses only a line with no done marker (the leading word itself does not count as one). A line ending in "?" is a question.
+ * A slot that maps to Post-operative instructions takes plans and orders: they are its content.
+ */
 export function factOf(text: string, slot?: BeatSlot | null): string | null {
   const fact = factSentence(text, slot);
   const bare = fact.replace(SPEECH_LEAD, "").trim();
   if (!bare || fact.length > MAX_FACT) return null;
-  if (/\?[\s"')\]]*$/.test(fact) || QUESTION_START.test(bare) || REQUEST_START.test(bare) || PLAN.test(bare)) return null;
+  if (/\?[\s"')\]]*$/.test(fact)) return null;
+  if (slot && sectionOf(slot.id) === "postop") return fact;
+  const rest = bare.replace(/^\S+/, " ");
+  if ((QUESTION_START.test(bare) || REQUEST_START.test(bare)) && !DONE.test(rest)) return null;
+  if (PLAN.test(bare) && !DONE.test(bare)) return null;
   return fact;
 }
 
@@ -223,7 +235,7 @@ export function buildCandidates(
   // What the pack's own record already says is offered as a sentence to confirm, so it is never asked for.
   const seededSlots = new Set(out.map((candidate) => candidate.slot));
   const procedure = record?.procedure?.trim();
-  if (procedure && known.has("procedure_performed") && !seededSlots.has("procedure_performed")) {
+  if (procedure && !NOT_AN_OPERATION.test(procedure) && known.has("procedure_performed") && !seededSlots.has("procedure_performed")) {
     out.push({ id: "mprocedure", slot: "procedure_performed", text: `${sentenceCase(procedure).replace(/[.!?]+$/, "")}.`, source: "ot_note", t_rel_ms: null, cites: [] });
   }
   const named = (record?.team ?? []).filter((member) => member.name?.trim());
@@ -419,10 +431,8 @@ export function isAcknowledgement(text: string): boolean {
 /** Dictated words that fit no section, kept in Not placed with an id of their own (the same counter as the sentences). */
 export function keepUnplaced(state: NoteAgentState, text: string): NoteAgentState {
   if (isFiller(text)) return state;
-  // A question, an order, a plan or a long run of words is not a fact for the note: it is not kept (Not placed shows facts).
-  const fact = factOf(withoutProfanity(text));
-  if (!fact) return state;
-  const clean = sentenceCase(fact).slice(0, MAX_LINE);
+  // The surgeon's own words (typed or said to the agent) are kept whole, every sentence, up to the line limit: the relevance check is for room speech only.
+  const clean = sentenceCase(withoutProfanity(text)).slice(0, MAX_LINE);
   const list = state.unplaced ?? [];
   if (!clean || list.length >= 40 || list.some((item) => item.text === clean)) return state;
   const number = state.nextLineId ?? 1;

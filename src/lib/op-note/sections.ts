@@ -53,13 +53,13 @@ const group = (key: V2Key, ids: string[]): [string, V2Key][] => ids.map((id): [s
  */
 export const SLOT_TO_V2: Record<string, V2Key> = Object.fromEntries([
   // 1 Procedure and urgency
-  ...group("procedure", ["procedure_performed", "procedure", "elective_emergency", "operation"]),
+  ...group("procedure", ["procedure_performed", "procedure", "elective_emergency", "operation", "indication_side"]),
   // 2 Team and anaesthesia (one slot may hold surgeon, assistant and anaesthetist as "Role: name; ...")
   ...group("team", ["surgeon_assistants", "surgeon", "assistant", "assistants", "anaesthetist", "anaesthesia", "anaesthesia_airway"]),
   // 3 Date and times
   ...group("times", ["operation_times", "operation_time", "from", "to"]),
-  // 4 Pre-operative diagnosis (the indication slots state the reason for the operation)
-  ...group("preop_dx", ["pre_op_diagnosis", "diagnosis", "indication_side", "indication_wound"]),
+  // 4 Pre-operative diagnosis (the wound indication states the reason; the side indication names the operation and its side, so it is the procedure)
+  ...group("preop_dx", ["pre_op_diagnosis", "diagnosis", "indication_wound"]),
   // 5 Post-operative diagnosis
   ...group("postop_dx", ["postop_diagnosis"]),
   // 6 Incision and approach
@@ -89,8 +89,15 @@ export const SLOT_TO_V2: Record<string, V2Key> = Object.fromEntries([
 ]);
 
 /** The keys the code fills in hard.ts and compose.ts (the AI draft), as v2 sections. */
-export const HARD_TO_V2: Record<string, V2Key> = { procedure: "procedure", team: "team", times: "times", blood: "blood", drains: "drains", film: "steps" };
+export const HARD_TO_V2: Record<string, V2Key> = { procedure: "procedure", team: "team", times: "times", preop_dx: "preop_dx", prophylaxis: "prophylaxis", blood: "blood", drains: "drains", film: "steps" };
 
 /** The v2 section of a slot id or form field; a name not in the table is a step. `listed` tells the two cases apart. */
 export const sectionOf = (name: string): V2Key => SLOT_TO_V2[name] ?? "steps";
 export const isListed = (name: string): boolean => name in SLOT_TO_V2;
+
+/** A text that is not an operation (a monitor-only case's booking, a record that says nothing): never shown as the procedure. */
+export const NOT_AN_OPERATION = /monitor export|physio|not in this (?:pack|record)/i;
+/** A film line that names an implant goes to Implants; every other film line is a step. */
+export const IMPLANT_WORDS = /\b(?:implants?|plates?|screws?|mesh|prosthes[ie]s|prosthetic)\b/i;
+/** The section of a line whose source is the film: Steps, or Implants when it names an implant, whatever slot it came with. */
+export const filmSection = (text: string): V2Key => (IMPLANT_WORDS.test(text) ? "implants" : "steps");

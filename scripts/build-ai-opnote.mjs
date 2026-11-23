@@ -123,6 +123,7 @@ export async function buildOne(lib, packDir, options = {}) {
   // The whole draft as the screen reads it (hard fields by code, steps from the file).
   const note = lib.compose.operativeNoteFor(pack, { surgeon: null, ai: file, forceAi: true });
   file.sections = note.sections;
+  // The required sections still empty, in the words of the "Missing before signing" line (Surgeon, Findings, ...), not section keys.
   file.not_recorded = note.notRecorded;
   const counts = { film: 0, heard: 0, clock: 0, booking: 0, record: 0, monitor: 0 };
   for (const section of note.sections) for (const line of section.lines) {
