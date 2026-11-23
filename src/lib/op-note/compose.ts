@@ -7,7 +7,7 @@ import type { SavedNote } from "@/lib/risk";
 import { hardSections, heardDrugLines, type Hard } from "./hard";
 import { bareSigner } from "./signer";
 import { tidyHospital, tidySpacing, withoutOwnLabel } from "./normalise";
-import { HARD_TO_V2, MISSING_WORD, NOT_AN_OPERATION, OTHER_SECTION, V2_SECTIONS, filmSection, sectionOf, type SectionKey, type V2Key } from "./sections";
+import { HARD_TO_V2, MISSING_WORD, NOT_AN_OPERATION, OTHER_SECTION, V2_SECTIONS, filmHome, filmSection, sectionOf, type SectionKey, type V2Key } from "./sections";
 import type { NoteMark, OpLine, OpNote, OpNoteStores, OpSection, SurgeonStore } from "./types";
 
 /**
@@ -20,6 +20,13 @@ import type { NoteMark, OpLine, OpNote, OpNoteStores, OpSection, SurgeonStore } 
 
 const SEED_MARK: Record<string, NoteMark> = { surgeon: "SURGEON", ot_note: "OT NOTE", heard: "HEARD", film: "FILM", monitor: "MONITOR" };
 const PERSON_SLOTS = new Set(["surgeon", "assistant", "anaesthetist"]);
+const ANY_ROLE = /^\s*(?:surgeons?|assistants?|an(?:a)?esthetists?)\b/i;
+/** A line of a person slot is shown with the role ("Surgeon: Dr A") unless its words already start with it. */
+const ROLE_OF_SLOT: Record<string, { word: string; test: RegExp }> = {
+  surgeon: { word: "Surgeon", test: /^\s*surgeons?\b/i },
+  assistant: { word: "Assistant", test: /^\s*assistants?\b/i },
+  anaesthetist: { word: "Anaesthetist", test: /^\s*an(?:a)?esthetists?\b/i },
+};
 
 type Lines = Partial<Record<SectionKey, OpLine[]>>;
 /** The lines of a state by section, and the two facts the section lists cannot say alone: a surgeon is named, a blood loss is stated. */
@@ -152,12 +159,16 @@ export function fromStore(store: NonNullable<SurgeonStore>, working?: { only: Re
     let text = (line.text ?? "").trim();
     if (!text) return;
     // A line whose source is the film is a step (or an implant when it names one), whatever slot it came with.
-    const key = line.source === "film" ? filmSection(text) : sectionOf(line.slot);
+    const key = line.source === "film" ? filmHome(sectionOf(line.slot), text) : sectionOf(line.slot);
     // A procedure text that is not an operation (a monitor-only case) is not shown.
     if (key === "procedure" && NOT_AN_OPERATION.test(text)) return;
     // The hospital's words (the OT note's lines preloaded into the Surgeon note) read as the Case history shows them: tidied, and without a label the section already says.
     if (line.source === "ot_note") text = tidyHospital(text, key, PERSON_SLOTS.has(line.slot)) || text;
     const mark = line.source ? SEED_MARK[line.source] ?? "" : "";
+    // The name of the signer is read from the words as stored; the line is shown with its role (a bare name in a person slot is not read as a role).
+    const stored = text;
+    const role = ROLE_OF_SLOT[line.slot];
+    if (role && !role.test.test(text) && !ANY_ROLE.test(text)) text = `${role.word}: ${text}`;
     // The same words twice in one section (one sentence the dictation placed under two slots) are shown once; the working note keeps the other ids so remove and edit reach both.
     const twin = (lines[key] ?? []).find((item) => item.text === text && item.source === mark);
     if (twin) { if (working && line.id) twin.dups = [...(twin.dups ?? []), line.id]; return; }
@@ -165,7 +176,7 @@ export function fromStore(store: NonNullable<SurgeonStore>, working?: { only: Re
     if (line.slot === "surgeon" || (line.slot === "surgeon_assistants" && /\bsurgeon\b/i.test(text))) {
       surgeon = true;
       // The surgeon the note itself names: the Surgeon line, or the "Surgeon: name" part of the team line.
-      const found = line.slot === "surgeon" ? text : /\bsurgeon\s*:\s*([^;]+)/i.exec(text)?.[1];
+      const found = line.slot === "surgeon" ? stored : /\bsurgeon\s*:\s*([^;]+)/i.exec(text)?.[1];
       const who = bareSigner(found);
       if (who && !named) named = who;
     }

@@ -83,7 +83,7 @@ export function placeFacts(sheet: BeatSheet, start: NoteAgentState, facts: Fact[
     }
     if (remove.length) lines = lines.filter((line) => !remove.includes(line));
     const id = `n${counter++}`;
-    lines.push({ id, slot, text: fact.text, source: "none", t_rel_ms: null, ...(value ? { value } : {}) });
+    lines.push({ id, slot, text: fact.text, source: "surgeon", t_rel_ms: null, ...(value ? { value } : {}) });
     ids.push(id);
     sections.push(fact.section);
     state = rebuild(sheet, state, lines, { nextLineId: counter });

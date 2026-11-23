@@ -103,6 +103,16 @@ export const NOT_AN_OPERATION = /monitor export|physio|not in this (?:pack|recor
 export const IMPLANT_WORDS = /\b(?:implants?|plates?|screws?|mesh|prosthes[ie]s|prosthetic)\b/i;
 /** The section of a line whose source is the film: Steps, or Implants when it names an implant, whatever slot it came with. */
 export const filmSection = (text: string): V2Key => (IMPLANT_WORDS.test(text) ? "implants" : "steps");
+const DRAIN_WORDS = /\bdrain/i;
+/**
+ * The section a line from the film is shown in, given the section of the slot it was filed under: Steps or Implants by filmSection, except that a line filed under Drains or Implants
+ * that names a drain or an implant stays in the slot's section. The one rule for the proposal row and for the stored line, so the section a row is offered in is the section it lands in.
+ */
+export const filmHome = (slotKey: V2Key, text: string): V2Key => {
+  if (slotKey === "drains" && DRAIN_WORDS.test(text)) return "drains";
+  if (slotKey === "implants" && IMPLANT_WORDS.test(text)) return "implants";
+  return filmSection(text);
+};
 
 /**
  * The slot a new line of a section is stored under: the first slot of the sheet (the extended one) that holds the section, in this fixed order.

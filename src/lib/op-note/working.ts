@@ -7,7 +7,8 @@ import { speakerLabel } from "@/lib/transcript";
 import { nameCase } from "@/lib/case-history/calm";
 import { NOT_SIGNED, fillFromCase, fromStore, layout, signedAt, signedLine } from "./compose";
 import { hardSections } from "./hard";
-import { MISSING_WORD, V2_SECTIONS, sectionOf, slotForSection, type V2Key } from "./sections";
+import { MISSING_WORD, V2_SECTIONS, filmHome, sectionOf, slotForSection, type V2Key } from "./sections";
+import { tidyHospital } from "./normalise";
 import type { NoteSeedSource } from "@/lib/case-types";
 import type { OpLine, OpSection, SurgeonStore } from "./types";
 
@@ -64,6 +65,7 @@ export function storeOf(state: NoteAgentState, saved: boolean): NonNullable<Surg
   };
 }
 
+const PERSON = new Set(["surgeon", "assistant", "anaesthetist"]);
 const norm = (text: string) => text.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
 
 export function workingNoteFor(
@@ -94,8 +96,10 @@ export function workingNoteFor(
   const { bySlot, notPlaced } = openProposals(withUnplaced(session.candidates, state), state);
   const rowsOf = new Map<V2Key, RoomRow[]>();
   for (const [slot, list] of Object.entries(bySlot)) {
-    const key = sectionOf(slot);
+    const slotKey = sectionOf(slot);
     for (const candidate of list) {
+      // A film line is shown where the stored line is shown (filmHome), so the section a row is offered in is the section it lands in.
+      const key = candidate.source === "film" ? filmHome(slotKey, candidate.text) : slotKey;
       const rows = rowsOf.get(key) ?? [];
       rows.push({ id: candidate.id, text: candidate.text, source: candidate.source, who: speakerLabel(candidate.role), t_ms: candidate.t_rel_ms, slot });
       rowsOf.set(key, rows);
@@ -119,8 +123,11 @@ export function workingNoteFor(
     const def = V2_SECTIONS.find((item) => item.key === section.key);
     const key = (def?.key ?? "steps") as V2Key;
     const real = section.lines.filter((line) => !line.notRecorded);
-    const shown = new Set(real.map((line) => norm(line.text)));
-    const room = def ? (rowsOf.get(key) ?? []).filter((row) => !shown.has(norm(row.text))) : [];
+    // A line shown with its role ("Surgeon: Dr A") is the same line as the bare words of a proposal.
+    const shown = new Set(real.flatMap((line) => [norm(line.text), norm(line.text.replace(/^\s*(?:surgeons?|assistants?|an(?:a)?esthetists?)\s*:\s*/i, ""))]));
+    // A hospital proposal is tidied as its stored line is (case, spacing, the section's own label) before it is compared with what the section shows.
+    const tidied = (row: RoomRow) => (row.source === "ot_note" ? tidyHospital(row.text, key, PERSON.has(row.slot)) || row.text : row.text);
+    const room = def ? (rowsOf.get(key) ?? []).filter((row) => !shown.has(norm(tidied(row)))) : [];
     const pick = def ? pickOf(key) : undefined;
     return {
       ...section,

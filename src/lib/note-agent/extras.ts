@@ -221,6 +221,14 @@ export function slotForFact(sheet: Pick<BeatSheet, "slots">, section: V2Key, tex
     const given = ["blood_given", "transfusion"].find((id) => sheet.slots.some((slot) => slot.id === id));
     if (given) return given;
   }
+  // A team line goes to the slot of the person it names, so the role shown beside it is the right one: the first slot of the section (the surgeon) takes only what names no other role.
+  if (section === "team") {
+    const has = (id: string) => sheet.slots.some((slot) => slot.id === id);
+    if (/\bassistants?\b/i.test(text) && has("assistant")) return "assistant";
+    if (/\ban(?:a)?esthetists?\b/i.test(text) && has("anaesthetist")) return "anaesthetist";
+    if (/\ban(?:a)?esthesia\b/i.test(text) && !/\bsurgeon\b/i.test(text) && has("anaesthesia")) return "anaesthesia";
+    if (/\ban(?:a)?esthesia\b/i.test(text) && !/\bsurgeon\b/i.test(text) && has("anaesthesia_airway")) return "anaesthesia_airway";
+  }
   return slotForSection(sheet, section);
 }
 
@@ -389,7 +397,15 @@ export class NoteEditError extends Error {}
 /** The sentence the caller meant is no longer in the note (another tab or a voice line changed it). The note is left alone. */
 export class NoteStaleError extends NoteEditError {}
 
+/** A line of the blood-loss slot whose words carry a figure holds it as `value`, whichever path stored it, so a second different figure opens a pick. */
+export function withFigure(line: NoteLineEx): NoteLineEx {
+  if (line.slot !== "blood_loss" || line.value) return line;
+  const ml = parseEblMl(line.text);
+  return ml !== null ? { ...line, value: `${ml} mL` } : line;
+}
+
 export function relayout(sheet: BeatSheet, state: NoteAgentState, lines: NoteLineEx[], picks: Record<string, number>): NoteAgentState {
+  lines = lines.map(withFigure);
   const slots = { ...state.slots };
   for (const slot of sheet.slots) {
     const has = lines.some((line) => line.slot === slot.id);
@@ -445,7 +461,7 @@ export function editLine(sheet: BeatSheet, state: NoteAgentState, lineId: string
   const edited = (line: NoteLineEx): NoteLineEx => {
     if (clean === line.text) return line;
     const { value: _old, ...rest } = line;
-    const ml = line.value ? parseEblMl(clean) : null;
+    const ml = line.value || line.slot === "blood_loss" ? parseEblMl(clean) : null;
     return { ...rest, text: clean, source: "surgeon" as const, ...(ml !== null ? { value: `${ml} mL` } : {}) };
   };
   return relayout(sheet, state, lineOf(state).map((line, at) => (at === index ? edited(line) : line)), { ...state.picks });

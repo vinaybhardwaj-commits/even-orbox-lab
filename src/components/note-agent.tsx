@@ -8,7 +8,7 @@ import type { CasePack } from "@/lib/case-types";
 import { bySlot, type BeatSheet, type NoteAgentState } from "@/lib/note-agent";
 import { buildCandidates, recordFacts, resolveSheet, startState } from "@/lib/note-agent/extras";
 import { plainCaseLabel } from "@/lib/case-label";
-import { openingLine, preload, recordCandidates, resolveSurgeonSheet, surgeonFacts } from "@/lib/note-agent/surgeon";
+import { preload, recordCandidates, resolveSurgeonSheet, surgeonFacts } from "@/lib/note-agent/surgeon";
 import { OPENING_LINE } from "@/lib/note-agent/sort";
 import { WorkingNoteView, type WorkingActions } from "@/components/note-sections";
 import type { WorkingNote } from "@/lib/op-note/working";
@@ -77,7 +77,7 @@ type Props = {
   modeSwitch?: ReactNode;
 };
 /** The model does not answer: the note can still be edited, commands still work, and what is said is kept whole under Not placed. */
-const MODEL_DOWN_LINE = "The model is not answering. You can still edit the note; what you say is kept under Not placed.";
+const MODEL_DOWN_LINE = "The assistant is offline. Use Add on each section.";
 type Turn = { who: "agent" | "you"; text: string; /** The sections an answer was read from. */ cites?: string[] };
 
 /** The agent block for the sheet the manifest names; nothing at all when there is none. */
@@ -158,11 +158,8 @@ function Agent({ pack, sheet, noteCase, onSigned, onSeek, onForm, surgeon, form,
   const openSession = useCallback(async () => {
     if (!surgeon || openedRef.current) return;
     openedRef.current = true;
-    // A saved note is not asked anything more: the first line still states the patient and the operation.
-    if (stateRef.current.signed) {
-      setTurns([{ who: "agent", text: openingLine(facts) }]);
-      return;
-    }
+    // A signed note is not asked anything more, and the bar is not shown: the header already says the patient and the operation.
+    if (stateRef.current.signed) return;
     try {
       const response = await fetch("/api/note-agent", {
         method: "POST",
@@ -177,7 +174,7 @@ function Agent({ pack, sheet, noteCase, onSigned, onSeek, onForm, surgeon, form,
     } catch {
       openedRef.current = false;
     }
-  }, [surgeon, caseId, facts]);
+  }, [surgeon, caseId]);
 
   useEffect(() => {
     sessionIdRef.current = getSessionId(caseId);

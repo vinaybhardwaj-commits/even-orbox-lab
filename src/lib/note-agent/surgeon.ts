@@ -1,6 +1,6 @@
 import type { BeatSheet, BeatSlot, NoteAgentState } from "@/lib/note-agent";
 import { GENERIC_SHEET_ID, bySlot, layoutDraft, sheetById, withIds } from "@/lib/note-agent";
-import { NoteEditError, answerQuestion, openProposals, resolveSheet, type Candidate, type NoteLineEx } from "@/lib/note-agent/extras";
+import { NoteEditError, answerQuestion, openProposals, resolveSheet, slotForFact, withFigure, type Candidate, type NoteLineEx } from "@/lib/note-agent/extras";
 import type { CaseManifest } from "@/lib/case-types";
 import { tidyCase } from "@/lib/op-note/normalise";
 import { NOT_AN_OPERATION, V2_SECTIONS, slotForSection, type V2Key } from "@/lib/op-note/sections";
@@ -224,7 +224,8 @@ export function recordCandidates(sheet: BeatSheet, facts: SurgeonFacts): Candida
 }
 
 function relaid(sheet: BeatSheet, state: NoteAgentState): NoteAgentState {
-  return withIds({ ...state, draftNote: layoutDraft(sheet, state) });
+  const figured = { ...state, lines: (state.lines as NoteLineEx[]).map(withFigure) };
+  return withIds({ ...figured, draftNote: layoutDraft(sheet, figured) });
 }
 
 /** The record's sentences, put in the note once. A slot that already has a sentence is left as it is. */
@@ -260,7 +261,7 @@ export function fieldStates(sheet: BeatSheet, state: NoteAgentState, candidates:
     if (!covers.length || !slot) return [];
     if (field.record?.(facts)) return [{ id: field.id, label: field.label, status: "note", slot }];
     // A sentence the surgeon gave to the question of this field closes it, whatever its words: "romovac, left flank" answers "Did you leave a drain?" without the word drain.
-    const inNote = covers.some((cover) => lines.some((line) => line.slot === cover.slot && (!cover.match || cover.match.test(line.text) || (line.source === "none" && field.ask.includes(cover.slot)))));
+    const inNote = covers.some((cover) => lines.some((line) => line.slot === cover.slot && (!cover.match || cover.match.test(line.text) || ((line.source === "none" || line.source === "surgeon") && field.ask.includes(cover.slot)))));
     if (inNote) return [{ id: field.id, label: field.label, status: "note", slot }];
     const held = covers.some((cover) => (waiting[cover.slot] ?? []).some((candidate) => !cover.match || cover.match.test(candidate.text)));
     return [{ id: field.id, label: field.label, status: held ? "proposal" : "open", slot }];
@@ -473,8 +474,10 @@ export const isGuardWordText = (text: string) => { const cls = replyClass(text);
 
 /** A line typed or chosen for a section (Add, None, an edited copy of a case-fact line): stored as the surgeon's own words under the section's slot. The waiting question is left as it is. */
 export function addSectionLine(sheet: BeatSheet, state: NoteAgentState, section: V2Key, text: string): NoteAgentState {
-  const slot = slotForSection(sheet, section);
+  const slot = slotForFact(sheet, section, text);
   if (!slot) throw new NoteEditError("That section takes no lines");
   const next = answerQuestion(sheet, { ...state, pendingQuestionSlot: slot }, text);
-  return { ...next, pendingQuestionSlot: state.pendingQuestionSlot, askedTimes: state.askedTimes };
+  // The line is the surgeon's own (source "surgeon", so it shows the SURGEON mark); answerQuestion stores it as the answer to a question (source "none") and gives a blood-loss line its figure only through relayout.
+  const lines = (next.lines as NoteLineEx[]).map((line, index) => (index === state.lines.length && line.source === "none" ? { ...line, source: "surgeon" as const } : line));
+  return { ...next, lines, pendingQuestionSlot: state.pendingQuestionSlot, askedTimes: state.askedTimes };
 }

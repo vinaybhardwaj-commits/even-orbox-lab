@@ -302,6 +302,15 @@ async function workingNote(caseId: string, context: Context, state: NoteAgentSta
   return workingNoteFor(pack, { rawNote: raw?.note ?? null, rawFields: raw?.fields ?? null }, { sheet: context.sheet, state, saved, candidates: context.candidates });
 }
 
+const SAME_AS_PREOP = /^same(?:\s+as\s+pre[\s-]?op(?:erative)?)?\s*[.!]?$/i;
+
+/** Why the note cannot be signed now, in the words the Sign button shows, or null when it can: the one check for the button, the sign action and a spoken "sign". */
+async function signBlock(caseId: string, context: Context, state: NoteAgentState): Promise<string | null> {
+  if (!context.surgeon) return null;
+  const working = await workingNote(caseId, context, state, true);
+  return working && !working.canSign ? (working.blocked || "The note cannot be signed yet.") : null;
+}
+
 export async function GET(request: Request) {
   const params = new URL(request.url).searchParams;
   // The operative note of the case (Case history): the signed note, the unsigned draft or the AI draft, one function (lib/op-note). ?ai=1 asks for the AI draft (the demo option ?note=ai).
@@ -459,6 +468,10 @@ async function applyOnce(body: RequestBody, sessionId: string, context: Context)
 
   if (body.action === "sign" || body.action === "finish") {
     // The end of a surgeon session: what the room speech and the film hold for a field with no sentence goes in the note, then it is saved.
+    if (body.action === "sign") {
+      const blocked = await signBlock(body.caseId ?? "", context, baseState);
+      if (blocked) return bad(blocked, 409);
+    }
     const closing = body.action === "finish" && surgeon ? acceptProposals(machineSheet, baseState, withUnplaced(context.candidates, baseState)) : baseState;
     if (unresolvedConflicts(closing).length) {
       return Response.json({ error: "Pick a value for each row that shows two before signing" }, { status: 409 });
@@ -510,9 +523,11 @@ async function applyOnce(body: RequestBody, sessionId: string, context: Context)
     const typedText = (body.text ?? "").replace(/\s+/g, " ").trim();
     if (!section) return bad("That section is not in this note");
     if (!typedText || typedText.length > 600) return bad("A sentence needs 1 to 600 characters");
-    if (isGuardWordText(typedText)) return bad("State the words of the sentence");
+    // "Same", "Same as preop", "Same as pre-op", "Same as pre-operative" (any case, optional stop) is the post-operative diagnosis "Same as pre-operative."
+    const samePreop = section === "postop_dx" && SAME_AS_PREOP.test(typedText);
+    if (!samePreop && isGuardWordText(typedText)) return bad("State the words of the sentence");
     try {
-      const added = addSectionLine(machineSheet, baseState, section, typedText);
+      const added = addSectionLine(machineSheet, baseState, section, samePreop ? "Same as pre-operative." : typedText);
       if (!(await persist(added, priorText, 0, true, undoExtra(added)))) return null;
       return Response.json({ state: added, say: null, mode: "keyword", ...surgeonView(context, added) });
     } catch (error) {
@@ -603,7 +618,8 @@ async function applyOnce(body: RequestBody, sessionId: string, context: Context)
     });
     if (result.sign) {
       // The same checks as the Sign button: nothing blocks it (the working note said so), then the note is signed.
-      if (unresolvedConflicts(baseState).length) return reply(baseState, { say: "Pick a value for each row that shows two before signing.", sign: undefined });
+      const blocked = await signBlock(body.caseId ?? "", context, baseState);
+      if (blocked) return reply(baseState, { say: blocked, sign: undefined });
       const signed = { ...baseState, signed: true, signedAt: new Date().toISOString(), signedClock: new Intl.DateTimeFormat("en-GB", { hour: "2-digit", minute: "2-digit", hour12: false, timeZone: "Asia/Kolkata" }).format(new Date()), pendingQuestionSlot: null, compiledVisualList: compileVisualList(machineSheet, baseState, priorText) };
       if (!(await persist(signed, priorText))) return null;
       return reply(signed, { mode: "signed" });

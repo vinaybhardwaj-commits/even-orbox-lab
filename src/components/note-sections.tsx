@@ -119,7 +119,7 @@ export type WorkingActions = {
 const buttonClass = "inline-flex min-h-8 items-center rounded-sm border border-zinc-300 bg-white px-2.5 text-xs font-semibold text-zinc-900 hover:bg-zinc-50 disabled:opacity-50";
 
 /** Add, None and (for the post-operative diagnosis) Same as pre-operative, beside a "Not recorded" line. `more`: the quiet "Add a line" under a section that already has lines. */
-function AddActions({ section, samePreop, actions, kind }: { section: WorkingSection; samePreop: string | null; actions: WorkingActions; kind: "empty" | "gap" | "more" }) {
+function AddActions({ section, actions, kind }: { section: WorkingSection; actions: WorkingActions; kind: "empty" | "gap" | "more" }) {
   const [open, setOpen] = useState(false);
   const [text, setText] = useState("");
   if (section.key === "signature" || !section.slot) return null;
@@ -143,7 +143,7 @@ function AddActions({ section, samePreop, actions, kind }: { section: WorkingSec
         <>
           <button type="button" data-add={section.key} disabled={actions.busy} onClick={() => setOpen(true)} className={buttonClass}>Add</button>
           {kind === "empty" && section.noneText ? <button type="button" data-none={section.key} disabled={actions.busy} onClick={() => void actions.onAdd(section, section.noneText as string)} className={buttonClass}>None</button> : null}
-          {kind === "empty" && section.key === "postop_dx" && samePreop ? <button type="button" data-same-preop disabled={actions.busy} onClick={() => void actions.onAdd(section, samePreop)} className={buttonClass}>Same as pre-operative</button> : null}
+          {kind === "empty" && section.key === "postop_dx" ? <button type="button" data-same-preop disabled={actions.busy} onClick={() => void actions.onAdd(section, "Same as pre-operative.")} className={buttonClass}>Same as pre-operative</button> : null}
         </>
       )}
     </span>
@@ -183,14 +183,14 @@ export function WorkingNoteView({ pack, working, actions, onSeek, flash }: { pac
             onSeek={onSeek}
             editing={own}
             flash={flashing}
-            notRecorded={!locked && !section.pick ? <AddActions kind="empty" section={section} samePreop={working.samePreop} actions={actions} /> : undefined}
+            notRecorded={!locked && !section.pick ? <AddActions kind="empty" section={section} actions={actions} /> : undefined}
             className="mt-3 border-t border-zinc-100 pt-2 first:mt-0 first:border-t-0 first:pt-0"
           >
             {section.pick ? <PickBlock pick={section.pick} actions={actions} /> : null}
             {!locked && section.gap ? (
-              <p data-note-line="not-recorded" data-gap className="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm italic leading-5 text-zinc-400">{section.gap}<AddActions kind="gap" section={section} samePreop={working.samePreop} actions={actions} /></p>
+              <p data-note-line="not-recorded" data-gap className="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm italic leading-5 text-zinc-400">{section.gap}<AddActions kind="gap" section={section} actions={actions} /></p>
             ) : null}
-            {!locked && !section.empty && !section.gap && !section.pick ? <AddActions kind="more" section={section} samePreop={working.samePreop} actions={actions} /> : null}
+            {!locked && !section.empty && !section.gap && !section.pick ? <AddActions kind="more" section={section} actions={actions} /> : null}
             {!locked && section.room.length ? (
               <details data-room-fold={section.key} className="mt-1">
                 <summary className="min-h-6 cursor-pointer text-xs font-semibold text-sky-800">{section.room.length} more from the room</summary>
