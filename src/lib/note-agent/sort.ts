@@ -88,23 +88,25 @@ export const isBareNone = (text: string) => /^(?:no|none|nil|nothing|nahi|nahin|
 
 // ---- The model call ------------------------------------------------------------------------------------------------------
 
-export type Fact = { text: string; section: V2Key; mode: "add" | "replace" };
+export type Fact = { text: string; section: V2Key; mode: "add" | "replace"; /** The id of the note line a correction replaces (checked against the section by code). */ corrects?: string };
 export type Sorted =
   | { kind: "question" }
   | { kind: "other" }
-  | { kind: "dictation"; facts: Fact[]; rejected: string[]; /** Numbers of the utterance no fact holds (the model left them out). */ missing?: string[] };
+  | { kind: "dictation"; facts: Fact[]; rejected: string[]; /** Numbers of the utterance no fact holds (the model left them out). */ missing?: string[]; /** A question the surgeon asked inside the dictation, in their words. */ question?: string };
 
 /** The sections the surgeon can dictate into: all but the signature. */
 export const DICTATABLE = V2_SECTIONS.filter((section) => section.key !== "signature");
 const KEYS = new Set<string>(DICTATABLE.map((section) => section.key));
 
 export const SORT_SYSTEM = [
-  "You sort one thing a surgeon said or typed to the note agent while an operative note is being written. Return JSON only: {\"kind\":\"question\"|\"dictation\"|\"other\",\"facts\":[{\"text\":\"...\",\"section\":\"<key>\",\"mode\":\"add\"|\"replace\"}]}. No other text.",
+  "You sort one thing a surgeon said or typed to the note agent while an operative note is being written. Return JSON only: {\"kind\":\"question\"|\"dictation\"|\"other\",\"facts\":[{\"text\":\"...\",\"section\":\"<key>\",\"mode\":\"add\"|\"replace\",\"corrects\":\"<line id>\"}],\"question\":\"...\"}. No other text.",
   "kind question: the surgeon asks the record something (\"what was the blood loss?\", \"who assisted?\", \"was an antibiotic given?\"). facts is empty.",
   "kind dictation: the surgeon states facts for the note. Split them into one fact per item and give each the section it belongs to.",
   "kind other: anything else: chat, an order to staff (\"suction please\"), a remark about the talk, words that state no fact about this operation. facts is empty.",
-  "What each section holds: procedure: the operation done. team: surgeon, assistant, anaesthetist, anaesthesia type. times: clock times. preop_dx and postop_dx: the diagnoses. approach: incision, position, side, ports, access. findings: what was seen or found. steps: what was done in the operation. extra: an extra procedure and why. specimens: tissue removed or sent. implants: implants, prostheses, cement, sizes. closure: sutures, layers closed, counts, dressings. drains: a drain, tube or pack left in, with its site and size. blood: blood loss, blood and fluids given. complications: complications. prophylaxis: antibiotic, tranexamic acid, thromboprophylaxis. postop: orders and instructions for after the operation.",
+  "What each section holds: procedure: the operation done. team: surgeon, assistant, anaesthetist, anaesthesia type. times: clock times. preop_dx and postop_dx: the diagnoses. approach: incision, position, side, ports, access. findings: what was seen or found. steps: what was done in the operation (dissection, clipping, critical view of safety achieved, haemostasis, washing). extra: an extra procedure and why. specimens: tissue removed or sent. implants: implants, prostheses, cement, sizes. closure: sutures, layers closed, counts, dressings. drains: a drain, tube or pack left in, with its site and size. blood: blood loss, blood and fluids given. complications: complications. prophylaxis: antibiotic, tranexamic acid, thromboprophylaxis. postop: orders and instructions for after the operation.",
   "Each fact's text is made only of the surgeon's own words: copy them with every detail (each number, size, side, name and unit), trim the lead-in and any label (\"Findings:\"), do not reword, do not add a word or a fact that was not said, do not use the note's existing lines as a source.",
+  "A dictation may also hold a question (\"Haemostasis achieved. What was the blood loss?\"): put the facts in facts and the question, in the surgeon's words, in question. Without a question leave question out.",
+  "A correction carries a word such as actually, correction, sorry, I meant, make that, or says not X but Y or not 14. The fact then has mode replace and corrects: the id of the note line it corrects, taken from the lines given with their ids (leave corrects out when no line fits). Its text states the corrected fact in the surgeon's own words only, without the old value (\"16 French drain\" for \"the drain is 16 French not 14\"); a bare figure stays bare (\"400\").",
   "section is one of the keys given. mode replace only when the fact corrects or restates a value the note already holds for that section (a blood-loss figure, a single value such as the procedure, a diagnosis or a time, or a plain \"None.\" or \"No drain.\" line); otherwise add.",
   "Section postop holds only orders and instructions for after the operation (\"antibiotics for three days\", \"nil by mouth\"). What was done by the end of the operation (extubated, woken, shifted, counts correct, dressing applied) is a step or a closure fact, not postop.",
   "A reply to a question the agent has just asked (given as \"asked\") is for that section when it states something that fits it, including \"none\".",
@@ -112,8 +114,8 @@ export const SORT_SYSTEM = [
 ].join("\n");
 
 /** The prompt of one utterance: the section keys and titles, the lines the note holds per section (text only), the question just asked (if any) and the utterance. */
-export function sortPrompt(utterance: string, lines: Partial<Record<V2Key, string[]>>, asked: V2Key | null): string {
-  const sections = DICTATABLE.map((section) => ({ key: section.key, title: section.title, lines: (lines[section.key] ?? []).slice(0, 8).map((line) => line.slice(0, 200)) }));
+export function sortPrompt(utterance: string, lines: Partial<Record<V2Key, { id: string; text: string }[]>>, asked: V2Key | null): string {
+  const sections = DICTATABLE.map((section) => ({ key: section.key, title: section.title, lines: (lines[section.key] ?? []).slice(0, 8).map((line) => ({ id: line.id, text: line.text.slice(0, 200) })) }));
   return JSON.stringify({ sections, ...(asked ? { asked: { key: asked, title: V2_SECTIONS.find((item) => item.key === asked)?.title } } : {}), utterance });
 }
 
@@ -166,28 +168,35 @@ export function jsonValues(raw: string, open: "{" | "["): unknown[] {
 
 export function parseSort(raw: string, utterance: string): Sorted | null {
   // The last complete answer in the text that names a kind.
-  const value = (jsonValues(raw, "{") as { kind?: unknown; facts?: unknown }[]).filter((item) => item && typeof item === "object" && typeof item.kind === "string").at(-1);
+  const value = (jsonValues(raw, "{") as { kind?: unknown; facts?: unknown; question?: unknown }[]).filter((item) => item && typeof item === "object" && typeof item.kind === "string").at(-1);
   if (!value) return null;
-  if (value.kind === "question") return { kind: "question" };
   if (value.kind === "other") return { kind: "other" };
-  if (value.kind !== "dictation" || !Array.isArray(value.facts)) return null;
+  // A "question" that also carries facts is a dictation with a question inside it.
+  if (value.kind === "question" && !(Array.isArray(value.facts) && value.facts.length)) return { kind: "question" };
+  if ((value.kind !== "dictation" && value.kind !== "question") || !Array.isArray(value.facts)) return null;
   const facts: Fact[] = [];
   const rejected: string[] = [];
   for (const item of value.facts.slice(0, 8)) {
-    const row = item as { text?: unknown; section?: unknown; mode?: unknown };
+    const row = item as { text?: unknown; section?: unknown; mode?: unknown; corrects?: unknown };
     const text = typeof row?.text === "string" ? row.text.trim() : "";
     if (!text) continue;
     if (typeof row.section !== "string" || !KEYS.has(row.section) || text.length > 600 || !ownWords(text, utterance)) {
       rejected.push(text);
       continue;
     }
-    facts.push({ text: tidyFact(text), section: row.section as V2Key, mode: row.mode === "replace" ? "replace" : "add" });
+    facts.push({ text: tidyFact(text), section: row.section as V2Key, mode: row.mode === "replace" ? "replace" : "add", ...(typeof row.corrects === "string" && /^n\d{1,6}$/.test(row.corrects) ? { corrects: row.corrects } : {}) });
   }
+  const said = typeof value.question === "string" ? value.question.replace(/\s+/g, " ").trim().slice(0, 300) : "";
+  const question = said || (value.kind === "question" ? utterance.replace(/\s+/g, " ").trim().slice(0, 300) : "");
   // A number the surgeon said that no fact carries (a size, a figure, a time) is a detail lost: the facts are kept and the words that held the number are kept under Not placed too.
-  const gone = missingNumbers(utterance, facts.map((fact) => fact.text).join(" "));
+  // (A figure the surgeon takes back, "not 14", is no detail to keep.)
+  const gone = missingNumbers(utterance.replace(NOT_NUMBER, " "), facts.map((fact) => fact.text).join(" "));
   if (facts.length && gone.length) rejected.push(utterance);
-  return { kind: "dictation", facts, rejected, ...(gone.length ? { missing: gone } : {}) };
+  return { kind: "dictation", facts, rejected, ...(gone.length ? { missing: gone } : {}), ...(question ? { question } : {}) };
 }
+
+/** A figure the surgeon takes back ("not 14"). */
+const NOT_NUMBER = /\bnot\s+\d+(?:[.,]\d+)?/gi;
 
 /** The numbers of the utterance (digits) that the facts do not hold. */
 export function missingNumbers(utterance: string, facts: string): string[] {
@@ -214,7 +223,13 @@ export function clausesFor(utterance: string, rejected: string[]): string {
 }
 
 /** The blood-loss "correction" words (spec 3): a second figure with one of them replaces the first; without, it becomes a pick. */
-export const CORRECTION = /\b(?:correction|actually|sorry|i meant|make that|rather|no wait)\b/i;
+export const CORRECTION = /\b(?:correction|actually|sorry|i meant|make that|rather|no wait)\b|\bnot\s+\d|\bnot\s+[\w\s.-]{1,30}?\s+but\b/i;
+
+/** "Actually 400." and the like: a correction that is a bare figure, with a unit or none. */
+export function bareFigureCorrection(text: string): { n: number; unit: string | null } | null {
+  const hit = /^\s*(?:actually|correction|sorry|i meant|make that|rather|no wait)\b[\s,.:;-]*(?:it\s+(?:was|is)\s+|that\s+(?:was|is)\s+|(?:the\s+)?(?:blood\s+loss|figure|ebl)\s+(?:was|is)\s+)?(\d+(?:\.\d+)?)\s*(ml|mls|millilit(?:re|er)s?|cc|l|litres?|liters?)?\s*[.!]?\s*$/i.exec(text);
+  return hit ? { n: Number(hit[1]), unit: hit[2]?.toLowerCase() ?? null } : null;
+}
 
 /** The agent's first line, spoken when Talk is pressed and shown in the agent bar in Type mode. No question is pending after it. */
 export const OPENING_LINE = "The draft is ready. Tell me what to change, or ask what is missing.";

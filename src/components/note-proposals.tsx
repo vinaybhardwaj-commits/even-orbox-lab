@@ -6,6 +6,9 @@ import { roomClock } from "@/lib/milestones";
 import type { RoomRow } from "@/lib/op-note/working";
 import { SourceMark } from "@/components/note-source-mark";
 
+/** A proposal longer than this many characters is shown folded. */
+const FOLD_AT = 200;
+
 /** One sentence the record, the film or the room holds for a section, ready to insert: text, source, who said it, time, Insert. */
 export function ProposalRow({ pack, row, disabled, onInsert, onSeek }: {
   pack: CasePack;
@@ -18,7 +21,13 @@ export function ProposalRow({ pack, row, disabled, onInsert, onSeek }: {
   return (
     <li data-proposal={row.id} data-source={row.source} className="flex min-w-0 max-w-full flex-wrap items-start gap-2 border border-zinc-200 bg-white px-2.5 py-2">
       <div className="min-w-0 flex-1 basis-56 text-xs leading-5 text-zinc-800">
-        <span>{row.text}</span>
+        {row.text.length > FOLD_AT ? (
+          // A long row (a hospital sentence is never trimmed) is shown folded: its start, and the whole of it on request.
+          <details data-folded className="inline">
+            <summary className="inline cursor-pointer">{row.text.slice(0, FOLD_AT - 40).trimEnd()}… <span className="font-semibold text-zinc-600">more</span></summary>
+            <span>{row.text}</span>
+          </details>
+        ) : <span>{row.text}</span>}
         <SourceMark source={row.source} who={row.who} />
         {row.who ? <span className="ml-1.5 text-[11px] text-zinc-500">{row.who}</span> : null}
       </div>

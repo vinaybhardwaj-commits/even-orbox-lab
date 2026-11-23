@@ -4,13 +4,14 @@ import { entryKey, lineOf, sourceWord, totalsAt, words } from "./interventions";
 import { packAsOf } from "./asof";
 import type { GivenMark } from "./timeline";
 import { inputsAt, momentOf, riskContextAt } from "./asof";
-import { eblStatement, type SavedNote } from "@/lib/risk";
+import { eblStatement, eblWords, SOURCE_NAME, type SavedNote } from "@/lib/risk";
 import { rankedBlood, statementUnits } from "@/lib/wanderer";
 import { roomClock } from "@/lib/milestones";
 
 /** What the column "Given and lost so far" shows at the cursor, and what the summary says of it. One source for both. */
 export type GivenView = {
-  rows: { id: string; label: string; value: string }[];
+  /** `source`: where the row's figure comes from, said beside it (the Blood loss row). */
+  rows: { id: string; label: string; value: string; source?: string }[];
   /** The last three items, newest last, each with its whole line and its source. */
   last: { id: string; t: number; line: string; source: string }[];
   /** Lines in place (arterial, central, venous) and the position. Null parts are left out. */
@@ -34,6 +35,13 @@ export function givenAt(pack: CasePack, facts: HandoverFacts, now: number): Give
   const add = (id: string, label: string, value: string | null | undefined) => { if (value) rows.push({ id, label, value }); };
   // Blood loss and red cells are the figures of the facts at the cursor (risk.ts: the OT note after its time, the room before it): one source for this column, the summary and the warning lines.
   add("blood-loss", "Blood loss", facts.z5.bloodLoss);
+  // The row names where its figure comes from, as the other rows of the Handover do. The figure the case holds on its own has its own source; a figure that differs from it is the Surgeon note's.
+  const bloodRow = rows.find((row) => row.id === "blood-loss");
+  if (bloodRow && !/\([^)]+\)\s*$/.test(bloodRow.value)) {
+    const own = inputsAt(pack, now, {}).inputs.ebl;
+    const named = own && eblWords(own.ml) === bloodRow.value ? SOURCE_NAME[own.source] : SOURCE_NAME.surgeon_note;
+    if (named) bloodRow.source = named;
+  }
   add("blood", "Red cells given", facts.z5.blood);
   add("plasma", "Plasma given", totals.plasma_units !== null ? units(totals.plasma_units) : null);
   add("platelets", "Platelets given", totals.platelets_units !== null ? units(totals.platelets_units) : null);

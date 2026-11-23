@@ -189,7 +189,7 @@ export function GivenColumn({ given, clock, maxH = 322 }: { given: GivenView; cl
       <Head>Given and lost so far</Head>
       <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden pr-1 text-[11px] leading-snug" data-scroll>
         {given.rows.map((row, i) => (
-          <p key={`${row.id}-${i}`} data-row={row.id} className="flex items-baseline justify-between gap-2 border-b border-zinc-800/70 py-0.5"><span className="text-zinc-400">{row.label}</span><span className="font-mono text-[13px] font-bold text-zinc-50">{row.value}</span></p>
+          <p key={`${row.id}-${i}`} data-row={row.id} className="flex items-baseline justify-between gap-2 border-b border-zinc-800/70 py-0.5"><span className="text-zinc-400">{row.label}</span><span className="text-right"><span className="font-mono text-[13px] font-bold text-zinc-50">{row.value}</span>{row.source ? <span data-row-source className="ml-1 text-[10px] font-normal text-zinc-400">({row.source})</span> : null}</span></p>
         ))}
         {given.lines.length > 0 && <p data-row="lines" className="flex items-baseline justify-between gap-2 border-b border-zinc-800/70 py-0.5"><span className="text-zinc-400">Lines in place</span><span className="text-right font-semibold text-zinc-100">{given.lines.join(", ")}</span></p>}
         {given.position && <p data-row="position" className="flex items-baseline justify-between gap-2 border-b border-zinc-800/70 py-0.5"><span className="text-zinc-400">Position</span><span className="font-semibold text-zinc-100">{given.position}</span></p>}

@@ -44,6 +44,8 @@ import { rememberSaid } from "@/lib/note-agent/said";
 import { diffUndo, pushUndo } from "@/lib/note-agent/place";
 import { ensureRoomClasses } from "@/lib/note-agent/room-class";
 import { answerFromSources } from "@/lib/case-history/ask";
+import { buildHistory } from "@/lib/case-history/facts";
+import { noteNow } from "@/lib/op-note/hard";
 import { askModel, classifierName, isAnswer as judgeAnswer, modelAnswer, modelRoute, rulesAnswer } from "@/lib/note-agent/answer";
 import { openProposals } from "@/lib/note-agent/extras";
 import { acceptOne, acceptProposals, addSectionLine, classGuard, complicationsQuestion, fieldName, filmCandidates, fieldStates, isGuardWordText, nextFieldQuestion, openingLine, pointerContent, preload, recordCandidates, replyClass, resolveSurgeonSheet, shapeOf, surgeonFacts, twinOf, withOverlay, withTwin, fieldOfSlot, type Guard, type Overlay, type SurgeonFacts } from "@/lib/note-agent/surgeon";
@@ -128,16 +130,16 @@ async function modelClass(field: string, question: string, reply: string): Promi
   return (await modelClassOnce(field, question, reply)) ?? (await modelClassOnce(field, question, reply));
 }
 
-/** The health test of the model route: one tiny call (one retry), kept for a minute when it passes and for 15 seconds when it fails. A route that is absent or fails puts every session in form mode (S-2). */
+/** The health test of the model route: one tiny call (one try, 4 s), kept for a minute when it passes and for 15 seconds when it fails. A route that is absent or fails puts every session in form mode (S-2). */
 let health: { at: number; up: boolean } | null = null;
 async function modelUp(fresh = false): Promise<boolean> {
   if (!modelRoute()) return false;
   if (fresh) health = null;
   if (health && Date.now() - health.at < (health.up ? 60_000 : 15_000)) return health.up;
   let up = false;
-  for (let attempt = 0; attempt < 2 && !up; attempt += 1) {
+  for (let attempt = 0; attempt < 1 && !up; attempt += 1) {
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 8000);
+    const timer = setTimeout(() => controller.abort(), 4000);
     try {
       up = (await askModel("Return {\"ok\":true} and nothing else.", "ping", controller.signal, { maxTokens: 20, caller: "orbox-note-health" })).length > 0;
     } catch {
@@ -202,7 +204,7 @@ async function candidatesFor(caseId: string, sheet: BeatSheet, seed: NoteSeed | 
   if (!bySlot(sheet)) return [];
   try {
     const pack = await readCase(caseId);
-    const classes = classed ? await ensureRoomClasses(caseId, roomLineTexts(sheet, seed, pack.transcript, pack.events), { deadlineMs: 20_000 }) : undefined;
+    const classes = classed ? await ensureRoomClasses(caseId, roomLineTexts(sheet, seed, pack.transcript, pack.events), { deadlineMs: 3_000 }) : undefined;
     return buildCandidates(sheet, seed, pack.transcript, pack.events, recordFacts(manifest, pack.meta), classes);
   } catch {
     return buildCandidates(sheet, seed, null, null, recordFacts(manifest, null), classed ? NO_ROOM_CLASSES : undefined);
@@ -591,26 +593,29 @@ async function applyOnce(body: RequestBody, sessionId: string, context: Context)
   // The Surgeon note on a slot sheet (P3): filler, a command, then one model call. A question is answered from the note and never filed; a dictation is placed; anything else, and any failure of the model, is kept whole under Not placed.
   if (surgeon && slotQuestions) {
     const working = async (view: NoteAgentState) => workingNote(body.caseId ?? "", context, view, true);
+    // One reply has one budget for the model: the sort is tried once, for at most 5 s; a second call (numbers left out of the facts) runs only on what is left of it, and when the first call gave nothing there is no second try.
+    const budget = { left: 5_000 };
     const model = async (system: string, prompt: string): Promise<string | null> => {
-      if (!modelRoute()) return null;
-      // A call that stalls is cut at 4 s and asked again (the pool's slow replies are rare and the second try is usually fast); the second try waits 6 s.
-      for (const ms of [4_000, 6_000]) {
-        const controller = new AbortController();
-        const timer = setTimeout(() => controller.abort(), ms);
-        try {
-          const raw = await askModel(system, prompt, controller.signal, { maxTokens: 1200, caller: "orbox-note-sort" });
-          if (raw.trim()) return raw;
-        } catch { /* one more try */ } finally { clearTimeout(timer); }
-      }
-      return null;
+      if (!modelRoute() || budget.left < 1_500) return null;
+      const controller = new AbortController();
+      const began = Date.now();
+      const timer = setTimeout(() => controller.abort(), budget.left);
+      try {
+        const raw = await askModel(system, prompt, controller.signal, { maxTokens: 1200, caller: "orbox-note-sort" });
+        return raw.trim() ? raw : null;
+      } catch { return null; } finally { clearTimeout(timer); budget.left = Math.max(0, budget.left - (Date.now() - began)); }
     };
-    // The answer is asked for at most 4 s, and once more when it did not come: a slow route answers "could not answer", never holds the reply.
-    const answerFrom = async (question: string, sources: { n: number; text: string }[]) => {
-      const once = () => Promise.race([answerFromSources(question, sources), new Promise<{ status: "unavailable" }>((resolve) => setTimeout(() => resolve({ status: "unavailable" }), 4_000))]);
-      const first = await once();
-      return first.status === "unavailable" ? once() : first;
+    // The answer is asked for once, for at most 5 s: a slow route answers "could not answer", never holds the reply.
+    const answerFrom = async (question: string, sources: { n: number; text: string }[]) =>
+      Promise.race([answerFromSources(question, sources), new Promise<{ status: "unavailable" }>((resolve) => setTimeout(() => resolve({ status: "unavailable" }), 5_000))]);
+    // The case record the note draws on (hospital OT note fields, PAC, booking, interventions, room clock), one sentence each, for the questions the note's own lines cannot answer.
+    const records = async (): Promise<string[]> => {
+      const pack = await readCase(body.caseId ?? "").catch(() => null);
+      if (!pack) return [];
+      const history = buildHistory(pack, noteNow(pack));
+      return history.entries.filter((entry) => entry.group !== "speech" && entry.kind !== "speech" && entry.text?.trim()).slice(0, 120).map((entry) => `${entry.label}: ${entry.text}`.slice(0, 400));
     };
-    const result = await agentReply({ sheet: machineSheet, state: baseState, extra: { undo: mine.undo, passed: mine.passed }, text: latestCommit, working, model, answerFrom });
+    const result = await agentReply({ sheet: machineSheet, state: baseState, extra: { undo: mine.undo, passed: mine.passed }, text: latestCommit, working, model, modelOn: Boolean(modelRoute()), answerFrom, records });
     rememberSaid(result.say);
     const reply = (state: NoteAgentState, over: Record<string, unknown> = {}) => Response.json({
       state, say: result.say, speak: result.speak !== false, kind: result.kind, ...(result.command ? { command: result.command } : {}), ...(result.answer ? { answer: result.answer } : {}),

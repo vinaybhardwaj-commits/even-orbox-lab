@@ -86,7 +86,9 @@ export function workingNoteFor(
   // A line the case holds (not the store) says so: Edit saves a copy of it into the store.
   const tagged = { ...filled, lines: Object.fromEntries(Object.entries(filled.lines).map(([key, list]) => {
     const own = new Set(kept.lines[key as keyof typeof kept.lines] ?? []);
-    return [key, (list ?? []).map((line) => (own.has(line) ? line : { ...line, origin: "case" as const }))];
+    // While two figures wait for a pick, the record's own figure is not shown as a third.
+    const pickOpen = key === "blood" && unresolvedConflicts(state).some((entry) => sectionOf(entry.slot) === "blood");
+    return [key, (list ?? []).filter((line) => !pickOpen || own.has(line)).map((line) => (own.has(line) ? line : { ...line, origin: "case" as const }))];
   })) };
   const at = state.signed ? signedAt(store) : null;
   const author = state.signed && kept.named ? nameCase(kept.named) : null;

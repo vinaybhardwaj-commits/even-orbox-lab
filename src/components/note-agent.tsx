@@ -615,7 +615,7 @@ function Agent({ pack, sheet, noteCase, onSigned, onSeek, onForm, surgeon, form,
         <div data-agent-bar className="mt-2 border border-zinc-300 bg-white px-5 py-3">
           {form ? <p data-voice-line className="mb-2 text-xs text-zinc-700">{MODEL_DOWN_LINE}</p> : null}
           <>
-          {typed ? null : (
+          {typed || form ? null : (
             <div className="flex flex-wrap items-center gap-3">
               <Button
                 data-talk
@@ -636,12 +636,13 @@ function Agent({ pack, sheet, noteCase, onSigned, onSeek, onForm, surgeon, form,
               <span><span className="mr-1.5 font-mono text-[9px] font-bold uppercase tracking-wider text-sky-700">Question</span><span data-question>{gap}</span></span>
             </p>
           ) : null}
-          {surgeon ? (
+          {surgeon && !form ? (
             <div className="mt-2 flex flex-wrap items-center gap-2">
               <button type="button" data-missing-button disabled={busy} onClick={() => void commit("What's missing?")} className="inline-flex min-h-8 items-center rounded-sm border border-zinc-300 bg-white px-2.5 text-xs font-semibold text-zinc-900 hover:bg-zinc-50 disabled:opacity-50">What&apos;s missing?</button>
             </div>
           ) : null}
-          {turns.length ? (
+          {surgeon && busy && !form ? <p data-working role="status" className="mt-2 text-sm text-zinc-600">Working…</p> : null}
+          {turns.length && !form ? (
             <div className="mt-2">
               <ol data-chat aria-label="Conversation" className="space-y-1">
                 {shownTurns.map((turn, at) => (gap && !typed && turn.who === "agent" && turn.text === gap && turn === turns.at(-1) ? null : (
@@ -651,7 +652,7 @@ function Agent({ pack, sheet, noteCase, onSigned, onSeek, onForm, surgeon, form,
               {turns.length > 2 ? <button type="button" data-chat-toggle onClick={() => setShowAll((all) => !all)} className="mt-1 text-xs font-semibold text-sky-800 hover:underline">{showAll ? "Hide conversation" : "Show conversation"}</button> : null}
             </div>
           ) : null}
-          <form
+          {form && surgeon ? null : <form
             className="mt-2"
             onSubmit={(event) => {
               event.preventDefault();
@@ -671,7 +672,7 @@ function Agent({ pack, sheet, noteCase, onSigned, onSeek, onForm, surgeon, form,
                 {busy ? <LoaderCircle className="animate-spin" /> : <Send />}
               </Button>
             </div>
-          </form>
+          </form>}
           </>
         </div>
       )}

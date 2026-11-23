@@ -15,14 +15,17 @@ import { jsonValues } from "./sort";
 const CLASSES = new Set<RoomClassName>(["fact", "question", "order", "plan", "chat"]);
 const SECTION_KEYS = new Set<string>(V2_SECTIONS.map((section) => section.key));
 /** Changes when the prompt or its classes change, so older verdicts are not read. */
-const PROMPT_VERSION = "p3-3";
+const PROMPT_VERSION = "p3c-1";
 const BATCH = 20;
 const PARALLEL = 3;
 const CALL_MS = 45_000;
 const CALL_TOKENS = 3000;
 
 const modelId = () => process.env.NOTE_ANSWER_MODEL?.trim() || "sonnet";
-const norm = (text: string) => text.toLowerCase().replace(/\s+/g, " ").trim();
+/** Texts that differ only in case, spacing or punctuation are one text: one verdict. */
+const norm = (text: string) => text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+/** A line that ends in a question mark is a question, by code, before the model. */
+const isQuestionMark = (text: string) => /\?["”')\s]*$/.test(text.trim());
 const keyOf = (text: string) => createHash("sha1").update(`${PROMPT_VERSION}|${modelId()}|${norm(text)}`).digest("hex").slice(0, 20);
 
 type Held = { items: Map<string, RoomEntry>; file: string | null; loaded: boolean };
@@ -37,6 +40,7 @@ const SYSTEM = [
   "fact: states something found, done, used, measured or given in this operation (a finding, a step, a figure, a drug and its dose, a count, blood loss, a specimen, an implant, a drain, a complication, a closure).",
   "question: asks something (with or without a question mark, \"how many swabs\", \"is it done\").",
   "order: tells or asks someone to do something now (\"give me two units\", \"suction here\", \"clip the artery\").",
+  "An estimate or an expectation said before or during the operation (\"expected\", \"around\", \"should be\", \"about to\") is chat, unless the line reports what was done. \"would be given\", \"to be given\", \"will give\" are plans, never facts.",
   "plan: something to be done later or after the operation, or a stated intention to do something that is not yet done (\"we will remove the drain tomorrow\", \"continue antibiotics for three days\", \"I'll give a gram now\", \"need to give another dose\").",
   "chat: anything else: greetings, small talk, remarks about people or the room, thanks, filler, a name only, an opinion, a request about equipment or the music.",
   "Sections (key: what belongs there): procedure: the operation done. team: people (rarely right). times: clock times. preop_dx: the diagnosis before. postop_dx: the diagnosis after. approach: incision, position, side, ports, access. findings: what was seen or found. steps: what was done in the operation. extra: an extra procedure and why. specimens: tissue removed or sent. implants: implants, prostheses, cement, sizes. closure: sutures, layers closed, counts, dressings. drains: drains and packing. blood: blood loss, blood and fluids given. complications: complications. prophylaxis: antibiotic, tranexamic acid, thromboprophylaxis. postop: orders and instructions after the operation.",
@@ -113,7 +117,7 @@ export const roomClassFile = async (caseId: string): Promise<string | null> => (
 
 /** NOTE_ANSWER_MODEL_OFF=1 turns the model off for the whole note agent: no verdict is read, kept ones included, so no room line is offered. */
 const modelOff = () => process.env.NOTE_ANSWER_MODEL_OFF === "1";
-const lookupOf = (entry: Held): RoomLookup => (text) => (modelOff() ? null : entry.items.get(keyOf(text)) ?? null);
+const lookupOf = (entry: Held): RoomLookup => (text) => (modelOff() ? null : entry.items.get(keyOf(text)) ?? (isQuestionMark(text) ? { class: "question", section: null } : null));
 
 /** The verdicts a case holds now, without asking the model (empty until `ensureRoomClasses` has run for the case in this process or the file exists). */
 export function roomLookup(caseId: string): RoomLookup {
@@ -128,7 +132,8 @@ export function roomLookup(caseId: string): RoomLookup {
 export async function ensureRoomClasses(caseId: string, texts: string[], options: { deadlineMs?: number; force?: boolean } = {}): Promise<RoomLookup> {
   const entry = await holdFor(caseId);
   const lookup = lookupOf(entry);
-  const todo = () => [...new Set(texts.map((text) => text.replace(/\s+/g, " ").trim()).filter(Boolean))].filter((text) => !entry.items.has(keyOf(text)));
+  // One verdict for texts that are the same after tidying; a question mark is a question without the model.
+  const todo = () => [...new Map(texts.map((text) => text.replace(/\s+/g, " ").trim()).filter(Boolean).filter((text) => !isQuestionMark(text) && !entry.items.has(keyOf(text))).map((text) => [keyOf(text), text])).values()];
   if (!todo().length || !modelRoute() || (Date.now() < downUntil && !options.force)) return lookup;
   const work = (async () => {
     // One worker per case at a time; whatever it did not reach is taken by the next call.

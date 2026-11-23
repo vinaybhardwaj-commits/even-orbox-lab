@@ -267,6 +267,8 @@ export function buildCandidates(
     seed.items.forEach((item, index) => {
       if (!known.has(item.slot)) return;
       if (item.cite) citedLines.add(item.cite);
+      // The Surgeon note never offers a line from the monitor.
+      if (!legacy && item.source === "monitor") return;
       if (item.source === "monitor" && item.t_rel_ms !== null) seededTimes.add(item.t_rel_ms);
       out.push({
         id: `s${index}`,
@@ -323,6 +325,8 @@ export function buildCandidates(
   }
   for (const event of events ?? []) {
     if (!MONITOR_EVENT_KINDS.has(event.kind) || !event.note?.trim() || seededTimes.has(event.t_start)) continue;
+    // A line from the monitor or an alarm is chat for the Surgeon note: never a proposal (the relevance rules still read it for the risk and Case history readers).
+    if (!legacy) continue;
     const found = legacy ? null : classed(sentenceCase(event.note));
     const slot = legacy ? matchSlot(sheet, sentenceCase(event.note), TEAM_SLOTS) : found?.slot ?? null;
     const text = legacy ? (slot ? factOf(sentenceCase(event.note), sheet.slots.find((item) => item.id === slot)) : null) : found?.text ?? null;
@@ -358,9 +362,8 @@ export function roomLineTexts(
     if (whole.split(/\s+/).length < 4 || !/[a-z]/i.test(whole) || isFiller(whole)) continue;
     out.push(whole);
   }
-  for (const event of events ?? []) {
-    if (MONITOR_EVENT_KINDS.has(event.kind) && event.note?.trim() && !seededTimes.has(event.t_start)) out.push(sentenceCase(event.note));
-  }
+  // Monitor notes and alarms are chat by code: they are not asked about.
+  void seededTimes;
   return [...new Set(out)];
 }
 
@@ -404,8 +407,9 @@ export function withFigure(line: NoteLineEx): NoteLineEx {
   return ml !== null ? { ...line, value: `${ml} mL` } : line;
 }
 
-export function relayout(sheet: BeatSheet, state: NoteAgentState, lines: NoteLineEx[], picks: Record<string, number>): NoteAgentState {
-  lines = lines.map(withFigure);
+/** `touched`: the slots whose lines may gain a figure now (a change to one section leaves the lines of the others as they were). All slots when left out. */
+export function relayout(sheet: BeatSheet, state: NoteAgentState, lines: NoteLineEx[], picks: Record<string, number>, touched?: ReadonlySet<string>): NoteAgentState {
+  lines = lines.map((line) => (!touched || touched.has(line.slot) ? withFigure(line) : line));
   const slots = { ...state.slots };
   for (const slot of sheet.slots) {
     const has = lines.some((line) => line.slot === slot.id);
@@ -489,7 +493,7 @@ const FILLER_PHRASES: RegExp[] = [
   /\b(?:just |wait |hold on |hang on )?(?:a|one|1) (?:second|sec|moment|minute|min)s?\b/gi,
   /\b(?:hold on|hang on|bear with me|let me (?:think|see|check)|one sec|wait a bit|how do i put it)\b/gi,
 ];
-const FILLER_WORDS = new Set(["okay", "ok", "hmm", "hm", "hmmm", "um", "umm", "uh", "er", "erm", "ah", "so", "well", "right", "alright", "all", "sure", "then", "and", "just", "wait", "please", "sorry", "thanks", "thank", "you", "now", "oh", "like", "the", "a", "me", "give"]);
+const FILLER_WORDS = new Set(["okay", "ok", "hmm", "hm", "hmmm", "um", "umm", "uh", "er", "erm", "ah", "so", "well", "right", "alright", "all", "sure", "then", "and", "just", "wait", "please", "sorry", "thanks", "thank", "you", "now", "oh", "like", "the", "a", "me", "give", "haan", "han", "ha", "accha", "achha", "theek", "thik", "hai", "ek", "second", "sec"]);
 /** The words with the filler phrases taken out ("Okay, give me one second." leaves "Okay"). */
 function withoutFillerPhrases(text: string) {
   return FILLER_PHRASES.reduce((value, pattern) => value.replace(pattern, " "), text);

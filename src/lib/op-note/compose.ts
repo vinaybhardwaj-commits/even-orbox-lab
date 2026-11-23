@@ -18,7 +18,8 @@ import type { NoteMark, OpLine, OpNote, OpNoteStores, OpSection, SurgeonStore } 
  * Every state is laid out on the 18 sections of sections.ts, in that order; a section nothing filled holds one line "Not recorded" (V's ruling D3).
  */
 
-const SEED_MARK: Record<string, NoteMark> = { surgeon: "SURGEON", ot_note: "OT NOTE", heard: "HEARD", film: "FILM", monitor: "MONITOR" };
+// "none": words a person typed, kept with no origin of their own (older stores): shown as the surgeon's.
+const SEED_MARK: Record<string, NoteMark> = { none: "SURGEON", surgeon: "SURGEON", ot_note: "OT NOTE", heard: "HEARD", film: "FILM", monitor: "MONITOR" };
 const PERSON_SLOTS = new Set(["surgeon", "assistant", "anaesthetist"]);
 const ANY_ROLE = /^\s*(?:surgeons?|assistants?|an(?:a)?esthetists?)\b/i;
 /** A line of a person slot is shown with the role ("Surgeon: Dr A") unless its words already start with it. */

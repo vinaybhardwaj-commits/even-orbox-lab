@@ -49,3 +49,4 @@ next-env.d.ts
 # local, never committed
 /.bc/shots
 /.bc/check-build
+/.bc/scratch/

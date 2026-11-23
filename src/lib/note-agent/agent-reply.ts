@@ -1,10 +1,12 @@
 import type { NoteAgentState, BeatSheet } from "@/lib/note-agent";
+import type { NoteLineEx } from "./extras";
 import type { WorkingNote } from "@/lib/op-note/working";
 import { V2_SECTIONS, sectionOf, slotForSection, type V2Key } from "@/lib/op-note/sections";
 import type { HistoryAnswer } from "@/lib/case-history/ask";
 import { isAcknowledgement, isFiller, keepUnplaced } from "./extras";
-import { MISSING_ASK, SORT_SYSTEM, clausesFor, commandOf, isBareNone, parseSort, sortPrompt, type Command, type Fact } from "./sort";
-import { applyUndo, diffUndo, placeFacts, pushUndo, undoWords } from "./place";
+import { MISSING_ASK, SORT_SYSTEM, bareFigureCorrection, clausesFor, commandOf, isBareNone, parseSort, plain, sortPrompt, type Command, type Fact } from "./sort";
+import { applyUndo, diffUndo, placeFacts, pushUndo, resolvePick, undoWords, type Undo } from "./place";
+import { unresolvedConflicts } from "@/lib/note-agent";
 import type { SessionExtra } from "./session";
 
 // What the agent does with one utterance of the surgeon (P3, spec 5), in this order: filler, a command (code), then one model call: a question is answered from the note, a dictation is placed, anything
@@ -20,8 +22,12 @@ export type Deps = {
   working: (state: NoteAgentState) => Promise<WorkingNote | null>;
   /** One model call: the raw text, or null when there is no verdict (no route, slow, refused). */
   model: (system: string, prompt: string) => Promise<string | null>;
+  /** False when the model route is off (the words then go to Not placed with no remark about speed). */
+  modelOn?: boolean;
   /** The Case history answer pipeline over numbered sources. */
   answerFrom: (question: string, sources: { n: number; text: string }[]) => Promise<HistoryAnswer>;
+  /** The case record's facts the note draws on (hospital OT note fields, PAC, booking, interventions, room clock), one sentence each; empty when the record cannot be read. */
+  records?: () => Promise<string[]>;
 };
 
 export type Result = {
@@ -48,6 +54,10 @@ export type Result = {
 
 const titleOf = (key: V2Key) => V2_SECTIONS.find((section) => section.key === key)?.title ?? key;
 const realLines = (working: WorkingNote, key: V2Key) => working.sections.find((section) => section.key === key)?.lines.filter((line) => !line.notRecorded).map((line) => line.text) ?? [];
+/** The stored lines of a section with their ids (the lines a correction can name). */
+const idLines = (working: WorkingNote, key: V2Key) => working.sections.find((section) => section.key === key)?.lines.filter((line) => !line.notRecorded && line.id && line.origin !== "case").map((line) => ({ id: line.id as string, text: line.text })) ?? [];
+/** The ids of the lines this session placed, newest last. */
+const placedIds = (stack: Undo[] | undefined) => (stack ?? []).flatMap((entry) => entry.added);
 /** The required sections that are empty or lack a required part, and have no pick waiting. */
 export const requiredMissing = (working: WorkingNote): V2Key[] => working.sections.filter((section) => section.required && !section.pick && (section.empty || section.gap)).map((section) => section.key as V2Key);
 
@@ -63,6 +73,33 @@ function askNext(sheet: BeatSheet, state: NoteAgentState, extra: SessionExtra, w
 
 const join = (...parts: (string | null | undefined)[]) => parts.filter(Boolean).join(" ");
 
+type Answer = { say: string; answer?: { text: string; cites: string[] }; failed?: boolean };
+/** A question answered from the note's lines and the case record the note draws on. The "not found" reply is said only when both were searched. */
+async function answer(deps: Deps, working: WorkingNote | null, question: string): Promise<Answer> {
+  const lines = (working?.sections ?? []).flatMap((section) => realLines(working!, section.key as V2Key).map((line) => ({ title: section.title, text: `${section.title}: ${line}` })));
+  const record = deps.records ? await deps.records().catch(() => []) : [];
+  const sources = [...lines.map((line) => line.text), ...record.map((line) => `Record: ${line}`)].map((line, index) => ({ n: index + 1, text: line }));
+  const verdict = sources.length ? await deps.answerFrom(`${question} (Answer from the note's own lines when they hold it; use the lines marked Record only when the note does not.)`, sources) : ({ status: "none" } as HistoryAnswer);
+  if (verdict.status === "answer") {
+    const cites = [...new Set(verdict.sources.map((n) => sources[n - 1]?.text.split(":")[0]).filter((item): item is string => Boolean(item)))];
+    const say = verdict.answer.replace(/\s*\[\d+(?:\s*,\s*\d+)*\]/g, "").trim();
+    return { say, answer: { text: say, cites } };
+  }
+  if (verdict.status === "none") return { say: record.length || !deps.records ? "I could not find that in the note or the record." : "I could not find that in the note." };
+  return { say: "I could not answer that just now.", failed: true };
+}
+
+/** Two figures wait for a pick: the agent asks which is right. */
+function pickWords(state: NoteAgentState): string | null {
+  const open = unresolvedConflicts(state).find((entry) => entry.slot === "blood_loss");
+  if (!open) return null;
+  const figure = (line: { value?: string; text: string }) => line.value ?? line.text;
+  const hospital = open.options.find((option) => option.line.source === "ot_note");
+  const other = open.options.find((option) => option !== hospital);
+  if (hospital && other) return `The hospital note says ${figure(hospital.line)}. Which is right?`;
+  return `There are two figures, ${open.options.map((option) => figure(option.line)).join(" and ")}. Which is right?`;
+}
+
 export async function agentReply(deps: Deps): Promise<Result> {
   const { sheet, text } = deps;
   const base = deps.state;
@@ -73,8 +110,21 @@ export async function agentReply(deps: Deps): Promise<Result> {
   // a. Filler or a stall (and a bare yes or no that answers no question): nothing changes, nothing is stored; a waiting question keeps waiting.
   //    A bare "none" to a waiting missing-item question about a section that allows none is its answer, not filler.
   const waiting = pendingKey(state);
-  const bareNone = Boolean(waiting && V2_SECTIONS.find((section) => section.key === waiting)?.noneAllowed && isBareNone(text));
-  if (!bareNone && (isFiller(text) || isAcknowledgement(text))) return nothing("filler");
+  const allowsNone = Boolean(waiting && V2_SECTIONS.find((section) => section.key === waiting)?.noneAllowed);
+  const bareNone = Boolean(waiting && allowsNone && isBareNone(text));
+  if (!bareNone && (isFiller(text) || isAcknowledgement(text)) && !(waiting && isBareNone(text))) return nothing("filler");
+  if (waiting && !allowsNone && isBareNone(text)) return nothing("filler", `${titleOf(waiting)} needs words. Say what it was, or say skip.`);
+  if (waiting && /^(?:skip|skip it|skip this|next|pass|leave it)$/.test(plain(text))) {
+    extra = { ...extra, passed: [...new Set([...(extra.passed ?? []), waiting])] };
+    const working = await deps.working(state);
+    const next = askNext(sheet, state, extra, working);
+    state = next.state;
+    return { kind: "command", state, extra, say: next.say ?? "Nothing more is missing.", changed: false, write: true };
+  }
+
+  // A blood-loss pick is open and the reply names one figure ("300", "mine", "the hospital's"): by code, no model.
+  const picked = resolvePick(sheet, state, text);
+  if (picked) return { kind: "command", state: picked.state, extra, say: picked.say, changed: true, write: true };
 
   // b. A command, by code.
   const command = commandOf(text);
@@ -125,34 +175,42 @@ export async function agentReply(deps: Deps): Promise<Result> {
   let kind: "question" | "dictation" | "other" = "other";
   let rejected: string[] = [];
   let why: string | undefined;
+  let question: string | undefined;
+  const recent = placedIds(extra.undo);
+  const bare = bareFigureCorrection(text);
+  const lastBlood = bare ? (state.lines as NoteLineEx[]).find((line) => line.slot === "blood_loss" && line.id && recent.at(-1) === line.id) : undefined;
   if (asked && bareNone) {
     // A bare "none" to "Specimens are not recorded. Was any tissue sent?" is the answer; no model is needed.
     kind = "dictation";
     facts = [{ text: "None.", section: asked, mode: "add" }];
+  } else if (bare && lastBlood) {
+    // "Actually 400." right after a blood-loss figure: a figure in the unit of the line it corrects, by code.
+    kind = "dictation";
+    const unit = bare.unit ? (/^l|^lit/.test(bare.unit) ? "litres" : "mL") : null;
+    facts = [{ text: unit ? `Blood loss ${bare.n} ${unit}.` : `${bare.n}.`, section: "blood", mode: "replace", corrects: lastBlood.id }];
   } else {
     const working = await deps.working(state);
-    const lines: Partial<Record<V2Key, string[]>> = {};
-    for (const section of working?.sections ?? []) lines[section.key as V2Key] = realLines(working!, section.key as V2Key);
+    const lines: Partial<Record<V2Key, { id: string; text: string }[]>> = {};
+    for (const section of working?.sections ?? []) lines[section.key as V2Key] = idLines(working!, section.key as V2Key);
     const prompt = sortPrompt(text, lines, asked);
     const raw = await deps.model(SORT_SYSTEM, prompt);
     let sorted = raw ? parseSort(raw, text) : null;
-    // The model left a number out of its facts: one more try, told which numbers; the better of the two answers is used.
+    // The model left a number out of its facts: one more try, told which numbers; the better of the two answers is used (only while the first try left time).
     if (sorted?.kind === "dictation" && sorted.missing?.length) {
       const again = await deps.model(SORT_SYSTEM, `${prompt}\nYour last answer left out: ${sorted.missing.join(", ")}. Keep every number in the facts.`);
       const second = again ? parseSort(again, text) : null;
       if (second?.kind === "dictation" && (second.missing?.length ?? 0) < sorted.missing.length) sorted = second;
     }
-    if (sorted?.kind === "question") {
-      const sources = (working?.sections ?? []).flatMap((section) => realLines(working!, section.key as V2Key).map((line) => `${section.title}: ${line}`)).map((line, index) => ({ n: index + 1, text: line }));
-      const verdict = sources.length ? await deps.answerFrom(text, sources) : ({ status: "none" } as HistoryAnswer);
-      const cites = verdict.status === "answer" ? [...new Set(verdict.sources.map((n) => sources[n - 1]?.text.split(":")[0]).filter((item): item is string => Boolean(item)))] : [];
-      const say = verdict.status === "answer" ? verdict.answer.replace(/\s*\[\d+(?:\s*,\s*\d+)*\]/g, "").trim() : verdict.status === "none" ? "That is not in the note or the record." : "I could not answer that just now.";
-      return { kind: "question", state, extra, say, changed: false, write: false, ...(verdict.status === "answer" ? { answer: { text: say, cites } } : {}) };
+    // A question asked on its own, or with no fact beside it: answered from the note and the record, never filed.
+    if (sorted?.kind === "question" || (sorted?.kind === "dictation" && !sorted.facts.length && sorted.question)) {
+      const verdict = await answer(deps, working, text);
+      return { kind: "question", state, extra, say: verdict.say, changed: false, write: false, ...(verdict.answer ? { answer: verdict.answer } : {}) };
     }
     if (sorted?.kind === "dictation" && sorted.facts.length) {
       kind = "dictation";
       facts = sorted.facts;
       rejected = sorted.rejected;
+      question = sorted.question;
       if (rejected.length) why = `${rejected.length} fact(s) refused: ${sorted.missing?.length ? "number left out" : "words not said"}`;
     } else {
       kind = "other";
@@ -163,19 +221,30 @@ export async function agentReply(deps: Deps): Promise<Result> {
   let ids: string[] = [];
   let sections: V2Key[] = [];
   let say: string | null = null;
+  let answered: { text: string; cites: string[] } | undefined;
   if (kind === "dictation") {
-    const placed = placeFacts(sheet, state, facts, text);
+    const placed = placeFacts(sheet, state, facts, text, recent);
     state = placed.state;
     ids = placed.ids;
     sections = placed.sections;
     const left = [...rejected, ...placed.skipped.map((fact) => fact.text)];
     if (left.length) { kept = clausesFor(text, left); state = keepUnplaced(state, kept); }
     if (!sections.length) kind = "other";
-    else say = `Placed in ${sections.map(titleOf).join(", ")}.${left.length ? " The rest is kept under Not placed." : ""}`;
+    else {
+      say = `Placed in ${sections.map(titleOf).join(", ")}.${left.length ? " The rest is kept under Not placed." : ""}`;
+      // A question inside the dictation is answered in the same reply; when it cannot be, its words are kept under Not placed.
+      if (question) {
+        const verdict = await answer(deps, await deps.working(state), question);
+        if (verdict.failed) { state = keepUnplaced(state, question); say = join(say, "The question is kept under Not placed."); }
+        else { say = join(say, verdict.say); answered = verdict.answer; }
+      }
+      const two = pickWords(state);
+      if (two) say = join(say, two);
+    }
   }
   if (kind === "other") {
     state = keepUnplaced(state, text);
-    say = "Kept under Not placed.";
+    say = why === "no verdict" && deps.modelOn !== false ? "The assistant is slow. Kept under Not placed." : "Kept under Not placed.";
   }
 
   const entry = diffUndo(base, state);
@@ -192,5 +261,5 @@ export async function agentReply(deps: Deps): Promise<Result> {
     say = join(say, next.say ?? (working && requiredMissing(working).length === 0 ? "Everything required is filled." : null));
     missing = working ? requiredMissing(working) : undefined;
   }
-  return { kind: kind === "dictation" ? "dictation" : "unplaced", state, extra, say, changed, write: true, speak: !(kind === "dictation" && !asked), ...(why ? { why } : {}), ...(sections.length ? { placed: { ids, sections } } : {}), ...(missing ? { missing } : {}) };
+  return { kind: kind === "dictation" ? "dictation" : "unplaced", state, extra, say, changed, write: true, speak: !(kind === "dictation" && !asked && !answered), ...(answered ? { answer: answered } : {}), ...(why ? { why } : {}), ...(sections.length ? { placed: { ids, sections } } : {}), ...(missing ? { missing } : {}) };
 }

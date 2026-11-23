@@ -21,16 +21,191 @@ const CASES = (flag("--cases") ?? ALL.join(",")).split(",").filter(Boolean);
 const ORDER = ["procedure", "team", "times", "preop_dx", "postop_dx", "approach", "findings", "steps", "extra", "specimens", "implants", "closure", "drains", "blood", "complications", "prophylaxis", "postop", "signature"];
 const REQUIRED = ["procedure", "team", "postop_dx", "findings", "specimens", "blood", "complications"];
 const OPENING = "The draft is ready. Tell me what to change, or ask what is missing.";
-/** What is typed for a required section when the agent asks for it. */
+/** What is typed for a required section when the agent asks for it: words that fit the case (by the sheet of the note). */
 const FILL = {
-  procedure: "The procedure was wound exploration and repair.",
-  team: "The surgeon was Dr Rao.",
-  postop_dx: "Post-operative diagnosis: acute cholecystitis.",
-  findings: "Findings: inflamed tissue, no other abnormality.",
-  specimens: "None.",
-  blood: "Blood loss 300 mL.",
-  complications: "None.",
+  lap: { procedure: "The procedure was laparoscopic cholecystectomy.", team: "The surgeon was Dr Rao.", postop_dx: "Post-operative diagnosis: acute cholecystitis.", findings: "Findings: inflamed gallbladder with stones, no other abnormality." },
+  knee: { procedure: "The procedure was a right total knee replacement.", team: "The surgeon was Dr Rao.", postop_dx: "Post-operative diagnosis: tricompartmental osteoarthritis of the right knee.", findings: "Findings: tricompartmental arthritis with osteophytes, no other abnormality." },
+  facial: { procedure: "The procedure was repair of the facial laceration.", team: "The surgeon was Dr Rao.", postop_dx: "Post-operative diagnosis: facial laceration.", findings: "Findings: through and through cheek laceration, no other injury." },
+  generic: { procedure: null, team: "The surgeon was Dr Rao.", postop_dx: null, findings: "Findings: as expected for the operation, no other abnormality." },
 };
+const SHEET_TYPE = (sheetId) => (/lap-chole/.test(sheetId) ? "lap" : /tkr/.test(sheetId) ? "knee" : /facial/.test(sheetId) ? "facial" : "generic");
+const NONE_FILL = { specimens: "None.", complications: "None.", blood: "Blood loss 300 mL." };
+const fillFor = (type, key, working) => {
+  if (NONE_FILL[key]) return NONE_FILL[key];
+  const set = FILL[type];
+  if (set[key]) return set[key];
+  const first = (working.header?.procedure ?? "the operation").split("\n")[0].replace(/[.\s]+$/, "");
+  if (key === "procedure") return /export|monitor/i.test(first) ? "The procedure was an open inguinal hernia repair with mesh." : `The procedure was ${first}.`;
+  if (key === "postop_dx") return working.sections.find((section) => section.key === "preop_dx")?.lines.some((line) => !line.notRecorded) ? "Post-operative diagnosis same as pre-operative." : "Post-operative diagnosis: as booked for the operation.";
+  return "None.";
+};
+
+/** The utterances every case type gets, each on a fresh note: what is said, the sections that may change (and `must` change), and a check of the result. `c.hospital`: the note held a hospital blood figure at open. */
+const COMMON = [
+  { id: "blood about 250", say: ["Blood loss about 250 ml, no transfusion."], allowed: ["blood"], must: ["blood"], verify: (c) => /250/.test(c.text("blood")) },
+  { id: "correction actually 400", say: ["Blood loss 300 ml.", "Actually 400."], allowed: ["blood"], must: ["blood"], verify: (c) => c.own("blood").length === 1 && /\b400\b/.test(c.own("blood")[0].text) && c.own("blood")[0].value === "400 mL" && !/\b300\b/.test(c.text("blood")) },
+  { id: "two figures make a pick", say: ["Blood loss 300 ml.", "Blood loss was 700 ml."], allowed: ["blood"], must: ["blood"], after: "pick500" },
+  { id: "correction sorry 350", say: ["Blood loss 300 ml.", "Sorry, blood loss was 350 ml."], allowed: ["blood"], must: ["blood"], verify: (c) => c.own("blood").length === 1 && /\b350\b/.test(c.own("blood")[0].text) && !/\b300\b/.test(c.text("blood")) },
+  { id: "no drain no specimen", say: ["No drain, no specimen."], allowed: ["drains", "specimens"], must: ["specimens"] },
+  { id: "hindi drain specimen", say: ["Drain nahi dala, specimen histopathology ke liye bheja."], allowed: ["drains", "specimens"], must: ["specimens"] },
+  { id: "closure sutures", say: ["Closed in layers with 2-0 vicryl and skin with 3-0 ethilon."], allowed: ["closure"], must: ["closure"], verify: (c) => /2-0/.test(c.text("closure")) && /3-0/.test(c.text("closure")) },
+  { id: "question inside dictation", say: ["Haemostasis achieved and wound washed with saline. What was the blood loss?"], allowed: ["steps"], must: ["steps"], verify: (c) => (Boolean(c.last.json?.answer?.text) || /could not find that/.test(c.last.json?.say ?? "")) && /Placed in/.test(c.last.json?.say ?? "") && c.unplacedSame },
+  { id: "filler only", say: ["Umm, okay, haan, one second."], allowed: [], must: [], verify: (c) => c.last.json?.kind === "filler" },
+  { id: "extubated shifted", say: ["Patient extubated and shifted to recovery in stable condition."], allowed: ["steps"], must: ["steps"] },
+  { id: "postop instructions", say: ["Continue IV antibiotics for 48 hours and start oral fluids after 6 hours."], allowed: ["postop"], must: ["postop"], verify: (c) => /48/.test(c.text("postop")) && /\b6\b/.test(c.text("postop")) },
+  { id: "antibiotic given", say: ["Cefuroxime 1.5 g IV given at induction."], allowed: ["prophylaxis"], must: ["prophylaxis"], verify: (c) => /1\.5/.test(c.text("prophylaxis")) },
+  { id: "no complications counts", say: ["No intraoperative complications, sponge and instrument counts correct."], allowed: ["complications", "closure"], must: ["complications"] },
+  { id: "correction drain 16 not 14", say: ["A 14 French drain placed.", "Correction, the drain is 16 French not 14."], allowed: ["drains"], must: ["drains"], verify: (c) => c.lines("drains").filter((line) => /\b16\b/.test(line)).length === 1 && !/\b14\b/.test(c.text("drains")) },
+  { id: "question not filed", say: ["Who was the anaesthetist?"], allowed: [], must: [], verify: (c) => c.last.json?.kind === "question" },
+  { id: "blood litres and units", say: ["Blood loss approximately 1.5 litres, 2 units PRBC transfused."], allowed: ["blood"], must: ["blood"], verify: (c) => /1\.5|1500/.test(c.text("blood")) && /\b2\b/.test(c.text("blood")) },
+];
+/** Four more per case type. */
+const BY_TYPE = {
+  lap: [
+    { id: "lap: critical view", say: ["Critical view of safety achieved, cystic artery and duct clipped with ligaclips and divided."], allowed: ["steps"], must: ["steps"] },
+    { id: "lap: gallbladder specimen", say: ["Gallbladder removed through the umbilical port in an endobag and sent for histopathology."], allowed: ["steps", "specimens"], must: ["specimens"] },
+    { id: "lap: ports", say: ["Four ports: 10 mm umbilical, 10 mm epigastric and two 5 mm right subcostal."], allowed: ["approach"], must: ["approach"], verify: (c) => /\b5\b/.test(c.text("approach")) && /\b10\b/.test(c.text("approach")) },
+    { id: "lap: findings", say: ["Gallbladder was distended with dense omental adhesions, multiple stones inside."], allowed: ["findings"], must: ["findings"] },
+  ],
+  knee: [
+    { id: "knee: tourniquet", say: ["Tourniquet inflated to 300 mmHg, total tourniquet time 75 minutes."], allowed: ["steps", "times"], must: ["steps"], verify: (c) => /300/.test(c.text("steps") + c.text("times")) && /75/.test(c.text("steps") + c.text("times")) },
+    { id: "knee: components", say: ["Femoral component size 5, tibial size 4, 10 mm poly insert, all cemented."], allowed: ["implants"], must: ["implants"], verify: (c) => /\b5\b/.test(c.text("implants")) && /\b4\b/.test(c.text("implants")) },
+    { id: "knee: approach", say: ["Medial parapatellar approach on the right knee."], allowed: ["approach"], must: ["approach"] },
+    { id: "knee: arthritis", say: ["Severe tricompartmental arthritis with ACL deficient knee and large osteophytes."], allowed: ["findings", "preop_dx", "postop_dx"], must: [] },
+  ],
+  facial: [
+    { id: "facial: laceration", say: ["Through and through laceration of the left cheek, 6 cm long, facial nerve intact."], allowed: ["findings"], must: ["findings"], verify: (c) => /\b6\b/.test(c.text("findings")) },
+    { id: "facial: layers", say: ["Mucosa closed with 4-0 vicryl, muscle with 4-0 vicryl, skin with 5-0 prolene."], allowed: ["closure", "steps"], must: [] },
+    { id: "facial: duct", say: ["Parotid duct intact, no fracture of the mandible felt."], allowed: ["findings"], must: ["findings"] },
+    { id: "facial: irrigation", say: ["Wound irrigated with povidone iodine and normal saline and debrided."], allowed: ["steps"], must: ["steps"] },
+  ],
+  generic: [
+    { id: "generic: procedure", say: ["Procedure was an open inguinal hernia repair with mesh on the right side."], allowed: ["procedure", "steps"], must: [] },
+    { id: "generic: sac", say: ["Indirect sac found, contents reduced, sac transfixed and excised."], allowed: ["steps", "findings"], must: [] },
+    { id: "generic: mesh", say: ["Prolene mesh 15 by 7.5 cm fixed with 2-0 prolene."], allowed: ["implants", "steps"], must: [], verify: (c) => /15/.test(c.text("implants") + c.text("steps")) },
+    { id: "generic: same as preop", say: ["Post-operative diagnosis same as pre-operative."], allowed: ["postop_dx"], must: ["postop_dx"], verify: (c) => /same as pre-operative/i.test(c.text("postop_dx")) },
+  ],
+};
+
+
+/** The calls of one session on one case: the page's own route, with the time of each reply noted (code paths under 2 s, model paths under 6 s). */
+function makeSession(caseId, sessionId) {
+  const call = async (path, init) => {
+    const response = await fetch(`${BASE}${path}`, init);
+    if (response.status >= 500) http500 += 1;
+    return { status: response.status, json: await response.json().catch(() => null) };
+  };
+  const q = `sessionId=${encodeURIComponent(sessionId)}&caseId=${encodeURIComponent(caseId)}`;
+  const get = async () => (await call(`/api/note-agent?${q}&surgeon=1`)).json;
+  const send = async (body) => {
+    const began = performance.now();
+    const { status, json } = await call("/api/note-agent", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ surgeon: true, mode: "type", sessionId, caseId, ...body }) });
+    return { status, json, ms: performance.now() - began };
+  };
+  const say = async (text) => {
+    const reply = await send({ action: "commit", text });
+    const path = reply.json?.kind === "filler" || reply.json?.kind === "command" ? "code" : "model";
+    timings[path].push(reply.ms);
+    return { ...reply, path };
+  };
+  return { call, get, send, say };
+}
+
+const realOf = (working, key) => (working.sections.find((section) => section.key === key)?.lines ?? []).filter((line) => !line.notRecorded);
+const textsOf = (working) => Object.fromEntries(working.sections.map((section) => [section.key, section.lines.filter((line) => !line.notRecorded).map((line) => line.text.trim()).sort()]));
+const hasFigure = (line) => /\b\d[\d,.]*\s*(?:ml|l|litres?|liters?)\b/i.test(line.text);
+
+/** Spec 6.1 on one screen of the note: no raw ALL CAPS line, a source mark on every line that is not "Not recorded", no proposal over 200 characters (a hospital row is shown folded instead). */
+async function screenChecks(check, label, data, page) {
+  const lines = data.working.sections.flatMap((section) => section.lines.filter((line) => !line.notRecorded));
+  const raw = lines.filter((line) => { const letters = line.text.replace(/[^A-Za-z]/g, ""); return letters.length >= 8 && letters === letters.toUpperCase(); });
+  check(`${label}: no raw ALL CAPS line`, raw.length === 0, `${raw.length} line(s)`);
+  const unmarked = data.working.sections.filter((section) => section.key !== "signature").flatMap((section) => section.lines.filter((line) => !line.notRecorded && !line.source));
+  check(`${label}: a source mark on every line`, unmarked.length === 0, `${unmarked.length} line(s) in ${[...new Set(data.working.sections.filter((section) => section.key !== "signature" && section.lines.some((line) => !line.notRecorded && !line.source)).map((section) => section.key))].join()}`);
+  const rows = data.working.sections.flatMap((section) => section.room.map((row) => ({ ...row, section: section.key })));
+  const long = rows.filter((row) => row.text.length > 200);
+  let folded = true;
+  if (long.length && page) {
+    for (const row of long) {
+      const shown = await page.locator(`[data-proposal="${row.id}"] details[data-folded]`).count().catch(() => 0);
+      if (row.source !== "ot_note" || shown === 0) folded = false;
+    }
+  }
+  check(`${label}: no proposal over 200 characters (hospital rows folded)`, long.length === 0 || (Boolean(page) && folded), `${long.length} row(s) over 200: ${long.map((row) => row.source).join()}`);
+}
+
+/** One utterance set on a fresh note: where each fact landed (no section outside `allowed` changes, every `must` section does), and a check of the result. */
+async function probe(caseId, type, check, item, restoreStore) {
+  restoreStore(caseId);
+  const sessionId = `probe-${caseId.slice(0, 6)}-${Math.random().toString(36).slice(2, 9)}`;
+  const { get, send, say } = makeSession(caseId, sessionId);
+  await send({ action: "open" });
+  const first = await get();
+  const hospital = realOf(first.working, "blood").some((line) => line.source === "OT NOTE" && hasFigure(line));
+  const unplacedBefore = JSON.stringify((first.state.unplaced ?? []).map((entry) => entry.id));
+  let last = null;
+  for (const text of item.say) last = await say(text);
+  let data = await get();
+  const before = textsOf(first.working);
+  const after = textsOf(data.working);
+  // A section changed when what it shows changed, or when the lines stored under its slot changed (an open pick shows the choice, not the lines).
+  const slotKey = Object.fromEntries(data.working.sections.filter((section) => section.slot).map((section) => [section.slot, section.key]));
+  const stored = (state) => { const by = {}; for (const line of state.lines) (by[slotKey[line.slot] ?? line.slot] ??= []).push(`${line.id}:${line.text}`); return by; };
+  const storedBefore = stored(first.state);
+  const storedAfter = stored(data.state);
+  const changed = Object.keys(after).filter((key) => JSON.stringify(before[key]) !== JSON.stringify(after[key]) || JSON.stringify(storedBefore[key] ?? []) !== JSON.stringify(storedAfter[key] ?? []));
+  const unplacedChanged = JSON.stringify((data.state.unplaced ?? []).map((entry) => entry.id)) !== unplacedBefore;
+  const context = {
+    last,
+    hospital,
+    unplacedSame: !unplacedChanged,
+    text: (key) => (key === "blood" ? data.state.lines.filter((line) => (line.slot === "blood_loss" || line.slot === "blood_given" || line.slot === "transfusion") && line.source === "surgeon").map((line) => line.text) : after[key] ?? []).join(" | "),
+    lines: (key) => after[key] ?? [],
+    own: (key) => data.state.lines.filter((line) => line.slot === (key === "blood" ? "blood_loss" : key) && line.source === "surgeon" && (key !== "blood" || line.value)),
+    pick: (key) => data.working.sections.find((section) => section.key === key)?.pick ?? null,
+  };
+  const outside = changed.filter((key) => !item.allowed.includes(key));
+  const missed = item.must.filter((key) => !changed.includes(key));
+  let ok = outside.length === 0 && missed.length === 0 && !unplacedChanged && last?.status === 200;
+  let why = `${last?.status} changed ${changed.join() || "-"} outside ${outside.join() || "-"} missed ${missed.join() || "-"} unplaced ${unplacedChanged ? "changed" : "same"}`;
+  if (ok && item.verify) { ok = Boolean(item.verify(context)); if (!ok) why = `lines ${JSON.stringify(Object.fromEntries(changed.map((key) => [key, (after[key] ?? []).length])))} say ${(last?.json?.say ?? "").slice(0, 40)}`; }
+  check(`${item.id}`, ok, why);
+  // After the two figures: a pick is open, Sign is refused, and a reply naming one figure settles it.
+  if (item.after === "pick500") {
+    const picks = Boolean(context.pick("blood"));
+    const refused = await send({ action: "sign" });
+    const reply = await say("700");
+    data = await get();
+    const blood = realOf(data.working, "blood").filter((line) => line.source !== "HEARD");
+    check("pick: open, Sign refused, settled by a reply", picks && refused.status === 409 && reply.json?.kind === "command" && !data.working.sections.find((section) => section.key === "blood")?.pick && blood.some((line) => /\b700\b/.test(line.text)) && !blood.some((line) => /\b300\b/.test(line.text)), `pick ${picks} sign ${refused.status} reply ${reply.json?.kind} pick-after ${Boolean(data.working.sections.find((section) => section.key === "blood")?.pick)}`);
+  }
+}
+
+/** The first dictated blood-loss figure on a note that holds the hospital's: a pick, the agent names the hospital's figure, a reply ("the hospital's", then "mine") settles it. A note with no hospital figure: no pick. */
+async function hospitalProbe(caseId, check, restoreStore) {
+  for (const choice of ["the hospital's", "300"]) {
+    restoreStore(caseId);
+    const sessionId = `probe-${caseId.slice(0, 6)}-${Math.random().toString(36).slice(2, 9)}`;
+    const { get, send, say } = makeSession(caseId, sessionId);
+    await send({ action: "open" });
+    const first = await get();
+    const held = realOf(first.working, "blood").filter((line) => hasFigure(line) && line.origin !== "case");
+    const fromHospital = held.some((line) => line.source === "OT NOTE");
+    const reply = await say("Blood loss 300 ml.");
+    let data = await get();
+    const open = data.working.sections.find((section) => section.key === "blood")?.pick;
+    const name = `hospital figure pick: settled by ${choice === "300" ? "the figure" : "the hospital"}`;
+    if (!held.length) { check(name, !open && /Placed in/.test(reply.json?.say ?? ""), "no hospital figure on this note, and a pick or no placement"); continue; }
+    const named = fromHospital ? /The hospital note says/.test(reply.json?.say ?? "") : /two figures/.test(reply.json?.say ?? "");
+    const shownThird = realOf(data.working, "blood").some((line) => line.source === "RECORD");
+    const settled = await say(choice);
+    data = await get();
+    const picked = data.state.lines[data.state.picks?.blood_loss];
+    const blood = [picked].filter(Boolean);
+    const wanted = Boolean(picked) && (choice === "300" ? picked.source === "surgeon" && /\b300\b/.test(picked.text) : picked.source !== "surgeon");
+    check(name, Boolean(open) && named && !shownThird && settled.json?.kind === "command" && !data.working.sections.find((section) => section.key === "blood")?.pick && wanted, `pick ${Boolean(open)} named ${named} third ${shownThird} kind ${settled.json?.kind} figures ${blood.length}`);
+  }
+}
 
 const debug = {};
 const timings = { code: [], model: [] };
@@ -48,29 +223,16 @@ async function runCase(browser, caseId) {
   const checks = {};
   const note = {};
   const check = (name, ok, why) => { checks[name] = Boolean(ok); if (!ok) note[name] = why ?? ""; };
-  const call = async (path, init) => {
-    const response = await fetch(`${BASE}${path}`, init);
-    if (response.status >= 500) http500 += 1;
-    return { status: response.status, json: await response.json().catch(() => null) };
-  };
-  const q = `sessionId=${encodeURIComponent(sessionId)}&caseId=${encodeURIComponent(caseId)}`;
-  const get = async () => (await call(`/api/note-agent?${q}&surgeon=1`)).json;
-  const send = async (body) => {
-    const began = performance.now();
-    const { status, json } = await call("/api/note-agent", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ surgeon: true, mode: "type", sessionId, caseId, ...body }) });
-    const ms = performance.now() - began;
-    return { status, json, ms };
-  };
-  const say = async (text) => {
-    const reply = await send({ action: "commit", text });
-    const path = reply.json?.kind === "filler" || reply.json?.kind === "command" ? "code" : "model";
-    timings[path].push(reply.ms);
-    return { ...reply, path };
-  };
+  const { call, get, send, say } = makeSession(caseId, sessionId);
   const real = (working, key) => (working.sections.find((section) => section.key === key)?.lines ?? []).filter((line) => !line.notRecorded);
   const allText = (data) => [...data.working.sections.flatMap((section) => section.lines.filter((line) => !line.notRecorded).map((line) => line.text)), ...(data.state.unplaced ?? []).map((item) => item.text)];
   const snap = (data) => JSON.stringify({ lines: data.state.lines.map((line) => line.id), unplaced: (data.state.unplaced ?? []).map((item) => item.id) });
   const missingOf = (working) => working.sections.filter((section) => section.required && !section.pick && (section.empty || section.gap)).map((section) => section.key);
+
+  // 0. Twenty utterances per case type, each on a fresh note (the store is restored before each).
+  const type = SHEET_TYPE((await makeSession(caseId, `probe-sheet-${Date.now().toString(36)}`).get())?.state?.sheetId ?? "");
+  for (const item of [...COMMON, ...BY_TYPE[type]]) await probe(caseId, type, check, item, restore);
+  await hospitalProbe(caseId, check, restore);
 
   restore(caseId);
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
@@ -93,16 +255,19 @@ async function runCase(browser, caseId) {
     const keys = data.working.sections.map((section) => section.key);
     check("18 sections", keys.slice(0, 18).join() === ORDER.join(), `sections ${keys.length}`);
     check("required filled or not recorded", REQUIRED.every((key) => { const section = data.working.sections.find((item) => item.key === key); return section && (real(data.working, key).length > 0 || section.lines.some((line) => line.notRecorded)); }));
+    await screenChecks(check, "open", data, page);
     check("agent bar buttons", (await page.locator("[data-missing-button]").count()) === 1, "no What's missing? button");
 
     // 2. Ten fixed utterances.
     const before = async () => { const d = await get(); return { d, snap: snap(d) }; };
     let r;
-    // 1 blood loss replaces
-    r = await say("Blood loss was about 300 mL.");
+    // 1 blood loss: the surgeon's figure; a note that holds a hospital figure makes a pick, settled by a reply
+    const hospitalFigure = real(data.working, "blood").some((line) => hasFigure(line) && line.origin !== "case");
+    r = await say("Blood loss was about 275 mL.");
     data = await get();
-    const bloodText = real(data.working, "blood").map((line) => line.text).join(" | ");
-    check("u1 blood loss replaces", r.json?.kind === "dictation" && /\b300\b/.test(bloodText) && !(bloodText.match(/\d[\d,.]*\s*(?:ml|l|litres?)\b/gi) ?? []).some((figure) => !/^300\s*ml$/i.test(figure.trim())) && !data.working.sections.find((section) => section.key === "blood").pick, `blood kind ${r.json?.kind}`);
+    if (hospitalFigure && data.working.sections.find((section) => section.key === "blood").pick) { await say("275"); data = await get(); }
+    const bloodText = real(data.working, "blood").filter((line) => line.source !== "HEARD").map((line) => line.text).join(" | ");
+    check("u1 blood loss replaces", r.json?.kind === "dictation" && /\b275\b/.test(bloodText) && !(bloodText.match(/\d[\d,.]*\s*(?:ml|l|litres?)\b/gi) ?? []).some((figure) => !/^275\s*ml$/i.test(figure.trim())) && !data.working.sections.find((section) => section.key === "blood").pick, `blood kind ${r.json?.kind}`);
     // 2 drain
     r = await say("We left a 14 French drain in the bed.");
     data = await get();
@@ -123,7 +288,7 @@ async function runCase(browser, caseId) {
     let b = await before();
     r = await say("What was the blood loss?");
     data = await get();
-    check("u6 question answered", r.json?.kind === "question" && /300/.test(r.json?.say ?? "") && snap(data) === b.snap, `kind ${r.json?.kind}`);
+    check("u6 question answered", r.json?.kind === "question" && /275/.test(r.json?.say ?? "") && snap(data) === b.snap, `kind ${r.json?.kind}`);
     // 7 read: the findings are read, nothing filed
     b = await before();
     r = await say("Read me the findings.");
@@ -148,9 +313,14 @@ async function runCase(browser, caseId) {
     // 3. Sign is refused while required sections are empty; the agent says why and begins the pass.
     data = await get();
     const stillEmpty = missingOf(data.working);
-    r = await say("Sign the note.");
-    data = await get();
-    check("sign blocked says why", stillEmpty.length === 0 || (r.json?.command === "sign" && !data.state.signed && /Before signing|Not signed/.test(r.json?.say ?? "")), `signed ${data.state.signed}`);
+    if (stillEmpty.length) {
+      r = await say("Sign the note.");
+      data = await get();
+      check("sign blocked says why", r.json?.command === "sign" && !data.state.signed && /Before signing|Not signed|Pick one value/.test(r.json?.say ?? ""), `signed ${data.state.signed}`);
+    } else {
+      // Nothing is missing: Sign is not blocked and the screen gives no reason.
+      check("sign blocked says why", data.working.canSign && !data.working.blocked, `blocked "${data.working.blocked}"`);
+    }
 
     // 4. "What's missing": only the required sections still empty.
     data = await get();
@@ -165,7 +335,7 @@ async function runCase(browser, caseId) {
     // 5. The missing items are filled by typed replies, one question at a time, in the order the agent asks them.
     for (const key of expected) {
       if (!missingOf((await get()).working).includes(key)) continue;
-      r = await say(FILL[key] ?? "None.");
+      r = await say(fillFor(type, key, (await get()).working));
     }
     data = await get();
     check("fill: every required section filled", missingOf(data.working).length === 0 && !data.working.sections.some((section) => section.pick), `still ${missingOf(data.working).join()}`);
@@ -197,6 +367,20 @@ async function runCase(browser, caseId) {
     const stateLine = await page.locator("[data-note-state-line]").first().textContent().catch(() => "");
     const again = await get();
     check("reload keeps signed", /^Signed/.test(stateLine?.trim() ?? "") && again.working.state === "signed", `line ${(stateLine ?? "").slice(0, 12)}`);
+    await screenChecks(check, "signed", { ...again, working: { ...again.working, sections: again.working.sections.map((section) => ({ ...section, room: [] })) } }, null);
+    // The AI draft of the same case: its own state, 18 sections, the surgeon's figure is not in it (the draft keeps the room's).
+    const ai = (await call(`/api/note-agent?opnote=1&ai=1&caseId=${encodeURIComponent(caseId)}&sessionId=${encodeURIComponent(sessionId)}`)).json?.note;
+    check("switch to AI draft", ai?.state === "ai" && (ai.sections ?? []).length >= 18, `state ${ai?.state}`);
+    // The Handover after signing: the Blood loss row holds the signed figure and names its source.
+    const signedFigure = real(again.working, "blood").filter((line) => hasFigure(line) && line.source === "SURGEON").map((line) => (/\b(\d[\d,.]*)\s*(?:ml|mL)\b/i.exec(line.text) ?? [])[1])[0] ?? "";
+    await page.getByRole("button", { name: "Handover", exact: true }).first().click();
+    await page.waitForSelector("[data-row=blood-loss]", { timeout: 15000 }).catch(() => undefined);
+    // The saved note is fetched after the page draws: wait for the row to carry the signed figure.
+    await page.waitForFunction((figure) => (document.querySelector("[data-row=blood-loss]")?.textContent ?? "").includes(figure), signedFigure, { timeout: 10000 }).catch(() => undefined);
+    const row = (await page.locator("[data-row=blood-loss]").first().textContent().catch(() => "")) ?? "";
+    // A public case keeps its note per session, so the Handover (which reads the case's shared note) has none to read: not applicable there.
+    const shared = (await call(`/api/note-agent?sessionId=risk-block&caseId=${encodeURIComponent(caseId)}`)).json?.saved === true;
+    check("handover blood loss figure and source", !shared || (Boolean(signedFigure) && row.includes(signedFigure) && /\(Surgeon note\)/.test(row)), `row ${row ? "shown" : "missing"} figure ${signedFigure || "-"} source ${/\(([^)]+)\)/.exec(row)?.[1] ?? "-"}`);
   } catch (error) {
     check("no exception", false, String(error).slice(0, 200));
   } finally {
