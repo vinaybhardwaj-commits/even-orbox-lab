@@ -2,7 +2,7 @@ import "server-only";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { loadSession } from "@/lib/note-agent-store";
-import { resolveSheet } from "@/lib/note-agent/extras";
+import { resolveSurgeonSheet } from "@/lib/note-agent/surgeon";
 import { privateCaseBase, readCase, readNoteContext } from "@/lib/read-case";
 import { operativeNoteFor } from "./compose";
 import type { AiOpNote, OpLine, OpNote, SurgeonStore } from "./types";
@@ -44,7 +44,7 @@ async function readRawNote(caseId: string): Promise<{ note: string; fields: Reco
 /** What the Surgeon note store holds for the case, as the note needs it. Null when the case has no note sheet or no note was started. */
 async function readStore(caseId: string, sessionId: string): Promise<SurgeonStore> {
   const context = await readNoteContext(caseId).catch(() => null);
-  const resolved = context ? resolveSheet(context.manifest) : null;
+  const resolved = context ? resolveSurgeonSheet(context.manifest) : null;
   if (!resolved) return null;
   const key = resolved.simulated ? `${resolved.storeKey}:${sessionId}` : resolved.storeKey;
   const stored = await loadSession(key, !resolved.simulated).catch(() => null);
