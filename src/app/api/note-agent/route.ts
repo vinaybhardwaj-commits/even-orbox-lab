@@ -565,7 +565,7 @@ async function applyOnce(body: RequestBody, sessionId: string, context: Context)
       return fromGuard(classGuard(guarded, got === "not_an_answer" ? "empty" : got, held, latestCommit, "model"));
     };
 
-    const leave = (): NoteAgentState => ({ ...baseState, pendingQuestionSlot: null, askedTimes: undefined, slots: { ...baseState.slots, [guarded.id]: "left" } });
+    const leave = (from: NoteAgentState = baseState): NoteAgentState => ({ ...from, pendingQuestionSlot: null, askedTimes: undefined, slots: { ...from.slots, [guarded.id]: "left" } });
     const reply = (state: NoteAgentState, say: string | null) => Response.json({ state, say, mode: "keyword", ...(process.env.ORBOX_SURGEON_DEV === "1" ? { path, ...(verdict ? { verdict } : {}), ...(classMs !== null ? { classMs } : {}) } : {}), ...surgeonView(context, state) });
     const outcome = await decide();
     if (outcome.t === "miss") {
@@ -598,13 +598,14 @@ async function applyOnce(body: RequestBody, sessionId: string, context: Context)
     if (outcome.t === "accept") return closeWith(acceptOne(machineSheet, baseState, candidates, guarded.id));
     if (outcome.t === "left") return closeWith(leave());
     if (outcome.t === "state") {
-      // "State the <field name>." once; the next such reply leaves the field empty.
+      // "State the <field name>." once; the next such reply leaves the field empty. A reply that does not answer the question is still the surgeon's words: it is kept whole in Not placed.
+      const kept = keepUnplaced(baseState, latestCommit);
       if ((baseState.askedTimes ?? 1) < 2) {
-        const again: NoteAgentState = { ...baseState, askedTimes: 2 };
+        const again: NoteAgentState = { ...kept, askedTimes: 2 };
         if (!(await persist(again, priorText))) return null;
         return reply(again, outcome.say);
       }
-      return closeWith(leave());
+      return closeWith(leave(kept));
     }
     // A stall waits two times for one field at most, and it counts as an ask of the field (a field is asked two times in all). Typed chat hears the question once more at the first.
     if (side.stalls >= 2) return closeWith(leave());

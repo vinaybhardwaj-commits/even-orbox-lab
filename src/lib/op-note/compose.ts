@@ -1,10 +1,11 @@
 import type { CasePack } from "@/lib/case-types";
 import { calm, nameCase } from "@/lib/case-history/calm";
-import { TEAM_SLOTS, isNoteFact, matchSlot } from "@/lib/note-agent/extras";
+import { TEAM_SLOTS, isRoomFact, matchSlot } from "@/lib/note-agent/extras";
 import { resolveSurgeonSheet } from "@/lib/note-agent/surgeon";
 import { recordV2 } from "@/lib/record-v2";
 import type { SavedNote } from "@/lib/risk";
 import { hardSections, heardDrugLines, type Hard } from "./hard";
+import { bareSigner } from "./signer";
 import { tidyHospital, tidySpacing, withoutOwnLabel } from "./normalise";
 import { HARD_TO_V2, MISSING_WORD, NOT_AN_OPERATION, OTHER_SECTION, V2_SECTIONS, filmSection, sectionOf, type SectionKey, type V2Key } from "./sections";
 import type { NoteMark, OpLine, OpNote, OpNoteStores, OpSection, SurgeonStore } from "./types";
@@ -158,8 +159,8 @@ function fromStore(store: NonNullable<SurgeonStore>): Built {
     if (line.slot === "surgeon" || (line.slot === "surgeon_assistants" && /\bsurgeon\b/i.test(text))) {
       surgeon = true;
       // The surgeon the note itself names: the Surgeon line, or the "Surgeon: name" part of the team line.
-      const found = line.slot === "surgeon" ? text.replace(/^surgeon\s*[:\-–]\s*/i, "") : /\bsurgeon\s*:\s*([^;]+)/i.exec(text)?.[1];
-      const who = found?.replace(/[.\s]+$/, "").trim();
+      const found = line.slot === "surgeon" ? text : /\bsurgeon\s*:\s*([^;]+)/i.exec(text)?.[1];
+      const who = bareSigner(found);
       if (who && !named) named = who;
     }
     if (line.slot === "blood_loss") bloodLoss = true;
@@ -187,14 +188,16 @@ function recordTimes(pack: CasePack): OpLine[] {
  */
 function fillFromCase(pack: CasePack, built: Built, hard: Hard): Built {
   const lines: Lines = { ...built.lines };
-  const fill = (key: SectionKey, list: OpLine[] | undefined) => { if (list?.length && !lines[key]?.length) lines[key] = list; };
+  // Outside the AI state a line from the room (HEARD) or the film is never added: only the record, the OT note, the PAC, the booking, the room clock and the monitor.
+  const allowed = (line: OpLine) => line.source !== "HEARD" && line.source !== "FILM";
+  const fill = (key: SectionKey, list: OpLine[] | undefined) => { const keep = list?.filter(allowed); if (keep?.length && !lines[key]?.length) lines[key] = keep; };
   fill("times", recordTimes(pack).length ? recordTimes(pack) : hard.times);
   fill("preop_dx", hard.preop_dx);
   fill("team", hard.team?.filter((line) => line.source === "BOOKING" || line.source === "PAC"));
   fill("prophylaxis", hard.prophylaxis);
   let { surgeon, bloodLoss } = built;
   if (lines.team !== built.lines.team && bookedSurgeon(pack)) surgeon = true;
-  const loss = (hard.blood ?? []).filter((line) => /^Blood loss/.test(line.text));
+  const loss = (hard.blood ?? []).filter((line) => /^Blood loss/.test(line.text) && allowed(line));
   if (!bloodLoss && loss.length) { lines.blood = [...(lines.blood ?? []), ...loss]; bloodLoss = true; }
   return { ...built, lines, surgeon, bloodLoss };
 }
@@ -206,16 +209,18 @@ export function operativeNoteFor(pack: CasePack, stores: OpNoteStores, context: 
   const saved: SavedNote = context.saved ?? (store?.saved ? { lines: store.lines, picks: store.picks } : null);
   const recorded = stores.forceAi ? null : fromRecord(pack, stores.rawNote, stores.rawFields);
   const kept = store && store.lines.length ? fromStore(store) : null;
+  const noLines: Built = { lines: {}, surgeon: false, bloodLoss: false, named: null };
   const hard: Hard = hardSections(pack, { saved, cvp: context.cvp });
 
   // Ranking: our signed note, the hospital's note, our unsigned draft, the AI draft.
-  if (!stores.forceAi && store?.signed && kept && hasLines(kept)) {
+  // A signed note stays signed even when no line of it is shown (the surgeon placed none): the case-fact lines and Not recorded fill it.
+  if (!stores.forceAi && store?.signed) {
     // The real moment of signing in IST, else the clock the note holds. The signer is the one the note's own Surgeon line names: never the booking.
     const when = store.signedAt ? new Date(store.signedAt) : null;
     const stamp = when && Number.isFinite(when.getTime()) ? new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit", hour12: false, timeZone: "Asia/Kolkata" }).format(when).replace(",", "") : null;
     const at = stamp ?? (store.signedClock?.trim() || null);
-    const author = kept.named ? nameCase(kept.named) : null;
-    const { sections, missing } = layout(fillFromCase(pack, kept, hard), signedLine(author, at, "SURGEON"));
+    const author = kept?.named ? nameCase(kept.named) : null;
+    const { sections, missing } = layout(fillFromCase(pack, kept ?? noLines, hard), signedLine(author, at, "SURGEON"));
     return { state: "signed", origin: "store", author, at, stateLine: ["Signed", author, at].filter(Boolean).join(" · "), sections, notRecorded: missing };
   }
   if (recorded) {
@@ -278,10 +283,11 @@ const FIRST: RegExp[] = [
 ];
 /** The heard lines the AI builder wrote as an order, a plan or a question are not statements of fact. */
 const NOT_A_REPORT = /^(?:Order|Plan|Question): /;
-/** Four lines at most, only those that state a fact (isNoteFact; the builder's own Order, Plan and Question lines are refused): the ones that say one of the first things first, then the others; shown in time order. */
+/** Four lines at most, only those that state a fact (isRoomFact; the builder's own Order, Plan and Question lines are refused): the ones that say one of the first things first, then the others; shown in time order. */
 export function roomLines(heard: OpLine[]): OpLine[] {
   const rank = (text: string) => { const i = FIRST.findIndex((re) => re.test(text)); return i < 0 ? FIRST.length : i; };
-  const facts = heard.filter((line) => !NOT_A_REPORT.test(line.text) && isNoteFact(line.text.replace(/^Report: /, "")));
+  // A drug said in the room ("Report: fentanyl 100") is a drug line, not a sentence: it is not read for four words.
+  const facts = heard.filter((line) => !NOT_A_REPORT.test(line.text) && (line.refs?.[0] === "drug" || isRoomFact(line.text.replace(/^Report: /, ""))));
   return facts.map((line, index) => ({ line, index, rank: line.refs?.[0] === "drug" ? -1 : rank(line.text) })).sort((a, b) => a.rank - b.rank || a.index - b.index).slice(0, 4).map((item) => item.line).sort((a, b) => (a.t_ms ?? 0) - (b.t_ms ?? 0));
 }
 

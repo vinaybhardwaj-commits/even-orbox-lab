@@ -112,7 +112,16 @@ export function hardSections(full: CasePack, context: HardContext = {}): Hard {
 
   // ---- Antibiotic: an intra-op drug of the interventions file whose name is on the antibiotic list, with its dose and time ----
   const antibiotics = drugs.filter((item) => ANTIBIOTIC.test(item.name!));
-  if (antibiotics.length) out.prophylaxis = antibiotics.map((item) => ({ text: `${cap(item.name!)} ${item.dose !== undefined ? `${item.dose}${item.unit ? ` ${item.unit}` : ""} ` : ""}at ${clock(item.t_rel_ms)}`.replace(/\s+/g, " "), source: SOURCE_MARK[item.source], t_ms: item.t_rel_ms, refs: eventRefs(item) }));
+  const prophylaxis: OpLine[] = antibiotics.map((item) => ({ text: `${cap(item.name!)} ${item.dose !== undefined ? `${item.dose}${item.unit ? ` ${item.unit}` : ""} ` : ""}at ${clock(item.t_rel_ms)}`.replace(/\s+/g, " "), source: SOURCE_MARK[item.source], t_ms: item.t_rel_ms, refs: eventRefs(item) }));
+  // The booking's medicines (meta.medications) also hold the antibiotic of the case: an entry on the antibiotic list with a dose ("Cefuroxime 1.5 g IV at 07:10"), as the record has it.
+  const given = new Set(prophylaxis.map((line) => ANTIBIOTIC.exec(line.text)?.[0].toLowerCase()));
+  for (const entry of pack.meta.medications ?? []) {
+    const name = ANTIBIOTIC.exec(entry)?.[0].toLowerCase();
+    if (!name || given.has(name) || !/\d\s*(?:mg|mcg|gm|g|ml|units?)\b/i.test(entry)) continue;
+    given.add(name);
+    prophylaxis.push({ text: cap(tidyCase(entry.replace(/\s+/g, " ").trim())), source: "RECORD", t_ms: null });
+  }
+  if (prophylaxis.length) out.prophylaxis = prophylaxis;
 
   // ---- Blood loss and blood given: the Handover facts without the hospital note; each line carries the true source -------
   const blood: OpLine[] = [];

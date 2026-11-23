@@ -1,6 +1,7 @@
 import nabhJson from "../../../lib/note-agent/nabh-elements.json";
 import { parseEblMl } from "@/lib/risk";
 import type { CaseEvent, CaseManifest, NoteSeed, NoteSeedSource, TranscriptLine } from "@/lib/case-types";
+import { SPEECH_LEAD, classifyRoom, fitsPostop } from "./relevance";
 import { NOT_AN_OPERATION, sectionOf } from "@/lib/op-note/sections";
 import { englishText, hasEnglish, isClinical } from "@/lib/transcript";
 import {
@@ -161,12 +162,6 @@ export const TEAM_SLOTS: ReadonlySet<string> = new Set(["surgeon_assistants", "s
 
 /** The longest line the note takes from speech, after trimming to the sentence that carries the fact. */
 export const MAX_FACT = 200;
-const SPEECH_LEAD = /^(?:(?:okay|ok|so|well|right|alright|yes|yeah|and|now|then|um+|uh+|er+m?|hmm+)[\s,.;:!-]+)+/i;
-const QUESTION_START = /^(?:what|who|when|where|why|how|is|are|was|were|do|does|did|can|could|shall|should|will|would|have|has)\b/i;
-const REQUEST_START = /^(?:please|can you|could you|let['\u2019]?s|give me|pass|take|keep|hold|start|stop|call|bring|put)\b/i;
-const PLAN = /\b(?:will|going to|shall|we['\u2019]ll|i['\u2019]ll|later|tomorrow)\b/i;
-/** A line that says something was done or is so: a done marker (was, were, is, are, has been, have been, done, given, achieved, completed, a word ending in -ed) or a number with a unit. */
-const DONE = /\b(?:was|were|is|are|has been|have been|done|given|achieved|completed)\b|\b[a-z]{2,}ed\b|\d(?:\.\d+)?\s*(?:mg|mcg|gm|g|kg|ml|l|cc|units?|pints?|bags?|min|mins|minutes?|hrs?|hours?|days?|weeks?|cm|mm|%|mmhg|fr|f|french|litres?|liters?)\b/i;
 
 /** The first sentence of the text that carries one of the slot's listen terms (the first sentence when the slot is unknown or none carries one). */
 function factSentence(text: string, slot?: BeatSlot | null): string {
@@ -177,21 +172,26 @@ function factSentence(text: string, slot?: BeatSlot | null): string {
 }
 
 /**
- * The fact a line of room speech states for the slot, trimmed to one sentence, or null when the line is a question, a request or order, a plan, or too long.
- * A done marker keeps a line ("Take down of adhesions done", "Has been extubated in theatre", "Later the cystic artery was clipped"): a question word, an order word
- * or a plan word refuses only a line with no done marker (the leading word itself does not count as one). A line ending in "?" is a question.
- * A slot that maps to Post-operative instructions takes plans and orders: they are its content.
+ * The fact a line of room speech states for the slot, trimmed to one sentence, or null when the line is a question, an order or request, a plan, too short (under four words) or too long.
+ * The rules are classifyRoom's (relevance.ts). A slot that maps to Post-operative instructions takes plans and orders: they are its content; a question never goes in.
  */
 export function factOf(text: string, slot?: BeatSlot | null): string | null {
   const fact = factSentence(text, slot);
   const bare = fact.replace(SPEECH_LEAD, "").trim();
   if (!bare || fact.length > MAX_FACT) return null;
-  if (/\?[\s"')\]]*$/.test(fact)) return null;
-  if (slot && sectionOf(slot.id) === "postop") return fact;
-  const rest = bare.replace(/^\S+/, " ");
-  if ((QUESTION_START.test(bare) || REQUEST_START.test(bare)) && !DONE.test(rest)) return null;
-  if (PLAN.test(bare) && !DONE.test(bare)) return null;
-  return fact;
+  if (slot && sectionOf(slot.id) === "postop") return fitsPostop(fact) ? fact : null;
+  return classifyRoom(fact) === "fact" ? fact : null;
+}
+
+/**
+ * A room line the AI builder already wrote ("Report: dense adhesions here"): kept unless it is a question, an order or request, a plan, or over the limit. The four-word floor of a fact is not
+ * applied to it (the builder's own lines are short on purpose: "28 kg"); the proposals from raw speech (buildCandidates) keep the floor.
+ */
+export function isRoomFact(text: string): boolean {
+  const fact = factSentence(text, null);
+  if (!fact.replace(SPEECH_LEAD, "").trim() || fact.length > MAX_FACT) return false;
+  const kind = classifyRoom(fact);
+  return kind === "fact" || kind === "short";
 }
 
 /** True when the line states a fact the note can take: short, one sentence of fact, not a question, an order or a plan. */

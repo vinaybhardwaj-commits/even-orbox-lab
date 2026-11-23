@@ -97,7 +97,7 @@ export function OpNoteCard({ pack, note, orders, onSeek, switcher }: { pack: Cas
   useEffect(() => { setOpen(false); }, [note.state]);
   const ai = note.state === "ai";
   const { blocks, hidden, partial } = noteBlocks(note, orders, open);
-  const stamp = (line: OpLine) => roomClock(pack, line.t_ms ?? 0, line.source === "FILM" || line.source === "HEARD") ?? "";
+  const stamp = (line: OpLine) => roomClock(pack, line.t_ms ?? 0, line.source === "FILM") ?? "";
   return (
     <section data-op-note data-note-state={note.state} data-note-origin={note.origin} className={`relative border border-zinc-300 ${ai ? "border-l-4 border-l-amber-500 bg-amber-50" : "bg-white"}`}>
       <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 border-b border-zinc-200 px-5 py-2.5">

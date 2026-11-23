@@ -1,0 +1,17 @@
+PASS  "The surgeon was Dr Rao." -> "Dr Rao"
+PASS  "Surgeon Dr Rao, assisted by Dr Iyer." -> null
+PASS  "Dr Rao" -> "Dr Rao"
+PASS  "Surgeon: Dr. A.G. Rao" -> "Dr. A.G. Rao"
+PASS  "Operating surgeon: Prof S/N Iyer" -> "Prof S/N Iyer"
+PASS  "Dr Anil Kumar-Sharma." -> "Dr Anil Kumar-Sharma"
+PASS  "Mr K S Menon" -> "Mr K S Menon"
+PASS  "Ms Priya Nair." -> "Ms Priya Nair"
+PASS  "Dr Rao and Dr Iyer" -> null
+PASS  "Dr Rao assisted by Dr Iyer" -> null
+PASS  "Dr Rao performed the operation" -> null
+PASS  "Surgeon: Dr Rao; Assistant: Dr Iyer" -> null
+PASS  "Dr Rao, Dr Iyer" -> null
+PASS  "the surgeon is Dr O'Brien" -> "Dr O'Brien"
+PASS  "Surgeon with two assistants" -> null
+PASS  "" -> null
+ALL 16 PASS
