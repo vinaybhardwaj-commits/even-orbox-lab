@@ -13,6 +13,8 @@ const shouts = (text: string) => {
 const BEFORE_ROMAN = new Set(["ASA", "GRADE", "STAGE", "CLASS", "TYPE", "MALLAMPATI", "MP"]);
 const ROMAN = /^(?:X{0,3})(?:IX|IV|V?I{0,3})$/;
 
+const STOP = "\u0001";
+
 /** Text typed in capitals becomes sentence case; other text is left as it is. A short form is found inside any run of letters and digits, so "MMA,LEFT" and "PRBC-2" keep it and their separators. */
 export function calm(text: string): string {
   if (!shouts(text)) return text;
@@ -35,24 +37,28 @@ export function calm(text: string): string {
   const words = runs.map((run, r) => {
     if (r % 2 === 1) {
       const letters = run.replace(/\./g, "");
-      if (KEEP.has(letters.toUpperCase()) || (letters.length >= 2 && letters.length <= 4 && letters === letters.toUpperCase())) { afterRoman = false; return run; }
+      // The stop that ends a kept dotted run is set aside (STOP) so the capital rule below does not take it for the end of a sentence.
+      if (KEEP.has(letters.toUpperCase()) || (letters.length >= 2 && letters.length <= 4 && letters === letters.toUpperCase())) { afterRoman = false; return run.replace(/\.$/, STOP); }
     }
     const parts = run.split(/([^A-Za-z0-9]+)/);
     return parts.map((part, index) => (index % 2 === 1 || !part ? part : word(part, parts[index + 1], parts[index + 2]))).join("");
   }).join("");
   const units = words.replace(/\b(\d+(?:\.\d+)?)\s*ml\b/gi, "$1 mL").replace(/\b(\d+(?:\.\d+)?)\s*(gm|mg|mcg|kg)\b/gi, (_m, n: string, u: string) => `${n} ${u.toLowerCase()}`);
   // Capital after a full stop, a line break or a colon that starts a line.
-  return units.replace(/(^|[.!?]\s+|\n\s*)([a-z])/g, (_m, lead: string, c: string) => `${lead}${c.toUpperCase()}`);
+  return units.replace(/(^|[.!?]\s+|\n\s*)([a-z])/g, (_m, lead: string, c: string) => `${lead}${c.toUpperCase()}`).replaceAll(STOP, ".");
 }
 
 /** True when a text still holds a word of four or more capitals that is not a short form. */
 export const hasShouting = (text: string) => (text.match(/\b[A-Z]{4,}\b/g) ?? []).some((word) => !KEEP.has(word));
 
+/** The stems after "Mac" that take a capital (MacLeod, MacDonald ...). Any other Mac word (Macwan, Mackey, Macedo, Machado) is one word. */
+const GAELIC_STEMS = new Set(["leod", "donald", "kenzie", "intyre", "pherson", "gregor", "kay", "lean", "millan", "neil", "arthur", "laren", "farlane", "dougall"]);
+
 /** One name token in capitals as a name: a capital after "Mc", "Mac" (not Mach, Mack), a hyphen and "O'"; the whole name is in capitals, so the source's capital is always there. */
 function nameWord(word: string): string {
   let out = word.toLowerCase().replace(/(^|[-'\u2019])([a-z])/g, (_m, lead: string, c: string) => `${lead}${c.toUpperCase()}`);
   if (/^Mc[a-z]/.test(out)) out = `Mc${out.charAt(2).toUpperCase()}${out.slice(3)}`;
-  else if (out.length >= 6 && /^Mac(?:[bcdfgjklmnpqrstvwz][aeiouy]|int)/.test(out) && !/^Mach/.test(out)) out = `Mac${out.charAt(3).toUpperCase()}${out.slice(4)}`;
+  else if (/^Mac[a-z]/.test(out) && GAELIC_STEMS.has(out.slice(3).toLowerCase())) out = `Mac${out.charAt(3).toUpperCase()}${out.slice(4)}`;
   return out;
 }
 

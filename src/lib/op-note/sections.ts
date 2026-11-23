@@ -1,3 +1,5 @@
+import type { BeatSheet } from "@/lib/note-agent";
+
 // The one section list of the operative note (Surgeon note v2, spec 2): 18 sections in a fixed order, plus "other" for hospital lines no field covered.
 // Every slot of every sheet, every field of the hospital OT note form and every key the code fills maps to one of them through SLOT_TO_V2.
 
@@ -101,3 +103,34 @@ export const NOT_AN_OPERATION = /monitor export|physio|not in this (?:pack|recor
 export const IMPLANT_WORDS = /\b(?:implants?|plates?|screws?|mesh|prosthes[ie]s|prosthetic)\b/i;
 /** The section of a line whose source is the film: Steps, or Implants when it names an implant, whatever slot it came with. */
 export const filmSection = (text: string): V2Key => (IMPLANT_WORDS.test(text) ? "implants" : "steps");
+
+/**
+ * The slot a new line of a section is stored under: the first slot of the sheet (the extended one) that holds the section, in this fixed order.
+ * Blood loss before the transfusion slot, the surgeon before the assistant, steps first, and so on. Signature has no slot (the signature is the sign action).
+ */
+export const SLOT_PREFERENCE: Record<V2Key, string[]> = {
+  procedure: ["procedure_performed", "procedure", "operation", "indication_side", "elective_emergency"],
+  team: ["surgeon", "assistant", "anaesthetist", "surgeon_assistants", "anaesthesia", "anaesthesia_airway"],
+  times: ["operation_times", "operation_time", "from", "to"],
+  preop_dx: ["pre_op_diagnosis", "diagnosis", "indication_wound"],
+  postop_dx: ["postop_diagnosis"],
+  approach: ["approach", "ports", "incision", "side", "position"],
+  findings: ["findings", "exploration", "cvs", "adhesions"],
+  steps: ["steps"],
+  extra: ["extra_procedures", "extra_procedure", "bailout"],
+  specimens: ["specimens", "extraction"],
+  implants: ["implants", "implant"],
+  closure: ["closure", "close", "skin_closure", "counts", "dressing", "deep_repair", "mucosal_repair"],
+  drains: ["drains", "drain", "packing_drain"],
+  blood: ["blood_loss", "transfusion", "blood_given", "ebl"],
+  complications: ["complications"],
+  prophylaxis: ["antibiotic_prophylaxis", "antibiotic", "antibiotic_txa"],
+  postop: ["postop_plan", "postop", "post_op_orders"],
+  signature: [],
+};
+
+/** The slot a new line in this section is stored under for this sheet, or null (Signature, or a sheet with no slot for it: extendSheet makes sure every other section has one). */
+export function slotForSection(sheet: Pick<BeatSheet, "slots">, key: V2Key): string | null {
+  const ids = new Set(sheet.slots.map((slot) => slot.id));
+  return SLOT_PREFERENCE[key]?.find((id) => ids.has(id)) ?? null;
+}

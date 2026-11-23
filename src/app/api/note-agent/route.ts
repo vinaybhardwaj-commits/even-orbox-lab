@@ -38,14 +38,16 @@ import {
 import { classifyReply } from "@/lib/note-agent/reply";
 import { askModel, classifierName, isAnswer as judgeAnswer, modelAnswer, modelRoute, rulesAnswer } from "@/lib/note-agent/answer";
 import { openProposals } from "@/lib/note-agent/extras";
-import { acceptOne, acceptProposals, classGuard, complicationsQuestion, fieldName, filmCandidates, fieldStates, isGuardWordText, nextFieldQuestion, openingLine, pointerContent, preload, recordCandidates, replyClass, resolveSurgeonSheet, shapeOf, surgeonFacts, twinOf, withOverlay, withTwin, fieldOfSlot, type Guard, type Overlay, type SurgeonFacts } from "@/lib/note-agent/surgeon";
+import { acceptOne, acceptProposals, addSectionLine, classGuard, complicationsQuestion, fieldName, filmCandidates, fieldStates, isGuardWordText, nextFieldQuestion, openingLine, pointerContent, preload, recordCandidates, replyClass, resolveSurgeonSheet, shapeOf, surgeonFacts, twinOf, withOverlay, withTwin, fieldOfSlot, type Guard, type Overlay, type SurgeonFacts } from "@/lib/note-agent/surgeon";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { NoteSeed } from "@/lib/case-types";
 import { readCase, readNoteContext } from "@/lib/read-case";
 import { NoteFileError, loadSession, saveSession } from "@/lib/note-agent-store";
 import { asksOf, splitView, viewFor } from "@/lib/note-agent/session";
-import { opNoteFor } from "@/lib/op-note/server";
+import { opNoteFor, readRawNote } from "@/lib/op-note/server";
+import { workingNoteFor } from "@/lib/op-note/working";
+import { V2_SECTIONS, type V2Key } from "@/lib/op-note/sections";
 
 export const runtime = "nodejs";
 
@@ -151,7 +153,9 @@ const sessionKey = (context: Context, sessionId: string) => (context.simulated ?
 const bad = (error: string, status = 400) => Response.json({ error }, { status });
 
 type RequestBody = {
-  action?: "commit" | "sign" | "pick" | "insert" | "edit" | "remove" | "set" | "ask" | "dismiss" | "open" | "finish";
+  action?: "commit" | "sign" | "pick" | "insert" | "edit" | "remove" | "set" | "add" | "ask" | "dismiss" | "open" | "finish";
+  /** For add: the section of the note (sections.ts key) the line goes to; the server picks the slot. */
+  section?: string;
   /** The surgeon's note agent: the sheet has a place for every field and the questions follow the field list. */
   surgeon?: boolean;
   /** Typed chat asks the next question after every reply; voice asks only after an answer. */
@@ -278,6 +282,14 @@ async function stateFor(key: string, context: Context, durable: boolean) {
   return usable ? { ...usable, state: withIds(usable.state) } : null;
 }
 
+/** The working note of a case for the Surgeon note tab, or null when the pack cannot be read. */
+async function workingNote(caseId: string, context: Context, state: NoteAgentState, saved: boolean) {
+  const pack = await readCase(caseId).catch(() => null);
+  if (!pack) return null;
+  const raw = await readRawNote(caseId);
+  return workingNoteFor(pack, { rawNote: raw?.note ?? null, rawFields: raw?.fields ?? null }, { sheet: context.sheet, state, saved, candidates: context.candidates });
+}
+
 export async function GET(request: Request) {
   const params = new URL(request.url).searchParams;
   // The operative note of the case (Case history): the signed note, the unsigned draft or the AI draft, one function (lib/op-note). ?ai=1 asks for the AI draft (the demo option ?note=ai).
@@ -300,8 +312,12 @@ export async function GET(request: Request) {
   }
   const view = stored ? viewFor(stored.state, asksOf(stored, sessionId)) : startFor(context);
   const form = params.get("surgeon") === "1" && (formSessions.has(`${sessionKey(context, sessionId)}|${sessionId}`) || !(await modelUp()));
+  const saved = Boolean(stored) && (stored!.state.signed || stored!.touched === true || (stored!.commits ?? 0) > 0);
+  // The working note of the Surgeon note tab: the 18 sections from this session's note, the case's own facts and Not recorded.
+  const working = context.surgeon ? await workingNote(params.get("caseId") ?? "", context, view, saved) : undefined;
   return Response.json({
     form,
+    ...(working ? { working } : {}),
     // This session's view: its own waiting question and question count.
     state: view,
     ...surgeonView(context, view),
@@ -329,9 +345,10 @@ export async function POST(request: Request) {
   if (body.caseId != null && typeof body.caseId !== "string") return bad("caseId must be text");
   if (body.text != null && typeof body.text !== "string") return bad("text must be text");
   if (body.expectedText != null && typeof body.expectedText !== "string") return bad("expectedText must be text");
-  if (body.action != null && !["commit", "sign", "pick", "insert", "edit", "remove", "set", "ask", "dismiss", "open", "finish"].includes(body.action)) return bad("Unknown action");
+  if (body.action != null && !["commit", "sign", "pick", "insert", "edit", "remove", "set", "add", "ask", "dismiss", "open", "finish"].includes(body.action)) return bad("Unknown action");
   if (body.action === "edit" && typeof body.expectedText !== "string") return bad("expectedText is required to edit a sentence");
   if (body.slot != null && typeof body.slot !== "string") return bad("slot must be text");
+  if (body.section != null && typeof body.section !== "string") return bad("section must be text");
   if (body.candidateId != null && typeof body.candidateId !== "string") return bad("candidateId must be text");
   if (body.lineId != null && typeof body.lineId !== "string") return bad("lineId must be text");
   if (body.currentState != null && (typeof body.currentState !== "object" || Array.isArray(body.currentState))) return bad("currentState must be an object");
@@ -449,7 +466,8 @@ async function applyOnce(body: RequestBody, sessionId: string, context: Context)
     return Response.json({ state: signed, say: null, mode: "signed", ...(empty.length ? { empty, emptyLine: `Left empty: ${empty.join(", ")}.` } : {}), ...surgeonView(context, signed) });
   }
 
-  const slotQuestions = bySlot(machineSheet) && machineSheet.id !== LAP_SHEET_ID;
+  // The lap sheet is on the common by-slot model since P2: its replies are sorted like every other sheet's. The beats path below is left in place and is unreachable for it.
+  const slotQuestions = bySlot(machineSheet);
 
   if (body.action === "set") {
     // A form field saved as typed: the text replaces what the field holds, as typed.
@@ -467,6 +485,25 @@ async function applyOnce(body: RequestBody, sessionId: string, context: Context)
       next = { ...next, pendingQuestionSlot: waitingSlot === slot.id ? null : waitingSlot };
       if (!(await persist(next, priorText, 1))) return null;
       return Response.json({ state: next, say: null, mode: "keyword", ...surgeonView(context, next) });
+    } catch (error) {
+      if (error instanceof NoteStaleError) return bad(error.message, 409);
+      if (error instanceof NoteEditError) return bad(error.message);
+      throw error;
+    }
+  }
+
+  if (body.action === "add") {
+    // A line for a section of the working note: Add, None, or the edited copy of a line the case holds. Stored as the surgeon's words under the section's slot.
+    if (!surgeon) return bad("add is for the surgeon note");
+    const section = V2_SECTIONS.find((item) => item.key === body.section)?.key as V2Key | undefined;
+    const typedText = (body.text ?? "").replace(/\s+/g, " ").trim();
+    if (!section) return bad("That section is not in this note");
+    if (!typedText || typedText.length > 600) return bad("A sentence needs 1 to 600 characters");
+    if (isGuardWordText(typedText)) return bad("State the words of the sentence");
+    try {
+      const added = addSectionLine(machineSheet, baseState, section, typedText);
+      if (!(await persist(added, priorText, 0, true))) return null;
+      return Response.json({ state: added, say: null, mode: "keyword", ...surgeonView(context, added) });
     } catch (error) {
       if (error instanceof NoteStaleError) return bad(error.message, 409);
       if (error instanceof NoteEditError) return bad(error.message);

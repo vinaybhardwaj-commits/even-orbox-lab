@@ -23,13 +23,13 @@ const PERSON_SLOTS = new Set(["surgeon", "assistant", "anaesthetist"]);
 
 type Lines = Partial<Record<SectionKey, OpLine[]>>;
 /** The lines of a state by section, and the two facts the section lists cannot say alone: a surgeon is named, a blood loss is stated. */
-type Built = { lines: Lines; surgeon: boolean; bloodLoss: boolean; /** The name the note's own Surgeon line gives (our store note). */ named?: string | null };
+export type Built = { lines: Lines; surgeon: boolean; bloodLoss: boolean; /** The name the note's own Surgeon line gives (our store note). */ named?: string | null };
 
 const notRecordedLine = (): OpLine => ({ text: "Not recorded", source: "", t_ms: null, notRecorded: true });
 const push = (lines: Lines, key: SectionKey, line: OpLine) => { (lines[key] ??= []).push(line); };
 
 /** The 18 sections in order, each with its lines or the line "Not recorded"; the signature line as given; "other" last when it has lines. */
-function layout(built: Built, signature: OpLine): { sections: OpSection[]; missing: string[] } {
+export function layout(built: Built, signature: OpLine): { sections: OpSection[]; missing: string[] } {
   const sections: OpSection[] = V2_SECTIONS.map(({ key, title }) => {
     const list = key === "signature" ? [signature] : built.lines[key] ?? [];
     return { key, title, lines: list.length ? list : [notRecordedLine()] };
@@ -138,12 +138,14 @@ function fromRecord(pack: CasePack, rawNote: string | null | undefined, rawField
 }
 
 /** The lines of the surgeon's note in our store, by v2 section (the slot's section, a slot not listed is a step). Blood loss and fluids are the facts' own and are left to them. */
-function fromStore(store: NonNullable<SurgeonStore>): Built {
+export function fromStore(store: NonNullable<SurgeonStore>, working?: { only: ReadonlySet<number> }): Built {
   const lines: Lines = {};
   let surgeon = false;
   let bloodLoss = false;
   let named: string | null = null;
   store.lines.forEach((line, index) => {
+    // The working note shows only the lines the pick rules leave (a slot with two values, none picked, shows the choice instead).
+    if (working && !working.only.has(index)) return;
     // A slot with two conflicting values shows the one the surgeon picked.
     const pick = store.picks?.[line.slot];
     if (line.value && pick !== undefined && pick !== index) return;
@@ -155,7 +157,11 @@ function fromStore(store: NonNullable<SurgeonStore>): Built {
     if (key === "procedure" && NOT_AN_OPERATION.test(text)) return;
     // The hospital's words (the OT note's lines preloaded into the Surgeon note) read as the Case history shows them: tidied, and without a label the section already says.
     if (line.source === "ot_note") text = tidyHospital(text, key, PERSON_SLOTS.has(line.slot)) || text;
-    push(lines, key, { text, source: line.source ? SEED_MARK[line.source] ?? "" : "", t_ms: typeof line.t_rel_ms === "number" ? line.t_rel_ms : null });
+    const mark = line.source ? SEED_MARK[line.source] ?? "" : "";
+    // The same words twice in one section (one sentence the dictation placed under two slots) are shown once; the working note keeps the other ids so remove and edit reach both.
+    const twin = (lines[key] ?? []).find((item) => item.text === text && item.source === mark);
+    if (twin) { if (working && line.id) twin.dups = [...(twin.dups ?? []), line.id]; return; }
+    push(lines, key, { text, source: mark, t_ms: typeof line.t_rel_ms === "number" ? line.t_rel_ms : null, ...(working ? { id: line.id, slot: line.slot, origin: "store" as const } : {}) });
     if (line.slot === "surgeon" || (line.slot === "surgeon_assistants" && /\bsurgeon\b/i.test(text))) {
       surgeon = true;
       // The surgeon the note itself names: the Surgeon line, or the "Surgeon: name" part of the team line.
@@ -168,12 +174,12 @@ function fromStore(store: NonNullable<SurgeonStore>): Built {
   return { lines, surgeon, bloodLoss, named };
 }
 
-const hasLines = (built: Built) => Object.values(built.lines).some((list) => list && list.length);
+export const hasLines = (built: Built) => Object.values(built.lines).some((list) => list && list.length);
 const FINAL_AT = /(\d{1,2} [A-Z][a-z]{2} \d{4} \d\d:\d\d)/;
 
 /** The signature line, said only as far as the record holds it: "Signed by <name> at <time>" with the parts known; "Signed" alone when neither is. */
-const signedLine = (name: string | null, at: string | null, source: NoteMark): OpLine => ({ text: ["Signed", name ? `by ${name}` : "", at ? `at ${at}` : ""].filter(Boolean).join(" "), source, t_ms: null });
-const NOT_SIGNED: OpLine = { text: "Not signed", source: "", t_ms: null };
+export const signedLine = (name: string | null, at: string | null, source: NoteMark): OpLine => ({ text: ["Signed", name ? `by ${name}` : "", at ? `at ${at}` : ""].filter(Boolean).join(" "), source, t_ms: null });
+export const NOT_SIGNED: OpLine = { text: "Not signed", source: "", t_ms: null };
 /** The OT time the hospital's note holds ("from to"), as the form draws it, or null. */
 function recordTimes(pack: CasePack): OpLine[] {
   const note = recordV2(pack).otNote as Record<string, unknown> | null | undefined;
@@ -186,7 +192,7 @@ function recordTimes(pack: CasePack): OpLine[] {
  * What the case itself holds for a section the state's own source left empty (not a note author's words): the date and times (the OT time of the record, else the room clock),
  * the PAC diagnosis, the booked team and the PAC's anaesthesia plan, an antibiotic of the interventions file, the Handover blood loss. Each line keeps its own source mark.
  */
-function fillFromCase(pack: CasePack, built: Built, hard: Hard): Built {
+export function fillFromCase(pack: CasePack, built: Built, hard: Hard): Built {
   const lines: Lines = { ...built.lines };
   // Outside the AI state a line from the room (HEARD) or the film is never added: only the record, the OT note, the PAC, the booking, the room clock and the monitor.
   const allowed = (line: OpLine) => line.source !== "HEARD" && line.source !== "FILM";
@@ -202,7 +208,14 @@ function fillFromCase(pack: CasePack, built: Built, hard: Hard): Built {
   return { ...built, lines, surgeon, bloodLoss };
 }
 
-const bookedSurgeon = (pack: CasePack) => (pack.meta.team ?? []).some((member) => /surgeon/i.test(member.role) && !/assistant/i.test(member.role) && member.name?.trim());
+export const bookedSurgeon = (pack: CasePack) => (pack.meta.team ?? []).some((member) => /surgeon/i.test(member.role) && !/assistant/i.test(member.role) && member.name?.trim());
+
+/** When a note of our store was signed, as "11 Nov 2026 21:51": the real moment in IST, else the clock the note holds, else null. */
+export function signedAt(store: NonNullable<SurgeonStore>): string | null {
+  const when = store.signedAt ? new Date(store.signedAt) : null;
+  const stamp = when && Number.isFinite(when.getTime()) ? new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit", hour12: false, timeZone: "Asia/Kolkata" }).format(when).replace(",", "") : null;
+  return stamp ?? (store.signedClock?.trim() || null);
+}
 
 export function operativeNoteFor(pack: CasePack, stores: OpNoteStores, context: { saved?: SavedNote; cvp?: boolean } = {}): OpNote {
   const store = stores.surgeon;
@@ -216,9 +229,7 @@ export function operativeNoteFor(pack: CasePack, stores: OpNoteStores, context: 
   // A signed note stays signed even when no line of it is shown (the surgeon placed none): the case-fact lines and Not recorded fill it.
   if (!stores.forceAi && store?.signed) {
     // The real moment of signing in IST, else the clock the note holds. The signer is the one the note's own Surgeon line names: never the booking.
-    const when = store.signedAt ? new Date(store.signedAt) : null;
-    const stamp = when && Number.isFinite(when.getTime()) ? new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "short", year: "numeric", hour: "2-digit", minute: "2-digit", hour12: false, timeZone: "Asia/Kolkata" }).format(when).replace(",", "") : null;
-    const at = stamp ?? (store.signedClock?.trim() || null);
+    const at = signedAt(store);
     const author = kept?.named ? nameCase(kept.named) : null;
     const { sections, missing } = layout(fillFromCase(pack, kept ?? noLines, hard), signedLine(author, at, "SURGEON"));
     return { state: "signed", origin: "store", author, at, stateLine: ["Signed", author, at].filter(Boolean).join(" · "), sections, notRecorded: missing };

@@ -22,6 +22,8 @@ const T = [
   // v2p1d T1/T4
   ["Me", null], ["Myself", null], ["Yes", null], ["Unknown", null], ["Same as booked", null], ["Not Recorded", null], ["i", null], ["N/A", null],
   ["Dr Rao/Dr Iyer", null], ["Dr Rao/Iyer", null], ["S/N Iyer", "S/N Iyer"], ["Dr A.G. Rao", "Dr A.G. Rao"],
+  // P2 U1, U2
+  ["Dr Rao M.S.", "Dr Rao"], ["Dr Rao M.Ch.", "Dr Rao"], ["Dr Rao M.D. Consultant", "Dr Rao"], ["Dr Rao Sir", "Dr Rao"], ["Dr Rao Madam", "Dr Rao"], ["Dr Rao Ma'am", "Dr Rao"], ["Dr Rao Ma\u2019am", "Dr Rao"], ["Dr Rao Ji", "Dr Rao"], ["Dr Rao M.S. Sir", "Dr Rao"], ["Sir", null],
   ["Rao", null], ["Dr Rao MS", "Dr Rao"], ["Dr Rao Consultant", "Dr Rao"], ["Dr Rao MS Consultant", "Dr Rao"], ["Dr Rao MCh", "Dr Rao"],
 ];
 let bad = 0;

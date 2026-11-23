@@ -265,19 +265,19 @@ export default function OrBox({ initialPack: held, cases }: { initialPack: CaseP
       )}
       {pack && role === "Surgeon note" && (
         <div className="mx-auto max-w-[1600px] p-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] md:p-5 md:pb-[calc(1.25rem+env(safe-area-inset-bottom))]">
-          <div className={`grid items-start gap-3 ${openFilm !== false ? "lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] xl:grid-cols-[minmax(520px,0.9fr)_minmax(620px,1.1fr)]" : ""}`}>
+          <div className={`grid items-start gap-3 ${openFilm !== false ? "min-[1180px]:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]" : ""}`}>
             {openFilm !== true && (
               <button
                 onClick={() => { setOpenFilm(true); setRevealToken((token) => token + 1); }}
-                className="order-1 flex min-h-12 w-full items-center justify-center gap-2 border border-zinc-400 bg-white font-mono text-[11px] font-bold uppercase tracking-[0.16em] text-zinc-700 active:bg-zinc-100 lg:hidden"
+                className="order-1 flex min-h-12 w-full items-center justify-center gap-2 border border-zinc-400 bg-white font-mono text-[11px] font-bold uppercase tracking-[0.16em] text-zinc-700 active:bg-zinc-100 min-[1180px]:hidden"
               >
                 <Play className="size-4" /> Open case film
               </button>
             )}
-            <div className="@container order-2 min-w-0 lg:order-1">
+            <div className="@container order-2 min-w-0 min-[1180px]:order-1">
               <SurgeonNote pack={pack} onSeek={seek} />
             </div>
-            {openFilm !== false && <div ref={filmRef} className={`${openFilm === null ? "hidden lg:block " : ""}order-1 min-w-0 scroll-mt-24 lg:sticky lg:top-[88px] lg:order-2`}>
+            {openFilm !== false && <div ref={filmRef} className={`${openFilm === null ? "hidden min-[1180px]:block " : ""}order-1 min-w-0 scroll-mt-24 min-[1180px]:sticky min-[1180px]:top-[88px] min-[1180px]:order-2`}>
               <FilmPlayer pack={pack} caseId={caseId} playhead={playhead} setPlayhead={setPlayhead} onSeek={seek} seekToken={seekToken} playing={playing} setPlaying={setPlaying} spanEnd={spanEnd} onSpanComplete={clearSpan} speechChoice={speechChoice} onSpeechChoice={setSpeechChoice} close={() => { setOpenFilm(false); setPlaying(false); }} />
             </div>}
           </div>

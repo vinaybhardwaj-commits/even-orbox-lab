@@ -1,10 +1,9 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Play } from "lucide-react";
 import type { CasePack } from "@/lib/case-types";
-import { roomClock } from "@/lib/milestones";
-import type { NoteMark, OpLine, OpNote, OpSection } from "@/lib/op-note/types";
+import { NoteSection } from "@/components/note-sections";
+import type { OpLine, OpNote, OpSection } from "@/lib/op-note/types";
 
 /** Lines the card shows before "Show whole note". */
 export const FOLD_LINES = 12;
@@ -89,15 +88,12 @@ export function noteBlocks(note: OpNote, orders: string[][], open: boolean): { b
   return { blocks, hidden: all.length - blocks.length, partial };
 }
 
-const MARK_TITLE: Record<NoteMark, string> = { PAC: "The pre-anaesthesia check", BOOKING: "The booking", "ROOM CLOCK": "The room clock", RECORD: "The record", MONITOR: "The monitor", HEARD: "Heard in the room", FILM: "Seen on the film", "OT NOTE": "The hospital OT note", SURGEON: "Words the surgeon wrote or edited", "": "" };
-
 export function OpNoteCard({ pack, note, orders, onSeek, switcher }: { pack: CasePack; note: OpNote; orders: string[][]; onSeek?: (ms: number) => void; switcher?: { showAi: boolean; onChange: (ai: boolean) => void } }) {
   const [open, setOpen] = useState(false);
   // The fold closes when the version changes; the card itself stays in place (no remount, so the page keeps its scroll).
   useEffect(() => { setOpen(false); }, [note.state]);
   const ai = note.state === "ai";
   const { blocks, hidden, partial } = noteBlocks(note, orders, open);
-  const stamp = (line: OpLine) => roomClock(pack, line.t_ms ?? 0, line.source === "FILM") ?? "";
   return (
     <section data-op-note data-note-state={note.state} data-note-origin={note.origin} className={`relative border border-zinc-300 ${ai ? "border-l-4 border-l-amber-500 bg-amber-50" : "bg-white"}`}>
       <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1 border-b border-zinc-200 px-5 py-2.5">
@@ -112,26 +108,7 @@ export function OpNoteCard({ pack, note, orders, onSeek, switcher }: { pack: Cas
         <p data-note-state-line className={`text-xs ${ai ? "font-semibold text-amber-900" : "text-zinc-600"}`}>{note.stateLine}</p>
       </div>
       <div className="px-5 py-3">
-        {blocks.map(({ section, lines }) => (
-          <div key={section.key} className="mt-2.5 first:mt-0" data-note-section={section.key}>
-            <h3 className="mb-0.5 font-mono text-[10px] font-bold uppercase tracking-[0.14em] text-zinc-500">{section.title}</h3>
-            <ul>
-              {lines.map(({ key, line, pointer }) => line.notRecorded ? (
-                <li key={key} data-note-line="not-recorded" className="py-0.5 text-sm italic leading-5 text-zinc-400">{line.text}</li>
-              ) : (
-                <li key={key} data-note-line={line.source || "own"} {...(pointer ? { "data-note-pointer": "" } : {})} className="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-x-3 py-0.5 text-sm leading-5 text-zinc-900">
-                  <span className="min-w-0 break-words">
-                    {line.t_ms !== null && !pointer && (onSeek
-                      ? <button type="button" data-note-time={line.t_ms} onClick={() => onSeek(line.t_ms as number)} className="mr-2 inline-flex items-center gap-1 rounded-sm border border-sky-700 px-1.5 align-baseline font-mono text-[11px] font-semibold text-sky-800 hover:border-sky-500"><Play className="size-2.5" />{stamp(line)}</button>
-                      : <span data-note-time={line.t_ms} className="mr-2 font-mono text-[11px] text-zinc-500">{stamp(line)}</span>)}
-                    {line.text}
-                  </span>
-                  <span title={MARK_TITLE[line.source]} className="pt-0.5 font-mono text-[9px] font-bold uppercase tracking-wider text-zinc-500">{line.source}</span>
-                </li>
-              ))}
-            </ul>
-          </div>
-        ))}
+        {blocks.map(({ section, lines }) => <NoteSection key={section.key} pack={pack} sectionKey={section.key} title={section.title} lines={lines} onSeek={onSeek} />)}
         {partial && !open && <p data-note-more className="py-0.5 text-xs text-zinc-500">… more in the whole note</p>}
         {hidden > 0 && !open && <p data-note-hidden={hidden} className="mt-2.5 text-xs text-zinc-500">{hidden} more {hidden === 1 ? "section" : "sections"}</p>}
         {ai && note.notRecorded.length > 0 && (

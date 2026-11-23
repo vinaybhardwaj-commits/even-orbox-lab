@@ -28,7 +28,7 @@ export async function readAiFile(caseId: string): Promise<AiOpNote | null> {
 }
 
 /** The text of the hospital's operative note as the record holds it: the one field of the raw record the card shows. Null when the record has none. */
-async function readRawNote(caseId: string): Promise<{ note: string; fields: Record<string, string> } | null> {
+export async function readRawNote(caseId: string): Promise<{ note: string; fields: Record<string, string> } | null> {
   if (!SAFE.test(caseId)) return null;
   const bases = [join(process.cwd(), "public", "cases", caseId), await privateCaseBase(caseId)].filter((base): base is string => Boolean(base));
   for (const base of bases) {

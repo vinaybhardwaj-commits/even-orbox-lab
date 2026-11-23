@@ -10,7 +10,8 @@ import type { SectionKey } from "./sections";
 /** `t_ms`: the case time of the line (ms from the room clock t0), null when the line has no time of its own. */
 /** `refs`: ids of the time-line rows or events the line is made from; in the AI state those rows are not drawn twice. */
 /** `notRecorded`: the line "Not recorded" that stands in a section nothing filled. */
-export type OpLine = { text: string; source: NoteMark; t_ms: number | null; refs?: string[]; notRecorded?: boolean };
+/** The working note (Surgeon note tab) also says where a line is kept: `id` and `slot` of a line of the surgeon's own store, `origin` "store", or "case" for a line the case itself holds (edit saves a copy into the store). */
+export type OpLine = { text: string; source: NoteMark; t_ms: number | null; refs?: string[]; notRecorded?: boolean; id?: string; slot?: string; origin?: "store" | "case"; /** Ids of identical lines of the store shown here as one. */ dups?: string[] };
 /** Every one of the 18 sections is present in every state; "other" follows them only when the hospital note has lines no field covered. */
 export type OpSection = { key: SectionKey; title: string; lines: OpLine[] };
 
@@ -40,7 +41,7 @@ export type SurgeonStore = {
   signedClock?: string | null;
   /** ISO moment of signing; absent on a note signed before it was stored. */
   signedAt?: string | null;
-  lines: { slot: string; text: string; value?: string; source?: string; t_rel_ms?: number | null }[];
+  lines: { id?: string; slot: string; text: string; value?: string; source?: string; t_rel_ms?: number | null }[];
   picks?: Record<string, number>;
 } | null;
 

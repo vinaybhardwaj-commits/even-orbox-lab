@@ -1,28 +1,16 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { Check, FileCheck2, LoaderCircle, Mic, MicOff, Pencil, Send, Volume2, X } from "lucide-react";
-import { Badge } from "@/components/ui/badge";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { FileCheck2, LoaderCircle, Mic, MicOff, Send, Volume2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import type { CasePack } from "@/lib/case-types";
-import { speakerLabel } from "@/lib/transcript";
-import {
-  bySlot,
-  conflicts,
-  shownLines,
-  slotLabel,
-  unresolvedConflicts,
-  type BeatSheet,
-  type NoteAgentState,
-} from "@/lib/note-agent";
-import { buildCandidates, recordFacts, resolveSheet, startState, withUnplaced, type NoteLineEx } from "@/lib/note-agent/extras";
+import { bySlot, type BeatSheet, type NoteAgentState } from "@/lib/note-agent";
+import { buildCandidates, recordFacts, resolveSheet, startState } from "@/lib/note-agent/extras";
 import { plainCaseLabel } from "@/lib/case-label";
 import { openingLine, preload, recordCandidates, resolveSurgeonSheet, surgeonFacts } from "@/lib/note-agent/surgeon";
-import { NoteNabh } from "@/components/note-nabh";
-import { NoteProposals } from "@/components/note-proposals";
-import { SourceMark } from "@/components/note-source-mark";
-import { roomClock } from "@/lib/milestones";
+import { WorkingNoteView, type WorkingActions } from "@/components/note-sections";
+import type { WorkingNote } from "@/lib/op-note/working";
 
 type SpeechRecognitionEventLike = Event & {
   results: ArrayLike<{ 0: { transcript: string }; isFinal: boolean }>;
@@ -39,27 +27,6 @@ type BrowserRecognition = {
 };
 
 type RecognitionConstructor = new () => BrowserRecognition;
-
-const SLOT_LABELS: Record<string, string> = {
-  ports: "Entry + ports",
-  findings: "Findings",
-  adhesions: "Adhesions",
-  calot: "Calot",
-  cvs: "CVS",
-  cd_control: "Cystic duct",
-  ca_control: "Cystic artery",
-  gb_off_bed: "Off liver bed",
-  extraction: "Extraction",
-  drain: "Drain",
-  spill: "Spill",
-  bailout: "Bailout",
-  extra_procedure: "Extra procedure",
-  elective_emergency: "Elective / emergency",
-  diagnosis: "Diagnosis",
-  ioc: "IOC",
-  close: "Closure",
-  postop: "Postop",
-};
 
 /** The one line a failed reply shows: never the text of an exception. */
 const PLAIN_FAILURE = "The note agent could not take that. Please say it again.";
@@ -95,7 +62,20 @@ function getSessionId(caseId: string) {
 export type SurgeonMode = { mode: "voice" | "type"; overlay?: boolean };
 /** The server turned this session into a form (the model is down or gave no verdict): the reply is not stored; its words and field come back for the field's box. */
 export type FormSwitch = { say: string | null; words: string; slot: string | null };
-type Props = { pack: CasePack; onSigned?: () => void; onSeek?: (ms: number) => void; onForm?: (found: FormSwitch) => void; surgeon?: SurgeonMode };
+type Props = {
+  pack: CasePack;
+  onSigned?: () => void;
+  onSeek?: (ms: number) => void;
+  onForm?: (found: FormSwitch) => void;
+  surgeon?: SurgeonMode;
+  /** The model is down: the note is typed section by section and the agent bar says so. */
+  form?: boolean;
+  /** What the server refused when it turned the session into a form: shown in the agent bar. */
+  carried?: FormSwitch | null;
+  /** The Talk / Type switch, drawn in the header card. */
+  modeSwitch?: ReactNode;
+};
+const VOICE_LINE = "Voice needs the model. Type the note.";
 type Turn = { who: "agent" | "you"; text: string };
 const ALL_DONE = "Every field has a value. Save the note when you are ready.";
 type FieldView = { id: string; status: "note" | "proposal" | "open" }[];
@@ -107,7 +87,7 @@ export default function NoteAgent(props: Props) {
   return <Agent key={`${props.pack.manifest.case_id}:${resolved.sheet.id}`} {...props} sheet={resolved.sheet} noteCase={resolved.noteCase} />;
 }
 
-function Agent({ pack, sheet, noteCase, onSigned, onSeek, onForm, surgeon }: Props & { sheet: BeatSheet; noteCase: string }) {
+function Agent({ pack, sheet, noteCase, onSigned, onSeek, onForm, surgeon, form, carried, modeSwitch }: Props & { sheet: BeatSheet; noteCase: string }) {
   const caseId = pack.manifest.case_id;
   const layout = bySlot(sheet);
   const facts = useMemo(() => surgeonFacts(pack.manifest, pack.meta), [pack.manifest, pack.meta]);
@@ -128,15 +108,13 @@ function Agent({ pack, sheet, noteCase, onSigned, onSeek, onForm, surgeon }: Pro
   const exRef = useRef(ex);
   useEffect(() => { exRef.current = ex; }, [ex]);
   const [turns, setTurns] = useState<Turn[]>([]);
+  const [showAll, setShowAll] = useState(false);
+  const [working, setWorking] = useState<WorkingNote | null>(null);
   const openedRef = useRef(false);
   const say = useCallback((text: string | null | undefined) => { if (text) setTurns((all) => (all.at(-1)?.who === "agent" && all.at(-1)?.text === text ? all : [...all, { who: "agent", text }])); }, []);
   const openingSpokenRef = useRef(false);
-  const [editing, setEditing] = useState<string | null>(null);
-  const [editText, setEditText] = useState("");
   const rootRef = useRef<HTMLElement | null>(null);
   const speakingRef = useRef(false);
-  // Role of the transcript line a sentence cites, as the transcript labels it. Empty when there is none.
-  const who = (cite?: string) => speakerLabel(cite ? pack.transcript?.find((entry) => entry.id === cite)?.role : undefined);
   const [input, setInput] = useState("");
   const [liveText, setLiveText] = useState("");
   const [listening, setListening] = useState(false);
@@ -493,7 +471,6 @@ function Agent({ pack, sheet, noteCase, onSigned, onSeek, onForm, surgeon }: Pro
         if (response.status === 409) {
           // The note on the server is not what this view showed: show the note as it is, and close an edit made on the old wording.
           await reload().catch(() => undefined);
-          setEditing(null);
         }
         throw new Error(data.error ?? "That change could not be made.");
       }
@@ -508,15 +485,6 @@ function Agent({ pack, sheet, noteCase, onSigned, onSeek, onForm, surgeon }: Pro
     }
   };
 
-  const jump = (slot: string) => {
-    const root = rootRef.current;
-    const target = root?.querySelector(`[data-note-slot="${slot}"]`) ?? root?.querySelector(`[data-proposal-slot="${slot}"]`) ?? root?.querySelector(`[data-open-question="${slot}"]`) ?? root?.querySelector("#note-pause");
-    if (target instanceof HTMLElement) {
-      target.scrollIntoView({ behavior: "smooth", block: "center" });
-      if (target.id === "note-pause") target.focus();
-    }
-  };
-
   const sign = async () => {
     setBusy(true);
     setError("");
@@ -524,12 +492,11 @@ function Agent({ pack, sheet, noteCase, onSigned, onSeek, onForm, surgeon }: Pro
       const response = await fetch("/api/note-agent", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ ...exRef.current, action: surgeon ? "finish" : "sign", sessionId: sessionIdRef.current, caseId, currentState: stateRef.current }),
+        body: JSON.stringify({ ...exRef.current, action: "sign", sessionId: sessionIdRef.current, caseId, currentState: stateRef.current }),
       });
       const data = (await response.json().catch(() => ({}))) as { state?: NoteAgentState; error?: string; emptyLine?: string };
       if (!response.ok || !data.state) throw new Error(data.error ?? "The note could not be signed.");
       stopListening();
-      if (surgeon && data.emptyLine) say(data.emptyLine);
       queueRef.current = [];
       stateRef.current = data.state;
       setState(data.state);
@@ -555,7 +522,6 @@ function Agent({ pack, sheet, noteCase, onSigned, onSeek, onForm, surgeon }: Pro
         if (response.status === 409) {
           // The note on the server is not what this view showed: show the note as it is, and close an edit made on the old wording.
           await reload().catch(() => undefined);
-          setEditing(null);
         }
         throw new Error(data.error ?? "That value could not be picked.");
       }
@@ -568,229 +534,135 @@ function Agent({ pack, sheet, noteCase, onSigned, onSeek, onForm, surgeon }: Pro
     }
   };
 
-  const filled = layout
-    ? sheet.slots.filter((slot) => shownLines(state, slot.id).length || conflicts(state).some((entry) => entry.slot === slot.id)).length
-    : Object.values(state.slots).filter((status) => status !== "empty").length;
-  const unresolved = layout ? unresolvedConflicts(state) : [];
-  const openQuestions = layout ? sheet.slots.filter((slot) => state.slots[slot.id] === "empty" && slot.open_q) : [];
-  const subtitle = layout ? sheet.procedure : "Laparoscopic cholecystectomy · PAC document: none";
-  const title = layout ? plainCaseLabel(pack.meta.case_label) : `Case ${noteCase} · 73M`;
+  // The working note is the server's: it is read again after every change of the note this session holds.
+  const workingSeq = useRef(0);
+  const overlayOn = Boolean(surgeon?.overlay);
+  useEffect(() => {
+    if (!surgeon || !sessionIdRef.current) return;
+    const mine = ++workingSeq.current;
+    fetch(`/api/note-agent?sessionId=${encodeURIComponent(sessionIdRef.current)}&caseId=${encodeURIComponent(caseId)}&surgeon=1${overlayOn ? "&overlay=1" : ""}`, { cache: "no-store" })
+      .then((response) => (response.ok ? response.json() : null))
+      .then((data: { working?: WorkingNote } | null) => { if (data?.working && mine === workingSeq.current) setWorking(data.working); })
+      .catch(() => undefined);
+  }, [state, surgeon, caseId, overlayOn]);
+
+  const actions: WorkingActions = {
+    busy,
+    // A line of the store is edited by its id (against the words the store holds); a line the case holds is saved as a copy in the store, under the section's slot.
+    onEdit: (section, line, text) => {
+      const stored = line.id ? stateRef.current.lines.find((item) => item.id === line.id) : undefined;
+      if (line.origin === "case" || !line.id || !stored) return act({ action: "add", section: section.key, text });
+      // Identical lines shown as one are edited together, each against its own words.
+      const ids = [line.id, ...(line.dups ?? [])];
+      return ids.reduce<Promise<boolean>>((done, id) => done.then(async (ok) => {
+        const item = stateRef.current.lines.find((entry) => entry.id === id);
+        return ok && item ? act({ action: "edit", lineId: id, text, expectedText: item.text }) : ok;
+      }), Promise.resolve(true));
+    },
+    onRemove: (line) => {
+      const ids = [line.id, ...(line.dups ?? [])].filter((id): id is string => Boolean(id));
+      void ids.reduce<Promise<boolean>>((done, id) => done.then((ok) => (ok ? act({ action: "remove", lineId: id }) : false)), Promise.resolve(true));
+    },
+    onAdd: (section, text) => act({ action: "add", section: section.key, text }),
+    onInsert: (candidateId, slot) => void act({ action: "insert", candidateId, ...(slot ? { slot } : {}) }),
+    onPick: (slot, lineId) => void pick(slot, lineId),
+  };
+
+  const locked = state.signed || working?.state === "signed";
+  const header = working?.header;
+  const sub = header ? [header.age != null ? `${header.age} y` : null, header.sex, header.date].filter(Boolean).join(" · ") : "";
+  const shownTurns = showAll ? turns : turns.slice(-2);
   return (
-    <section ref={rootRef} data-note-agent={sheet.id} className="@container overflow-hidden border border-zinc-300 bg-white">
-      <div className="border-b border-zinc-200 bg-zinc-950 px-4 py-4 text-white sm:px-5">
-        <div className="flex flex-wrap items-start gap-3 sm:gap-4">
-          <div>
-            <p className="font-mono text-[9px] font-bold uppercase tracking-[0.2em] text-emerald-300">Surgeon note</p>
-            <h2 className="mt-1 text-base font-semibold sm:text-lg">{title}</h2>
-            <p className="mt-1 text-[11px] text-zinc-400">{subtitle}</p>
+    <section ref={rootRef} data-note-agent={sheet.id} data-surgeon-working className="@container min-w-0">
+      <div data-note-header className="border border-zinc-300 bg-white px-5 py-3">
+        <div className="flex flex-wrap items-start gap-x-4 gap-y-2">
+          <div className="min-w-0 flex-1 basis-64">
+            <p className="font-mono text-[9px] font-bold uppercase tracking-[0.2em] text-emerald-700">Surgeon note</p>
+            <h2 data-note-procedure className="mt-0.5 text-lg font-semibold leading-6 text-zinc-950">{header?.procedure ?? plainCaseLabel(pack.meta.case_label)}</h2>
+            <p data-note-patient className="text-xs text-zinc-600">{sub}</p>
+            <p data-note-state-line className={`mt-1 text-xs font-semibold ${locked ? "text-emerald-800" : "text-amber-800"}`}>{working?.stateLine ?? (locked ? "Signed" : "Draft, not signed")}</p>
           </div>
-          <div className="ml-auto text-right">
-            <p className="font-mono text-[10px] text-zinc-400">{layout ? `${filled}/${sheet.slots.length} sections` : `${filled}/${sheet.slots.length} beats heard`}</p>
+          <div className="flex flex-wrap items-center gap-2">
+            {modeSwitch}
+            <Button
+              data-sign
+              onClick={() => void sign()}
+              disabled={busy || locked || !working?.canSign}
+              className="h-9 rounded-sm bg-zinc-950 px-5 text-white hover:bg-zinc-800"
+            >
+              <FileCheck2 />
+              {locked ? "Signed" : "Sign"}
+            </Button>
           </div>
         </div>
-        {typed ? null : <Button
-          onClick={listening ? () => void stopAndWithdraw() : startListening}
-          disabled={busy || state.signed || starting || (!listening && secureAt !== "")}
-          className={`mt-4 h-12 w-full rounded-sm text-sm font-semibold ${listening ? "bg-red-500 text-white hover:bg-red-400" : "bg-emerald-300 text-zinc-950 hover:bg-emerald-200"}`}
-        >
-          {listening ? <MicOff /> : <Mic />}
-          {listening ? "Stop listening" : starting ? "Starting…" : "Talk operative note"}
-        </Button>}
-        {!typed && !listening && secureAt ? <p data-voice-insecure className="mt-2 text-xs text-zinc-300">Voice needs the secure address. <a href={secureAt} className="font-semibold text-emerald-300 underline">{secureAt}</a></p> : null}
-        {liveText && !typed ? <p className="mt-3 border-l border-emerald-400 pl-3 text-sm leading-5 text-zinc-200">{liveText}</p> : null}
+        {!locked && working && !working.canSign ? <p data-sign-blocked className="mt-2 text-xs text-amber-800">{working.blocked}</p> : null}
+        {error ? <p role="alert" className="mt-2 text-xs text-red-700">{error}</p> : null}
       </div>
 
-      <div className="p-4">
-        {layout ? null : <div className="flex flex-wrap gap-1.5" aria-label="Operative note beats">
-          {sheet.slots.map((slot) => {
-            const status = state.slots[slot.id];
-            return (
-              <span
-                key={slot.id}
-                title={`${SLOT_LABELS[slot.id] ?? slotLabel(slot)}: ${status}`}
-                className={`inline-flex min-h-8 items-center gap-1 rounded-full border px-2.5 py-1.5 text-[11px] font-semibold ${
-                  status === "empty" || status === "left"
-                    ? "border-zinc-200 bg-zinc-50 text-zinc-400"
-                    : status === "denied"
-                      ? "border-amber-300 bg-amber-50 text-amber-800"
-                      : "border-emerald-300 bg-emerald-50 text-emerald-800"
-                }`}
+      {locked ? null : (
+        <div data-agent-bar className="mt-2 border border-zinc-300 bg-white px-5 py-3">
+          {form ? <p data-voice-line className="text-xs text-zinc-700">{VOICE_LINE}{carried?.say && carried.say !== VOICE_LINE ? ` ${carried.say}` : ""}</p> : null}
+          {form && carried?.words ? <p data-carried className="mt-1 text-xs text-zinc-600">Your words, not stored: {carried.words}</p> : null}
+          {form ? null : (
+            <>
+              {typed ? null : (
+                <div className="flex flex-wrap items-center gap-3">
+                  <Button
+                    data-talk
+                    onClick={listening ? () => void stopAndWithdraw() : startListening}
+                    disabled={busy || starting || (!listening && secureAt !== "")}
+                    className={`h-9 rounded-sm text-xs font-semibold ${listening ? "bg-red-500 text-white hover:bg-red-400" : "bg-emerald-300 text-zinc-950 hover:bg-emerald-200"}`}
+                  >
+                    {listening ? <MicOff /> : <Mic />}
+                    {listening ? "Stop listening" : starting ? "Starting…" : "Talk operative note"}
+                  </Button>
+                  {liveText ? <p data-live className="min-w-0 flex-1 border-l border-emerald-400 pl-3 text-sm leading-5 text-zinc-700">{liveText}</p> : null}
+                </div>
+              )}
+              {!typed && !listening && secureAt ? <p data-voice-insecure className="mt-2 text-xs text-zinc-600">Voice needs the secure address. <a href={secureAt} className="font-semibold text-emerald-800 underline">{secureAt}</a></p> : null}
+              {gap && !typed ? (
+                <p data-question-line className="mt-2 flex items-start gap-2 text-sm text-sky-950">
+                  {speechAvailable ? <Volume2 className="mt-0.5 size-4 shrink-0 text-sky-700" /> : <Mic className="mt-0.5 size-4 shrink-0 text-sky-700" />}
+                  <span><span className="mr-1.5 font-mono text-[9px] font-bold uppercase tracking-wider text-sky-700">Question</span><span data-question>{gap}</span></span>
+                </p>
+              ) : null}
+              {turns.length ? (
+                <div className="mt-2">
+                  <ol data-chat aria-label="Conversation" className="space-y-1">
+                    {shownTurns.map((turn, at) => (gap && !typed && turn.who === "agent" && turn.text === gap && turn === turns.at(-1) ? null : (
+                      <li key={`${turns.length - shownTurns.length + at}`} data-turn={turn.who} className={`max-w-[92%] border px-3 py-1.5 text-sm ${turn.who === "agent" ? "border-sky-200 bg-sky-50 text-sky-950" : "ml-auto border-zinc-300 bg-white text-zinc-900"}`}>{turn.text}</li>
+                    )))}
+                  </ol>
+                  {turns.length > 2 ? <button type="button" data-chat-toggle onClick={() => setShowAll((all) => !all)} className="mt-1 text-xs font-semibold text-sky-800 hover:underline">{showAll ? "Hide conversation" : "Show conversation"}</button> : null}
+                </div>
+              ) : null}
+              <form
+                className="mt-2"
+                onSubmit={(event) => {
+                  event.preventDefault();
+                  void commit(input);
+                }}
               >
-                {status !== "empty" && status !== "left" ? <Check className="size-3" /> : null}
-                {SLOT_LABELS[slot.id] ?? slotLabel(slot)}
-              </span>
-            );
-          })}
-        </div>}
-
-        {gap && !typed ? (
-          <div className="mt-4 flex items-start gap-2 border border-sky-200 bg-sky-50 px-3 py-2.5 text-sm text-sky-950">
-            {speechAvailable ? <Volume2 className="mt-0.5 size-4 shrink-0 text-sky-700" /> : <Mic className="mt-0.5 size-4 shrink-0 text-sky-700" />}
-            <div>
-              <p className="font-mono text-[9px] font-bold uppercase tracking-wider text-sky-700">{layout ? "Question" : "One gap"}</p>
-              <p data-question className="mt-0.5">{gap}</p>
-            </div>
-            {layout ? null : <Badge className="ml-auto rounded-full bg-white text-sky-800">{state.questionsAsked}/3</Badge>}
-          </div>
-        ) : null}
-
-        {surgeon && turns.length ? (
-          <ol data-chat aria-label="Conversation" className="mt-4 space-y-1.5">
-            {/* B2: in voice the open question is in the Question box; its chat line is not drawn a second time. */}
-            {turns.map((turn, at) => (gap && !typed && turn.who === "agent" && turn.text === gap && at === turns.length - 1 ? null : (
-
-              <li key={at} data-turn={turn.who} className={`max-w-[92%] border px-3 py-2 text-sm ${turn.who === "agent" ? "border-sky-200 bg-sky-50 text-sky-950" : "ml-auto border-zinc-300 bg-white text-zinc-900"}`}>{turn.text}</li>
-            )))}
-          </ol>
-        ) : null}
-
-        {!state.signed ? (
-          <form
-            className="mt-4"
-            onSubmit={(event) => {
-              event.preventDefault();
-              void commit(input);
-            }}
-          >
-            <div className="flex items-end gap-2">
-              <Textarea
-                id="note-pause"
-                aria-label="Type an operative note"
-                value={input}
-                onChange={(event) => setInput(event.target.value)}
-                placeholder={surgeon ? "Type your answer, or dictate the note…" : layout ? (openQuestions[0]?.open_q ?? "Type what was done…") : "e.g. Dense adhesions to an inflamed gallbladder…"}
-                className="min-h-20 rounded-sm border-zinc-300 text-sm"
-              />
-              <Button type="submit" size="icon-lg" disabled={!input.trim() || busy} aria-label="Commit pause" className="size-11 shrink-0 rounded-sm sm:size-9">
-                {busy ? <LoaderCircle className="animate-spin" /> : <Send />}
-              </Button>
-            </div>
-          </form>
-        ) : null}
-
-        {error ? <p role="alert" className="mt-3 text-xs text-red-700">{error}</p> : null}
-
-        {layout && !state.signed ? (
-          <NoteProposals pack={pack} sheet={sheet} state={state} candidates={withUnplaced(candidates, state)} disabled={busy} onSeek={onSeek} onInsert={(candidateId, slot) => void act({ action: "insert", candidateId, ...(slot ? { slot } : {}) })} />
-        ) : null}
-
-        {layout ? <NoteNabh sheet={sheet} state={state} onJump={jump} /> : null}
-
-        <div className="mt-5 grid gap-3 @lg:grid-cols-[1fr_auto]">
-          <div className="border border-zinc-200 bg-zinc-50 p-4">
-            <div className="mb-3 flex items-center gap-2">
-              <FileCheck2 className="size-4 text-zinc-500" />
-              <p className="text-sm font-semibold text-zinc-900">KX OT Note</p>
-              {state.signed ? <p data-signed className="ml-auto text-xs text-zinc-600">{signedLine(state)}</p> : null}
-            </div>
-            {layout ? (
-              <div data-note-body className="space-y-3">
-                <p data-note-when className="text-[11px] text-zinc-500">{[pack.meta.date, pack.meta.start && pack.meta.end ? `${pack.meta.start}–${pack.meta.end}` : ""].filter(Boolean).join(" · ")}</p>
-                {sheet.slots.map((slot) => {
-                  const row = conflicts(state).find((entry) => entry.slot === slot.id);
-                  const picked = row ? row.options.some((option) => option.index === state.picks[slot.id]) : true;
-                  const shown = shownLines(state, slot.id);
-                  if (!shown.length && !row) return null;
-                  return (
-                    <div key={slot.id} data-note-slot={slot.id}>
-                      <p className="font-mono text-[9px] font-bold uppercase tracking-wider text-zinc-500">{slotLabel(slot)}</p>
-                      {shown.filter((entry) => picked || !entry.line.value).map(({ line }) => {
-                        const lineId = line.id ?? "";
-                        const seekable = line.t_rel_ms !== null && line.source !== "ot_note" && line.source !== "none";
-                        const cites = (line as NoteLineEx).cites;
-                        const body = <>{line.text}<SourceMark source={line.source} who={who(line.cite)} /></>;
-                        const buttonBody = <span className="text-xs leading-5">{body}</span>;
-                        const at = seekable ? roomClock(pack, line.t_rel_ms as number) : null;
-                        const citeAttr = cites?.length ? { "data-cites": cites.join(" ") } : {};
-                        return (
-                          <div key={lineId} data-note-line-row className="mt-0.5 flex items-start gap-1">
-                            {editing === lineId ? (
-                              <form
-                                className="flex w-full flex-wrap items-end gap-2"
-                                onSubmit={(event) => {
-                                  event.preventDefault();
-                                  void act({ action: "edit", lineId, text: editText, expectedText: line.text }).then((ok) => { if (ok) setEditing(null); });
-                                }}
-                              >
-                                <Textarea aria-label="Edit sentence" data-note-edit value={editText} onChange={(event) => setEditText(event.target.value)} className="min-h-16 flex-1 basis-56 rounded-sm border-zinc-300 text-xs" />
-                                <Button type="submit" size="sm" disabled={busy || !editText.trim()} className="min-h-11 rounded-sm @lg:min-h-8">Save</Button>
-                                <Button type="button" size="sm" variant="outline" onClick={() => setEditing(null)} className="min-h-11 rounded-sm @lg:min-h-8">Cancel</Button>
-                              </form>
-                            ) : seekable ? (
-                              <button type="button" data-note-line={slot.id} data-source={line.source} data-seek={line.t_rel_ms} {...citeAttr} onClick={() => onSeek?.(line.t_rel_ms as number)} className="block min-h-6 min-w-0 flex-1 text-left text-xs leading-5 text-zinc-800 hover:text-zinc-950 hover:underline" title={at ? `Go to ${at}` : undefined}>
-                                {buttonBody}
-                              </button>
-                            ) : (
-                              <p data-note-line={slot.id} data-source={line.source} {...citeAttr} className="min-w-0 flex-1 text-xs leading-5 text-zinc-800">{body}</p>
-                            )}
-                            {layout && !state.signed && editing !== lineId ? (
-                              <span className="flex shrink-0 items-center">
-                                <button type="button" data-note-edit-open={lineId} aria-label="Edit sentence" disabled={busy} onClick={() => { setEditing(lineId); setEditText(line.text); }} className="inline-flex size-11 items-center justify-center text-zinc-500 hover:text-zinc-900 disabled:opacity-50 @lg:size-7"><Pencil className="size-3.5" aria-hidden /></button>
-                                <button type="button" data-note-remove={lineId} aria-label="Remove sentence" disabled={busy} onClick={() => void act({ action: "remove", lineId })} className="inline-flex size-11 items-center justify-center text-zinc-500 hover:text-zinc-900 disabled:opacity-50 @lg:size-7"><X className="size-3.5" aria-hidden /></button>
-                              </span>
-                            ) : null}
-                          </div>
-                        );
-                      })}
-                      {row && !picked ? (
-                        <div data-reconcile={slot.id} className="mt-1 grid gap-1.5 @lg:grid-cols-2">
-                          {row.options.map(({ line, index }) => (
-                            <button key={index} type="button" data-pick={index} disabled={busy || state.signed} onClick={() => void pick(slot.id, line.id ?? "")} className="min-h-11 border border-amber-300 bg-amber-50 px-3 py-2 text-left text-xs leading-5 text-amber-950 hover:bg-amber-100 disabled:opacity-60">
-                              <span className="text-xs leading-5">{line.text}<SourceMark source={line.source} who={who(line.cite)} /></span>
-                            </button>
-                          ))}
-                        </div>
-                      ) : null}
-                    </div>
-                  );
-                })}
-              </div>
-            ) : <pre className="whitespace-pre-wrap font-sans text-xs leading-5 text-zinc-700">{state.draftNote}</pre>}
-            {layout && openQuestions.length && !state.signed ? (
-              <ul data-open-questions className="mt-4 flex flex-wrap gap-1.5 border-t border-zinc-200 pt-3" aria-label="Open questions">
-                {openQuestions.map((slot) => (
-                  <li key={slot.id} data-open-question={slot.id} className="rounded-full border border-sky-200 bg-sky-50 px-2.5 py-1 text-[11px] font-semibold text-sky-900">{slot.open_q}</li>
-                ))}
-              </ul>
-            ) : null}
-          </div>
-          <Button
-            onClick={() => void sign()}
-            disabled={busy || state.signed || filled === 0 || unresolved.length > 0}
-            className="h-auto min-h-12 w-full rounded-sm bg-zinc-950 px-6 text-white hover:bg-zinc-800 @lg:h-auto @lg:self-start @lg:min-h-14 @lg:w-auto @lg:min-w-32"
-          >
-            <FileCheck2 />
-            {state.signed ? (surgeon ? "Saved" : "Signed") : (surgeon ? "Save note" : "Sign")}
-          </Button>
+                <div className="flex items-end gap-2">
+                  <Textarea
+                    id="note-pause"
+                    aria-label="Type an operative note"
+                    value={input}
+                    onChange={(event) => setInput(event.target.value)}
+                    placeholder="Type your answer, or dictate the note…"
+                    className="min-h-12 rounded-sm border-zinc-300 text-sm"
+                  />
+                  <Button type="submit" size="icon-lg" disabled={!input.trim() || busy} aria-label="Commit pause" className="size-9 shrink-0 rounded-sm">
+                    {busy ? <LoaderCircle className="animate-spin" /> : <Send />}
+                  </Button>
+                </div>
+              </form>
+            </>
+          )}
         </div>
+      )}
 
-        {unresolved.length && !state.signed ? (
-          <p data-sign-blocked className="mt-2 text-[11px] text-amber-800">Pick one value for {unresolved.map((entry) => slotLabel(sheet.slots.find((slot) => slot.id === entry.slot)!)).join(", ").toLowerCase()} to sign.</p>
-        ) : null}
-
-        {state.signed && !layout ? (
-          <div className="mt-3 border border-emerald-200 bg-emerald-50 p-4">
-            <p className="font-mono text-[9px] font-bold uppercase tracking-[0.16em] text-emerald-800">Compiled visual list</p>
-            {state.compiledVisualList.length ? (
-              <ul className="mt-2 space-y-1.5">
-                {state.compiledVisualList.map((line) => (
-                  <li key={line} className="flex gap-2 text-xs leading-5 text-emerald-950"><Check className="mt-1 size-3 shrink-0" />{line}</li>
-                ))}
-              </ul>
-            ) : <p className="mt-2 text-xs text-emerald-900">No visual beats were explicitly stated.</p>}
-          </div>
-        ) : null}
-      </div>
+      {working ? <WorkingNoteView pack={pack} working={working} actions={actions} onSeek={onSeek} /> : <p data-note-loading className="mt-2 border border-zinc-300 bg-white px-5 py-4 text-sm text-zinc-500">Opening the note…</p>}
     </section>
   );
-}
-
-/** The surgeon's name as the note holds it: the sentence of the Surgeon field, without its full stop. */
-function signedLine(state: { signedClock?: string; lines: { slot: string; text: string }[] }): string {
-  const name = signerName(state);
-  return `Signed${state.signedClock ? ` ${state.signedClock}` : ""}${name ? `, ${name}` : ""}`;
-}
-function signerName(state: { lines: { slot: string; text: string }[] }): string | null {
-  const line = state.lines.find((item) => item.slot === "surgeon")?.text.trim().replace(/[.!?]+$/, "");
-  return line || null;
 }

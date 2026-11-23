@@ -8,14 +8,14 @@
 const TITLE = /^(?:dr|prof|mr|mrs|ms)\.?$/i;
 const NOT_A_NAME = /^(?:and|with|by|assisted|assisting|assistant|assistants|was|were|is|the|surgeon|operating|performed|done|under|helped|along|plus|as|of|for|from|at|then|first|second)$/i;
 const REPLY = /^(?:me|myself|i|self|mine|yes|no|ok|okay|same|unknown|none|nil|not|na|n\/a|not recorded|same as booked|as booked)$/i;
-const TRAILER = /^(?:ms|mch|md|dnb|frcs|mbbs|da|dm|consultant|surgeon|registrar|resident)$/i;
+const TRAILER = /^(?:ms|mch|md|dnb|frcs|mbbs|da|dm|consultant|surgeon|registrar|resident|sir|madam|ma['\u2019]am|ji)$/i;
 export function bareSigner(line: string | null | undefined): string | null {
   const text = (line ?? "").replace(/\s+/g, " ").trim()
     .replace(/^(?:the\s+)?(?:operating\s+)?surgeon(?:\s+(?:was|is))?\s*[:\-–]?\s*/i, "")
     .replace(/(\s|^)([^\s.]{2,})\.+$/, "$1$2").trim();
   if (!text || /[,;:()&+]/.test(text) || REPLY.test(text.replace(/\.$/, ""))) return null;
   const tokens = text.split(" ");
-  while (tokens.length > 1 && TRAILER.test(tokens[tokens.length - 1].replace(/\.$/, ""))) tokens.pop();
+  while (tokens.length > 1 && TRAILER.test(tokens[tokens.length - 1].replace(/\./g, ""))) tokens.pop();
   const title = TITLE.test(tokens[0]) ? tokens.shift()! : null;
   if (tokens.length < 1 || tokens.length > 4) return null;
   if (!title && tokens.length === 1) return null;

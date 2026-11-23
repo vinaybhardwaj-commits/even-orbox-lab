@@ -1,9 +1,9 @@
 import type { BeatSheet, BeatSlot, NoteAgentState } from "@/lib/note-agent";
 import { GENERIC_SHEET_ID, bySlot, layoutDraft, sheetById, withIds } from "@/lib/note-agent";
-import { openProposals, resolveSheet, type Candidate, type NoteLineEx } from "@/lib/note-agent/extras";
+import { NoteEditError, answerQuestion, openProposals, resolveSheet, type Candidate, type NoteLineEx } from "@/lib/note-agent/extras";
 import type { CaseManifest } from "@/lib/case-types";
 import { tidyCase } from "@/lib/op-note/normalise";
-import { NOT_AN_OPERATION } from "@/lib/op-note/sections";
+import { NOT_AN_OPERATION, V2_SECTIONS, slotForSection, type V2Key } from "@/lib/op-note/sections";
 import { recordOfMeta, type OtNoteFacts, type PacFacts } from "@/lib/record-v2";
 
 /**
@@ -90,6 +90,29 @@ const EXTRA_SLOTS: { id: string; make: () => BeatSlot; when: (slots: Set<string>
   { id: "operation_times", make: () => extraSlot("operation_times", "Start and end time", "What time did the operation start and end?", ["started at", "ended at", "finished at", "start time", "end time"]), when: () => true },
 ];
 
+/**
+ * A section of the note (sections.ts) that a sheet has no slot for gets a generic one, so a line can be added to every section on every case (P2).
+ * These slots are never asked: no spoken line. Added only where the sheet lacks a slot for the section after the extra slots above:
+ * generic-operative-note-v0: approach, extra_procedures. even-tkr-v0: diagnosis. even-open-facial-repair-v0: approach, extra_procedures.
+ * even-lap-chole-v0: antibiotic_prophylaxis (its other missing slots are in its own file).
+ */
+const GENERIC_SLOTS: Partial<Record<V2Key, { id: string; label: string }>> = {
+  preop_dx: { id: "diagnosis", label: "Pre-operative diagnosis" },
+  postop_dx: { id: "postop_diagnosis", label: "Post-operative diagnosis" },
+  approach: { id: "approach", label: "Incision and approach" },
+  findings: { id: "findings", label: "Findings" },
+  extra: { id: "extra_procedures", label: "Extra procedures" },
+  specimens: { id: "specimens", label: "Specimens" },
+  implants: { id: "implants", label: "Implants" },
+  closure: { id: "closure", label: "Closure" },
+  drains: { id: "drains", label: "Drains" },
+  blood: { id: "blood_loss", label: "Blood loss" },
+  complications: { id: "complications", label: "Complications" },
+  prophylaxis: { id: "antibiotic_prophylaxis", label: "Antibiotic" },
+  postop: { id: "postop_plan", label: "Post-operative plan" },
+};
+const quietSlot = (id: string, label: string): BeatSlot => ({ id, label, open_q: `${label}?`, listen: [], vlp: false, mouth: { allowed_if: "never", say: null } });
+
 /** Fields in the order they are asked. `cover` lists the slots that hold the field on a sheet; `match` narrows a shared slot. */
 type Cover = { slot: string; match?: RegExp };
 type Field = { id: string; label: string; ask: string[]; cover: Cover[]; record?: (facts: SurgeonFacts) => boolean };
@@ -101,7 +124,7 @@ export const FIELDS: Field[] = [
   { id: "assistant", label: "Assistant", ask: ["assistant"], cover: [{ slot: "assistant" }, { slot: "surgeon_assistants", match: /assistant[^:;]*:/i }], record: (facts) => has(facts.ot.assistants) },
   { id: "anaesthetist", label: "Anaesthetist", ask: ["anaesthetist"], cover: [{ slot: "anaesthetist" }, { slot: "surgeon_assistants", match: /anaesthetist\s*:/i }, { slot: "anaesthesia", match: /anaesthetist|anesthetist/i }], record: (facts) => has(facts.ot.anaesthetist) },
   { id: "anaesthesia", label: "Type of anaesthesia", ask: ["anaesthesia", "anaesthesia_airway"], cover: [{ slot: "anaesthesia" }, { slot: "anaesthesia_airway" }] },
-  { id: "preop", label: "Pre-operative diagnosis", ask: ["pre_op_diagnosis", "indication_side", "indication_wound", "diagnosis"], cover: [{ slot: "pre_op_diagnosis" }, { slot: "indication_side" }, { slot: "indication_wound" }], record: (facts) => has(facts.pac.diagnosis) },
+  { id: "preop", label: "Pre-operative diagnosis", ask: ["pre_op_diagnosis", "indication_side", "indication_wound", "diagnosis"], cover: [{ slot: "pre_op_diagnosis" }, { slot: "indication_side" }, { slot: "indication_wound" }, { slot: "diagnosis" }], record: (facts) => has(facts.pac.diagnosis) },
   { id: "operation", label: "Operation", ask: ["procedure_performed"], cover: [{ slot: "procedure_performed" }] },
   { id: "findings", label: "Findings", ask: ["findings", "exploration"], cover: [{ slot: "findings" }, { slot: "exploration" }] },
   { id: "steps", label: "Steps", ask: ["steps"], cover: [{ slot: "steps" }, { slot: "approach" }, { slot: "bone_cuts" }, { slot: "extra_procedures" }, { slot: "debridement_irrigation" }, { slot: "bone_dental" }, { slot: "mucosal_repair" }, { slot: "deep_repair" }, { slot: "skin_closure" }] },
@@ -123,7 +146,12 @@ export function extendSheet(sheet: BeatSheet): BeatSheet {
   if (!bySlot(sheet)) return sheet;
   const ids = new Set(sheet.slots.map((slot) => slot.id));
   const added = EXTRA_SLOTS.filter((entry) => !ids.has(entry.id) && entry.when(ids)).map((entry) => entry.make());
-  const slots = [...sheet.slots, ...added].map((slot) => (slot.id === "steps" && !slot.mouth.say ? { ...slot, open_q: slot.open_q ?? "Steps of the operation?", mouth: { ...slot.mouth, say: "What were the main steps of the operation?" } } : slot.id === "transfusion" && !slot.mouth.say ? { ...slot, mouth: { ...slot.mouth, say: "Was any blood given?" } } : slot));
+  const withExtra = [...sheet.slots, ...added];
+  const generic = V2_SECTIONS.flatMap((section) => {
+    const make = GENERIC_SLOTS[section.key];
+    return make && !slotForSection({ slots: withExtra }, section.key) ? [quietSlot(make.id, make.label)] : [];
+  });
+  const slots = [...withExtra, ...generic].map((slot) => (slot.id === "steps" && !slot.mouth.say ? { ...slot, open_q: slot.open_q ?? "Steps of the operation?", mouth: { ...slot.mouth, say: "What were the main steps of the operation?" } } : slot.id === "transfusion" && !slot.mouth.say ? { ...slot, mouth: { ...slot.mouth, say: "Was any blood given?" } } : slot));
   const never = sheet.policy.never_mouth.filter((id) => id !== "steps" && id !== "transfusion").concat("surgeon_assistants");
   const order = ["surgeon", "assistant", "anaesthetist", ...sheet.policy.mouth_priority.filter((id) => id !== "surgeon_assistants"), "steps", "blood_given", "transfusion", "operation_times"];
   return { ...sheet, slots, policy: { ...sheet.policy, max_gap_questions_per_session: 60, never_mouth: never, mouth_priority: order } };
@@ -432,3 +460,13 @@ export function acceptOne(sheet: BeatSheet, state: NoteAgentState, candidates: C
 
 /** True when a sentence a field holds is nothing but listed reply words (a pointer, an acceptance, a stall or filler). */
 export const isGuardWordText = (text: string) => { const cls = replyClass(text); return cls !== "content" && cls !== "none"; };
+
+// ---- A line added to a section of the working note (P2) --------------------------------------------------------------
+
+/** A line typed or chosen for a section (Add, None, an edited copy of a case-fact line): stored as the surgeon's own words under the section's slot. The waiting question is left as it is. */
+export function addSectionLine(sheet: BeatSheet, state: NoteAgentState, section: V2Key, text: string): NoteAgentState {
+  const slot = slotForSection(sheet, section);
+  if (!slot) throw new NoteEditError("That section takes no lines");
+  const next = answerQuestion(sheet, { ...state, pendingQuestionSlot: slot }, text);
+  return { ...next, pendingQuestionSlot: state.pendingQuestionSlot, askedTimes: state.askedTimes };
+}
