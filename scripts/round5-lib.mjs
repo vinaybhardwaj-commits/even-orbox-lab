@@ -42,6 +42,7 @@ export const promptHash = (c, mode = "mixed") => sha(SYSTEM + "\n" + userText(c,
 export function toRow({ c, w, model, parsed, raw, mode = "mixed", extra = {} }) {
   const L = listFor(c, mode);
   // bare text answers ("none of these", "cannot tell", "L07") count as answers, not as unparsed
+  if (parsed != null && (typeof parsed !== "object" || Array.isArray(parsed))) parsed = null; // a JSON string or number is bare text, not an answer object
   const bare = !parsed && raw != null && String(raw).trim().length < 60 ? String(raw).trim().replace(/^["'`\s]+|["'`.\s]+$/g, "") : "";
   const a = String(parsed?.step_id ?? bare).trim(); if (bare && !parsed) parsed = { step_id: a, evidence: "(bare text answer)" };
   const hit = L.find((s) => s.lid === a.toUpperCase());
