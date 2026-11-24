@@ -2,8 +2,8 @@
 
 import { useState } from "react";
 import { airwayLine, CARDS, clockToMs, isoAt, summaryOf, type CardKey } from "@/lib/anaes-record/model";
-import { AIRWAY_TYPES, DRUG_UNITS, TECHNIQUES, TRAY_PRESETS, nameWords, unitLabel, type TrayItem } from "@/lib/anaes-record/vocab";
-import { Btn, Field, fieldStyle, inputClass, Say, type RecCtx } from "./ui";
+import { AIRWAY_TYPES, DRUG_UNITS, TECHNIQUES, TRAY_PRESETS, nameCap, unitLabel, type TrayItem } from "@/lib/anaes-record/vocab";
+import { Btn, Field, fieldStyle, inputClass, selectStyle, textStyle, Say, type RecCtx } from "./ui";
 import { trayOf } from "./during-tab";
 
 type Draft = Record<string, unknown>;
@@ -58,11 +58,11 @@ function Control({ def, draft, set, touch }: { def: FieldDef; draft: Draft; set:
   }
   if (def.kind === "select") {
     return (
-      <Field label={def.label}><select aria-label={def.label} value={typeof value === "string" ? value : ""} onChange={(event) => set(def.key, event.target.value)} style={fieldStyle(touch)} className={`${inputClass(touch)} ${def.w ?? "w-28"}`}><option value="">{def.key === "asa" || def.key === "mallampati" ? "Not recorded" : "Choose"}</option>{def.options?.map((option) => <option key={option} value={option}>{option}</option>)}</select></Field>
+      <Field label={def.label}><select aria-label={def.label} value={typeof value === "string" ? value : ""} onChange={(event) => set(def.key, event.target.value)} style={selectStyle(touch)} className={`${inputClass(touch)} ${def.w ?? "w-28"}`}><option value="">{def.key === "asa" || def.key === "mallampati" ? "Not recorded" : "Choose"}</option>{def.options?.map((option) => <option key={option} value={option}>{option}</option>)}</select></Field>
     );
   }
   return (
-    <Field label={def.label}><input aria-label={def.label} inputMode={def.kind === "number" ? "decimal" : "text"} placeholder="Not recorded" value={typeof value === "string" || typeof value === "number" ? String(value) : ""} onChange={(event) => set(def.key, event.target.value)} style={fieldStyle(touch)} className={`${inputClass(touch)} ${def.w ?? "w-24"}`} /></Field>
+    <Field label={def.label}><input aria-label={def.label} inputMode={def.kind === "number" ? "decimal" : "text"} placeholder="Not recorded" value={typeof value === "string" || typeof value === "number" ? String(value) : ""} onChange={(event) => set(def.key, event.target.value)} style={textStyle(touch)} className={`${inputClass(touch)} ${def.w ?? "w-24"}`} /></Field>
   );
 }
 
@@ -83,11 +83,14 @@ export function SetupTab({ ctx, drafts, setDrafts }: { ctx: RecCtx; drafts: Part
       const rows = (Array.isArray(data.rows) ? (data.rows as Record<string, unknown>[]) : []).filter((row) => typeof row.name === "string" && row.name.trim());
       const made: Record<string, unknown>[] = [];
       for (const row of rows) {
-        const when = typeof row.when === "string" && row.when.trim() ? row.when.trim() : "Now";
-        const ms = /^now$/i.test(when) ? ctx.cursor : clockToMs(ctx.t0, when, ctx.cursor);
-        if (ms === null) { setSay(`"${when}" is not a clock time. Type it as 14:30, or Now.`); return; }
+        const typed = typeof row.when === "string" && row.when.trim() ? row.when.trim() : "Now";
+        // A row keeps the time it was confirmed with: "Now" becomes the clock time of this first confirmation, and a row whose shown time was not changed is never moved.
+        const held = typeof row.t === "string" && Number.isFinite(Date.parse(row.t)) ? Date.parse(row.t) - Date.parse(ctx.t0) : null;
+        const unchanged = held !== null && typed === ctx.clock(held);
+        const ms = unchanged ? held : /^now$/i.test(typed) ? ctx.cursor : clockToMs(ctx.t0, typed, ctx.cursor);
+        if (ms === null) { setSay(`"${typed}" is not a clock time. Type it as 14:30, or Now.`); return; }
         const dose = typeof row.dose === "string" ? Number(row.dose) : (row.dose as number);
-        made.push({ name: String(row.name).trim().toLowerCase(), ...(Number.isFinite(dose) && dose > 0 ? { dose, unit: row.unit ?? "mg" } : {}), when: /^now$/i.test(when) ? "Now" : when, t: isoAt(ctx.t0, ms) });
+        made.push({ name: String(row.name).trim().toLowerCase(), ...(Number.isFinite(dose) && dose > 0 ? { dose, unit: row.unit ?? "mg" } : {}), when: unchanged ? typed : ctx.clock(ms), t: unchanged ? (row.t as string) : isoAt(ctx.t0, ms) });
       }
       data = { rows: made };
     }
@@ -150,10 +153,10 @@ export function SetupTab({ ctx, drafts, setDrafts }: { ctx: RecCtx; drafts: Part
         <div className="flex flex-col gap-1">
           {rows.map((row, i) => (
             <div key={i} className="flex flex-wrap items-end gap-1.5" data-rec-abx={i}>
-              <Field label="Antibiotic"><input aria-label="Antibiotic" value={String(row.name ?? "")} onChange={(event) => change(i, "name", event.target.value)} style={fieldStyle(touch)} className={`${inputClass(touch)} w-36`} /></Field>
+              <Field label="Antibiotic"><input aria-label="Antibiotic" value={String(row.name ?? "")} onChange={(event) => change(i, "name", event.target.value)} style={textStyle(touch)} className={`${inputClass(touch)} w-36`} /></Field>
               <Field label="Dose"><input aria-label="Dose" inputMode="decimal" value={String(row.dose ?? "")} onChange={(event) => change(i, "dose", event.target.value)} style={fieldStyle(touch)} className={`${inputClass(touch)} w-20`} /></Field>
-              <Field label="Unit"><select aria-label="Unit" value={String(row.unit ?? "mg")} onChange={(event) => change(i, "unit", event.target.value)} style={fieldStyle(touch)} className={`${inputClass(touch)} w-20`}>{[...DRUG_UNITS, "g"].map((unit) => <option key={unit} value={unit}>{unitLabel(unit)}</option>)}</select></Field>
-              <Field label="Time"><input aria-label="Time" placeholder="Now or 14:30" value={String(row.when ?? "Now")} onChange={(event) => change(i, "when", event.target.value)} style={fieldStyle(touch)} className={`${inputClass(touch)} w-28`} /></Field>
+              <Field label="Unit"><select aria-label="Unit" value={String(row.unit ?? "mg")} onChange={(event) => change(i, "unit", event.target.value)} style={selectStyle(touch)} className={`${inputClass(touch)} w-20`}>{[...DRUG_UNITS, "g"].map((unit) => <option key={unit} value={unit}>{unitLabel(unit)}</option>)}</select></Field>
+              <Field label="Time"><input aria-label="Time" placeholder="Now or 14:30" value={String(row.when ?? "Now")} onChange={(event) => change(i, "when", event.target.value)} style={textStyle(touch)} className={`${inputClass(touch)} w-28`} /></Field>
               <Btn touch={touch} tone="warn" onClick={() => put(card, { rows: rows.filter((_, at) => at !== i) })}>Remove</Btn>
             </div>
           ))}
@@ -170,7 +173,7 @@ export function SetupTab({ ctx, drafts, setDrafts }: { ctx: RecCtx; drafts: Part
         <div className="flex flex-wrap gap-1.5">
           {items.map((item, i) => (
             <span key={`${item.name}-${i}`} className="inline-flex items-end gap-1 rounded-sm border border-zinc-300 bg-white p-1" data-rec-tray-item={item.name}>
-              <span className="self-center text-[12px] font-semibold">{nameWords(item.name)}{item.also ? ` + ${nameWords(item.also.name)} ${item.also.dose}` : ""}</span>
+              <span className="self-center text-[12px] font-semibold">{nameCap(item.name)}{item.also ? ` + ${nameCap(item.also.name)} ${item.also.dose}` : ""}</span>
               <input aria-label={`Dose of ${item.name}`} inputMode="decimal" value={String(item.dose)} onChange={(event) => { const n = Number(event.target.value); change(i, "dose", Number.isFinite(n) ? n : 0); }} style={fieldStyle(touch)} className={`${inputClass(touch)} w-16`} />
               <span className="self-center text-[11px] text-zinc-600">{unitLabel(item.unit)}</span>
               <Btn touch={touch} tone="warn" onClick={() => put(card, { items: items.filter((_, at) => at !== i) })}>Remove</Btn>

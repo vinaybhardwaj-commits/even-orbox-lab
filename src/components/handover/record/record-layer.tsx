@@ -3,7 +3,7 @@
 import { useRef, useState } from "react";
 import { activeEntries, CARDS, type CardKey } from "@/lib/anaes-record/model";
 import { Btn, localClock, type RecCtx } from "./ui";
-import { DuringTab, EntryList } from "./during-tab";
+import { DuringTab, EntryList, newestFirst } from "./during-tab";
 import { SetupTab } from "./setup-tab";
 import { CloseoutTab, closeoutProgress } from "./closeout-tab";
 
@@ -60,7 +60,7 @@ export const clampPct = (value: number) => Math.min(DOCK_MAX, Math.max(DOCK_MIN,
 export function RecordDock({ ctx, heightPx, pct, onPct, surface }: { ctx: RecCtx; heightPx: number; pct: number; onPct: (value: number) => void; surface: { current: HTMLElement | null } }) {
   const { tab, setTab, tabs, content } = useRecordTabs(ctx);
   const sign = signLine(ctx);
-  const list = [...activeEntries(ctx.record)].reverse();
+  const list = newestFirst(activeEntries(ctx.record));
   const dragging = useRef(false);
   const lastTap = useRef(0);
   const moved = useRef(false);
@@ -118,7 +118,7 @@ export function RecordPhonePanel({ ctx }: { ctx: RecCtx }) {
       <div className="min-w-0" data-rec-content>{content}</div>
       <div data-rec-last>
         <p className="mb-0.5 font-mono text-[9px] font-bold uppercase tracking-[0.12em] text-zinc-500">Last five entries</p>
-        <EntryList ctx={ctx} list={[...activeEntries(ctx.record)].reverse()} limit={5} onCancel={(id) => void ctx.api.post({ action: "void", id })} />
+        <EntryList ctx={ctx} list={newestFirst(activeEntries(ctx.record))} limit={5} onCancel={(id) => void ctx.api.post({ action: "void", id })} />
       </div>
     </div>
   );

@@ -319,6 +319,13 @@ function incisionAt(pack: CasePack): number | null {
   return pack.events.find((event) => event.kind === "incision/exposure")?.t_start ?? null;
 }
 
+/** True when the Induction chip's time comes from the anaesthesia record: a logged Induction, else the first intubation or induction-agent drug being a logged one. */
+function inductionLogged(pack: CasePack): boolean {
+  if (loggedFirst(pack, (item) => item.group === "event" && entryKey(item.entry) === "induction")) return true;
+  const given = pack.interventions?.find((item) => item.group === "airway" && entryKey(item.entry) === "intubation") ?? pack.interventions?.find((item) => item.group === "drug" && entryKey(item.entry) === "induction agent");
+  return Boolean(given && isLogged(given));
+}
+
 /** The end of the phase "Before induction", else the start of the phase that names induction. */
 function inductionAt(pack: CasePack): number | null {
   const logged = loggedFirst(pack, (item) => item.group === "event" && entryKey(item.entry) === "induction");
@@ -358,7 +365,7 @@ export function jumpsOf(pack: CasePack, domain: Domain): Jump[] {
   // A logged Induction or Incision sets the time of its chip (the title says so). A logged Airway in and a logged Extubation add chips, and the chips then keep the order of their times.
   const airwayIn = loggedFirst(pack, (item) => item.group === "airway" && ["intubation", "lma in", "oxygen by mask"].includes(entryKey(item.entry)));
   const extubation = loggedFirst(pack, (item) => item.group === "airway" && ["extubation", "lma out"].includes(entryKey(item.entry)));
-  const marked = all.map((jump) => (jump && ((jump.id === "induction" && loggedFirst(pack, (item) => item.group === "event" && entryKey(item.entry) === "induction")) || (jump.id === "incision" && loggedFirst(pack, (item) => item.group === "surgical" && entryKey(item.entry) === "incision"))) ? { ...jump, logged: true } : jump));
+  const marked = all.map((jump) => (jump && ((jump.id === "induction" && inductionLogged(pack)) || (jump.id === "incision" && loggedFirst(pack, (item) => item.group === "surgical" && entryKey(item.entry) === "incision"))) ? { ...jump, logged: true } : jump));
   const added: (Jump | null)[] = [airwayIn ? { id: "airway-in", label: "Airway in", t: airwayIn.t_rel_ms, logged: true } : null, extubation ? { id: "extubation", label: "Extubation", t: extubation.t_rel_ms, logged: true } : null];
   const ordered = added.some(Boolean) ? [...marked, ...added].filter((jump): jump is Jump => Boolean(jump)).sort((a, b) => a.t - b.t) : marked;
   const kept: Jump[] = [];

@@ -39,11 +39,11 @@ type RecordPlanView = ReturnType<typeof recordPlan>;
  */
 type SurfaceProps = { pack: CasePack; now?: number; onSeek?: (ms: number) => void; extras?: LiveExtras | null; showDraft?: boolean; onOpenFilm?: (ms: number) => void };
 
-/** True from 900 px wide: the dock. Under it the record is a screen of its own. Starts true so the first paint equals the server's. */
+/** True from 760 px wide (tablets in portrait too): the dock. Under it the record is a screen of its own. Starts true so the first paint equals the server's. */
 function useWide(): boolean {
   const [wide, setWide] = useState(true);
   useEffect(() => {
-    const query = window.matchMedia("(min-width: 900px)");
+    const query = window.matchMedia("(min-width: 760px)");
     const read = () => setWide(query.matches);
     read();
     query.addEventListener("change", read);
@@ -304,7 +304,7 @@ function HandoverInner({ pack, basePack, api, recordOn, onRecord, wide, now, onS
       times: proposeTimes(pack.interventions ?? [], { induction: baseJumps.find((item) => item.id === "induction")?.t ?? null, incision: baseJumps.find((item) => item.id === "incision")?.t ?? null, ventilatorOff: end.z3?.off?.since ?? null, caseEnd: domain.left }),
     };
   }, [recordOn, pack, basePack, domain, savedNote, cvpAt, extras, showDraft, recordLines]);
-  const proposals = useMemo(() => (closeView ? { times: closeView.times, totals: proposeTotals(closeView.given) } : { times: { anaes_start: null, anaes_end: null, surgery_start: null, surgery_end: null }, totals: { crystalloid: { value: null, text: "", source: "" }, blood: { value: null, text: "", source: "" }, urine: { value: null, text: "", source: "" }, loss: { value: null, text: "", source: "" } } }), [closeView]);
+  const proposals = useMemo(() => (closeView ? { times: closeView.times, totals: proposeTotals(closeView.given) } : { times: { anaes_start: null, anaes_end: null, surgery_start: null, surgery_end: null }, totals: { crystalloid: { value: null, text: "", source: "" }, red_cells: { value: null, text: "", source: "" }, plasma: { value: null, text: "", source: "" }, platelets: { value: null, text: "", source: "" }, urine: { value: null, text: "", source: "" }, loss: { value: null, text: "", source: "" } } }), [closeView]);
   const heard = useMemo(() => basePack.events.filter((event) => event.kind === "drugs/fluids" || event.kind === "haemostasis/blood loss").map((event) => ({ id: event.id, t: event.t_start, kind: event.kind as "drugs/fluids" | "haemostasis/blood loss", text: event.label })), [basePack.events]);
   const plan = useMemo(() => recordPlan(api.record), [api.record]);
   const recCtx: RecCtx = { caseId, t0: pack.manifest.clock.t0, cursor, clock, api, record: api.record, facts, given, detected: monitorsHeld.names, etco2Detected: monitorsHeld.etco2, planned, before, touch: !wide, domain: { from: domain.from, to: domain.to, left: domain.left }, proposals, heard };
@@ -395,9 +395,9 @@ function HandoverInner({ pack, basePack, api, recordOn, onRecord, wide, now, onS
             {facts.course.length > 0 && col("course", 520, <CourseZone facts={facts} onSeek={setCursor} />)}
           </div>
           {(more || notice) && (
-            <button type="button" data-flow-cue aria-label="More to the right: scroll one column" onClick={() => flowRef.current?.scrollBy({ left: 440, behavior: "smooth" })} className="absolute right-0 z-30 flex items-center gap-1.5 bg-gradient-to-l from-zinc-900/90 via-zinc-900/70 to-transparent py-3 pl-10 pr-2 text-right text-white" style={{ top: Math.max(8, flowH / 2 - 28) }}>
-              <span className="text-[11px] font-semibold leading-tight" style={{ fontSize: 11 }}>{notice || "More to the right"}</span>
-              <span aria-hidden className="text-[22px] leading-none" style={{ fontSize: 22 }}>›</span>
+            <button type="button" data-flow-cue aria-label="More to the right: scroll one column" onClick={() => flowRef.current?.scrollBy({ left: 440, behavior: "smooth" })} className="absolute right-3 z-30 flex items-center gap-1 rounded-sm bg-zinc-900/90 px-1.5 text-white shadow" style={{ top: Math.max(8, flowH - 42), height: 22 }}>
+              <span className="text-[10px] font-semibold leading-none" style={{ fontSize: 10 }}>{notice || "More to the right"}</span>
+              <span aria-hidden className="text-[14px] leading-none" style={{ fontSize: 14 }}>›</span>
             </button>
           )}
           <RecordDock ctx={recCtx} heightPx={dockPx} pct={dockPct} onPct={setDockPct} surface={rootRef} />

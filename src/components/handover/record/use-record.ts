@@ -16,6 +16,9 @@ export function deviceLabel(): string {
   } catch { return "Device"; }
 }
 
+/** What a write returns: the record, and the ids the server created for it (the entries to cancel for an Undo). */
+export type PostResult = { record: AnaesRecord; ids: string[] };
+
 export type RecordApi = {
   record: AnaesRecord;
   /** True once the first read has come back. */
@@ -24,7 +27,7 @@ export type RecordApi = {
   error: string;
   /** Missing items of a refused signature. */
   missing: string[];
-  post: (body: Record<string, unknown>) => Promise<AnaesRecord | null>;
+  post: (body: Record<string, unknown>) => Promise<PostResult | null>;
   clearError: () => void;
 };
 
@@ -38,7 +41,8 @@ export function useAnaesRecord(caseId: string, on: boolean): RecordApi {
   useEffect(() => { by.current = deviceLabel(); }, []);
 
   const take = useCallback((record: AnaesRecord) => {
-    if (record.rev === rev.current && record.caseId === caseId) return;
+    // A reply older than the record shown (a poll that started before a write) is ignored.
+    if (record.caseId !== caseId || record.rev <= rev.current) return;
     rev.current = record.rev;
     setState({ caseId, record });
   }, [caseId]);
@@ -66,11 +70,11 @@ export function useAnaesRecord(caseId: string, on: boolean): RecordApi {
     try {
       const response = await fetch("/api/anaes-record", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ caseId, by: by.current, ...body }) });
       const text = await response.text();
-      let parsed: { record?: AnaesRecord; error?: string; missing?: string[] } = {};
+      let parsed: { record?: AnaesRecord; ids?: string[]; error?: string; missing?: string[] } = {};
       try { parsed = JSON.parse(text); } catch { /* not JSON */ }
       if (!response.ok || !parsed.record) { setError(parsed.error ?? "That could not be saved. Please try again."); setMissing(parsed.missing ?? []); return null; }
       take(parsed.record);
-      return parsed.record;
+      return { record: parsed.record, ids: Array.isArray(parsed.ids) ? parsed.ids : [] };
     } catch { setError("That could not be saved. Check the connection and try again."); return null; }
   }, [caseId, take]);
 

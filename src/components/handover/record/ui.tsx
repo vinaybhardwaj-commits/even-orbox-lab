@@ -57,6 +57,10 @@ export function Field({ label, children, wide = false }: { label: string; childr
 
 /** The page sets `font: inherit` on buttons and fields outside the style layers, so a font size is given inline. */
 export const fieldStyle = (touch: boolean) => ({ fontSize: touch ? 16 : 13, lineHeight: 1.2 });
+/** A select shows its chosen option whole ("Not recorded", "mcg/kg/min", "nasal cannula"): it is never narrower than the longest of those. */
+export const selectStyle = (touch: boolean) => ({ ...fieldStyle(touch), minWidth: touch ? 150 : 116 });
+/** A text field shows its placeholder whole ("Not recorded", "Now or 14:30"). */
+export const textStyle = (touch: boolean) => ({ ...fieldStyle(touch), minWidth: touch ? 140 : 100 });
 export const inputClass = (touch: boolean) => `min-w-0 rounded-sm border border-zinc-400 bg-white px-1.5 text-[13px] font-medium text-zinc-900 ${touch ? "min-h-11" : "min-h-6"}`;
 
 /** A one-line note under a form: the refusal or the saved line. */

@@ -4,8 +4,8 @@ import { activeEntries, cleanEntry, emptyRecord, missingForSign, RecordError, SC
 import type { TrayItem } from "./vocab";
 
 export type Action =
-  | { action: "add"; entry: unknown; by?: string }
-  | { action: "void"; id: string; by?: string }
+  | { action: "add"; entry?: unknown; entries?: unknown; by?: string }
+  | { action: "void"; id?: unknown; ids?: unknown; by?: string }
   | { action: "setup"; card: string; data: unknown; by?: string }
   | { action: "tray_add"; item: unknown }
   | { action: "closeout"; part: string; data: unknown; by?: string }
@@ -33,6 +33,21 @@ function cleanTray(raw: unknown): TrayItem {
   return { name, dose, unit, entry: typeof item.entry === "string" ? item.entry : "other", ...(item.infusion === true ? { infusion: true } : {}) };
 }
 
+/** The entries one tap writes: one entry, or `entries` (a pair of drugs), all or none. */
+function listOf(input: { entry?: unknown; entries?: unknown }): unknown[] {
+  if (input.entries !== undefined) {
+    if (!Array.isArray(input.entries) || input.entries.length < 1 || input.entries.length > 10) throw new RecordError("Give the entries as a short list.");
+    return input.entries;
+  }
+  return [input.entry];
+}
+
+/** What the record holds at `next.entries` beyond `record.entries`: the ids this write created, in order. */
+export const createdIds = (before: AnaesRecord, after: AnaesRecord): string[] => after.entries.slice(before.entries.length).map((item) => item.id);
+
+const sameDrug = (a: { name?: string; dose?: number; unit?: string; t: string }, b: { name?: string; dose?: number; unit?: string; t: string }) =>
+  (a.name ?? "").toLowerCase() === (b.name ?? "").toLowerCase() && a.dose === b.dose && (a.unit ?? "") === (b.unit ?? "") && Date.parse(a.t) === Date.parse(b.t);
+
 export function apply(record: AnaesRecord, input: Action, now: Date, newId: () => string): AnaesRecord {
   const stamp = now.toISOString();
   const next: AnaesRecord = { ...record, rev: record.rev + 1, updated_at: stamp };
@@ -41,35 +56,48 @@ export function apply(record: AnaesRecord, input: Action, now: Date, newId: () =
     case "add": {
       writable();
       if (record.entries.length >= MAX_ENTRIES) throw new RecordError("This record holds as many entries as it can.");
-      const clean = cleanEntry(input.entry);
-      next.entries = [...record.entries, { ...clean, id: newId(), made_at: stamp, by: label(input.by) }];
+      const cleaned = listOf(input).map((raw) => cleanEntry(raw));
+      if (record.entries.length + cleaned.length > MAX_ENTRIES) throw new RecordError("This record holds as many entries as it can.");
+      next.entries = [...record.entries, ...cleaned.map((clean) => ({ ...clean, id: newId(), made_at: stamp, by: label(input.by) }))];
       return next;
     }
     case "void": {
       writable();
-      const target = record.entries.find((item) => item.id === input.id);
-      if (!target || target.voids) throw new RecordError("That entry is not in the record.", 404);
-      if (!activeEntries(record).some((item) => item.id === input.id)) throw new RecordError("That entry is already cancelled.", 409);
-      const cancel: RecEntry = { id: newId(), t: target.t, group: target.group, entry: target.entry, made_at: stamp, by: label(input.by), voids: target.id };
-      next.entries = [...record.entries, cancel];
+      const ids = input.ids !== undefined ? input.ids : [input.id];
+      if (!Array.isArray(ids) || ids.length < 1 || ids.length > 10 || ids.some((id) => typeof id !== "string") || new Set(ids).size !== ids.length) throw new RecordError("Give the entry to cancel.");
+      const standing = activeEntries(record);
+      const cancels: RecEntry[] = [];
+      for (const id of ids as string[]) {
+        const target = record.entries.find((item) => item.id === id);
+        if (!target || target.voids) throw new RecordError("That entry is not in the record.", 404);
+        if (!standing.some((item) => item.id === id)) throw new RecordError("That entry is already cancelled.", 409);
+        cancels.push({ id: newId(), t: target.t, group: target.group, entry: target.entry, made_at: stamp, by: label(input.by), voids: target.id });
+      }
+      next.entries = [...record.entries, ...cancels];
       return next;
     }
     case "setup": {
       writable();
-      if (!(CARDS as readonly string[]).includes(input.card)) throw new RecordError("That card is not known.");
+      if (typeof input.card !== "string" || !(CARDS as readonly string[]).includes(input.card)) throw new RecordError("That card is not known.");
       const card = input.card as CardKey;
       const data = plain(input.data);
       next.setup = { ...record.setup, [card]: { data, confirmed_at: stamp, by: label(input.by) } };
       if (card === "antibiotic") {
-        // The antibiotic is an entry (drug, antibiotic) at its time: the entries of an earlier confirmation are cancelled, one is written for each row.
-        const rows = Array.isArray(data.rows) ? (data.rows as Record<string, unknown>[]) : [];
-        const entries = [...record.entries];
-        for (const old of activeEntries(record).filter((item) => item.from?.startsWith("setup:antibiotic:"))) entries.push({ id: newId(), t: old.t, group: old.group, entry: old.entry, made_at: stamp, by: label(input.by), voids: old.id });
-        rows.forEach((row, i) => {
-          if (typeof row.name !== "string" || !row.name.trim() || typeof row.t !== "string") return;
-          const clean = cleanEntry({ group: "drug", entry: "antibiotic", name: row.name, t: row.t, ...(typeof row.dose === "number" && row.dose > 0 && typeof row.unit === "string" ? { dose: row.dose, unit: row.unit } : {}), from: `setup:antibiotic:${i}` });
-          entries.push({ ...clean, id: newId(), made_at: stamp, by: label(input.by) });
+        // The antibiotic is an entry (drug, antibiotic) at its clock time, one for each row. A row whose drug, dose and time did not change keeps its entry; an entry whose row
+        // changed or went is cancelled, and only a new or changed row is written.
+        if (data.rows !== undefined && (!Array.isArray(data.rows) || data.rows.some((row) => !row || typeof row !== "object" || Array.isArray(row)))) throw new RecordError("The antibiotics must be a list of rows.");
+        const rows = (Array.isArray(data.rows) ? data.rows : []) as Record<string, unknown>[];
+        const wanted = rows.flatMap((row, i) => {
+          if (typeof row.name !== "string" || !row.name.trim()) return [];
+          if (typeof row.t !== "string" || !Number.isFinite(Date.parse(row.t))) throw new RecordError("Each antibiotic needs a time.");
+          return [cleanEntry({ group: "drug", entry: "antibiotic", name: row.name, t: row.t, ...(typeof row.dose === "number" && row.dose > 0 && typeof row.unit === "string" ? { dose: row.dose, unit: row.unit } : {}), from: `setup:antibiotic:${i}` })];
         });
+        const entries = [...record.entries];
+        const held = activeEntries(record).filter((item) => item.from?.startsWith("setup:antibiotic:"));
+        const kept = new Set<string>();
+        const fresh = wanted.filter((entry) => { const match = held.find((old) => !kept.has(old.id) && sameDrug(old, entry)); if (match) { kept.add(match.id); return false; } return true; });
+        for (const old of held) if (!kept.has(old.id)) entries.push({ id: newId(), t: old.t, group: old.group, entry: old.entry, made_at: stamp, by: label(input.by), voids: old.id });
+        for (const entry of fresh) entries.push({ ...entry, id: newId(), made_at: stamp, by: label(input.by) });
         next.entries = entries;
       }
       return next;

@@ -2,8 +2,8 @@
 
 import { useState, type ReactNode } from "react";
 import { clockToMs, isoAt, SCORE_KEYS, TIME_KEYS, TOTAL_KEYS, type AnaesRecord } from "@/lib/anaes-record/model";
-import { DISCHARGE_RULE, DRUG_ORDER_KEYS, SCORE_WORDS, scoreTotal, TIME_LABEL, TOTAL_LABEL, type DrugOrder, type TimeKey, type TotalKey } from "@/lib/anaes-record/close";
-import { Btn, Field, fieldStyle, inputClass, localClock, Say, type RecCtx } from "./ui";
+import { DISCHARGE_RULE, DRUG_ORDER_KEYS, SCORE_WORDS, scoreTotal, TIME_LABEL, TOTAL_LABEL, TOTAL_UNIT, type DrugOrder, type TimeKey, type TotalKey } from "@/lib/anaes-record/close";
+import { Btn, Field, fieldStyle, inputClass, selectStyle, textStyle, localClock, Say, type RecCtx } from "./ui";
 
 /** How much of the close-out is done: times, totals, score, orders, transfer. */
 export function closeoutProgress(record: AnaesRecord): { done: number; total: number } {
@@ -36,8 +36,11 @@ export function CloseoutTab({ ctx }: { ctx: RecCtx }) {
   const [signer, setSigner] = useState(() => { try { return window.localStorage.getItem("orbox-signer") ?? ""; } catch { return ""; } });
   const [typed, setTyped] = useState<Record<string, string>>({});
   const [say, setSay] = useState("");
-  const [orders, setOrders] = useState<Record<string, unknown>>(() => ({ ...(c.orders ?? {}) }));
-  const [transferTo, setTransferTo] = useState<"Recovery" | "ICU" | "">(c.transfer?.to ?? "");
+  // The orders and the transfer follow the stored record (a second device may have saved newer ones); only what this device typed since its last save is kept over them.
+  const [orderEdits, setOrderEdits] = useState<Record<string, unknown>>({});
+  const [transferEdit, setTransferEdit] = useState<"Recovery" | "ICU" | null>(null);
+  const orders: Record<string, unknown> = { ...(c.orders ?? {}), ...orderEdits };
+  const transferTo: "Recovery" | "ICU" | "" = transferEdit ?? c.transfer?.to ?? "";
   const [sure, setSure] = useState(false);
   const rememberSigner = (name: string) => { setSigner(name); try { window.localStorage.setItem("orbox-signer", name); } catch { /* not kept */ } };
   const clockOf = (iso: string) => ctx.clock(Date.parse(iso) - Date.parse(t0));
@@ -72,7 +75,7 @@ export function CloseoutTab({ ctx }: { ctx: RecCtx }) {
   const total = scoreTotal(c.score);
 
   // ---- 4 orders
-  const setOrder = (key: string, value: unknown) => setOrders((held) => ({ ...held, [key]: value }));
+  const setOrder = (key: string, value: unknown) => setOrderEdits((held) => ({ ...held, [key]: value }));
   const drugRow = (key: string): DrugOrder => (orders[key] && typeof orders[key] === "object" && !Array.isArray(orders[key]) ? (orders[key] as DrugOrder) : {});
   const usual = async () => {
     if (!signer.trim()) { setSay("Type the name of the anaesthetist first."); return; }
@@ -80,7 +83,7 @@ export function CloseoutTab({ ctx }: { ctx: RecCtx }) {
       const response = await fetch(`/api/anaes-record?usual=${encodeURIComponent(signer.trim())}`, { cache: "no-store" });
       const body = (await response.json()) as { usual?: Record<string, unknown> | null };
       if (!body.usual) { setSay(`No usual set is stored under ${signer.trim()} yet. Fill the orders and press "Keep as my usual".`); return; }
-      setOrders(body.usual); setSay("Filled with your usual set. Check it and save the orders.");
+      setOrderEdits({ ...Object.fromEntries(Object.keys(c.orders ?? {}).map((key) => [key, ""])), ...body.usual }); setSay("Filled with your usual set. Check it and save the orders.");
     } catch { setSay("The usual set could not be read. Please try again."); }
   };
   const keepUsual = async () => {
@@ -99,7 +102,8 @@ export function CloseoutTab({ ctx }: { ctx: RecCtx }) {
     const ms = !when || /^now$/i.test(when) ? ctx.cursor : clockToMs(t0, when, ctx.cursor);
     if (ms === null) { setSay(`"${when}" is not a clock time. Type it as 14:30, or leave it for Now.`); return; }
     setSay("");
-    await api.post({ action: "closeout", part: "transfer", data: { to: transferTo, t: isoAt(t0, ms) } });
+    const done = await api.post({ action: "closeout", part: "transfer", data: { to: transferTo, t: isoAt(t0, ms) } });
+    if (done) setTransferEdit(null);
   };
 
   const sign = async () => { setSay(""); const done = await api.post({ action: "sign", name: signer.trim() }); if (done) setSay(""); };
@@ -141,9 +145,9 @@ export function CloseoutTab({ ctx }: { ctx: RecCtx }) {
               return (
                 <div key={key} data-rec-total={key} className="flex flex-wrap items-end gap-1.5">
                   <span className="w-32 shrink-0 text-[12px] font-semibold">{TOTAL_LABEL[key]}</span>
-                  <span className="min-w-[10rem] flex-1 text-[12px]" data-rec-total-value>{done ? (done.measured ? <><b>{done.value} {key === "blood" ? "units" : "mL"}</b> confirmed. {done.source}</> : <b>Not measured</b>) : <>{proposal.text}{proposal.source ? `. ${proposal.source}` : ""}</>}</span>
+                  <span className="min-w-[10rem] flex-1 text-[12px]" data-rec-total-value>{done ? (done.measured ? <><b>{done.value} {TOTAL_UNIT[key]}</b> confirmed. {done.source}</> : <b>Not measured</b>) : <>{proposal.text}{proposal.source ? `. ${proposal.source}` : ""}</>}</span>
                   <Btn touch={touch} tone="go" id={`confirm-total-${key}`} disabled={proposal.value === null} onClick={() => void setTotal(key, proposal.value, true, proposal.source)}>Confirm</Btn>
-                  {input(`total-${key}`, { label: key === "blood" ? "New figure, units" : "New figure, mL" })}
+                  {input(`total-${key}`, { label: `New figure, ${TOTAL_UNIT[key]}` })}
                   <Btn touch={touch} id={`set-total-${key}`} onClick={() => typedTotal(key)}>Set</Btn>
                   <Btn touch={touch} id={`unmeasured-${key}`} onClick={() => void setTotal(key, null, false, "Not measured")}>Not measured</Btn>
                 </div>
@@ -176,8 +180,8 @@ export function CloseoutTab({ ctx }: { ctx: RecCtx }) {
                   <span className="w-32 shrink-0 text-[12px] font-semibold">{label}</span>
                   <Field label="Drug"><input aria-label={`${label} drug`} value={row.drug ?? ""} onChange={(event) => setOrder(key, { ...row, drug: event.target.value })} style={fieldStyle(touch)} className={`${inputClass(touch)} w-32`} /></Field>
                   <Field label="Dose"><input aria-label={`${label} dose`} value={row.dose ?? ""} onChange={(event) => setOrder(key, { ...row, dose: event.target.value })} style={fieldStyle(touch)} className={`${inputClass(touch)} w-20`} /></Field>
-                  <Field label="Route"><select aria-label={`${label} route`} value={row.route ?? ""} onChange={(event) => setOrder(key, { ...row, route: event.target.value })} style={fieldStyle(touch)} className={`${inputClass(touch)} w-20`}><option value="" />{ROUTES.map((route) => <option key={route} value={route}>{route}</option>)}</select></Field>
-                  <Field label="How often"><input aria-label={`${label} how often`} placeholder="every 8 hours" value={row.freq ?? ""} onChange={(event) => setOrder(key, { ...row, freq: event.target.value })} style={fieldStyle(touch)} className={`${inputClass(touch)} w-32`} /></Field>
+                  <Field label="Route"><select aria-label={`${label} route`} value={row.route ?? ""} onChange={(event) => setOrder(key, { ...row, route: event.target.value })} style={selectStyle(touch)} className={`${inputClass(touch)} w-20`}><option value="" />{ROUTES.map((route) => <option key={route} value={route}>{route}</option>)}</select></Field>
+                  <Field label="How often"><input aria-label={`${label} how often`} placeholder="every 8 hours" value={row.freq ?? ""} onChange={(event) => setOrder(key, { ...row, freq: event.target.value })} style={textStyle(touch)} className={`${inputClass(touch)} w-32`} /></Field>
                 </div>
               );
             })}
@@ -185,11 +189,11 @@ export function CloseoutTab({ ctx }: { ctx: RecCtx }) {
               {([["fluids", "Fluids", "w-48"], ["nbm", "Nil by mouth, hours", "w-20"], ["liquids", "Liquids from", "w-20"], ["food", "Food from", "w-20"], ["o2", "Oxygen, L/min", "w-20"], ["vitals", "Vitals every", "w-24"], ["mobilise", "Mobilisation at", "w-28"]] as const).map(([key, label, w]) => (
                 <Field key={key} label={label}><input aria-label={label} value={String(orders[key] ?? "")} onChange={(event) => setOrder(key, event.target.value)} style={fieldStyle(touch)} className={`${inputClass(touch)} ${w}`} /></Field>
               ))}
-              <Field label="Oxygen by"><select aria-label="Oxygen by" value={String(orders.o2dev ?? "")} onChange={(event) => setOrder("o2dev", event.target.value)} style={fieldStyle(touch)} className={`${inputClass(touch)} w-32`}><option value="" /><option value="nasal cannula">nasal cannula</option><option value="mask">mask</option></select></Field>
+              <Field label="Oxygen by"><select aria-label="Oxygen by" value={String(orders.o2dev ?? "")} onChange={(event) => setOrder("o2dev", event.target.value)} style={selectStyle(touch)} className={`${inputClass(touch)} w-32`}><option value="" /><option value="nasal cannula">nasal cannula</option><option value="mask">mask</option></select></Field>
               <Field label="Other instructions"><input aria-label="Other instructions" value={String(orders.other ?? "")} onChange={(event) => setOrder("other", event.target.value)} style={fieldStyle(touch)} className={`${inputClass(touch)} w-64`} /></Field>
             </div>
             <div className="flex flex-wrap items-center gap-1.5">
-              <Btn touch={touch} tone="go" id="save-orders" onClick={() => void api.post({ action: "closeout", part: "orders", data: orders }).then((done) => { if (done) setSay("Recovery orders saved."); })}>Save orders</Btn>
+              <Btn touch={touch} tone="go" id="save-orders" onClick={() => void api.post({ action: "closeout", part: "orders", data: orders }).then((done) => { if (done) { setOrderEdits({}); setSay("Recovery orders saved."); } })}>Save orders</Btn>
               <Btn touch={touch} id="my-usual" onClick={() => void usual()}>My usual</Btn>
               <Btn touch={touch} id="keep-usual" onClick={() => void keepUsual()}>Keep as my usual</Btn>
             </div>
@@ -197,7 +201,7 @@ export function CloseoutTab({ ctx }: { ctx: RecCtx }) {
         </Section>
         <Section id="transfer" title="5. Transfer">
           <div className="flex flex-wrap items-end gap-1.5">
-            {(["Recovery", "ICU"] as const).map((to) => <Btn key={to} touch={touch} active={transferTo === to} id={`to-${to}`} onClick={() => setTransferTo(to)}>{to}</Btn>)}
+            {(["Recovery", "ICU"] as const).map((to) => <Btn key={to} touch={touch} active={transferTo === to} id={`to-${to}`} onClick={() => setTransferEdit(to)}>{to}</Btn>)}
             {input("transfer", { label: "Time (Now, or 14:30)", w: "w-28", placeholder: "Now" })}
             <Btn touch={touch} tone="go" id="save-transfer" onClick={() => void saveTransfer()}>Save transfer</Btn>
             {c.transfer && <span className="text-[12px]" data-rec-transfer-value>Transfer to <b>{c.transfer.to}</b> at <b className="font-mono">{clockOf(c.transfer.t)}</b>.</span>}
@@ -206,13 +210,13 @@ export function CloseoutTab({ ctx }: { ctx: RecCtx }) {
         <Section id="sign" title="6. Sign">
           <div className="flex flex-wrap items-center gap-2">
             <Btn touch={touch} tone="go" id="sign" disabled={locked} onClick={() => void sign()}>Sign record</Btn>
-            <span className="text-[11px] text-zinc-600">Signing needs a technique, the airway card, the four times, the four totals and the transfer.</span>
+            <span className="text-[11px] text-zinc-600">Signing needs a technique, the airway card, the four times in order, the six totals and the transfer.</span>
           </div>
         </Section>
       </fieldset>
       <div className="flex flex-wrap items-center gap-2">
         {!locked && !sure && <Btn touch={touch} tone="quiet" id="startover" onClick={() => setSure(true)}>Start over</Btn>}
-        {!locked && sure && <><span className="text-[12px] font-semibold text-rose-800">Start a new record? The old one is kept aside, nothing is deleted.</span><Btn touch={touch} tone="warn" id="startover-yes" onClick={() => { setSure(false); void api.post({ action: "startover" }).then((done) => { if (done) { setSay("A new record was started. The old one was kept aside."); setOrders({}); setTransferTo(""); } }); }}>Yes, start over</Btn><Btn touch={touch} id="startover-no" onClick={() => setSure(false)}>No</Btn></>}
+        {!locked && sure && <><span className="text-[12px] font-semibold text-rose-800">Start a new record? The old one is kept aside, nothing is deleted.</span><Btn touch={touch} tone="warn" id="startover-yes" onClick={() => { setSure(false); void api.post({ action: "startover" }).then((done) => { if (done) { setSay("A new record was started. The old one was kept aside."); setOrderEdits({}); setTransferEdit(null); } }); }}>Yes, start over</Btn><Btn touch={touch} id="startover-no" onClick={() => setSure(false)}>No</Btn></>}
       </div>
     </div>
   );

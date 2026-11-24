@@ -22,8 +22,8 @@ export const ENTRIES: Record<InterventionGroup, string[]> = {
   event: ["induction", "anaesthesia_start", "anaesthesia_end", "surgery_start", "surgery_end", "problem"],
 };
 
-export const DRUG_UNITS = ["mg", "mcg", "ml", "units", "mcg_kg_min", "mg_h", "ml_h"] as const;
-export const UNIT_LABEL: Record<string, string> = { mcg_kg_min: "mcg/kg/min", mg_h: "mg/h", ml_h: "mL/h", ml: "mL" };
+export const DRUG_UNITS = ["mg", "mcg", "ml", "units", "mcg_kg_min", "mcg_kg_h", "mg_h", "ml_h"] as const;
+export const UNIT_LABEL: Record<string, string> = { mcg_kg_min: "mcg/kg/min", mcg_kg_h: "mcg/kg/h", mg_h: "mg/h", ml_h: "mL/h", ml: "mL" };
 export const unitLabel = (unit: string) => UNIT_LABEL[unit] ?? unit;
 
 /** Drug names of the vocabulary by class (`presets`). */
@@ -54,6 +54,11 @@ export const OFFSETS_MIN = [0, 2, 5, 10];
 
 /** Words of a name of the vocabulary: "ringer_lactate" is "ringer lactate". */
 export const nameWords = (name: string) => name.replace(/_/g, " ");
+/** A name of a drug as the page prints it: words with a capital ("Propofol"). */
+export const nameCap = (name: string) => { const text = nameWords(name); return text.charAt(0).toUpperCase() + text.slice(1); };
+
+/** The rates offered when an infusion is started, by drug name. */
+export const INFUSION_RATES: Record<string, number[]> = { dexmedetomidine: [0.2, 0.4, 0.5, 0.7] };
 
 /** The class of a drug name of the vocabulary, else "other". */
 export function drugClass(name: string): string {
@@ -84,10 +89,10 @@ export const TRAY_PRESETS: Record<"general" | "regional", TrayItem[]> = {
   ],
   regional: [
     T("midazolam", 1, "mg"), T("fentanyl", 50, "mcg"), T("ephedrine", 6, "mg"), T("phenylephrine", 100, "mcg"), T("atropine", 0.6, "mg"), T("ondansetron", 4, "mg"), T("paracetamol", 1, "g"),
-    T("dexmedetomidine", 0.5, "mcg_kg_min", { infusion: true }),
+    T("dexmedetomidine", 0.5, "mcg_kg_h", { infusion: true }),
   ],
 };
-export const trayLine = (item: TrayItem) => `${nameWords(item.name)} ${item.dose} ${unitLabel(item.unit)}`;
+export const trayLine = (item: TrayItem) => `${nameCap(item.name)} ${item.dose} ${unitLabel(item.unit)}`;
 
 // ---- the set-up options ----------------------------------------------------------------------------------------------
 

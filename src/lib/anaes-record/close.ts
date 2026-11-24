@@ -3,16 +3,18 @@
 
 import type { GivenView } from "@/lib/handover/given";
 import { entryKey, type Intervention } from "@/lib/handover/interventions";
-import { activeEntries, isLogged, SCORE_KEYS, type AnaesRecord } from "./model";
+import { activeEntries, isLogged, SCORE_KEYS, TOTAL_KEYS, type AnaesRecord } from "./model";
 import { nameWords } from "./vocab";
 
 export type TimeKey = "anaes_start" | "anaes_end" | "surgery_start" | "surgery_end";
-export type TotalKey = "crystalloid" | "blood" | "urine" | "loss";
+export type TotalKey = (typeof TOTAL_KEYS)[number];
 export type TimeProposal = { ms: number; source: string } | null;
 export type TotalProposal = { value: number | null; text: string; source: string };
 
 export const TIME_LABEL: Record<TimeKey, string> = { anaes_start: "Anaesthesia start", anaes_end: "Anaesthesia end", surgery_start: "Surgery start", surgery_end: "Surgery end" };
-export const TOTAL_LABEL: Record<TotalKey, string> = { crystalloid: "Crystalloid", blood: "Blood products", urine: "Urine", loss: "Blood loss" };
+export const TOTAL_LABEL: Record<TotalKey, string> = { crystalloid: "Crystalloid", red_cells: "Red cells", plasma: "Plasma", platelets: "Platelets", urine: "Urine", loss: "Blood loss" };
+/** The unit of a total's figure: units of blood, mL of the rest. */
+export const TOTAL_UNIT: Record<TotalKey, string> = { crystalloid: "mL", red_cells: "units", plasma: "units", platelets: "units", urine: "mL", loss: "mL" };
 
 /** The first logged entry of the record for an event or surgical entry, as case ms. */
 function loggedAt(items: Intervention[], group: string, entry: string): number | null {
@@ -49,11 +51,11 @@ export function proposeTotals(given: GivenView): Record<TotalKey, TotalProposal>
     const r = row(id);
     return r ? { value: figureOf(r.value), text: r.value, source: r.source ?? "As the page states it" } : { value: null, text: empty, source: "" };
   };
-  const units = ["blood", "plasma", "platelets"].flatMap((id) => { const r = row(id); const n = r ? figureOf(r.value) : null; return r && n !== null ? [{ label: r.label.replace(/ given$/, "").toLowerCase(), n }] : []; });
-  const bloodText = units.map((u) => `${u.label} ${u.n} ${u.n === 1 ? "unit" : "units"}`).join(", ");
   return {
     crystalloid: one("crystalloid", "No figure on the page"),
-    blood: units.length ? { value: units.reduce((sum, u) => sum + u.n, 0), text: bloodText, source: "The page's rows" } : { value: null, text: "No figure on the page", source: "" },
+    red_cells: one("blood", "No figure on the page"),
+    plasma: one("plasma", "No figure on the page"),
+    platelets: one("platelets", "No figure on the page"),
     urine: one("urine", "No figure on the page"),
     loss: one("blood-loss", "No figure on the page"),
   };
@@ -87,6 +89,7 @@ export function ordersLines(orders: Record<string, unknown> | undefined): string
   for (const [key, label] of DRUG_ORDER_KEYS) {
     const rows = Array.isArray(orders[key]) ? (orders[key] as DrugOrder[]) : orders[key] && typeof orders[key] === "object" ? [orders[key] as DrugOrder] : [];
     for (const row of rows) {
+      if (!row || typeof row !== "object") continue;
       const drug = clean(row.drug);
       if (!drug) continue;
       out.push(`${label}: ${[`${nameWords(drug)}${clean(row.dose) ? ` ${clean(row.dose)}` : ""}`, clean(row.route), clean(row.freq)].filter(Boolean).join(", ")}`);

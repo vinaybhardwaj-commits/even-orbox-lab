@@ -2,11 +2,11 @@
 // Pure code: the server (store.ts) and the page both use it. No model call, no network.
 
 import type { Intervention, InterventionGroup } from "@/lib/handover/interventions";
-import { entryKey } from "@/lib/handover/interventions";
-import { ENTRIES, ENTRY_GROUPS, DRUG_UNITS, type TrayItem } from "./vocab";
+import { entryKey, LOG_PREFIX } from "@/lib/handover/interventions";
+import { ENTRIES, ENTRY_GROUPS, DRUG_UNITS, unitLabel, type TrayItem } from "./vocab";
 
 /** The prefix of the id of an item that comes from the record: the page tells a logged item by it. */
-export const LOG_PREFIX = "ar-";
+export { LOG_PREFIX };
 export const isLogged = (item: { id: string }) => item.id.startsWith(LOG_PREFIX);
 
 export type RecEntry = {
@@ -41,7 +41,7 @@ export type SetupCard = { data: Record<string, unknown>; confirmed_at: string; b
 export type TimeAnswer = { t: string; source: string; confirmed_at: string };
 export type TotalAnswer = { value: number | null; measured: boolean; source: string; confirmed_at: string };
 export const TIME_KEYS = ["anaes_start", "anaes_end", "surgery_start", "surgery_end"] as const;
-export const TOTAL_KEYS = ["crystalloid", "blood", "urine", "loss"] as const;
+export const TOTAL_KEYS = ["crystalloid", "red_cells", "plasma", "platelets", "urine", "loss"] as const;
 export const SCORE_KEYS = ["activity", "respiration", "circulation", "consciousness", "saturation", "pain"] as const;
 
 export type Closeout = {
@@ -99,7 +99,8 @@ export function cleanEntry(raw: unknown): Omit<RecEntry, "id" | "made_at" | "by"
   const out: Omit<RecEntry, "id" | "made_at" | "by"> = { t: body.t as string, group, entry };
   const name = str(body.name, 60);
   if (name) out.name = name;
-  if (body.dose !== undefined) {
+  const stops = body.mode === "stop";
+  if (body.dose !== undefined && !stops) {
     const dose = num(body.dose, 100000);
     if (dose === undefined || dose <= 0) throw new RecordError("The dose must be a number above zero.");
     out.dose = dose;
@@ -195,6 +196,7 @@ export function clockToMs(t0: string, clock: string, near: number): number | nul
 const get = (data: Record<string, unknown>, key: string) => data[key];
 const text = (value: unknown) => (typeof value === "string" ? value.trim() : typeof value === "number" ? String(value) : "");
 const list = (value: unknown): string[] => (Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : []);
+const cap = (value: string) => value.charAt(0).toUpperCase() + value.slice(1);
 const yes = (value: unknown) => value === true || value === "yes";
 
 /** The techniques chosen on the technique card. */
@@ -244,7 +246,7 @@ export function summaryOf(card: CardKey, data: Record<string, unknown>): string 
     }
     case "antibiotic": {
       const rows = Array.isArray(data.rows) ? (data.rows as Record<string, unknown>[]) : [];
-      for (const row of rows) if (text(row.name)) bits.push(`${text(row.name)} ${text(row.dose)} ${text(row.unit)}`.trim() + (text(row.when) ? ` at ${text(row.when)}` : ""));
+      for (const row of rows) if (row && text(row.name)) bits.push(`${cap(text(row.name))} ${text(row.dose)} ${text(row.unit) ? unitLabel(text(row.unit)) : ""}`.replace(/\s+/g, " ").trim() + (text(row.when) && !/^now$/i.test(text(row.when)) ? ` at ${text(row.when)}` : ""));
       if (!rows.length) bits.push("No antibiotic");
       break;
     }
@@ -277,8 +279,15 @@ export function missingForSign(record: AnaesRecord): string[] {
   if (!record.setup.airway) out.push("The airway card is not confirmed");
   const names: Record<string, string> = { anaes_start: "anaesthesia start", anaes_end: "anaesthesia end", surgery_start: "surgery start", surgery_end: "surgery end" };
   for (const key of TIME_KEYS) if (!record.closeout.times?.[key]) out.push(`The ${names[key]} time is not set`);
-  const totals: Record<string, string> = { crystalloid: "crystalloid", blood: "blood products", urine: "urine", loss: "blood loss" };
+  const totals: Record<string, string> = { crystalloid: "crystalloid", red_cells: "red cells", plasma: "plasma", platelets: "platelets", urine: "urine", loss: "blood loss" };
   for (const key of TOTAL_KEYS) if (!record.closeout.totals?.[key]) out.push(`The total for ${totals[key]} is not answered`);
+  // The order of the times: anaesthesia holds surgery, and every end is after its start.
+  const at = (key: (typeof TIME_KEYS)[number]) => { const t = record.closeout.times?.[key]?.t; const ms = typeof t === "string" ? Date.parse(t) : NaN; return Number.isFinite(ms) ? ms : null; };
+  const [as, ae, ss, se] = TIME_KEYS.map(at);
+  if (as !== null && ss !== null && as > ss) out.push("The anaesthesia start is after the surgery start");
+  if (se !== null && ae !== null && se > ae) out.push("The surgery end is after the anaesthesia end");
+  if (as !== null && ae !== null && ae < as) out.push("The anaesthesia end is before the anaesthesia start");
+  if (ss !== null && se !== null && se < ss) out.push("The surgery end is before the surgery start");
   if (!record.closeout.transfer) out.push("The transfer is not set");
   return out;
 }

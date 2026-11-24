@@ -64,6 +64,14 @@ export function givenAt(pack: CasePack, facts: HandoverFacts, now: number, conte
   add("platelets", "Platelets given", totals.platelets_units !== null ? units(totals.platelets_units) : null);
   add("crystalloid", "Crystalloid", totals.crystalloid_ml !== null ? `${totals.crystalloid_ml} mL` : null);
   add("colloid", "Colloid", totals.colloid_ml !== null ? `${totals.colloid_ml} mL` : null);
+  // A total that adds entries of the anaesthesia log to the case's own items names both sources: "2000 mL (Anaesthesia log, Hospital record)". The case's own items of the OT3 log read "Theatre log", so the two never read alike.
+  for (const [id, group, kind] of [["crystalloid", "fluid", "crystalloid"], ["colloid", "fluid", "colloid"], ["plasma", "blood", "plasma"], ["platelets", "blood", "platelets"]] as const) {
+    const row = rows.find((item) => item.id === id);
+    const mine = items.filter((item) => item.t_rel_ms <= now && item.group === group && entryKey(item.entry) === kind && (item.volume_ml !== undefined || item.units !== undefined));
+    const own = mine.filter((item) => !isLogged(item));
+    if (!row || !own.length || mine.length === own.length) continue;
+    row.source = [...new Set([sourceWord("log"), ...own.map((item) => (item.source === "log" ? "Theatre log" : sourceWord(item.source)))])].join(", ");
+  }
   add("urine", "Urine", totals.urine_ml !== null ? `${totals.urine_ml} mL` : facts.z5.urine);
   // The latest cumulative urine figure is the row; it names the log when the log gave it.
   const urineRow = rows.find((row) => row.id === "urine");

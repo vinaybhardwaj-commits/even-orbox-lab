@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { apply, type Action } from "./apply";
+import { apply, createdIds, type Action } from "./apply";
+import { listCases } from "@/lib/read-case";
 import { emptyRecord, RecordError, type AnaesRecord } from "./model";
 
 // One record per case: `anaes-record-<caseId>.json` in ORBOX_NOTE_STORE_DIR (memory when unset). Every write is one step at a time per case,
@@ -11,7 +12,14 @@ const memory = new Map<string, AnaesRecord>();
 const queues = new Map<string, Promise<unknown>>();
 
 const dir = () => process.env.ORBOX_NOTE_STORE_DIR?.trim() || null;
-export const validCaseId = (id: string) => /^[A-Za-z0-9._-]{1,80}$/.test(id) && !id.includes("..");
+const shaped = (id: string) => /^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$/.test(id);
+let known: { at: number; ids: Set<string> } | null = null;
+/** True for the case ids the app lists (the public cases and the private ones): no other id reads or writes a file. */
+export async function knownCaseId(id: unknown): Promise<boolean> {
+  if (typeof id !== "string" || !shaped(id)) return false;
+  if (!known || Date.now() - known.at > 60000) known = { at: Date.now(), ids: new Set((await listCases()).map((item) => item.id)) };
+  return known.ids.has(id);
+}
 const fileOf = (root: string, caseId: string) => join(root, `anaes-record-${caseId}.json`);
 
 function exclusive<T>(key: string, step: () => Promise<T>): Promise<T> {
@@ -51,7 +59,7 @@ async function save(record: AnaesRecord): Promise<void> {
 
 export const readRecord = (caseId: string) => load(caseId);
 
-export function writeRecord(caseId: string, input: Action): Promise<AnaesRecord> {
+export function writeRecord(caseId: string, input: Action): Promise<{ record: AnaesRecord; ids: string[] }> {
   return exclusive(caseId, async () => {
     const held = await load(caseId);
     const now = new Date();
@@ -64,7 +72,7 @@ export function writeRecord(caseId: string, input: Action): Promise<AnaesRecord>
       else if (held.rev > 0) memory.set(`${caseId}.${stamp}`, held);
     }
     await save(next);
-    return next;
+    return { record: next, ids: createdIds(held, next) };
   });
 }
 

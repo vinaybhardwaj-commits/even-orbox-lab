@@ -19,6 +19,8 @@ import { valueRange, windowSamples } from "@/components/timeline/trace-window";
 /** The width of the column of lane names. A name never leaves it, and nothing is drawn in it. */
 export const GUTTER = 112;
 const PHASE_H = 16;
+/** The thin row under the Phase row that holds the words of the anaesthesia record's lines (only when the record has any). */
+const LABEL_ROW_H = 13;
 const AXIS_H = 14;
 
 export type Scale = "theatre" | "stay";
@@ -463,6 +465,8 @@ export function TimelineView({ pack, adult = true, etco2Off = false, bloodMarks,
     ...bloodMarks,
   ].sort((a, b) => a.t - b.t), [pack, bloodMarks]);
   const marks = useMemo(() => (pack.interventions ?? []).filter((item) => isLogged(item) && LINE_GROUPS.includes(item.group)).map((item) => ({ id: item.id, t: item.t_rel_ms, label: markLabel(item), full: lineOf(item) })), [pack.interventions]);
+  const LABEL_H = marks.length > 0 ? LABEL_ROW_H : 0;
+  const TOP = PHASE_H + LABEL_H;
   const heard = useMemo(() => spokenLines(pack).map((line) => line.t_rel_ms), [pack]);
   const films = useMemo(() => filmBars(pack), [pack]);
   const record = useMemo(() => recordMarks(pack, view), [pack, view.from, view.to]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -537,7 +541,7 @@ export function TimelineView({ pack, adult = true, etco2Off = false, bloodMarks,
   return (
     <AxisContext.Provider value={ax}>
     <ReadContext.Provider value={reads}>
-    <section data-zone="timeline" data-scale={scale} className="flex flex-1 basis-0 flex-col overflow-hidden border border-zinc-700 bg-[#0a0c0d] text-zinc-200" style={{ minHeight: fill ? 0 : `max(45dvh, ${25 + PHASE_H + AXIS_H + lanes.reduce((sum, lane) => sum + lane.min + 1, 0) + 4}px)` }}>
+    <section data-zone="timeline" data-scale={scale} className="flex flex-1 basis-0 flex-col overflow-hidden border border-zinc-700 bg-[#0a0c0d] text-zinc-200" style={{ minHeight: fill ? 0 : `max(45dvh, ${25 + PHASE_H + LABEL_H + AXIS_H + lanes.reduce((sum, lane) => sum + lane.min + 1, 0) + 4}px)` }}>
       <div className="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-zinc-800 px-2 py-px" data-timeline-bar>
         <span className="mr-1 font-mono text-[9px] font-bold uppercase tracking-[0.14em] text-zinc-500">Timeline</span>
         {jumps.map((jump) => (
@@ -559,6 +563,7 @@ export function TimelineView({ pack, adult = true, etco2Off = false, bloodMarks,
       <div className="flex min-h-0 flex-1 overflow-y-auto overflow-x-hidden" data-lanes>
         <div data-gutter className="flex min-h-full shrink-0 flex-col border-r border-zinc-800 bg-[#0c0f10]" style={{ width: GUTTER }}>
           <div style={{ height: PHASE_H }} className="flex shrink-0 items-center px-2 font-mono text-[9px] font-bold uppercase tracking-wider text-zinc-500">Phase</div>
+          {LABEL_H > 0 && <div style={{ height: LABEL_H }} className="shrink-0" aria-hidden />}
           <div style={{ height: AXIS_H }} className="flex shrink-0 items-center px-2 font-mono text-[9px] font-bold uppercase tracking-wider text-zinc-500">Clock</div>
           {lanes.map((lane) => (
             <div key={lane.id} data-lane-label={lane.id} className="relative flex min-h-0 items-center gap-1 overflow-hidden whitespace-nowrap border-t border-zinc-800/80 px-2 text-[10px] font-semibold leading-none text-zinc-300" style={{ flex: `${lane.weight} 1 0`, minHeight: lane.min }}>
@@ -598,10 +603,14 @@ export function TimelineView({ pack, adult = true, etco2Off = false, bloodMarks,
                 </button>
               );
             })}
-            {labelled.map(({ mark, left, width, showLabel }) => (
-              <button key={mark.id} type="button" data-record-mark={mark.id} data-record-label={showLabel ? mark.label : undefined} title={`${stamp(mark.t)} ${mark.full}. ${sourceWord("log")}`} onPointerDown={(event) => event.stopPropagation()} onClick={() => onCursor(mark.t)} className={`absolute inset-y-0 z-[5] overflow-hidden whitespace-nowrap border-l-2 border-sky-300 text-left text-[9px] font-bold leading-[16px] text-zinc-950 ${showLabel ? "bg-sky-400 px-1" : "bg-transparent"}`} style={{ left, width: showLabel ? width : 6, fontSize: 9, lineHeight: "16px" }}>{showLabel ? mark.label : ""}</button>
-            ))}
           </div>
+          {LABEL_H > 0 && (
+            <div style={{ height: LABEL_H }} className="relative shrink-0 overflow-hidden" data-record-label-row>
+            {labelled.map(({ mark, left, width, showLabel }) => (
+              <button key={mark.id} type="button" data-record-mark={mark.id} data-record-label={showLabel ? mark.label : undefined} title={`${stamp(mark.t)} ${mark.full}. ${sourceWord("log")}`} onPointerDown={(event) => event.stopPropagation()} onClick={() => onCursor(mark.t)} className={`absolute inset-y-0 z-[5] overflow-hidden whitespace-nowrap border-l-2 border-sky-300 text-left text-[9px] font-bold leading-[13px] text-zinc-950 ${showLabel ? "bg-sky-400 px-1" : "bg-transparent"}`} style={{ left, width: showLabel ? width : 6, fontSize: 9, lineHeight: "13px" }}>{showLabel ? mark.label : ""}</button>
+            ))}
+            </div>
+          )}
           <div style={{ height: AXIS_H }} className="relative shrink-0 overflow-hidden border-b border-zinc-800" data-axis>
             {ticks.filter((tick) => { const half = ((tick.day ? tick.day.length + 1 : 0) + tick.label.length) * 2.8 + 4; const px = x(tick.t); return px - half >= 2 && px + half <= plot.w - 2 && ax.breaks.every((b) => px + half < b - 4 || px - half > b + 4) && Math.abs(px - flagLeft) >= half + flagHalf + 3; }).map((tick) => (
               <span key={tick.t} data-tick={tick.t} className="absolute top-0 -translate-x-1/2 whitespace-nowrap font-mono text-[9px] leading-[13px] text-zinc-400" style={{ left: x(tick.t) }}>{tick.day ? `${tick.day} ${tick.label}` : tick.label}</span>
@@ -611,14 +620,14 @@ export function TimelineView({ pack, adult = true, etco2Off = false, bloodMarks,
           {/* The cursor: one line through every lane, what lies after it dimmed, a flag with the clock on top. */}
           <div className="pointer-events-none absolute inset-0 z-10" data-cursor-layer>
             <svg width={plot.w} height={plot.h} className="absolute inset-0">
-              {ticks.map((tick) => <line key={tick.t} x1={x(tick.t)} x2={x(tick.t)} y1={PHASE_H + AXIS_H} y2={plot.h} stroke="#fff" strokeOpacity=".07" />)}
-              <rect x={cursorX} y={PHASE_H} width={Math.max(0, plot.w - cursorX)} height={Math.max(0, plot.h - PHASE_H)} fill="#05080a" fillOpacity=".55" data-after-cursor />
-              {ax.breaks.map((b) => <g key={b} data-axis-break><rect x={b - 3} y={PHASE_H} width="6" height={Math.max(0, plot.h - PHASE_H)} fill="#0a0c0d" /><path d={`M${b - 5} ${PHASE_H + AXIS_H} l10 -6 M${b - 5} ${PHASE_H + AXIS_H - 5} l10 -6`} stroke="#a1a1aa" strokeWidth="1.5" /></g>)}
-              {hoverAt !== null && Math.abs(hoverAt - cursor) > 1000 && <line x1={x(hoverAt)} x2={x(hoverAt)} y1={PHASE_H + AXIS_H} y2={plot.h} stroke="#f8fafc" strokeOpacity=".4" strokeDasharray="3 3" data-hover-line />}
+              {ticks.map((tick) => <line key={tick.t} x1={x(tick.t)} x2={x(tick.t)} y1={TOP + AXIS_H} y2={plot.h} stroke="#fff" strokeOpacity=".07" />)}
+              <rect x={cursorX} y={TOP} width={Math.max(0, plot.w - cursorX)} height={Math.max(0, plot.h - TOP)} fill="#05080a" fillOpacity=".55" data-after-cursor />
+              {ax.breaks.map((b) => <g key={b} data-axis-break><rect x={b - 3} y={TOP} width="6" height={Math.max(0, plot.h - TOP)} fill="#0a0c0d" /><path d={`M${b - 5} ${TOP + AXIS_H} l10 -6 M${b - 5} ${TOP + AXIS_H - 5} l10 -6`} stroke="#a1a1aa" strokeWidth="1.5" /></g>)}
+              {hoverAt !== null && Math.abs(hoverAt - cursor) > 1000 && <line x1={x(hoverAt)} x2={x(hoverAt)} y1={TOP + AXIS_H} y2={plot.h} stroke="#f8fafc" strokeOpacity=".4" strokeDasharray="3 3" data-hover-line />}
               {marks.filter((mark) => inView(mark.t)).map((mark) => <line key={mark.id} x1={x(mark.t)} x2={x(mark.t)} y1={PHASE_H} y2={plot.h} stroke="#38bdf8" strokeOpacity=".75" strokeWidth="1" strokeDasharray="5 2" data-record-line={mark.id} />)}
               <line x1={cursorX} x2={cursorX} y1="0" y2={plot.h} stroke="#f8fafc" strokeWidth="1.5" data-cursor-line />
             </svg>
-            <span data-cursor-flag className="absolute top-0 -translate-x-1/2 whitespace-nowrap rounded-sm bg-sky-400 px-1.5 font-mono text-[10px] font-bold leading-[16px] text-zinc-950" style={{ left: flagLeft, marginTop: PHASE_H }}>{flag}</span>
+            <span data-cursor-flag className="absolute top-0 -translate-x-1/2 whitespace-nowrap rounded-sm bg-sky-400 px-1.5 font-mono text-[10px] font-bold leading-[16px] text-zinc-950" style={{ left: flagLeft, marginTop: TOP }}>{flag}</span>
           </div>
         </div>
       </div>

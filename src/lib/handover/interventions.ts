@@ -1,6 +1,9 @@
 // What was given and what was lost, one item each: derived/interventions.json of the case pack (contract: handover2/CONTRACT-interventions.md).
 // Same vocabulary as the intra-operative view. The file is optional: a pack without it has no items.
 
+/** The prefix of the id of an item that comes from the anaesthesia record (src/lib/anaes-record/model.ts re-exports it). */
+export const LOG_PREFIX = "ar-";
+
 export type InterventionGroup = "technique" | "airway" | "drug" | "fluid" | "blood" | "loss" | "position" | "line" | "surgical" | "note" | "event";
 export type InterventionSource = "log" | "chart" | "record" | "heard";
 
@@ -87,14 +90,14 @@ const sumOf = (values: number[]) => (values.length ? values.reduce((a, b) => a +
 
 /**
  * Totals at `t` (case ms) from the items with t <= `t` only. A missing kind is null, never 0.
- * Fluids: every completed volume counts; a started volume counts only while no completed volume of the same kind and name is later.
+ * Fluids: every completed volume counts; a started volume counts only while no completed volume of the same kind and name is at the same time or later.
  * Blood loss and urine: the latest cumulative figure. Vasopressor boluses: a vasopressor drug entry with mode bolus or no mode.
  */
 export function totalsAt(items: Intervention[], t: number): Totals {
   const known = items.filter((item) => item.t_rel_ms <= t);
   const fluid = (kind: string) => {
     const mine = known.filter((item) => item.group === "fluid" && entryKey(item.entry) === kind && item.volume_ml !== undefined);
-    const counted = mine.filter((item) => item.status !== "started" || !mine.some((other) => other.status === "completed" && (other.name ?? "").toLowerCase() === (item.name ?? "").toLowerCase() && other.t_rel_ms > item.t_rel_ms));
+    const counted = mine.filter((item) => item.status !== "started" || !mine.some((other) => other.status === "completed" && (other.name ?? "").toLowerCase() === (item.name ?? "").toLowerCase() && other.t_rel_ms >= item.t_rel_ms));
     return sumOf(counted.map((item) => item.volume_ml as number));
   };
   const blood = (kind: string) => sumOf(known.filter((item) => item.group === "blood" && entryKey(item.entry) === kind && item.units !== undefined).map((item) => item.units as number));
@@ -137,13 +140,24 @@ export const words = (entry: string) => ENTRY_WORDS[entryKey(entry).replace(/ /g
 const SOURCE_WORDS: Record<InterventionSource, string> = { log: "Anaesthesia log", chart: "Chart", record: "Hospital record", heard: "Heard in the room" };
 export const sourceWord = (source: InterventionSource) => SOURCE_WORDS[source];
 
-const UNIT_WORDS: Record<string, string> = { mcg_kg_min: "mcg/kg/min", mg_h: "mg/h", ml_h: "mL/h", ml: "mL" };
+const UNIT_WORDS: Record<string, string> = { mcg_kg_min: "mcg/kg/min", mcg_kg_h: "mcg/kg/h", mg_h: "mg/h", ml_h: "mL/h", ml: "mL" };
 const unitWord = (unit: string) => UNIT_WORDS[unit] ?? unit;
 
 /** The whole line of one item: "Vasopressor, phenylephrine 100 mcg", "Red cells 2 units", "Estimated blood loss 600 mL". */
 export function lineOf(item: Intervention): string {
-  // A problem of the anaesthesia record reads "Problem: bronchospasm".
-  if (item.group === "event" && entryKey(item.entry) === "problem") return `Problem${item.name ? `: ${item.name}` : ""}${item.text ? `. ${item.text}` : ""}`;
+  const mine = item.id.startsWith(LOG_PREFIX);
+  // A problem of the anaesthesia record reads "Problem: bronchospasm, treated with ...".
+  if (item.group === "event" && entryKey(item.entry) === "problem") return `Problem${item.name ? `: ${item.name}` : ""}${item.text ? `${item.name ? "," : ":"} ${item.text}` : ""}`;
+  // A drug of the anaesthesia record names its mode in words and starts with a capital: "Dexmedetomidine 0.4 mcg/kg/h started", "Dexmedetomidine rate 0.2 mcg/kg/h", "Dexmedetomidine stopped".
+  if (mine && item.group === "drug" && item.name) {
+    const name = sentence(item.name);
+    const dose = item.dose !== undefined ? `${item.dose}${item.unit ? ` ${unitWord(item.unit)}` : ""}` : "";
+    const head = entryKey(item.entry) === "other" ? "" : `${words(item.entry)}, `;
+    if (item.mode === "infusion_start") return `${head}${[name, dose, "started"].filter(Boolean).join(" ")}`;
+    if (item.mode === "rate_change") return `${head}${[name, "rate", dose].filter(Boolean).join(" ")}`;
+    if (item.mode === "stop") return `${head}${name} stopped`;
+    return `${head}${[name, dose].filter(Boolean).join(" ")}${[item.site, item.text].filter(Boolean).length ? `. ${[item.site, item.text].filter(Boolean).join(". ")}` : ""}`;
+  }
   const head = headOf(item);
   const amount = [
     item.dose !== undefined ? `${item.dose}${item.unit ? ` ${unitWord(item.unit)}` : ""}` : "",
