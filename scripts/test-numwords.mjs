@@ -94,8 +94,19 @@ const rows = [
   ["Blood loss was three fifty ml, drain nahi", "Blood loss was 350 ml, drain nahi"],
   ["One thousand five hundred ml of fluid", "1500 ml of fluid"],
   ["Pneumoperitoneum twelve mmHg", "Pneumoperitoneum 12 mmHg"],
+  // v2p3g: number-word pairs are one figure only in a reply of just the figure with pick filler (third column: a pick is open), or in a blood-loss clause with no unit but ml or litres.
+  ["Go with two fifty.", "Go with 250.", true],
+  ["Two fifty.", "250.", true],
+  ["Use three twenty.", "Use 320.", true],
+  ["Two fifteen French drains were placed.", "Two fifteen French drains were placed.", true],
+  ["Two ten mm ports closed with vicryl, incision at ten thirty.", "Two ten mm ports closed with vicryl, incision at ten thirty.", true],
+  ["Tourniquet released at two forty.", "Tourniquet released at two forty.", true],
+  ["Three twenty mg ketorolac.", "Three twenty mg ketorolac.", true],
+  ["Blood loss two fifty.", "Blood loss 250."],
+  ["Blood loss was two fifty and two fifteen French drains.", "Blood loss was 250 and two fifteen French drains."],
+  ["EBL two fifty ml, port two ten mm.", "EBL 250 ml, port two ten mm."],
 ];
 let bad = 0;
-for (const [input, want] of rows) { const got = wordsToDigits(input); if (got !== want) { bad += 1; console.log(`FAIL  ${JSON.stringify(input)}\n   got  ${JSON.stringify(got)}\n   want ${JSON.stringify(want)}`); } }
+for (const [input, want, pairs] of rows) { const got = wordsToDigits(input, pairs ? { pairs: true } : {}); if (got !== want) { bad += 1; console.log(`FAIL  ${JSON.stringify(input)}\n   got  ${JSON.stringify(got)}\n   want ${JSON.stringify(want)}`); } }
 console.log(`${rows.length - bad}/${rows.length} rows pass`);
 process.exit(bad ? 1 : 0);

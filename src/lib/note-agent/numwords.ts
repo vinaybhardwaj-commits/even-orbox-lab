@@ -9,6 +9,9 @@ const HI_ONES: Record<string, number> = { ek: 1, do: 2, teen: 3, char: 4, chaar:
 const HI_ROUND: Record<string, number> = { das: 10, pandrah: 15, bees: 20, pachees: 25, tees: 30, chalis: 40, pachas: 50, sattar: 70, assi: 80, nabbe: 90, dedh: 1.5, dhai: 2.5, adhai: 2.5 };
 const UNITS = new Set(["ml", "mls", "millilitre", "millilitres", "milliliter", "milliliters", "cc", "l", "litre", "litres", "liter", "liters", "mm", "cm", "centimetre", "centimetres", "centimeter", "centimeters", "millimetre", "millimetres", "millimeter", "millimeters", "stitch", "stitches", "tacker", "tackers", "g", "mmhg", "french", "fr", "min", "mins", "minute", "minutes", "hour", "hours", "hr", "hrs", "kg", "gm", "gms", "gram", "grams", "mg", "units", "unit", "ports", "port", "layers", "layer", "drains", "drain", "sutures", "suture", "swabs", "packs", "pack", "pint", "pints", "bags", "bag", "percent", "mcg", "iu"]);
 
+/** Words that may stand beside the figure in a reply that settles a pick. */
+const PAIR_FILLER = new Set(["use", "go", "with", "is", "right", "the", "one", "it", "was", "mine", "that", "take", "ok", "okay", "please", "yes", "its", "final", "figure", "i", "say", "choose", "pick", "keep", "blood", "loss", "ebl", "this", "correct", "be", "a", "of", "so"]);
+
 type Token = { word: string; start: number; end: number };
 
 /** How many tokens from `at` are joined to the one before by spaces or a hyphen only (a comma or stop ends a number). */
@@ -74,6 +77,9 @@ export function wordsToDigits(text: string, options: { pairs?: boolean } = {}): 
   const tokens: Token[] = [...text.matchAll(/[A-Za-z]+|\d+(?:\.\d+)?/g)].map((hit) => ({ word: hit[0].toLowerCase(), start: hit.index!, end: hit.index! + hit[0].length }));
   const edits: { start: number; end: number; to: string }[] = [];
   const unitAt = (index: number) => index < tokens.length && UNITS.has(tokens[index].word);
+  // A reply made only of number words and pick filler ("go with two fifty", "the one, two fifty") is one figure when a pick is open (v2p3g V2).
+  const numberWord = (word: string) => word in ONES || word in TEENS || word in TENS || word === "hundred" || word === "and" || /^\d/.test(word);
+  const figureReply = Boolean(options.pairs) && tokens.every((token) => numberWord(token.word) || PAIR_FILLER.has(token.word));
   for (let at = 0; at < tokens.length;) {
     const window = tokens.slice(at, at + reach(text, tokens, at)).map((token) => token.word);
     let made: { value: number; used: number; text: string } | null = null;
@@ -119,10 +125,11 @@ export function wordsToDigits(text: string, options: { pairs?: boolean } = {}): 
         if (!useHindi && !clock && NUMBER_START(next)) {
           const second = english(window.slice(used));
           if (second) {
-            const lead = text.slice(Math.max(0, text.lastIndexOf(".", tokens[at].start) + 1), tokens[at].start);
+            const lead = text.slice(0, tokens[at].start).split(/[.,;!?]|\s(?:and|aur|then)\s/i).pop() ?? "";
             const unitWord = tokens[at + used + second.used]?.word ?? "";
-            // While a blood-loss pick is open (`pairs`), a reply of two number words is one figure ("go with two fifty" is 250) with no unit or blood word needed.
-            if (Number.isInteger(value) && value >= 1 && value <= 19 && second.value >= 10 && second.value <= 99 && (options.pairs || (/\b(?:blood|ebl|bleeding|loss|khoon)\b/i.test(lead) && /^(?:ml|mls|cc|millilitres?|milliliters?)$/.test(unitWord)))) {
+            // One figure only (a) in a reply of just the figure and pick filler ("go with two fifty" is 250), or (b) in a clause that names blood loss, when no unit other than ml or litres follows it. Anywhere else both numbers stay as said.
+            const bloodClause = /\b(?:blood|ebl|bleeding|loss|khoon)\b/i.test(lead) && (!UNITS.has(unitWord) || /^(?:ml|mls|cc|millilitres?|milliliters?|litres?|liters?|l)$/.test(unitWord));
+            if (Number.isInteger(value) && value >= 1 && value <= 19 && second.value >= 10 && second.value <= 99 && (figureReply || bloodClause)) {
               made = { value: value * 100 + second.value, used: used + second.used, text: String(value * 100 + second.value) };
               figure = false;
             } else {

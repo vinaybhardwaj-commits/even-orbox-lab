@@ -156,6 +156,7 @@ async function screenChecks(check, label, data, page) {
 
 /** One utterance set on a fresh note: where each fact landed (no section outside `allowed` changes, every `must` section does), and a check of the result. */
 const slowCounts = {};
+const plainWords = (text) => String(text ?? "").toLowerCase().replace(/[^a-z0-9 ]+/g, " ").replace(/\s+/g, " ").trim();
 async function probe(caseId, type, check, item, restoreStore) {
   restoreStore(caseId);
   const sessionId = `probe-${caseId.slice(0, 6)}-${Math.random().toString(36).slice(2, 9)}`;
@@ -196,7 +197,13 @@ async function probe(caseId, type, check, item, restoreStore) {
   if (ok && item.verify) { ok = Boolean(item.verify(context)); if (!ok) why = `lines ${JSON.stringify(Object.fromEntries(changed.map((key) => [key, (after[key] ?? []).length])))} say ${(last?.json?.say ?? "").slice(0, 40)}`; }
   // A model check whose reply kept the words under Not placed because the model was slow (why "no verdict" or "no answer") is SLOW, not FAIL: slowness that keeps the words is not a blocker (v2p3f W3).
   const slowWhy = /^no (?:verdict|answer)$/.test(last?.json?.why ?? "");
-  if (!ok && last?.status === 200 && last?.json?.kind === "unplaced" && slowWhy && unplacedChanged) { slowCounts[caseId] = [...(slowCounts[caseId] ?? []), item.id]; ok = true; }
+  // SLOW only when no section outside `allowed` changed, `verify` holds for the other sections (an item with several utterances: its verify must hold after the earlier ones), and the last reply's own words are in Not placed (v2p3g V4). Anything else is a FAIL.
+  const lastWords = plainWords(Array.isArray(item.say) ? item.say.at(-1) : (typeof item.say === "function" ? item.say(hospital).at(-1) : item.say));
+  const inUnplaced = (data.state.unplaced ?? []).some((entry) => !JSON.parse(unplacedBefore).includes(entry.id) && lastWords && plainWords(entry.text).includes(lastWords));
+  const earlier = typeof item.say === "function" ? item.say(hospital).length > 1 : Array.isArray(item.say) && item.say.length > 1;
+  let verifyOther = true;
+  if (earlier && item.verify) { try { verifyOther = Boolean(item.verify(context)) || item.slowVerifyOk === true; } catch { verifyOther = false; } }
+  if (!ok && last?.status === 200 && last?.json?.kind === "unplaced" && slowWhy && unplacedChanged && outside.length === 0 && verifyOther && inUnplaced) { slowCounts[caseId] = [...(slowCounts[caseId] ?? []), item.id]; ok = true; }
   check(`${item.id}`, ok, why);
   // After the two figures: a pick is open, Sign is refused, and a reply naming one figure settles it (a bare figure, or a sentence).
   if (item.after === "pick-figure" || item.after === "pick-sentence") {

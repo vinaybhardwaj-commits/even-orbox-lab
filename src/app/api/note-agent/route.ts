@@ -467,7 +467,7 @@ async function applyOnce(body: RequestBody, sessionId: string, context: Context)
     if (!option || baseState.signed || typeof body.slot !== "string") return Response.json({ error: "That value cannot be picked" }, { status: 400 });
     const picked: NoteAgentState = { ...baseState, picks: { ...baseState.picks, [body.slot]: option.index } };
     picked.draftNote = layoutDraft(machineSheet, picked);
-    if (!(await persist(picked, priorText, 0, true))) return null;
+    if (!(await persist(picked, priorText, 0, true, undoExtra(picked)))) return null;
     return Response.json({ state: picked, say: null, mode: "keyword", ...surgeonView(context, picked) });
   }
 

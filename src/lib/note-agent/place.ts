@@ -18,6 +18,8 @@ export type Undo = {
   unplaced: string[];
   /** Not placed entries the change took out (sent to a section). */
   unplacedRemoved?: { id: string; text: string }[];
+  /** A pick the change made, settled or switched or reopened: the id of the line the slot's pick was on before (null: no pick, the pick was open). */
+  picks?: { slot: string; was: string | null }[];
 };
 
 const MAX_UNDO = 10;
@@ -109,12 +111,12 @@ export function placeFacts(sheet: BeatSheet, start: NoteAgentState, facts: Fact[
   for (const fact of facts) {
     // A bare figure ("500.") is a blood-loss figure only as a correction ("Actually 400") or as the answer to the question asked about blood; anywhere else ("Go with 500." with no pick open) it is no fact.
     const bareFigure = fact.section === "blood" && /^\d+(?:\.\d+)?\.?$/.test(wordsToDigits(fact.text).replace(LEAD_CORRECTION, "").trim());
-    if (bareFigure && !allowBare && !correctionFor(utterance, fact.text)) { skipped.push(fact); continue; }
+    if (bareFigure && !allowBare && !correctionFor(utterance, fact.text, "", facts.length)) { skipped.push(fact); continue; }
     const slot = slotForFact(sheet, fact.section, bareFigure ? "Blood loss mL" : fact.text);
     if (!slot) { skipped.push(fact); continue; }
     const def = V2_SECTIONS.find((item) => item.key === fact.section);
     const inSlot = lines.filter((line) => line.slot === slot);
-    const correcting = correctionFor(utterance, fact.text, inSlot.map((line) => `${line.text} ${line.value ?? ""}`).join(" "));
+    const correcting = correctionFor(utterance, fact.text, inSlot.map((line) => `${line.text} ${line.value ?? ""}`).join(" "), facts.length);
     // The line a correction replaces.
     const named = fact.corrects ? inSlot.find((line) => line.id === fact.corrects) : undefined;
     const latest = correcting ? [...recent].reverse().map((id) => inSlot.find((line) => line.id === id)).find(Boolean) : undefined;
@@ -128,7 +130,7 @@ export function placeFacts(sheet: BeatSheet, start: NoteAgentState, facts: Fact[
     }
     const ml = fact.section === "blood" && slot === "blood_loss" ? parseEblMl(text) : null;
     // A blood line with no figure is never stored beside a line that has one: the figure is asked for again with its unit (W4).
-    if (fact.section === "blood" && slot === "blood_loss" && ml === null && inSlot.some((line) => figureOf(line) !== null)) { skipped.push(fact); noUnit = true; continue; }
+    if (fact.section === "blood" && slot === "blood_loss" && ml === null && (inSlot.some((line) => figureOf(line) !== null) || caseFigure)) { skipped.push(fact); noUnit = true; continue; }
     // A figure above 5000 mL is a slip of the tongue or of the ear: it goes to Not placed and the surgeon is asked to say it again.
     if (ml !== null && ml > MAX_LOSS_ML) { skipped.push(fact); tooBig = true; continue; }
     // A line the note already holds is shown again; when it is one of the open pick's options it settles the pick.
@@ -211,8 +213,11 @@ export function diffUndo(before: NoteAgentState, after: NoteAgentState): Undo | 
   const unplacedAfter = after.unplaced ?? [];
   const unplaced = unplacedAfter.filter((item) => !unplacedBefore.some((other) => other.id === item.id)).map((item) => item.id);
   const unplacedRemoved = unplacedBefore.filter((item) => !unplacedAfter.some((other) => other.id === item.id));
-  if (!added.length && !removed.length && !unplaced.length && !unplacedRemoved.length) return null;
-  return { added, removed, unplaced, ...(unplacedRemoved.length ? { unplacedRemoved } : {}) };
+  // A pick that was settled, switched or reopened (compared by the id of the line it is on).
+  const pickId = (state: NoteAgentState, slot: string): string | null => { const at = state.picks[slot]; return at === undefined ? null : ((state.lines as NoteLineEx[])[at]?.id ?? null); };
+  const picks = [...new Set([...Object.keys(before.picks), ...Object.keys(after.picks)])].flatMap((slot) => (pickId(before, slot) !== pickId(after, slot) ? [{ slot, was: pickId(before, slot) }] : []));
+  if (!added.length && !removed.length && !unplaced.length && !unplacedRemoved.length && !picks.length) return null;
+  return { added, removed, unplaced, ...(unplacedRemoved.length ? { unplacedRemoved } : {}), ...(picks.length ? { picks } : {}) };
 }
 
 /** The undo stack after one more entry: the newest ten. */
@@ -226,17 +231,35 @@ export function applyUndo(sheet: BeatSheet, state: NoteAgentState, undo: Undo): 
     lines.splice(entry.after ? (at >= 0 ? at + 1 : lines.length) : 0, 0, entry.line);
   }
   const unplaced = [...(state.unplaced ?? []).filter((item) => !undo.unplaced.includes(item.id)), ...(undo.unplacedRemoved ?? [])];
-  return rebuild(sheet, withIds(state), lines, { unplaced });
+  const rebuilt = rebuild(sheet, withIds(state), lines, { unplaced });
+  if (!undo.picks?.length) return rebuilt;
+  // The picks the change made go back to what they were.
+  const picks = { ...rebuilt.picks };
+  for (const pick of undo.picks) {
+    const at = pick.was ? (rebuilt.lines as NoteLineEx[]).findIndex((line) => line.id === pick.was) : -1;
+    if (at >= 0) picks[pick.slot] = at;
+    else delete picks[pick.slot];
+  }
+  const restored: NoteAgentState = { ...rebuilt, picks };
+  restored.draftNote = layoutDraft(sheet, restored);
+  return restored;
 }
 
 /** A short account of an undo for the agent to say, in plain words, with one stop after each part. `before` is the note as it was before the undo. */
 export function undoWords(undo: Undo, before: NoteAgentState): string {
   const clip = (value: string) => { const text = value.replace(/[\s.]+$/, ""); return text.length > 70 ? `${text.slice(0, 67)}...` : text; };
-  // A line only rewritten for its figure (same words) is not named.
+  // A line only rewritten for its figure (same words) is not named. Every other line the undo takes out or puts back is named.
   const quiet = new Set(undo.removed.filter((entry) => entry.quiet).map((entry) => entry.line.id));
-  const went = (before.lines as NoteLineEx[]).find((line) => undo.added.includes(line.id ?? "") && !quiet.has(line.id))?.text ?? (before.unplaced ?? []).find((item) => undo.unplaced.includes(item.id))?.text;
-  const back = undo.removed.find((entry) => !entry.quiet)?.line.text ?? undo.unplacedRemoved?.[0]?.text;
-  const bits = [went ? `Took out: ${clip(went)}.` : "", back ? `Put back: ${clip(back)}.` : ""].filter(Boolean);
+  const went = [...(before.lines as NoteLineEx[]).filter((line) => undo.added.includes(line.id ?? "") && !quiet.has(line.id)).map((line) => line.text), ...(before.unplaced ?? []).filter((item) => undo.unplaced.includes(item.id)).map((item) => item.text)];
+  const back = [...undo.removed.filter((entry) => !entry.quiet).map((entry) => entry.line.text), ...(undo.unplacedRemoved ?? []).map((item) => item.text)];
+  const bits = [...went.map((text) => `Took out: ${clip(text)}.`), ...back.map((text) => `Put back: ${clip(text)}.`)];
+  // A pick change on its own: the figure the note goes back to, or the pick open again.
+  const pick = undo.picks?.[0];
+  if (!bits.length && pick) {
+    const line = pick.was ? [...(before.lines as NoteLineEx[]), ...undo.removed.map((entry) => entry.line)].find((item) => item.id === pick.was) : undefined;
+    const name = pick.slot === "blood_loss" ? "Blood loss" : "The value";
+    bits.push(line ? `${name} back to ${pickFigure(line)}.` : `The ${pick.slot === "blood_loss" ? "blood loss " : ""}pick is open again.`);
+  }
   return ["Undone.", ...bits].join(" ");
 }
 

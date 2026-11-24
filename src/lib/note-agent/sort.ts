@@ -291,12 +291,14 @@ const LONE_LEAD = /^(?:(?:so|okay|ok)\s+)?(?:actually|correction|sorry|no wait|i
  * or "<new>, not <old>" / "not <old> but <new>" in them or beside them. A clause that says also, another, a second, one more, additionally, in addition or as well is an addition, never a correction.
  * Other facts of the same utterance are not touched by it.
  */
-export function correctionFor(utterance: string, factText: string, held = ""): boolean {
-  const clauses = utterance.split(/,\s+|[;!?]+\s*|\.(?:\s+|$)/).map((part) => part.trim()).filter(Boolean);
+export function correctionFor(utterance: string, factText: string, held = "", factCount?: number): boolean {
+  // Clauses end at a comma, a stop, or the joining words "and", "aur", "then", "also" (speech-to-text rarely writes the comma); the joining word is in neither clause. "not <old> but <new>" has none of them and stays one clause.
+  const clauses = utterance.split(/,\s+|[;!?]+\s*|\.(?:\s+|$)|\s+(?:and|aur|then|also)\s+/i).map((part) => part.trim()).filter(Boolean);
   const wanted = new Set(contentWords(factText));
   const inFact = clauses.map((clause) => { const words = contentWords(clause.replace(/^(?:(?:so|okay|ok)\s+)?(?:actually|correction|sorry|no wait|i meant|make that)\b/i, "")); return words.length > 0 && words.filter((word) => wanted.has(word)).length * 2 >= words.length; });
   const first = inFact.indexOf(true);
-  if (first < 0) return isCorrection(utterance, held) && !ADDITION.test(utterance);
+  // No clause carries the fact's words (the model rephrased or translated it): the whole-utterance rule applies only when the utterance gave this one fact; with more facts it is added, never a replace (v2p3g V1).
+  if (first < 0) return (factCount === 1 || bareFigureCorrection(utterance) !== null) && isCorrection(utterance, held) && !ADDITION.test(utterance);
   const last = inFact.lastIndexOf(true);
   const scope = clauses.slice(first, last + 1);
   if (first > 0 && (LONE_LEAD.test(clauses[first - 1]) || /^not\b/i.test(clauses[first - 1]))) scope.unshift(clauses[first - 1]);

@@ -176,7 +176,11 @@ export async function agentReply(deps: Deps): Promise<Result> {
   // A blood-loss pick is open and the reply names one figure ("300", "mine", "the hospital's"): by code, no model.
   const picked: PickReply | null = resolvePick(sheet, state, text);
   if (picked?.repeat) return { kind: "command", state, extra, say: join("That is not one of the figures.", pickWords(state)), changed: false, write: false };
-  if (picked && !picked.add) return { kind: "command", state: picked.state, extra, say: picked.say, changed: true, write: true };
+  if (picked && !picked.add) {
+    // Settling a pick is an undo entry: "undo" reopens it.
+    const settledEntry = diffUndo(state, picked.state);
+    return { kind: "command", state: picked.state, extra: settledEntry ? { ...extra, undo: pushUndo(extra.undo, settledEntry) } : extra, say: picked.say, changed: true, write: true };
+  }
 
   // b. A command, by code.
   const command = commandOf(text);
