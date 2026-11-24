@@ -1,10 +1,10 @@
 // What was given and what was lost, one item each: derived/interventions.json of the case pack (contract: handover2/CONTRACT-interventions.md).
 // Same vocabulary as the intra-operative view. The file is optional: a pack without it has no items.
 
-export type InterventionGroup = "technique" | "airway" | "drug" | "fluid" | "blood" | "loss" | "position" | "line" | "surgical" | "note";
+export type InterventionGroup = "technique" | "airway" | "drug" | "fluid" | "blood" | "loss" | "position" | "line" | "surgical" | "note" | "event";
 export type InterventionSource = "log" | "chart" | "record" | "heard";
 
-export const GROUPS: InterventionGroup[] = ["technique", "airway", "drug", "fluid", "blood", "loss", "position", "line", "surgical", "note"];
+export const GROUPS: InterventionGroup[] = ["technique", "airway", "drug", "fluid", "blood", "loss", "position", "line", "surgical", "note", "event"];
 
 /** One item as the loader hands it over: the fields of the file, and `t_rel_ms` (the time on the case clock, ms from the manifest t0). */
 export type Intervention = {
@@ -128,9 +128,11 @@ export function headOf(item: Pick<Intervention, "group" | "entry">): string {
   return words(item.entry);
 }
 
+/** Entries whose plain words are not the entry with a capital: "lma_in" is "LMA in". */
+const ENTRY_WORDS: Record<string, string> = { lma_in: "LMA in", lma_out: "LMA out" };
 const sentence = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 /** An entry as words: "arterial_line_in" is "arterial line in". */
-export const words = (entry: string) => sentence(entryKey(entry));
+export const words = (entry: string) => ENTRY_WORDS[entryKey(entry).replace(/ /g, "_")] ?? sentence(entryKey(entry));
 
 const SOURCE_WORDS: Record<InterventionSource, string> = { log: "Anaesthesia log", chart: "Chart", record: "Hospital record", heard: "Heard in the room" };
 export const sourceWord = (source: InterventionSource) => SOURCE_WORDS[source];
@@ -140,6 +142,8 @@ const unitWord = (unit: string) => UNIT_WORDS[unit] ?? unit;
 
 /** The whole line of one item: "Vasopressor, phenylephrine 100 mcg", "Red cells 2 units", "Estimated blood loss 600 mL". */
 export function lineOf(item: Intervention): string {
+  // A problem of the anaesthesia record reads "Problem: bronchospasm".
+  if (item.group === "event" && entryKey(item.entry) === "problem") return `Problem${item.name ? `: ${item.name}` : ""}${item.text ? `. ${item.text}` : ""}`;
   const head = headOf(item);
   const amount = [
     item.dose !== undefined ? `${item.dose}${item.unit ? ` ${unitWord(item.unit)}` : ""}` : "",
@@ -152,4 +156,4 @@ export function lineOf(item: Intervention): string {
 }
 
 /** One short glyph name per group, for the lane and the key. */
-export const GROUP_WORDS: Record<InterventionGroup, string> = { technique: "Technique", airway: "Airway", drug: "Drug", fluid: "Fluid", blood: "Blood", loss: "Loss", position: "Position", line: "Line", surgical: "Surgical", note: "Note" };
+export const GROUP_WORDS: Record<InterventionGroup, string> = { technique: "Technique", airway: "Airway", drug: "Drug", fluid: "Fluid", blood: "Blood", loss: "Loss", position: "Position", line: "Line", surgical: "Surgical", note: "Note", event: "Event" };

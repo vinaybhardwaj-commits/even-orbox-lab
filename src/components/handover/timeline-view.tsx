@@ -9,7 +9,8 @@ import { mapSeries } from "@/lib/handover/asof";
 import { stampOf, ventMarks } from "@/lib/handover/facts";
 import { courseOf } from "@/lib/handover/record";
 import { recordV2 } from "@/lib/record-v2";
-import { lineOf, sourceWord, type InterventionGroup } from "@/lib/handover/interventions";
+import { entryKey, headOf, lineOf, sourceWord, type Intervention, type InterventionGroup } from "@/lib/handover/interventions";
+import { isLogged } from "@/lib/anaes-record/model";
 import { axisOf, channelsOf, clockTicks, monitorAt, type Axis, type Monitor, filmBars, lastAtOrBefore, spokenLines, type Domain, type GivenMark, type Jump } from "@/lib/handover/timeline";
 import { AlarmLane } from "@/components/timeline/alarm-lane";
 import { useStamp } from "@/components/timeline/clock";
@@ -24,7 +25,7 @@ export type Scale = "theatre" | "stay";
 
 const COLOUR = { hr: "#68d391", spo2: "#66d9ef", abp: "#ef6262", etco2: "#fcd34d", fio2: "#22d3ee", peep: "#f472b6" };
 const MODE_FILL: Record<string, string> = { Manual: "#b45309", VCV: "#047857", "SIMV+PS": "#0369a1", Standby: "#3f3f46" };
-const GROUP_COLOUR: Record<InterventionGroup, string> = { technique: "#a78bfa", airway: "#38bdf8", drug: "#fbbf24", fluid: "#60a5fa", blood: "#ef4444", loss: "#fb7185", position: "#2dd4bf", line: "#a3e635", surgical: "#fb923c", note: "#a1a1aa" };
+const GROUP_COLOUR: Record<InterventionGroup, string> = { technique: "#a78bfa", airway: "#38bdf8", drug: "#fbbf24", fluid: "#60a5fa", blood: "#ef4444", loss: "#fb7185", position: "#2dd4bf", line: "#a3e635", surgical: "#fb923c", note: "#a1a1aa", event: "#38bdf8" };
 
 function useBox<T extends HTMLElement>(): [RefObject<T | null>, { w: number; h: number }] {
   const ref = useRef<T>(null);
@@ -407,6 +408,11 @@ function RecordLane({ box, view, marks, onSeek }: { box: Box; view: View; marks:
 
 // ---- the timeline ----------------------------------------------------------------------------------------------------
 
+/** The groups an entry of the anaesthesia record is drawn as a line for. */
+const LINE_GROUPS: InterventionGroup[] = ["event", "airway", "surgical", "position"];
+/** The short label of a line: "Induction", "Tourniquet up", "Position prone", "Problem: bronchospasm". */
+const markLabel = (item: Intervention) => (item.group === "event" && entryKey(item.entry) === "problem" ? lineOf(item).split(". ")[0] : headOf(item));
+
 export type TimelineProps = {
   pack: CasePack;
   /** Patient aged 16 or more: only then the 65 mmHg line, shading and mark are drawn. */
@@ -428,6 +434,8 @@ export type TimelineProps = {
   onPlay: () => void;
   /** A press on a bar of the film lane: the cursor goes to that time. */
   onFilmBar: (t: number) => void;
+  /** The Record switch at the right of the header row. Absent: no switch. */
+  recordSwitch?: { on: boolean; onToggle: () => void };
 };
 
 /** A lane: its name in the fixed column on the left, its drawing to the right. Both columns take the same height. */
@@ -438,7 +446,7 @@ function PlotLane({ spec }: { spec: LaneSpec }) {
   return <div ref={ref} data-lane={spec.id} className="relative min-h-0 border-t border-zinc-800/80" style={{ flex: `${spec.weight} 1 0`, minHeight: spec.min }}>{box.w > 0 && spec.draw(box)}</div>;
 }
 
-export function TimelineView({ pack, adult = true, etco2Off = false, bloodMarks, samples, domain, jumps, cursor, scale, onScale, onCursor, onJump, playing, onPlay, onFilmBar }: TimelineProps) {
+export function TimelineView({ pack, adult = true, etco2Off = false, bloodMarks, samples, domain, jumps, cursor, scale, onScale, onCursor, onJump, playing, onPlay, onFilmBar, recordSwitch }: TimelineProps) {
   const stamp = useStamp();
   const view: View = scale === "stay" && domain.stay ? domain.stay : { from: domain.from, to: domain.to };
   const [plotRef, plot] = useBox<HTMLDivElement>();
@@ -447,10 +455,12 @@ export function TimelineView({ pack, adult = true, etco2Off = false, bloodMarks,
   const channels = useMemo(() => channelsOf(samples), [samples]);
   const rows = useMemo(() => samples.map((row) => (row.hr === null && row.pulse !== null ? { ...row, hr: row.pulse } : row)), [samples]);
   // The lane: the items of the interventions file, but blood loss and red cells from the facts (a mark at each time the fact changes), so the lane, the column and the summary say one thing.
+  // An item of the anaesthesia record keeps its own mark (its figure is not one of the facts); its events, airway and surgical entries are drawn as lines across the lanes instead.
   const given = useMemo<GivenMark[]>(() => [
-    ...(pack.interventions ?? []).filter((item) => !((item.group === "loss" && /blood loss/i.test(item.entry.replace(/_/g, " "))) || (item.group === "blood" && /red cells/i.test(item.entry.replace(/_/g, " "))))).map((item) => ({ id: item.id, t: item.t_rel_ms, group: item.group, line: lineOf(item), source: sourceWord(item.source) })),
+    ...(pack.interventions ?? []).filter((item) => (isLogged(item) ? !LINE_GROUPS.includes(item.group) || item.group === "position" : !((item.group === "loss" && /blood loss/i.test(item.entry.replace(/_/g, " "))) || (item.group === "blood" && /red cells/i.test(item.entry.replace(/_/g, " ")))))).map((item) => ({ id: item.id, t: item.t_rel_ms, group: item.group, line: lineOf(item), source: sourceWord(item.source) })),
     ...bloodMarks,
   ].sort((a, b) => a.t - b.t), [pack, bloodMarks]);
+  const marks = useMemo(() => (pack.interventions ?? []).filter((item) => isLogged(item) && LINE_GROUPS.includes(item.group)).map((item) => ({ id: item.id, t: item.t_rel_ms, label: markLabel(item), full: lineOf(item) })), [pack.interventions]);
   const heard = useMemo(() => spokenLines(pack).map((line) => line.t_rel_ms), [pack]);
   const films = useMemo(() => filmBars(pack), [pack]);
   const record = useMemo(() => recordMarks(pack, view), [pack, view.from, view.to]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -459,6 +469,15 @@ export function TimelineView({ pack, adult = true, etco2Off = false, bloodMarks,
   const ax = useMemo(() => axisOf(domain, scale, plot.w), [domain, scale, plot.w]);
   const ticks = useMemo(() => ax.parts.flatMap((part) => clockTicks(pack, part.t0, part.t1, part.x1 - part.x0)), [pack, ax]);
   const x = (t: number) => ax.x(t);
+
+  // Labels of the record's lines in the Phase row. A label that would lie over the one before keeps only its tick; its words are in the hover text.
+  const labelled = marks.filter((mark) => inView(mark.t)).sort((a, b) => a.t - b.t).reduce<{ mark: (typeof marks)[number]; left: number; width: number; showLabel: boolean }[]>((out, mark) => {
+    const left = x(mark.t);
+    const width = mark.label.length * 5.4 + 8;
+    const edge = out.reduce((far, item) => (item.showLabel ? Math.max(far, item.left + item.width) : far), -99);
+    out.push({ mark, left, width, showLabel: left >= edge + 3 && left + width <= plot.w });
+    return out;
+  }, []);
 
   const lanes: LaneSpec[] = [];
   if (channels.pressure || channels.cuff) {
@@ -520,12 +539,15 @@ export function TimelineView({ pack, adult = true, etco2Off = false, bloodMarks,
       <div className="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-zinc-800 px-2 py-px" data-timeline-bar>
         <span className="mr-1 font-mono text-[9px] font-bold uppercase tracking-[0.14em] text-zinc-500">Timeline</span>
         {jumps.map((jump) => (
-          <button key={jump.id} type="button" data-jump={jump.id} data-jump-at={Math.round(jump.t)} aria-label={jump.id === "handover" ? "Jump to the handover time" : undefined} onClick={() => onJump(jump)} className="rounded-sm border border-zinc-600 bg-zinc-900 px-2 py-0.5 text-zinc-100 hover:bg-zinc-700" title={`${jump.label}, ${stamp(jump.t)}`}><span className="text-[11px] font-semibold">{jump.label}</span></button>
+          <button key={jump.id} type="button" data-jump={jump.id} data-jump-at={Math.round(jump.t)} aria-label={jump.id === "handover" ? "Jump to the handover time" : undefined} onClick={() => onJump(jump)} className="rounded-sm border border-zinc-600 bg-zinc-900 px-2 py-0.5 text-zinc-100 hover:bg-zinc-700" title={`${jump.label}, ${stamp(jump.t)}${jump.logged ? " (logged)" : ""}`}><span className="text-[11px] font-semibold">{jump.label}</span></button>
         ))}
         <span className="mx-1 h-4 w-px bg-zinc-700" />
         <button type="button" data-play onClick={onPlay} aria-pressed={playing} title="Play at 60 times the speed (space)" className={`rounded-sm border px-2 py-0.5 ${playing ? "border-emerald-400 bg-emerald-400 text-zinc-950" : "border-zinc-600 bg-zinc-900 text-zinc-100 hover:bg-zinc-700"}`}><span className="text-[11px] font-semibold">{playing ? "Pause" : "Play 60×"}</span></button>
+        {recordSwitch && (
+          <button type="button" data-record-switch role="switch" aria-checked={recordSwitch.on} onClick={recordSwitch.onToggle} title="Record the case on this page" className={`ml-auto flex items-center gap-1.5 rounded-sm border px-2 py-0.5 ${recordSwitch.on ? "border-sky-400 bg-sky-400 text-zinc-950" : "border-zinc-600 bg-zinc-900 text-zinc-100 hover:bg-zinc-700"}`}><span className={`size-2 rounded-full ${recordSwitch.on ? "bg-zinc-950" : "bg-zinc-500"}`} /><span className="text-[11px] font-semibold">Record</span></button>
+        )}
         {stays && (
-          <div role="group" aria-label="Scale" className="ml-auto flex gap-0.5 rounded-sm border border-zinc-600 bg-zinc-900 p-0.5">
+          <div role="group" aria-label="Scale" className={`${recordSwitch ? "" : "ml-auto "}flex gap-0.5 rounded-sm border border-zinc-600 bg-zinc-900 p-0.5`}>
             {(["theatre", "stay"] as const).map((item) => (
               <button key={item} type="button" data-scale-option={item} aria-pressed={scale === item} onClick={() => onScale(item)} className={`rounded-[2px] px-2 py-0.5 ${scale === item ? "bg-zinc-100 text-zinc-950" : "text-zinc-300 hover:bg-zinc-700"}`}><span className="text-[11px] font-semibold">{item === "theatre" ? "Theatre" : "Whole stay"}</span></button>
             ))}
@@ -574,6 +596,9 @@ export function TimelineView({ pack, adult = true, etco2Off = false, bloodMarks,
                 </button>
               );
             })}
+            {labelled.map(({ mark, left, width, showLabel }) => (
+              <button key={mark.id} type="button" data-record-mark={mark.id} data-record-label={showLabel ? mark.label : undefined} title={`${stamp(mark.t)} ${mark.full}. ${sourceWord("log")}`} onPointerDown={(event) => event.stopPropagation()} onClick={() => onCursor(mark.t)} className="absolute inset-y-0 z-[5] overflow-hidden whitespace-nowrap border-l-2 border-sky-300 bg-sky-400 px-1 text-left text-[9px] font-bold leading-[16px] text-zinc-950" style={{ left, width: showLabel ? width : 6, fontSize: 9, lineHeight: "16px" }}>{showLabel ? mark.label : ""}</button>
+            ))}
           </div>
           <div style={{ height: AXIS_H }} className="relative shrink-0 overflow-hidden border-b border-zinc-800" data-axis>
             {ticks.filter((tick) => { const half = ((tick.day ? tick.day.length + 1 : 0) + tick.label.length) * 2.8 + 4; const px = x(tick.t); return px - half >= 2 && px + half <= plot.w - 2 && ax.breaks.every((b) => px + half < b - 4 || px - half > b + 4) && Math.abs(px - flagLeft) >= half + flagHalf + 3; }).map((tick) => (
@@ -588,6 +613,7 @@ export function TimelineView({ pack, adult = true, etco2Off = false, bloodMarks,
               <rect x={cursorX} y={PHASE_H} width={Math.max(0, plot.w - cursorX)} height={Math.max(0, plot.h - PHASE_H)} fill="#05080a" fillOpacity=".55" data-after-cursor />
               {ax.breaks.map((b) => <g key={b} data-axis-break><rect x={b - 3} y={PHASE_H} width="6" height={Math.max(0, plot.h - PHASE_H)} fill="#0a0c0d" /><path d={`M${b - 5} ${PHASE_H + AXIS_H} l10 -6 M${b - 5} ${PHASE_H + AXIS_H - 5} l10 -6`} stroke="#a1a1aa" strokeWidth="1.5" /></g>)}
               {hoverAt !== null && Math.abs(hoverAt - cursor) > 1000 && <line x1={x(hoverAt)} x2={x(hoverAt)} y1={PHASE_H + AXIS_H} y2={plot.h} stroke="#f8fafc" strokeOpacity=".4" strokeDasharray="3 3" data-hover-line />}
+              {marks.filter((mark) => inView(mark.t)).map((mark) => <line key={mark.id} x1={x(mark.t)} x2={x(mark.t)} y1={PHASE_H} y2={plot.h} stroke="#38bdf8" strokeOpacity=".75" strokeWidth="1" strokeDasharray="5 2" data-record-line={mark.id} />)}
               <line x1={cursorX} x2={cursorX} y1="0" y2={plot.h} stroke="#f8fafc" strokeWidth="1.5" data-cursor-line />
             </svg>
             <span data-cursor-flag className="absolute top-0 -translate-x-1/2 whitespace-nowrap rounded-sm bg-sky-400 px-1.5 font-mono text-[10px] font-bold leading-[16px] text-zinc-950" style={{ left: flagLeft, marginTop: PHASE_H }}>{flag}</span>

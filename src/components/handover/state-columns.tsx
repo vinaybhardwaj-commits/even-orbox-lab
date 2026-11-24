@@ -159,7 +159,7 @@ function TileGrid({ tiles, small = false, compact = false }: { tiles: { label: s
 }
 
 /** Column B: the ventilator at the cursor (or since when it is off) and the airway the PAC holds. */
-export function AirwayColumn({ facts, maxH = 322, compact = false }: { facts: HandoverFacts; maxH?: number; compact?: boolean }) {
+export function AirwayColumn({ facts, maxH = 322, compact = false, recordLine = null }: { facts: HandoverFacts; maxH?: number; compact?: boolean; recordLine?: string | null }) {
   const { z3, z2 } = facts;
   const tiles = (z3?.off ? z3.off.tiles : z3?.tiles ?? []).filter((tile) => tile.label !== "EtCO₂");
   return (
@@ -176,6 +176,7 @@ export function AirwayColumn({ facts, maxH = 322, compact = false }: { facts: Ha
           </div>
         ) : tiles.length > 0 && <TileGrid tiles={tiles} compact={compact} />}
         {z2.airway && <p data-row="airway" className="mt-1 text-[11px] leading-snug"><span className="text-zinc-500">Airway before surgery </span><span className="font-medium text-zinc-100">{z2.airway}</span></p>}
+        {recordLine && <p data-row="airway-record" className="mt-1 break-words text-[11px] font-semibold leading-snug text-sky-200">{recordLine}</p>}
       </div>
     </section>
   );

@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent, type ReactNode } from "react";
 import type { CasePack } from "@/lib/case-types";
 import type { SavedNote } from "@/lib/risk";
 import { roomClock } from "@/lib/milestones";
@@ -19,6 +19,11 @@ import { ClockContext } from "@/components/timeline/clock";
 import { AirwayColumn, AroundColumn, GivenColumn, MonitorColumn, WardColumn } from "./state-columns";
 import { cursorKey, TimelineView, type Scale } from "./timeline-view";
 import { FilmPanel } from "./film-panel";
+import { airwayLine, joinEntries, lineWords } from "@/lib/anaes-record/model";
+import { beforeOf, detectedMonitors, plannedOf } from "@/lib/anaes-record/plan";
+import { useAnaesRecord } from "./record/use-record";
+import { RecordDock, RecordPhonePanel } from "./record/record-layer";
+import type { RecCtx } from "./record/ui";
 
 /**
  * Handover surface: ONE time cursor. A patient bar, the warning lines that fire at the cursor, the timeline of the whole case with the cursor on it,
@@ -29,7 +34,41 @@ import { FilmPanel } from "./film-panel";
  * A pack that holds film has the film panel beside the timeline: the picture at the cursor, its time, the phase and the caption. A press on a bar of the film lane moves the cursor.
  * The surface fills its parent and scrolls inside it: the patient bar, the warning lines, the timeline and the state row are the first screen.
  */
-export function HandoverSurface({ pack, now, onSeek, extras = null, showDraft = false, onOpenFilm }: { pack: CasePack; now?: number; onSeek?: (ms: number) => void; extras?: LiveExtras | null; showDraft?: boolean; onOpenFilm?: (ms: number) => void }) {
+type SurfaceProps = { pack: CasePack; now?: number; onSeek?: (ms: number) => void; extras?: LiveExtras | null; showDraft?: boolean; onOpenFilm?: (ms: number) => void };
+
+/** True from 900 px wide: the dock. Under it the record is a screen of its own. Starts true so the first paint equals the server's. */
+function useWide(): boolean {
+  const [wide, setWide] = useState(true);
+  useEffect(() => {
+    const query = window.matchMedia("(min-width: 900px)");
+    const read = () => setWide(query.matches);
+    read();
+    query.addEventListener("change", read);
+    return () => query.removeEventListener("change", read);
+  }, []);
+  return wide;
+}
+
+/**
+ * The Handover surface and the anaesthesia record. The record's entries join the interventions of the pack (source "log") before the page reads them,
+ * so the lane, the totals, the last items and the lines of the page show them through the code that exists. With no entry the pack is passed on as it is.
+ */
+export function HandoverSurface(props: SurfaceProps) {
+  const base = props.pack;
+  const caseId = base.manifest.case_id;
+  const api = useAnaesRecord(caseId, true);
+  // The address ?record=1 opens the Handover with Record on (read after hydration, so the first paint equals the server's); the switch overrides it.
+  const fromAddress = useSyncExternalStore(() => () => undefined, () => /[?&]record=1\b/.test(window.location.search), () => false);
+  const [chosen, setRecordOn] = useState<boolean | null>(null);
+  const recordOn = chosen ?? fromAddress;
+  const pack = useMemo(() => {
+    const items = joinEntries(base.interventions, api.record, base.manifest.clock.t0);
+    return items === base.interventions ? base : { ...base, interventions: items };
+  }, [base, api.record]);
+  return <HandoverInner {...props} pack={pack} basePack={base} api={api} recordOn={recordOn} onRecord={setRecordOn} wide={useWide()} />;
+}
+
+function HandoverInner({ pack, basePack, api, recordOn, onRecord, wide, now, onSeek, extras = null, showDraft = false, onOpenFilm }: SurfaceProps & { basePack: CasePack; api: ReturnType<typeof useAnaesRecord>; recordOn: boolean; onRecord: (on: boolean) => void; wide: boolean }) {
   const caseId = pack.manifest.case_id;
   const domain = useMemo(() => domainOf(pack), [pack]);
   const samples = useMemo(() => cleanSamples(pack.physio), [pack.physio]);
@@ -94,7 +133,8 @@ export function HandoverSurface({ pack, now, onSeek, extras = null, showDraft = 
   const clock = useCallback((t: number) => roomClock(pack, t) ?? `${Math.floor(t / 60000)} min`, [pack]);
   const monitor = useMemo(() => monitorAt(samples, cursor), [samples, cursor]);
   const oldNumbers = useMemo(() => oldAt(samples, cursor, monitor), [samples, cursor, monitor]);
-  const given = useMemo(() => givenAt(pack, facts, at, { saved: savedNote, cvp: cvpAt !== null }), [pack, facts, at, savedNote, cvpAt]);
+  const recordLines = useMemo(() => lineWords(api.record), [api.record]);
+  const given = useMemo(() => givenAt(pack, facts, at, { saved: savedNote, cvp: cvpAt !== null, recordLines }), [pack, facts, at, savedNote, cvpAt, recordLines]);
   const bloodMarkList = useMemo(() => bloodMarks(pack, { saved: savedNote, cvp: cvpAt !== null }), [pack, savedNote, cvpAt]);
   const around = useMemo(() => aroundAt(pack, at), [pack, at]);
   // The film panel: the picture at the cursor itself (not the deferred time), so the picture never lags the cursor line.
@@ -187,7 +227,8 @@ export function HandoverSurface({ pack, now, onSeek, extras = null, showDraft = 
   const showMonitor = !after && Object.values(channels).some(Boolean) && (cursor <= domain.to + 60000 || Object.values(monitor).some((value) => value !== null));
   const showWard = after && Boolean(facts.z1.where || facts.course.length || facts.z8.orders.length);
   const ventHeld = Boolean(facts.z3) && (!after || Boolean(facts.z3?.off));
-  const showAirway = ventHeld;
+  const recordAirway = airwayLine(api.record);
+  const showAirway = ventHeld || recordAirway !== null;
   const aroundHeld = around.speech.length + around.events.length + around.alarms.length > 0;
   const showAround = aroundHeld;
   // A column with one line joins its neighbour: the line goes under the numbers of the monitor (or, with no monitor, under the ward).
@@ -196,13 +237,58 @@ export function HandoverSurface({ pack, now, onSeek, extras = null, showDraft = 
   const showGiven = (holdsGiven(pack) || givenCount > 0) && !givenThin && givenCount > 0;
   const notes = [
     givenThin && givenCount === 1 ? (given.lines.length ? `Lines in place ${given.lines.join(", ")}` : given.position ? `Position ${given.position}` : given.rows.length ? `${given.rows[0].label} ${given.rows[0].value}${given.rows[0].source ? ` (${given.rows[0].source})` : ""}` : "") : "",
-    !ventHeld && facts.z2.airway ? `Airway before surgery ${facts.z2.airway}` : "",
+    !showAirway && facts.z2.airway ? `Airway before surgery ${facts.z2.airway}` : "",
   ].filter(Boolean);
   const showFilm = holdsFilm && !after; // after theatre the panel is not drawn
   const columns = [showMonitor, showWard, showAirway, showGiven, showAround].filter(Boolean).length;
   const t3 = warning.some((item) => item.id === "T3");
   // The 65 mmHg limit is an adult limit: under 16 years no line, shading, mark or row of it.
   const child = facts.z1.age !== null && facts.z1.age < 16;
+
+  // ---- the anaesthesia record: the context its panels read ----
+  const planned = useMemo(() => plannedOf(basePack), [basePack]);
+  const before = useMemo(() => beforeOf(basePack), [basePack]);
+  const monitorsHeld = useMemo(() => detectedMonitors(basePack), [basePack]);
+  const [dockH, setDockH] = useState(0);
+  const recCtx: RecCtx = { caseId, t0: pack.manifest.clock.t0, cursor, clock, api, record: api.record, facts, given, detected: monitorsHeld.names, etco2Detected: monitorsHeld.etco2, planned, before, touch: !wide, domain: { from: domain.from, to: domain.to, left: domain.left } };
+  if (recordOn && !wide) {
+    const value = (key: "hr" | "spo2" | "etco2") => {
+      const fresh = monitor[key];
+      const old = oldNumbers[key];
+      return fresh !== null ? { text: String(fresh), age: "now" } : old ? { text: old.text, age: agoShort(old.ageMs) } : null;
+    };
+    const pressure = monitor.sys !== null && monitor.dia !== null ? { text: `${monitor.sys}/${monitor.dia}`, age: "now" } : monitor.cuff ? { text: `${monitor.cuff.sys}/${monitor.cuff.dia}`, age: agoShort(monitor.cuff.ageMs) } : oldNumbers.pressure ? { text: oldNumbers.pressure.text, age: agoShort(oldNumbers.pressure.ageMs) } : null;
+    const measured = [["HR", value("hr")], ["BP", pressure], ["SpO₂", value("spo2")], ["EtCO₂", facts.z3?.off ? null : value("etco2")]] as const;
+    const who = [facts.z1.patient, facts.z1.age !== null && !/\d/.test(facts.z1.patient ?? "") ? `${facts.z1.age} years` : null].filter(Boolean).join(", ");
+    return (
+      <ClockContext.Provider value={pack.manifest.clock.t0}>
+        <div data-handover data-record-phone data-case={caseId} data-cursor-now={Math.round(cursor)} className="box-border h-full w-full overflow-y-auto overflow-x-hidden bg-zinc-100 p-2 pb-6 text-zinc-900">
+          <div className="flex min-w-0 flex-col gap-2">
+            <section data-rec-header className="min-w-0 border border-zinc-300 bg-white p-2">
+              <div className="flex items-start gap-2">
+                <div className="min-w-0 flex-1"><p className="break-words text-[14px] font-bold leading-tight">{who}</p><p className="break-words text-[13px] font-semibold leading-tight text-zinc-800">{facts.z1.operation}</p></div>
+                <button type="button" data-rec-off onClick={() => onRecord(false)} style={{ fontSize: 13 }} className="min-h-11 shrink-0 rounded-sm border border-zinc-400 bg-white px-3 text-[13px] font-semibold">Record off</button>
+              </div>
+              <div className="mt-1 flex items-center gap-2">
+                <span data-rec-clock className="font-mono text-[18px] font-bold">{clock(cursor)}</span>
+                <button type="button" data-play onClick={togglePlay} aria-pressed={playing} style={{ fontSize: 14 }} className={`min-h-11 min-w-20 rounded-sm border px-3 text-[14px] font-semibold ${playing ? "border-emerald-500 bg-emerald-500 text-zinc-950" : "border-zinc-400 bg-white"}`}>{playing ? "Pause" : "Play 60×"}</button>
+                <input type="range" aria-label="Case time" data-rec-slider min={Math.round(view.from)} max={Math.round(view.to)} step={1000} value={Math.round(cursor)} onChange={(event) => { setPlaying(false); setCursor(Number(event.target.value)); }} className="min-h-11 min-w-0 flex-1" />
+              </div>
+            </section>
+            <p data-rec-measured className="flex flex-wrap gap-x-3 gap-y-0.5 border border-zinc-300 bg-white px-2 py-1 font-mono text-[12px] font-semibold">
+              {measured.map(([label, v]) => (v ? <span key={label} className="whitespace-nowrap">{label} {v.text}<span className="font-normal text-zinc-500"> {v.age === "now" ? "now" : v.age}</span></span> : null))}
+              {measured.every(([, v]) => v === null) && <span className="font-normal text-zinc-500">No measured values at this time</span>}
+            </p>
+            <RecordPhonePanel ctx={recCtx} />
+            <section data-rec-totals className="border border-zinc-300 bg-white px-2 py-1 text-[12px]">
+              <p className="mb-0.5 font-mono text-[9px] font-bold uppercase tracking-[0.12em] text-zinc-500">Running totals</p>
+              {given.rows.length ? given.rows.map((row, i) => <p key={`${row.id}-${i}`} className="flex justify-between gap-2 border-b border-zinc-100 py-0.5"><span className="text-zinc-600">{row.label}</span><span className="text-right font-semibold">{row.value}{row.source ? <span className="font-normal text-zinc-500"> ({row.source})</span> : null}</span></p>) : <p className="text-zinc-500">Nothing given or lost yet.</p>}
+            </section>
+          </div>
+        </div>
+      </ClockContext.Provider>
+    );
+  }
 
   return (
     <ClockContext.Provider value={pack.manifest.clock.t0}>
@@ -211,7 +297,7 @@ export function HandoverSurface({ pack, now, onSeek, extras = null, showDraft = 
           <PatientBar pack={pack} facts={facts} />
           {warning.length > 0 && <WatchStrip lines={warning} />}
           {(() => {
-            const timeline = <TimelineView adult={!child} etco2Off={Boolean(facts.z3?.off)} pack={pack} bloodMarks={bloodMarkList} samples={samples} domain={domain} jumps={jumps} cursor={cursor} scale={scale} onScale={changeScale} onCursor={(t) => { setPlaying(false); setCursor(t); }} onJump={jump} playing={playing} onPlay={togglePlay} onFilmBar={(t) => { setPlaying(false); setCursor(t); }} />;
+            const timeline = <TimelineView adult={!child} etco2Off={Boolean(facts.z3?.off)} pack={pack} bloodMarks={bloodMarkList} samples={samples} domain={domain} jumps={jumps} cursor={cursor} scale={scale} onScale={changeScale} onCursor={(t) => { setPlaying(false); setCursor(t); }} onJump={jump} playing={playing} onPlay={togglePlay} onFilmBar={(t) => { setPlaying(false); setCursor(t); }} recordSwitch={{ on: recordOn, onToggle: () => onRecord(!recordOn) }} />;
             // A pack that holds film: the timeline row is split, the timeline left and the film panel right (30 %). A pack with no film has the timeline alone.
             return holdsFilm ? (
               <div data-timeline-row className="flex min-h-0 flex-1 basis-0 gap-1">
@@ -224,7 +310,7 @@ export function HandoverSurface({ pack, now, onSeek, extras = null, showDraft = 
             <div data-state-row className="grid shrink-0 gap-1" style={{ gridTemplateColumns: [showMonitor ? `minmax(0, ${waves ? 1.7 : 1.1}fr)` : "", showWard ? "minmax(0, 1.3fr)" : "", showAirway ? `minmax(0, ${maxH < 300 ? 1.3 : 1}fr)` : "", showGiven ? "minmax(0, 1.05fr)" : "", showAround ? "minmax(0, 1fr)" : ""].filter(Boolean).join(" "), alignItems: "start" }}>
               {showMonitor && <MonitorColumn pack={pack} monitor={facts.z3?.off ? { ...monitor, etco2: null } : monitor} old={facts.z3?.off ? { ...oldNumbers, etco2: undefined } : oldNumbers} channels={channels} cursor={cursor} playing={playing} waves={waves} waveChannels={waveChannels} facts={facts} showUnder65={!t3 && !child} notes={notes} maxH={maxH} />}
               {showWard && <WardColumn facts={facts} notes={notes} maxH={maxH} />}
-              {showAirway && <AirwayColumn facts={facts} maxH={maxH} compact={maxH < 300} />}
+              {showAirway && <AirwayColumn facts={facts} maxH={maxH} compact={maxH < 300} recordLine={recordAirway} />}
               {showGiven && <GivenColumn given={given} clock={clock} maxH={maxH} />}
               {showAround && <AroundColumn around={around} clock={clock} maxH={maxH} />}
             </div>
@@ -238,10 +324,16 @@ export function HandoverSurface({ pack, now, onSeek, extras = null, showDraft = 
           </div>
           {facts.course.length > 0 && <CourseZone facts={facts} onSeek={setCursor} />}
         </div>
+        {/* The page scrolls clear of the dock: room as high as the dock after the last block. */}
+        {recordOn && wide && <div aria-hidden data-dock-space style={{ height: dockH + 8 }} />}
       </div>
+      {recordOn && wide && <RecordDock ctx={recCtx} onHeight={setDockH} />}
     </ClockContext.Provider>
   );
 }
+
+/** "6 min ago" for the age of a measured value. */
+const agoShort = (ms: number) => `${Math.max(1, Math.round(ms / 60000))} min ago`;
 
 // ---- L0 and L1 -------------------------------------------------------------------------------------------------------
 

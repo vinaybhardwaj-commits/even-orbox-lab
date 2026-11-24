@@ -7,6 +7,7 @@ import { inputsAt, momentOf, riskContextAt } from "./asof";
 import { eblStatement, SOURCE_NAME, type SavedNote } from "@/lib/risk";
 import { rankedBlood, statementUnits } from "@/lib/wanderer";
 import { roomClock } from "@/lib/milestones";
+import { isLogged } from "@/lib/anaes-record/model";
 
 /** What the column "Given and lost so far" shows at the cursor, and what the summary says of it. One source for both. */
 export type GivenView = {
@@ -27,7 +28,7 @@ const units = (n: number) => `${n} ${n === 1 ? "unit" : "units"}`;
  * (blood loss and red cells from risk.ts, fluids and urine from the live board, drugs and fluids said in the room).
  * A figure of the file wins over the figure of the facts for the same thing: the two are never both shown.
  */
-export function givenAt(pack: CasePack, facts: HandoverFacts, now: number, context: { saved?: SavedNote; cvp?: boolean } = {}): GivenView {
+export function givenAt(pack: CasePack, facts: HandoverFacts, now: number, context: { saved?: SavedNote; cvp?: boolean; recordLines?: string[] } = {}): GivenView {
   // The saved note counts once the case has ended, as in the facts.
   const known = { saved: momentOf(pack, now).ended ? context.saved ?? null : null, cvp: context.cvp };
   // Only what is known at `now`: items up to now, and the record's items of the OT note not before the case ends.
@@ -44,12 +45,30 @@ export function givenAt(pack: CasePack, facts: HandoverFacts, now: number, conte
     const named = own ? SOURCE_NAME[own.source] : "";
     if (named) bloodRow.source = named;
   }
+  // A figure of the anaesthesia log (cumulative blood loss, red cells) never replaces the figure of the record, the chart or the room: with none, the log figure is the row;
+  // with another figure beside it, it stands in a row of its own that names its source.
+  const logged = items.filter(isLogged);
+  const loggedLoss = [...logged].reverse().find((item) => item.group === "loss" && entryKey(item.entry) === "estimated blood loss" && item.volume_ml !== undefined)?.volume_ml;
+  if (loggedLoss !== undefined) {
+    const mine = `${loggedLoss} mL`;
+    if (!bloodRow) rows.push({ id: "blood-loss", label: "Blood loss", value: mine, source: sourceWord("log") });
+    else if (bloodRow.value !== mine) rows.push({ id: "blood-loss-log", label: "Blood loss, anaesthesia log", value: mine });
+  }
   add("blood", "Red cells given", facts.z5.blood);
+  const loggedCells = logged.filter((item) => item.group === "blood" && entryKey(item.entry) === "red cells" && item.units !== undefined).reduce((sum, item) => sum + (item.units as number), 0);
+  if (loggedCells > 0) {
+    if (!facts.z5.blood) rows.push({ id: "blood", label: "Red cells given", value: units(loggedCells), source: sourceWord("log") });
+    else if (facts.z5.blood !== units(loggedCells)) rows.push({ id: "blood-log", label: "Red cells, anaesthesia log", value: units(loggedCells) });
+  }
   add("plasma", "Plasma given", totals.plasma_units !== null ? units(totals.plasma_units) : null);
   add("platelets", "Platelets given", totals.platelets_units !== null ? units(totals.platelets_units) : null);
   add("crystalloid", "Crystalloid", totals.crystalloid_ml !== null ? `${totals.crystalloid_ml} mL` : null);
   add("colloid", "Colloid", totals.colloid_ml !== null ? `${totals.colloid_ml} mL` : null);
   add("urine", "Urine", totals.urine_ml !== null ? `${totals.urine_ml} mL` : facts.z5.urine);
+  // The latest cumulative urine figure is the row; it names the log when the log gave it.
+  const urineRow = rows.find((row) => row.id === "urine");
+  const urineLast = [...items].reverse().find((item) => item.group === "loss" && entryKey(item.entry) === "urine output" && item.volume_ml !== undefined);
+  if (urineRow && urineLast && isLogged(urineLast)) urineRow.source = sourceWord("log");
   add("vasopressor", "Vasopressor boluses", totals.vasopressor_boluses !== null ? String(totals.vasopressor_boluses) : null);
   for (const text of totals.crystalloid_ml === null && totals.colloid_ml === null ? facts.z5.fluids : []) add("fluids", "Fluids", text);
   // One line for each device, with its site when the file gives one.
@@ -58,6 +77,8 @@ export function givenAt(pack: CasePack, facts: HandoverFacts, now: number, conte
   for (const name of facts.z4?.lines ?? []) { const [key, label] = device(name); devices.set(key, { label, site: null }); }
   for (const item of items) if (item.group === "line" && /\bin\b|\bnew iv\b/.test(entryKey(item.entry))) { const [key, label] = device(item.entry); devices.set(key, { label, site: item.site ?? devices.get(key)?.site ?? null }); }
   const lines = [...devices.values()].map((item) => (item.site ? `${item.label}, ${item.site}` : item.label));
+  // The lines of the set-up card of the anaesthesia record.
+  for (const text of context.recordLines ?? []) if (!lines.some((held) => held.toLowerCase() === text.toLowerCase())) lines.push(text);
   // The last items are items of the interventions file, nothing else: what was only planned or said in the room is not given.
   const last: GivenView["last"] = items.filter((item) => item.t_rel_ms <= now).slice(-3).map((item) => ({ id: item.id, t: item.t_rel_ms, line: lineOf(item), source: sourceWord(item.source) }));
   return { rows, last, lines, position: totals.position ? words(totals.position) : null, labs: facts.z5.labs?.t ?? null };

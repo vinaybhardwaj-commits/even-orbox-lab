@@ -6,6 +6,7 @@ import { inputsAt, momentOf, packAsOf } from "./asof";
 import { isAlarmEcho } from "@/lib/vent";
 import { courseOf } from "./record";
 import { entryKey, lineOf, type Intervention, type InterventionGroup } from "./interventions";
+import { isLogged } from "@/lib/anaes-record/model";
 
 // The data of the Handover timeline and of the state at the cursor. Pure functions of the pack: the screen only draws them.
 
@@ -304,10 +305,15 @@ export function filmBars(pack: CasePack): { t_start: number; t_end: number; url:
 
 // ---- jump points -----------------------------------------------------------------------------------------------------
 
-export type Jump = { id: "start" | "induction" | "incision" | "lowest-map" | "case-end" | "handover"; label: string; t: number };
+export type Jump = { id: "start" | "induction" | "airway-in" | "incision" | "lowest-map" | "extubation" | "case-end" | "handover"; label: string; t: number; /** The time comes from the anaesthesia record. */ logged?: boolean };
+
+/** The first logged item of the anaesthesia record that `match` takes. */
+const loggedFirst = (pack: CasePack, match: (item: Intervention) => boolean) => pack.interventions?.find((item) => isLogged(item) && match(item));
 
 /** The first time of an entry of the interventions file, else of an event of the room record whose kind says it. */
 function incisionAt(pack: CasePack): number | null {
+  const logged = loggedFirst(pack, (item) => item.group === "surgical" && entryKey(item.entry) === "incision");
+  if (logged) return logged.t_rel_ms;
   const entered = pack.interventions?.find((item) => item.group === "surgical" && entryKey(item.entry) === "incision");
   if (entered) return entered.t_rel_ms;
   return pack.events.find((event) => event.kind === "incision/exposure")?.t_start ?? null;
@@ -315,6 +321,8 @@ function incisionAt(pack: CasePack): number | null {
 
 /** The end of the phase "Before induction", else the start of the phase that names induction. */
 function inductionAt(pack: CasePack): number | null {
+  const logged = loggedFirst(pack, (item) => item.group === "event" && entryKey(item.entry) === "induction");
+  if (logged) return logged.t_rel_ms;
   const given = pack.interventions?.find((item) => item.group === "airway" && entryKey(item.entry) === "intubation") ?? pack.interventions?.find((item) => item.group === "drug" && entryKey(item.entry) === "induction agent");
   if (given) return given.t_rel_ms;
   const before = pack.phases.find((phase) => /^before induction/i.test(phase.label));
@@ -347,8 +355,14 @@ export function jumpsOf(pack: CasePack, domain: Domain): Jump[] {
     { id: "case-end", label: "Case end", t: domain.left },
     domain.latest - domain.left >= 60000 ? { id: "handover", label: "Handover", t: domain.latest } : null,
   ];
+  // A logged Induction or Incision sets the time of its chip (the title says so). A logged Airway in and a logged Extubation add chips, and the chips then keep the order of their times.
+  const airwayIn = loggedFirst(pack, (item) => item.group === "airway" && ["intubation", "lma in", "oxygen by mask"].includes(entryKey(item.entry)));
+  const extubation = loggedFirst(pack, (item) => item.group === "airway" && ["extubation", "lma out"].includes(entryKey(item.entry)));
+  const marked = all.map((jump) => (jump && ((jump.id === "induction" && loggedFirst(pack, (item) => item.group === "event" && entryKey(item.entry) === "induction")) || (jump.id === "incision" && loggedFirst(pack, (item) => item.group === "surgical" && entryKey(item.entry) === "incision"))) ? { ...jump, logged: true } : jump));
+  const added: (Jump | null)[] = [airwayIn ? { id: "airway-in", label: "Airway in", t: airwayIn.t_rel_ms, logged: true } : null, extubation ? { id: "extubation", label: "Extubation", t: extubation.t_rel_ms, logged: true } : null];
+  const ordered = added.some(Boolean) ? [...marked, ...added].filter((jump): jump is Jump => Boolean(jump)).sort((a, b) => a.t - b.t) : marked;
   const kept: Jump[] = [];
-  for (const jump of all) {
+  for (const jump of ordered) {
     if (!jump || jump.t < domain.from - 1 || jump.t > domain.latest + 1) continue;
     if (kept.some((other) => other.id !== "lowest-map" && jump.id !== "lowest-map" && Math.abs(other.t - jump.t) < 60000)) continue;
     kept.push(jump);
