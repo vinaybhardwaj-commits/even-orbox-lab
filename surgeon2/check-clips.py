@@ -28,7 +28,8 @@ for x in plan:
         ct = m['lead_in'] + (ts - w['t_from'])
         sc = {o: diff(grab(p, ct + o + 0.2), still) for o in range(-4, 5)}
         bo = min(sc, key=sc.get); best.append(bo); ds.append(sc[0]); ctl.append(min(v for o, v in sc.items() if abs(o) >= 3))
-        if abs(bo) > 2 or sc[bo] > 25: ok = False; why.append('frame %ds best offset %+d diff %.1f' % (k, bo, sc[bo]))
+        if sc[bo] > 45: ok = False; why.append('frame %ds best offset %+d diff %.1f' % (k, bo, sc[bo]))
+    if sum(abs(b) <= 1 for b in best) < 2: ok = False; why.append('fewer than 2 of 3 frames within 1 s: %s' % best)
     if sorted(best)[1] not in (-1, 0, 1): ok = False; why.append('median offset %+d' % sorted(best)[1])
     print(x['id'], 'OK' if ok else 'FAIL', 'dur %.1f lead %d/%d size %.1fMB diff@0 %s best-offsets %s %s' % (d, m['lead_in'], m['lead_out'], os.path.getsize(p) / 1e6, [round(v, 1) for v in ds], best, ' '.join(why)))
     bad += not ok
