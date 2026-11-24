@@ -24,6 +24,9 @@ import { beforeOf, detectedMonitors, plannedOf } from "@/lib/anaes-record/plan";
 import { useAnaesRecord } from "./record/use-record";
 import { RecordDock, RecordPhonePanel } from "./record/record-layer";
 import type { RecCtx } from "./record/ui";
+import { proposeTimes, proposeTotals, recordPlan } from "@/lib/anaes-record/close";
+
+type RecordPlanView = ReturnType<typeof recordPlan>;
 
 /**
  * Handover surface: ONE time cursor. A patient bar, the warning lines that fire at the cursor, the timeline of the whole case with the cursor on it,
@@ -250,7 +253,20 @@ function HandoverInner({ pack, basePack, api, recordOn, onRecord, wide, now, onS
   const before = useMemo(() => beforeOf(basePack), [basePack]);
   const monitorsHeld = useMemo(() => detectedMonitors(basePack), [basePack]);
   const [dockH, setDockH] = useState(0);
-  const recCtx: RecCtx = { caseId, t0: pack.manifest.clock.t0, cursor, clock, api, record: api.record, facts, given, detected: monitorsHeld.names, etco2Detected: monitorsHeld.etco2, planned, before, touch: !wide, domain: { from: domain.from, to: domain.to, left: domain.left } };
+  // The close-out reads the page at the end of the case: the facts and the Given and lost view there (worked out only while Record is on).
+  const closeView = useMemo(() => {
+    if (!recordOn) return null;
+    const end = handoverFacts(pack, domain.left, { saved: savedNote, cvp: cvpAt !== null, cvpAt, extras, draft: showDraft });
+    const baseJumps = jumpsOf(basePack, domain);
+    return {
+      given: givenAt(pack, end, domain.left, { saved: savedNote, cvp: cvpAt !== null, recordLines }),
+      times: proposeTimes(pack.interventions ?? [], { induction: baseJumps.find((item) => item.id === "induction")?.t ?? null, incision: baseJumps.find((item) => item.id === "incision")?.t ?? null, ventilatorOff: end.z3?.off?.since ?? null, caseEnd: domain.left }),
+    };
+  }, [recordOn, pack, basePack, domain, savedNote, cvpAt, extras, showDraft, recordLines]);
+  const proposals = useMemo(() => (closeView ? { times: closeView.times, totals: proposeTotals(closeView.given) } : { times: { anaes_start: null, anaes_end: null, surgery_start: null, surgery_end: null }, totals: { crystalloid: { value: null, text: "", source: "" }, blood: { value: null, text: "", source: "" }, urine: { value: null, text: "", source: "" }, loss: { value: null, text: "", source: "" } } }), [closeView]);
+  const heard = useMemo(() => basePack.events.filter((event) => event.kind === "drugs/fluids" || event.kind === "haemostasis/blood loss").map((event) => ({ id: event.id, t: event.t_start, kind: event.kind as "drugs/fluids" | "haemostasis/blood loss", text: event.label })), [basePack.events]);
+  const plan = useMemo(() => recordPlan(api.record), [api.record]);
+  const recCtx: RecCtx = { caseId, t0: pack.manifest.clock.t0, cursor, clock, api, record: api.record, facts, given, detected: monitorsHeld.names, etco2Detected: monitorsHeld.etco2, planned, before, touch: !wide, domain: { from: domain.from, to: domain.to, left: domain.left }, proposals, heard };
   if (recordOn && !wide) {
     const value = (key: "hr" | "spo2" | "etco2") => {
       const fresh = monitor[key];
@@ -320,7 +336,7 @@ function HandoverInner({ pack, basePack, api, recordOn, onRecord, wide, now, onS
           <Summary facts={facts} given={given} clock={clock} mapNow={(() => { const m = monitorAt(samples, at); return m.map ?? m.cuff?.map ?? null; })()} date={opDate} />
           <div className="grid grid-cols-12 gap-1.5">
             <Before facts={facts} />
-            <Plan facts={facts} ordersInWard={showWard} lines={lines} closed={closed} draftLine={draftLine} onDraft={setDraftLine} onAdd={(value) => { setLines((held) => [...held, value]); setDraftLine(""); }} ended={ended} />
+            <Plan facts={facts} ordersInWard={showWard} lines={lines} closed={closed} draftLine={draftLine} onDraft={setDraftLine} onAdd={(value) => { setLines((held) => [...held, value]); setDraftLine(""); }} ended={ended} recordPlan={plan} />
           </div>
           {facts.course.length > 0 && <CourseZone facts={facts} onSeek={setCursor} />}
         </div>
@@ -496,7 +512,7 @@ function Before({ facts }: { facts: HandoverFacts }) {
 }
 
 /** Plan and open items, then the risk scores of the case end. */
-function Plan({ facts, ordersInWard, lines, closed, draftLine, onDraft, onAdd, ended }: { facts: HandoverFacts; ordersInWard: boolean; lines: string[]; closed: boolean; draftLine: string; onDraft: (value: string) => void; onAdd: (value: string) => void; ended: boolean }) {
+function Plan({ facts, ordersInWard, lines, closed, draftLine, onDraft, onAdd, ended, recordPlan }: { recordPlan: RecordPlanView; facts: HandoverFacts; ordersInWard: boolean; lines: string[]; closed: boolean; draftLine: string; onDraft: (value: string) => void; onAdd: (value: string) => void; ended: boolean }) {
   const { z8, z7 } = facts;
   const scores = z7.scores && { ...z7.scores, icu: z7.scores.icu && /\d/.test(z7.scores.icu) ? z7.scores.icu : null };
   const hasScores = Boolean(scores && (scores.sas || scores.sasa || scores.msas || scores.icu || scores.aged || scores.planned || scores.after || scores.band));
@@ -512,6 +528,13 @@ function Plan({ facts, ordersInWard, lines, closed, draftLine, onDraft, onAdd, e
               {set.lines.map((line, i) => <p key={`${i}-${line}`} className="whitespace-pre-line break-words">{line}</p>)}
             </div>
           ))}
+          {recordPlan.orders && (
+            <div data-item data-orders data-order-source="Anaesthesia record" className="mt-0.5 border-t border-zinc-100 pt-0.5 first:mt-0">
+              <p className="font-semibold">{recordPlan.orders.title}</p>
+              {recordPlan.orders.lines.map((line, i) => <p key={`${i}-${line}`} className="whitespace-pre-line break-words">{line}</p>)}
+            </div>
+          )}
+          {recordPlan.score && <p data-item data-row="recovery-score" className="mt-0.5 break-words font-medium">{recordPlan.score}</p>}
           {lines.map((line, i) => <p key={`${line}-${i}`} data-item data-own-line className="break-words font-medium">{line}</p>)}
           {!closed && (
             <form data-item className="mt-1 flex gap-1" onSubmit={(event) => { event.preventDefault(); const value = draftLine.trim(); if (value) onAdd(value); }}>

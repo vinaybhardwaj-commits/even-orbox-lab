@@ -5,6 +5,7 @@ import type { AnaesRecord } from "@/lib/anaes-record/model";
 import type { RecordApi } from "./use-record";
 import type { HandoverFacts } from "@/lib/handover/facts";
 import type { GivenView } from "@/lib/handover/given";
+import type { TimeKey, TimeProposal, TotalKey, TotalProposal } from "@/lib/anaes-record/close";
 
 /** What the record panels need from the Handover surface. */
 export type RecCtx = {
@@ -26,6 +27,10 @@ export type RecCtx = {
   before: Record<string, string>;
   touch: boolean;
   domain: { from: number; to: number; left: number };
+  /** The close-out proposals: the four times and the four totals as the page states them at the end of the case. */
+  proposals: { times: Record<TimeKey, TimeProposal>; totals: Record<TotalKey, TotalProposal> };
+  /** The pack's events of kind drugs/fluids and haemostasis/blood loss, for "Heard in the room". */
+  heard: { id: string; t: number; kind: "drugs/fluids" | "haemostasis/blood loss"; text: string }[];
 };
 
 export function Btn({ children, onClick, active = false, disabled = false, touch = false, tone = "plain", title, id, type = "button" }: { children: ReactNode; onClick?: () => void; active?: boolean; disabled?: boolean; touch?: boolean; tone?: "plain" | "go" | "warn" | "quiet"; title?: string; id?: string; type?: "button" | "submit" }) {
@@ -56,3 +61,9 @@ export const inputClass = (touch: boolean) => `min-w-0 rounded-sm border border-
 
 /** A one-line note under a form: the refusal or the saved line. */
 export const Say = ({ children, tone = "plain", id }: { children: ReactNode; tone?: "plain" | "bad"; id?: string }) => <p data-rec-say={id} role={tone === "bad" ? "alert" : "status"} className={`text-[12px] font-semibold leading-snug ${tone === "bad" ? "text-rose-800" : "text-zinc-800"}`}>{children}</p>;
+
+/** A real-world time (the signature) as the clock of this device, "15:57"; the case clock of the page does not apply to it. */
+export function localClock(iso: string): string {
+  const at = new Date(iso);
+  return Number.isFinite(at.getTime()) ? `${String(at.getHours()).padStart(2, "0")}:${String(at.getMinutes()).padStart(2, "0")}` : "";
+}

@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { activeEntries, CARDS, type CardKey } from "@/lib/anaes-record/model";
-import { Btn, type RecCtx } from "./ui";
+import { Btn, localClock, type RecCtx } from "./ui";
 import { DuringTab, EntryList } from "./during-tab";
 import { SetupTab } from "./setup-tab";
 import { CloseoutTab, closeoutProgress } from "./closeout-tab";
@@ -13,8 +13,7 @@ export type TabKey = "setup" | "during" | "closeout";
 export function signLine(ctx: Pick<RecCtx, "record" | "clock" | "t0">): string | null {
   const { record } = ctx;
   if (record.signed) {
-    const at = new Date(record.signed.at);
-    const clock = Number.isFinite(at.getTime()) ? at.toISOString().slice(11, 16) : "";
+    const clock = localClock(record.signed.at);
     return `Anaesthesia record signed by ${record.signed.name}${clock ? `, ${clock}` : ""}`;
   }
   return activeEntries(record).length > 0 || Object.keys(record.setup).length > 0 ? "Anaesthesia record, not signed" : null;

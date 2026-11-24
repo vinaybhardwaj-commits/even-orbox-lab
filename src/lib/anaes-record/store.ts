@@ -67,3 +67,41 @@ export function writeRecord(caseId: string, input: Action): Promise<AnaesRecord>
     return next;
   });
 }
+
+// "My usual": the set of recovery orders a signer stored under their name, kept in one file beside the records (memory when no store is set).
+type Usual = Record<string, { name: string; orders: Record<string, unknown>; saved_at: string }>;
+let usualMemory: Usual = {};
+const usualFile = (root: string) => join(root, "anaes-usual.json");
+const usualKey = (name: string) => name.trim().toLowerCase().replace(/\s+/g, " ").slice(0, 60);
+
+async function loadUsual(): Promise<Usual> {
+  const root = dir();
+  if (!root) return usualMemory;
+  try { return JSON.parse(await readFile(usualFile(root), "utf8")) as Usual; } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return {};
+    throw new RecordError("The stored orders could not be read just now. Try again in a moment.", 503);
+  }
+}
+
+export async function readUsual(name: string): Promise<Record<string, unknown> | null> {
+  const key = usualKey(name);
+  if (!key) return null;
+  return (await loadUsual())[key]?.orders ?? null;
+}
+
+export function writeUsual(name: string, orders: unknown): Promise<void> {
+  return exclusive("usual", async () => {
+    const key = usualKey(name);
+    if (!key) throw new RecordError("Type the name of the anaesthetist first.");
+    if (!orders || typeof orders !== "object" || Array.isArray(orders) || JSON.stringify(orders).length > 8000) throw new RecordError("There are no orders to keep.");
+    const held = await loadUsual();
+    const next: Usual = { ...held, [key]: { name: name.trim().slice(0, 60), orders: orders as Record<string, unknown>, saved_at: new Date().toISOString() } };
+    const root = dir();
+    if (!root) { usualMemory = next; return; }
+    await mkdir(root, { recursive: true });
+    const target = usualFile(root);
+    const tmp = `${target}.${process.pid}.${randomUUID().slice(0, 8)}.tmp`;
+    await writeFile(tmp, JSON.stringify(next, null, 1), "utf8");
+    await rename(tmp, target);
+  });
+}

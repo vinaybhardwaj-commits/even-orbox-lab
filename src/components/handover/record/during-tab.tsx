@@ -1,6 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
+import { heardIds } from "@/lib/anaes-record/close";
 import { activeEntries, airwayTypeOf, isoAt, techniquesOf, type RecEntry } from "@/lib/anaes-record/model";
 import { lineOf } from "@/lib/handover/interventions";
 import { toIntervention } from "@/lib/anaes-record/model";
@@ -39,6 +40,8 @@ export function DuringTab({ ctx, offset, setOffset }: { ctx: RecCtx; offset: num
   const [form, setForm] = useState<Form>(null);
   const [saved, setSaved] = useState<{ id: string; line: string; clock: string } | null>(null);
   const [say, setSay] = useState("");
+  const [dismissed, setDismissed] = useState<string[]>([]);
+  const [heardFrom, setHeardFrom] = useState<string | null>(null);
   const entries = useMemo(() => activeEntries(record), [record]);
   const tray = trayOf(ctx);
   const airwayType = airwayTypeOf(record);
@@ -58,11 +61,12 @@ export function DuringTab({ ctx, offset, setOffset }: { ctx: RecCtx; offset: num
     let first: string | null = null;
     for (const item of list) {
       const before = new Set((record2 ?? record).entries.map((entry) => entry.id));
-      record2 = await api.post({ action: "add", entry: { t: isoAt(ctx.t0, at), ...item } });
+      record2 = await api.post({ action: "add", entry: { t: isoAt(ctx.t0, at), ...item, ...(heardFrom ? { from: heardFrom } : {}) } });
       if (!record2) return;
       const made = record2.entries.find((entry) => !before.has(entry.id));
       if (made && !first) { first = made.id; setSaved({ id: made.id, line: entryLine(made, ctx.t0), clock: atClock }); }
     }
+    setHeardFrom(null);
     setForm(form2);
   };
   const undo = async (id: string) => { await api.post({ action: "void", id }); if (saved?.id === id) setSaved(null); };
@@ -71,6 +75,10 @@ export function DuringTab({ ctx, offset, setOffset }: { ctx: RecCtx; offset: num
 
   const drugEntry = (item: { name: string; dose: number; unit: string; entry?: string }, mode = "bolus", dose: number | undefined = item.dose) => ({ group: "drug", entry: item.entry ?? drugClass(item.name), name: nameWords(item.name), ...(dose !== undefined ? { dose, unit: item.unit } : { }), mode });
   const giveTray = (item: TrayItem, dose = item.dose) => save([drugEntry(item, "bolus", dose), ...(item.also ? [drugEntry(item.also, "bolus")] : [])]);
+
+  // The pack's events of kind drugs/fluids and haemostasis/blood loss within 2 minutes before the entry time.
+  const taken = heardIds(record);
+  const suggestions = ctx.heard.filter((item) => item.t <= at && item.t >= at - 120000 && !dismissed.includes(item.id) && !taken.has(item.id));
 
   const formBox = (title: string, children: React.ReactNode) => (
     <form data-rec-form={title} className="flex flex-wrap items-end gap-1.5 rounded-sm border border-zinc-300 bg-zinc-50 p-1.5" onSubmit={(event) => event.preventDefault()}>
@@ -156,6 +164,8 @@ export function DuringTab({ ctx, offset, setOffset }: { ctx: RecCtx; offset: num
   } else if (form?.kind === "more") {
     const f = form;
     formNode = formBox("More", <>
+      {["anaesthesia_start", "anaesthesia_end", "surgery_start", "surgery_end"].map((entry) => <Btn key={entry} touch={touch} id={`more-${entry}`} onClick={() => void event(entry, "event")}>{nameWords(entry)}</Btn>)}
+      <span className="w-full" />
       {MORE_SURGICAL.map((entry) => <Btn key={entry} touch={touch} onClick={() => void event(entry, "surgical")}>{nameWords(entry)}</Btn>)}
       <span className="w-full" />
       {input(f.site, (v) => setForm({ ...f, site: v }), { label: "Site (for a line)", w: "w-40", mode: "text" })}
@@ -210,6 +220,19 @@ export function DuringTab({ ctx, offset, setOffset }: { ctx: RecCtx; offset: num
         <Btn touch={touch} id="io-loss" onClick={() => setForm({ kind: "loss", entry: "estimated_blood_loss", volume: "" })}>Blood loss</Btn>
         <Btn touch={touch} id="io-note" onClick={() => setForm({ kind: "note", text: "" })}>Note</Btn>
       </Row>
+      {suggestions.length > 0 && (
+        <div data-rec-heard className="flex flex-col gap-0.5 rounded-sm border border-emerald-300 bg-emerald-50 px-1.5 py-1">
+          <span className="font-mono text-[9px] font-bold uppercase tracking-[0.12em] text-emerald-800">Heard in the room (a suggestion, nothing is saved until you save it)</span>
+          {suggestions.map((item) => (
+            <div key={item.id} data-rec-heard-item={item.id} className="flex flex-wrap items-center gap-1.5">
+              <span className="font-mono text-[11px] text-zinc-600">{ctx.clock(item.t)}</span>
+              <span className="min-w-0 flex-1 break-words text-[12px]">{item.text}</span>
+              <Btn touch={touch} id="heard-add" onClick={() => { setForm(formFor(item)); setHeardFrom(`heard:${item.id}`); }}>Add</Btn>
+              <Btn touch={touch} id="heard-dismiss" tone="quiet" onClick={() => setDismissed([...dismissed, item.id])}>Dismiss</Btn>
+            </div>
+          ))}
+        </div>
+      )}
       {formNode}
       {(say || api.error) && <Say tone="bad" id="error">{say || api.error}</Say>}
       {saved && <Say id="saved">Saved: {saved.line} at {saved.clock}. <button type="button" data-rec-btn="undo" onClick={() => void undo(saved.id)} className="font-bold underline">Undo</button></Say>}
@@ -233,4 +256,28 @@ export function EntryList({ ctx, list, onCancel, limit }: { ctx: RecCtx; list: R
       ))}
     </ul>
   );
+}
+
+const WORDS: Record<string, number> = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6 };
+
+/** The entry form a heard line opens, filled in as far as the line says. The anaesthetist checks it and saves it. */
+function formFor(item: RecCtx["heard"][number]): Form {
+  const text = item.text;
+  const amount = /(\d+(?:\.\d+)?)\s*(mg|mcg|g|gram|grams|ml|litres?|liters?|l)\b/i.exec(text);
+  if (item.kind === "haemostasis/blood loss") {
+    const n = amount ? Number(amount[1]) * (/^l/i.test(amount[2]) ? 1000 : 1) : null;
+    return { kind: "loss", entry: "estimated_blood_loss", volume: n !== null ? String(n) : "" };
+  }
+  const lower = text.toLowerCase();
+  const drug = Object.values(DRUG_PRESETS).flat().find((name) => lower.includes(nameWords(name)));
+  if (drug) {
+    const unit = amount && /^(mg|mcg|g)$/i.test(amount[2]) ? amount[2].toLowerCase() : amount && /^gram/i.test(amount[2]) ? "g" : "mg";
+    return { kind: "drug", name: nameWords(drug), dose: amount && !/^(ml|l)/i.test(amount[2]) ? amount[1] : "", unit };
+  }
+  if (/ringer|saline|fluid|crystalloid|colloid/.test(lower)) return { kind: "fluid", entry: "crystalloid", name: "ringer_lactate", volume: amount ? String(Number(amount[1]) * (/^l/i.test(amount[2]) ? 1000 : 1)) : "", status: "completed" };
+  if (/red cells|packed|plasma|platelet|\bbags?\b|\bunits?\b/.test(lower)) {
+    const count = /\b(one|two|three|four|five|six|\d+)\b/.exec(lower);
+    return { kind: "blood", entry: /plasma/.test(lower) ? "plasma" : /platelet/.test(lower) ? "platelets" : "red_cells", units: count ? String(WORDS[count[1]] ?? count[1]) : "1" };
+  }
+  return { kind: "note", text };
 }

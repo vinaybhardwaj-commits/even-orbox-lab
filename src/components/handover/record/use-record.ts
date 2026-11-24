@@ -28,7 +28,7 @@ export type RecordApi = {
   clearError: () => void;
 };
 
-/** Reads the record of the case while `on` is true, again every 4 s (a second browser sees an entry within 5 s), and writes through POST. */
+/** Reads the record of the case while `on` is true, again every 3 s (a second browser sees an entry within 5 s), and writes through POST. */
 export function useAnaesRecord(caseId: string, on: boolean): RecordApi {
   const [state, setState] = useState<{ caseId: string; record: AnaesRecord } | null>(null);
   const [error, setError] = useState("");
@@ -57,7 +57,7 @@ export function useAnaesRecord(caseId: string, on: boolean): RecordApi {
       } catch { /* the next poll tries again */ }
     };
     read();
-    const timer = window.setInterval(() => { if (document.visibilityState !== "hidden") read(); }, 4000);
+    const timer = window.setInterval(() => { if (document.visibilityState !== "hidden") read(); }, 3000);
     return () => { active = false; window.clearInterval(timer); };
   }, [caseId, on, take]);
 

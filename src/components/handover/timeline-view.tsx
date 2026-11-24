@@ -473,7 +473,7 @@ export function TimelineView({ pack, adult = true, etco2Off = false, bloodMarks,
   // Labels of the record's lines in the Phase row. A label that would lie over the one before keeps only its tick; its words are in the hover text.
   const labelled = marks.filter((mark) => inView(mark.t)).sort((a, b) => a.t - b.t).reduce<{ mark: (typeof marks)[number]; left: number; width: number; showLabel: boolean }[]>((out, mark) => {
     const left = x(mark.t);
-    const width = mark.label.length * 5.4 + 8;
+    const width = mark.label.length * 6.4 + 10;
     const edge = out.reduce((far, item) => (item.showLabel ? Math.max(far, item.left + item.width) : far), -99);
     out.push({ mark, left, width, showLabel: left >= edge + 3 && left + width <= plot.w });
     return out;
@@ -597,7 +597,7 @@ export function TimelineView({ pack, adult = true, etco2Off = false, bloodMarks,
               );
             })}
             {labelled.map(({ mark, left, width, showLabel }) => (
-              <button key={mark.id} type="button" data-record-mark={mark.id} data-record-label={showLabel ? mark.label : undefined} title={`${stamp(mark.t)} ${mark.full}. ${sourceWord("log")}`} onPointerDown={(event) => event.stopPropagation()} onClick={() => onCursor(mark.t)} className="absolute inset-y-0 z-[5] overflow-hidden whitespace-nowrap border-l-2 border-sky-300 bg-sky-400 px-1 text-left text-[9px] font-bold leading-[16px] text-zinc-950" style={{ left, width: showLabel ? width : 6, fontSize: 9, lineHeight: "16px" }}>{showLabel ? mark.label : ""}</button>
+              <button key={mark.id} type="button" data-record-mark={mark.id} data-record-label={showLabel ? mark.label : undefined} title={`${stamp(mark.t)} ${mark.full}. ${sourceWord("log")}`} onPointerDown={(event) => event.stopPropagation()} onClick={() => onCursor(mark.t)} className={`absolute inset-y-0 z-[5] overflow-hidden whitespace-nowrap border-l-2 border-sky-300 text-left text-[9px] font-bold leading-[16px] text-zinc-950 ${showLabel ? "bg-sky-400 px-1" : "bg-transparent"}`} style={{ left, width: showLabel ? width : 6, fontSize: 9, lineHeight: "16px" }}>{showLabel ? mark.label : ""}</button>
             ))}
           </div>
           <div style={{ height: AXIS_H }} className="relative shrink-0 overflow-hidden border-b border-zinc-800" data-axis>
