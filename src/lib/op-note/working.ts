@@ -18,7 +18,7 @@ import type { OpLine, OpSection, SurgeonStore } from "./types";
 /** One open proposal of the room, the film or the record for a slot of the sheet (the existing proposal row). */
 export type RoomRow = { id: string; text: string; source: NoteSeedSource; who: string; t_ms: number | null; slot: string };
 /** Two values for one fact, none picked yet: the surgeon picks one before signing. */
-export type PickRow = { slot: string; options: { lineId: string; text: string; source: NoteSeedSource }[] };
+export type PickRow = { slot: string; options: { lineId: string; text: string; source: NoteSeedSource; /** The record's or the PAC's own mark for the figure. */ mark?: "RECORD" | "PAC" }[] };
 export type WorkingSection = OpSection & {
   required: boolean;
   noneAllowed: boolean;
@@ -112,7 +112,7 @@ export function workingNoteFor(
   const pickOf = (key: V2Key): PickRow | undefined => {
     for (const [slot, entry] of open) {
       if (sectionOf(slot) !== key) continue;
-      return { slot, options: entry.options.map(({ line }) => ({ lineId: line.id ?? "", text: line.text, source: line.source })) };
+      return { slot, options: entry.options.map(({ line }) => ({ lineId: line.id ?? "", text: line.text, source: line.source, ...((line as { mark?: "RECORD" | "PAC" }).mark ? { mark: (line as { mark?: "RECORD" | "PAC" }).mark } : {}) })) };
     }
     return undefined;
   };

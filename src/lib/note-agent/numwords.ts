@@ -69,7 +69,7 @@ const NUMBER_START = (word: string | undefined) => word !== undefined && (word i
 const CLOCK_BEFORE = new Set(["past", "quarter", "half"]);
 
 /** Text with its number words read as digits ("blood loss three hundred ml" gives "blood loss 300 ml"). Everything else stays as said. */
-export function wordsToDigits(text: string): string {
+export function wordsToDigits(text: string, options: { pairs?: boolean } = {}): string {
   if (!text || !/[a-z]/i.test(text)) return text;
   const tokens: Token[] = [...text.matchAll(/[A-Za-z]+|\d+(?:\.\d+)?/g)].map((hit) => ({ word: hit[0].toLowerCase(), start: hit.index!, end: hit.index! + hit[0].length }));
   const edits: { start: number; end: number; to: string }[] = [];
@@ -115,13 +115,14 @@ export function wordsToDigits(text: string): string {
         const next = window[used];
         const clock = !useHindi && (next === "past" || (next === "to" && (NUMBER_START(window[used + 1]) || window[used + 1] === "midnight" || window[used + 1] === "noon")) || (before !== undefined && CLOCK_BEFORE.has(before)) || (before === "to" && (CLOCK_BEFORE.has(before2 ?? "") || NUMBER_START(before2) || before2 === "quarter")));
         if (clock) figure = false;
-        // Two numbers side by side ("three fifty", "ten fifteen"): in a blood-loss clause with a millilitre unit after them one figure (three fifty ml = 350, ten fifteen ml = 1015); anywhere else both stay as said.
+        // Two numbers side by side ("three fifty", "ten fifteen"): while a pick is open, or in a blood-loss clause with a millilitre unit after them one figure (three fifty ml = 350, ten fifteen ml = 1015); anywhere else both stay as said.
         if (!useHindi && !clock && NUMBER_START(next)) {
           const second = english(window.slice(used));
           if (second) {
             const lead = text.slice(Math.max(0, text.lastIndexOf(".", tokens[at].start) + 1), tokens[at].start);
             const unitWord = tokens[at + used + second.used]?.word ?? "";
-            if (Number.isInteger(value) && value >= 1 && value <= 19 && second.value >= 10 && second.value <= 99 && /\b(?:blood|ebl|bleeding|loss|khoon)\b/i.test(lead) && /^(?:ml|mls|cc|millilitres?|milliliters?)$/.test(unitWord)) {
+            // While a blood-loss pick is open (`pairs`), a reply of two number words is one figure ("go with two fifty" is 250) with no unit or blood word needed.
+            if (Number.isInteger(value) && value >= 1 && value <= 19 && second.value >= 10 && second.value <= 99 && (options.pairs || (/\b(?:blood|ebl|bleeding|loss|khoon)\b/i.test(lead) && /^(?:ml|mls|cc|millilitres?|milliliters?)$/.test(unitWord)))) {
               made = { value: value * 100 + second.value, used: used + second.used, text: String(value * 100 + second.value) };
               figure = false;
             } else {

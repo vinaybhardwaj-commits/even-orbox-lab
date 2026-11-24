@@ -154,6 +154,9 @@ async function modelUp(fresh = false): Promise<boolean> {
 
 /** Sessions that went to form mode after the model gave no verdict (step 6), and the stalls waited out for the waiting field. Lost on a restart: a restart asks the health test again. */
 const formSessions = new Set<string>();
+/** How long the last 20 sort calls took, in ms (newest last): the hedge (a second identical call) is made only while their median is under 2 s. */
+const sortMs: number[] = [];
+const poolIsFast = (): boolean => { if (!sortMs.length) return true; const sorted = [...sortMs].sort((x, y) => x - y); const mid = sorted.length >> 1; return (sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2) < 2_000; };
 type Side = { slot: string; stalls: number; misses: number };
 const sides = new Map<string, Side>();
 const FORM_LINE = "The model is not answering. Type the note.";
@@ -599,6 +602,7 @@ async function applyOnce(body: RequestBody, sessionId: string, context: Context)
     const left = () => Math.max(0, deadline - Date.now());
     const model = async (system: string, prompt: string): Promise<string | null> => {
       if (!modelRoute() || left() < 1_500) return null;
+      const began = Date.now();
       // One call, and when it has not answered in 2.2 s a second identical call beside it (the slowest few calls of the pool take over 5 s, the usual one about 1 s): the first to answer is used.
       const controllers: AbortController[] = [];
       const once = async (): Promise<string | null> => {
@@ -620,10 +624,13 @@ async function applyOnce(body: RequestBody, sessionId: string, context: Context)
           clearTimeout(hedge);
           resolve(value);
         };
-        const hedge = setTimeout(() => { if (!done && left() >= 1_500) { pending += 1; void once().then(finish); } }, 2_200);
+        // The hedge doubles the pool's load, so it is made only while the pool is fast: the median of the last 20 sort calls under 2 s (no calls yet counts as fast).
+        const hedge = setTimeout(() => { if (!done && left() >= 1_500 && poolIsFast()) { pending += 1; void once().then(finish); } }, 2_200);
         void once().then(finish);
       });
       controllers.forEach((controller) => controller.abort());
+      sortMs.push(Date.now() - began);
+      if (sortMs.length > 20) sortMs.shift();
       return winner;
     };
     const answerFrom = async (question: string, sources: { n: number; text: string }[]) => {

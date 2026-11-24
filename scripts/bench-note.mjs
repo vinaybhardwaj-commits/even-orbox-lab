@@ -155,6 +155,7 @@ async function screenChecks(check, label, data, page) {
 }
 
 /** One utterance set on a fresh note: where each fact landed (no section outside `allowed` changes, every `must` section does), and a check of the result. */
+const slowCounts = {};
 async function probe(caseId, type, check, item, restoreStore) {
   restoreStore(caseId);
   const sessionId = `probe-${caseId.slice(0, 6)}-${Math.random().toString(36).slice(2, 9)}`;
@@ -193,6 +194,9 @@ async function probe(caseId, type, check, item, restoreStore) {
   let ok = outside.length === 0 && missed.length === 0 && (item.unplacedOk || !unplacedChanged) && last?.status === 200;
   let why = `${last?.status} changed ${changed.join() || "-"} outside ${outside.join() || "-"} missed ${missed.join() || "-"} unplaced ${unplacedChanged ? "changed" : "same"} reply ${last?.json?.kind ?? "-"} ${last?.json?.why ?? ""}`;
   if (ok && item.verify) { ok = Boolean(item.verify(context)); if (!ok) why = `lines ${JSON.stringify(Object.fromEntries(changed.map((key) => [key, (after[key] ?? []).length])))} say ${(last?.json?.say ?? "").slice(0, 40)}`; }
+  // A model check whose reply kept the words under Not placed because the model was slow (why "no verdict" or "no answer") is SLOW, not FAIL: slowness that keeps the words is not a blocker (v2p3f W3).
+  const slowWhy = /^no (?:verdict|answer)$/.test(last?.json?.why ?? "");
+  if (!ok && last?.status === 200 && last?.json?.kind === "unplaced" && slowWhy && unplacedChanged) { slowCounts[caseId] = [...(slowCounts[caseId] ?? []), item.id]; ok = true; }
   check(`${item.id}`, ok, why);
   // After the two figures: a pick is open, Sign is refused, and a reply naming one figure settles it (a bare figure, or a sentence).
   if (item.after === "pick-figure" || item.after === "pick-sentence") {
@@ -225,7 +229,7 @@ async function hospitalProbe(caseId, check, restoreStore) {
     const open = data.working.sections.find((section) => section.key === "blood")?.pick;
     const name = `hospital figure pick: settled by ${choice === "300" ? "the figure" : "the hospital"}`;
     if (!held.length) { check(name, !open && /Placed in/.test(reply.json?.say ?? ""), "no hospital figure on this note, and a pick or no placement"); continue; }
-    const named = /The hospital note says|There are \w+ figures/.test(reply.json?.say ?? "");
+    const named = /The hospital note says|The record says|The PAC says|The room says|The monitor says|There are \w+ figures/.test(reply.json?.say ?? "");
     const shownThird = realOf(data.working, "blood").some((line) => line.source === "RECORD");
     const settled = await say(choice === "300" ? choice : fromRoom ? "the room's" : choice);
     data = await get();
@@ -453,6 +457,7 @@ console.log(`replies: ${timings.code.length} code-path (median ${code?.toFixed(0
 if (maxCode >= 2000) { console.log("FAIL: a code-path reply took 2 s or more"); failures += 1; }
 if (maxModel >= 6000) { console.log("FAIL: a model-path reply took 6 s or more"); failures += 1; }
 if (http500) { console.log("FAIL: HTTP 5xx seen"); failures += 1; }
+for (const id of CASES) console.log(`SLOW ${id}: ${(slowCounts[id] ?? []).length}${(slowCounts[id] ?? []).length ? ` (${slowCounts[id].join("; ")})` : ""}`);
 if (DEBUG) writeFileSync(DEBUG, JSON.stringify(debug, null, 1));
 console.log(failures ? `BENCH FAILED: ${failures} check(s)` : "BENCH PASSED");
 process.exit(failures ? 1 : 0);

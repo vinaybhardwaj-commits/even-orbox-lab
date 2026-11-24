@@ -24,6 +24,8 @@ export type NoteLineEx = NoteLine & {
   cites?: string[];
   /** The proposal this sentence was inserted from. */
   from?: string;
+  /** The record's or the PAC's own mark for a figure the case holds, so a pick names the real source (not "the hospital note"). */
+  mark?: "RECORD" | "PAC";
 };
 
 /** A sentence the pack already holds for a slot (or for no slot). */

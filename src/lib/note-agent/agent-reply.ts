@@ -91,6 +91,14 @@ export function sectionAnswer(working: WorkingNote | null, question: string): An
   if (keys.length !== 1) return null;
   const key = keys[0];
   const section = working.sections.find((item) => item.key === key);
+  // An open pick is the answer to a blood-loss question: the figures are named with their sources and the surgeon is asked which is right (W5).
+  if (key === "blood" && section?.pick && section.pick.options.length >= 2) {
+    const seen = new Set<string>();
+    const parts = section.pick.options.flatMap((option) => { const figure = parseEblMl(option.text) === null ? option.text : pickFigure({ text: option.text, value: `${parseEblMl(option.text)} mL`, source: option.source === "surgeon" ? "surgeon" : undefined }); const name = option.source === "surgeon" ? "surgeon" : option.mark === "RECORD" ? "record" : option.mark === "PAC" ? "PAC" : option.source === "heard" ? "room" : option.source === "monitor" ? "monitor" : option.source === "film" ? "film" : "hospital note"; const part = `${figure} (${name})`; if (seen.has(part)) return []; seen.add(part); return [part]; });
+    const count = ["zero", "one", "two", "three", "four", "five", "six"][parts.length] ?? String(parts.length);
+    const say = `${count.replace(/^./, (c) => c.toUpperCase())} figures are open: ${parts.length > 1 ? `${parts.slice(0, -1).join(", ")} and ${parts.at(-1)}` : parts[0]}. Which is right?`;
+    return { say, answer: { text: say, cites: [titleOf(key)] } };
+  }
   let lines = section?.lines.filter((line) => !line.notRecorded) ?? [];
   if (!section || !lines.length) return null;
   if (key === "team") {
@@ -123,13 +131,18 @@ async function answer(deps: Deps, working: WorkingNote | null, question: string)
   return { say: "I could not answer that just now.", failed: true };
 }
 
+/** Who a figure of a pick comes from, in the words of the line's real source (a record figure is "the record", not "the hospital note"). */
+const sourceName = (line: { source?: string; mark?: string }): string =>
+  line.source === "surgeon" ? "the surgeon" : line.mark === "RECORD" ? "the record" : line.mark === "PAC" ? "the PAC" : line.source === "heard" ? "the room" : line.source === "monitor" ? "the monitor" : line.source === "film" ? "the film" : "the hospital note";
+const sourceSays = (line: { source?: string; mark?: string }): string => { const name = sourceName(line); return `${name.replace(/^./, (c) => c.toUpperCase())} says`; };
+
 /** Figures wait for a pick: the agent lists every one once and asks which is right. */
 export function pickWords(state: NoteAgentState): string | null {
   const open = unresolvedConflicts(state).find((entry) => entry.slot === "blood_loss");
   if (!open) return null;
   const figures = readOrder(open.options).map((option) => pickFigure(option.line));
-  const hospital = open.options.find((option) => option.line.source === "ot_note");
-  if (hospital && open.options.length === 2) return `The hospital note says ${pickFigure(hospital.line)}. Which is right?`;
+  const other = open.options.find((option) => option.line.source !== "surgeon");
+  if (other && open.options.length === 2) return `${sourceSays(other.line)} ${pickFigure(other.line)}. Which is right?`;
   const count = ["zero", "one", "two", "three", "four", "five", "six"][figures.length] ?? String(figures.length);
   const list = figures.length > 1 ? `${figures.slice(0, -1).join(", ")} and ${figures.at(-1)}` : figures[0];
   return `There are ${count} figures: ${list}. Which is right?`;
@@ -139,7 +152,7 @@ export async function agentReply(deps: Deps): Promise<Result> {
   const { sheet } = deps;
   // Numbers said in words are read as digits before anything else looks at the utterance (Y1); Not placed keeps the surgeon's own words.
   const raw = deps.text;
-  const text = wordsToDigits(raw);
+  const text = wordsToDigits(raw, { pairs: unresolvedConflicts(deps.state).length > 0 });
   const base = deps.state;
   let state = base;
   let extra = deps.extra;
@@ -280,13 +293,14 @@ export async function agentReply(deps: Deps): Promise<Result> {
   let say: string | null = null;
   let answered: { text: string; cites: string[] } | undefined;
   let tooBig = false;
+  let noUnit = false;
   if (kind === "dictation") {
     // A blood figure the case holds that the store does not (the hospital OT note's, the room's) is another source for a figure dictated now (Y4).
     let caseFigure: CaseFigure | null = null;
     if (facts.some((fact) => fact.section === "blood")) {
       const held = (await deps.working(state))?.sections.find((section) => section.key === "blood")?.lines.find((line) => line.origin === "case" && !line.notRecorded && /blood loss|ebl/i.test(line.text) && parseEblMl(line.text) !== null);
       const ml = held ? parseEblMl(held.text) : null;
-      if (held && ml !== null) caseFigure = { text: `${held.text.replace(/[.\s]+$/, "")}.`, ml, source: held.source === "HEARD" ? "heard" : held.source === "MONITOR" ? "monitor" : "ot_note" };
+      if (held && ml !== null) caseFigure = { text: `${held.text.replace(/[.\s]+$/, "")}.`, ml, source: held.source === "HEARD" ? "heard" : held.source === "MONITOR" ? "monitor" : "ot_note", ...(held.source === "RECORD" || held.source === "PAC" ? { mark: held.source } : {}) };
     }
     const placed = placeFacts(sheet, state, facts, text, recent, caseFigure, asked === "blood" || pickWords(state) !== null);
     state = placed.state;
@@ -295,9 +309,18 @@ export async function agentReply(deps: Deps): Promise<Result> {
     const left = [...rejected, ...placed.skipped.map((fact) => fact.text)];
     if (left.length) { kept = clausesFor(text, left); state = keepUnplaced(state, kept); }
     tooBig = Boolean(placed.tooBig);
+    noUnit = Boolean(placed.noUnit);
     if (!sections.length) kind = "other";
     else {
-      say = `Placed in ${sections.map(titleOf).join(", ")}.${left.length ? " The rest is kept under Not placed." : ""}${tooBig ? " Please say the blood loss again." : ""}`;
+      // What the reply says follows what happened: a new line is "Placed", a replace is named, a switched figure says so, and a line the note already held is not "placed" again (W1, W2).
+      const clip = (value: string) => { const text = value.replace(/[\s.]+$/, ""); return text.length > 70 ? `${text.slice(0, 67)}...` : text; };
+      const parts = [
+        placed.added.length ? `Placed in ${placed.added.map(titleOf).join(", ")}.` : "",
+        ...placed.replaced.map((item) => `Replaced '${clip(item.old)}' with '${clip(item.now)}' in ${titleOf(item.section)}.`),
+        placed.switched ? `Changed blood loss to ${placed.switched.to} (was ${placed.switched.from}).` : "",
+        placed.settled && !placed.switched ? `Using ${placed.settled}.` : "",
+      ].filter(Boolean);
+      say = `${parts.length ? parts.join(" ") : `${sections.map(titleOf).join(", ")}: the note already holds that.`}${left.length ? " The rest is kept under Not placed." : ""}${tooBig ? " Please say the blood loss again." : ""}${noUnit ? " Please say the blood loss with its unit." : ""}`;
       // A question inside the dictation is answered in the same reply; when it cannot be, its words are kept under Not placed.
       if (question) {
         const verdict = await answer(deps, await deps.working(state), question);
@@ -310,8 +333,8 @@ export async function agentReply(deps: Deps): Promise<Result> {
   }
   if (kind === "other") {
     // Words kept whole: when the dictation was sorted and all of it went to Not placed already (a figure too big), they are not kept twice.
-    if (!tooBig) state = keepUnplaced(state, raw);
-    say = tooBig ? "Kept under Not placed. Please say the blood loss again." : why === "no verdict" && deps.modelOn !== false ? "The assistant is slow. Kept under Not placed." : "Kept under Not placed.";
+    if (!tooBig && !noUnit) state = keepUnplaced(state, raw);
+    say = tooBig ? "Kept under Not placed. Please say the blood loss again." : noUnit ? "Kept under Not placed. Please say the blood loss with its unit." : why === "no verdict" && deps.modelOn !== false ? "The assistant is slow. Kept under Not placed." : "Kept under Not placed.";
   }
 
   const entry = diffUndo(base, state);

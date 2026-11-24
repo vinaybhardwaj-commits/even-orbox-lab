@@ -281,6 +281,30 @@ export function isCorrection(utterance: string, held = ""): boolean {
   return Boolean(comma && holds(comma[1]));
 }
 
+/** Words that make a statement an addition, never a correction ("also a second drain", "one more thing"). */
+const ADDITION = /\b(?:also|another|a second|second|one more|additionally|in addition|as well)\b/i;
+/** A clause that is only a correction word ("Actually", "Sorry", "no wait"): it applies to the clause after it. */
+const LONE_LEAD = /^(?:(?:so|okay|ok)\s+)?(?:actually|correction|sorry|no wait|i meant|make that)$/i;
+
+/**
+ * Whether the correction in an utterance is about this fact (v2p3f W1). Only the clauses that carry the fact's own words count: a correction word at the start of one of them (or alone just before them),
+ * or "<new>, not <old>" / "not <old> but <new>" in them or beside them. A clause that says also, another, a second, one more, additionally, in addition or as well is an addition, never a correction.
+ * Other facts of the same utterance are not touched by it.
+ */
+export function correctionFor(utterance: string, factText: string, held = ""): boolean {
+  const clauses = utterance.split(/,\s+|[;!?]+\s*|\.(?:\s+|$)/).map((part) => part.trim()).filter(Boolean);
+  const wanted = new Set(contentWords(factText));
+  const inFact = clauses.map((clause) => { const words = contentWords(clause.replace(/^(?:(?:so|okay|ok)\s+)?(?:actually|correction|sorry|no wait|i meant|make that)\b/i, "")); return words.length > 0 && words.filter((word) => wanted.has(word)).length * 2 >= words.length; });
+  const first = inFact.indexOf(true);
+  if (first < 0) return isCorrection(utterance, held) && !ADDITION.test(utterance);
+  const last = inFact.lastIndexOf(true);
+  const scope = clauses.slice(first, last + 1);
+  if (first > 0 && (LONE_LEAD.test(clauses[first - 1]) || /^not\b/i.test(clauses[first - 1]))) scope.unshift(clauses[first - 1]);
+  if (last + 1 < clauses.length && /^(?:not|but)\b/i.test(clauses[last + 1])) scope.push(clauses[last + 1]);
+  if (ADDITION.test(scope.join(" "))) return false;
+  return isCorrection(scope.join(", "), held);
+}
+
 /** "Actually 400." and the like: a correction that is a bare figure, with a unit or none. */
 export function bareFigureCorrection(text: string): { n: number; unit: string | null } | null {
   const hit = /^\s*(?:actually|correction|sorry|i meant|make that|no wait)\b[\s,.:;-]*(?:it\s+(?:was|is)\s+|that\s+(?:was|is)\s+|(?:the\s+)?(?:blood\s+loss|figure|ebl)\s+(?:was|is)\s+)?(\d+(?:\.\d+)?)\s*(ml|mls|millilit(?:re|er)s?|cc|l|litres?|liters?)?\s*[.!]?\s*$/i.exec(text);

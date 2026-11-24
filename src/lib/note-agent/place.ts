@@ -2,7 +2,7 @@ import { parseEblMl } from "@/lib/risk";
 import { V2_SECTIONS, type V2Key } from "@/lib/op-note/sections";
 import { layoutDraft, unresolvedConflicts, withIds, type BeatSheet, type NoteAgentState } from "@/lib/note-agent";
 import { relayout, slotForFact, type NoteLineEx } from "./extras";
-import { contentWords, isCorrection, plain, type Fact } from "./sort";
+import { contentWords, correctionFor, isCorrection, plain, type Fact } from "./sort";
 import { wordsToDigits } from "./numwords";
 
 // Placing the facts of one utterance in the note (P3): each fact goes to slotForSection of its section; a "replace" takes out the line it corrects, and everything this session changes is
@@ -51,6 +51,16 @@ export type Placement = {
   skipped: Fact[];
   /** A blood-loss figure above 5000 mL was said: it is never stored silently, the agent asks for it again (Z1). */
   tooBig?: boolean;
+  /** A blood line with no figure was said beside a figure: it is not stored, the agent asks for the figure with its unit (W4). */
+  noUnit?: boolean;
+  /** Sections where a new line was stored (a replace is not one). */
+  added: V2Key[];
+  /** Lines taken out for the line that replaced them (every replace is named in the reply). */
+  replaced: { old: string; now: string; section: V2Key }[];
+  /** A figure said after a pick was settled switched the settled figure to another option (W2), as the figures read out. */
+  switched?: { from: string; to: string };
+  /** The figure an open pick was settled on by a figure in the reply. */
+  settled?: string;
 };
 
 /** The most blood loss, in millilitres, the note takes without asking again. */
@@ -74,7 +84,7 @@ export function lossLine(text: string): string {
 const sameKind = (a: string, b: string) => { const words = new Set(contentWords(a).filter((word) => !/^\d+$/.test(word))); return contentWords(b).some((word) => !/^\d+$/.test(word) && words.has(word)); };
 
 /** A blood figure the case holds that is not in the store (the hospital OT note's, the room's): it takes part in a pick when the surgeon dictates another figure. */
-export type CaseFigure = { text: string; ml: number; source: "ot_note" | "heard" | "monitor" };
+export type CaseFigure = { text: string; ml: number; source: "ot_note" | "heard" | "monitor"; /** The mark the case gives the figure (the record's or the PAC's), so the pick names its real source. */ mark?: "RECORD" | "PAC" };
 
 /**
  * Puts the facts in the note. `utterance` is what the surgeon said. A correction word at the start of a clause (or "not <old>" naming something the section holds) makes the fact replace the line it corrects:
@@ -90,16 +100,21 @@ export function placeFacts(sheet: BeatSheet, start: NoteAgentState, facts: Fact[
   const skipped: Fact[] = [];
   const touched = new Set<string>();
   let tooBig = false;
+  let noUnit = false;
+  const added: V2Key[] = [];
+  const replaced: { old: string; now: string; section: V2Key }[] = [];
+  let switched: { from: string; to: string } | undefined;
+  let settled: string | undefined;
   const sameSection = (section: V2Key) => facts.filter((item) => item.section === section).length;
   for (const fact of facts) {
     // A bare figure ("500.") is a blood-loss figure only as a correction ("Actually 400") or as the answer to the question asked about blood; anywhere else ("Go with 500." with no pick open) it is no fact.
     const bareFigure = fact.section === "blood" && /^\d+(?:\.\d+)?\.?$/.test(wordsToDigits(fact.text).replace(LEAD_CORRECTION, "").trim());
-    if (bareFigure && !allowBare && !isCorrection(utterance)) { skipped.push(fact); continue; }
+    if (bareFigure && !allowBare && !correctionFor(utterance, fact.text)) { skipped.push(fact); continue; }
     const slot = slotForFact(sheet, fact.section, bareFigure ? "Blood loss mL" : fact.text);
     if (!slot) { skipped.push(fact); continue; }
     const def = V2_SECTIONS.find((item) => item.key === fact.section);
     const inSlot = lines.filter((line) => line.slot === slot);
-    const correcting = isCorrection(utterance, inSlot.map((line) => `${line.text} ${line.value ?? ""}`).join(" "));
+    const correcting = correctionFor(utterance, fact.text, inSlot.map((line) => `${line.text} ${line.value ?? ""}`).join(" "));
     // The line a correction replaces.
     const named = fact.corrects ? inSlot.find((line) => line.id === fact.corrects) : undefined;
     const latest = correcting ? [...recent].reverse().map((id) => inSlot.find((line) => line.id === id)).find(Boolean) : undefined;
@@ -112,13 +127,25 @@ export function placeFacts(sheet: BeatSheet, start: NoteAgentState, facts: Fact[
       text = lossLine(text);
     }
     const ml = fact.section === "blood" && slot === "blood_loss" ? parseEblMl(text) : null;
+    // A blood line with no figure is never stored beside a line that has one: the figure is asked for again with its unit (W4).
+    if (fact.section === "blood" && slot === "blood_loss" && ml === null && inSlot.some((line) => figureOf(line) !== null)) { skipped.push(fact); noUnit = true; continue; }
     // A figure above 5000 mL is a slip of the tongue or of the ear: it goes to Not placed and the surgeon is asked to say it again.
     if (ml !== null && ml > MAX_LOSS_ML) { skipped.push(fact); tooBig = true; continue; }
     // A line the note already holds is shown again; when it is one of the open pick's options it settles the pick.
     const held = (line: NoteLineEx) => {
       const open = unresolvedConflicts(state).find((entry) => entry.slot === slot);
       const option = open?.options.find((entry) => entry.line.id === line.id);
-      if (option) { state = rebuild(sheet, { ...state, picks: { ...state.picks, [slot]: option.index } }, lines, { nextLineId: counter }, touched); lines = [...(state.lines as NoteLineEx[])]; }
+      if (option) { state = rebuild(sheet, { ...state, picks: { ...state.picks, [slot]: option.index } }, lines, { nextLineId: counter }, touched); lines = [...(state.lines as NoteLineEx[])]; settled = pickFigure(line); }
+      // A pick already settled: a figure the surgeon says again that equals another option switches the note's figure to it (W2).
+      else if (!open && slot === "blood_loss" && figureOf(line) !== null && state.picks[slot] !== undefined) {
+        const current = lines[state.picks[slot]];
+        const to = lines.findIndex((entry) => entry.id === line.id);
+        if (current && current.id !== line.id && to >= 0 && figureOf(current) !== figureOf(line)) {
+          switched = { from: pickFigure(current), to: pickFigure(line) };
+          state = rebuild(sheet, { ...state, picks: { ...state.picks, [slot]: to } }, lines, { nextLineId: counter }, touched);
+          lines = [...(state.lines as NoteLineEx[])];
+        }
+      }
       ids.push(line.id as string);
       sections.push(fact.section);
     };
@@ -134,7 +161,7 @@ export function placeFacts(sheet: BeatSheet, start: NoteAgentState, facts: Fact[
       if (correcting) remove = target && figureOf(target) !== null ? [target] : inSlot.filter((line) => figureOf(line) !== null);
       // A figure the case holds (the hospital note, the room) is another source even when the store does not hold it: the first figure that differs opens a pick (Y4).
       else if (caseFigure && caseFigure.ml !== ml && !inSlot.some((line) => figureOf(line) !== null)) {
-        lines.push({ id: `n${counter++}`, slot, text: caseFigure.text, source: caseFigure.source, t_rel_ms: null, value: `${caseFigure.ml} mL` });
+        lines.push({ id: `n${counter++}`, slot, text: caseFigure.text, source: caseFigure.source, t_rel_ms: null, value: `${caseFigure.ml} mL`, ...(caseFigure.mark ? { mark: caseFigure.mark } : {}) });
       }
     } else {
       const none = isNoneLine(text);
@@ -155,7 +182,8 @@ export function placeFacts(sheet: BeatSheet, start: NoteAgentState, facts: Fact[
         if (hit) remove.push(hit);
       }
     }
-    if (remove.length) lines = lines.filter((line) => !remove.includes(line));
+    if (remove.length) { replaced.push({ old: remove[0].text, now: text, section: fact.section }); lines = lines.filter((line) => !remove.includes(line)); }
+    else added.push(fact.section);
     const id = `n${counter++}`;
     lines.push({ id, slot, text, source: "surgeon", t_rel_ms: null, ...(value ? { value } : {}) });
     touched.add(slot);
@@ -166,7 +194,7 @@ export function placeFacts(sheet: BeatSheet, start: NoteAgentState, facts: Fact[
     state = rebuild(sheet, state, lines, { nextLineId: counter }, touched);
     lines = [...(state.lines as NoteLineEx[])];
   }
-  return { state: rebuild(sheet, state, lines, { nextLineId: counter }, touched), ids, sections: [...new Set(sections)], skipped, ...(tooBig ? { tooBig } : {}) };
+  return { state: rebuild(sheet, state, lines, { nextLineId: counter }, touched), ids, sections: [...new Set(sections)], skipped, added: [...new Set(added)], replaced, ...(tooBig ? { tooBig } : {}), ...(noUnit ? { noUnit } : {}), ...(switched ? { switched } : {}), ...(settled ? { settled } : {}) };
 }
 
 /** What changed between two states of the note, as an undo entry; null when no line and no Not placed entry changed. */

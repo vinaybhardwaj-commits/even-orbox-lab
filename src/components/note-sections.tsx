@@ -155,7 +155,7 @@ function PickBlock({ pick, actions }: { pick: PickRow; actions: WorkingActions }
     <div data-reconcile={pick.slot} className="mt-1 grid gap-1.5 @lg:grid-cols-2">
       {pick.options.map((option) => (
         <button key={option.lineId} type="button" data-pick={option.lineId} disabled={actions.busy} onClick={() => actions.onPick(pick.slot, option.lineId)} className="min-h-11 border border-amber-300 bg-amber-50 px-3 py-2 text-left text-xs leading-5 text-amber-950 hover:bg-amber-100 disabled:opacity-60">
-          <span>{option.text}<SourceMark source={option.source} /></span>
+          <span>{option.text}<SourceMark source={option.mark === "RECORD" ? "record" : option.mark === "PAC" ? "pac" : option.source} /></span>
         </button>
       ))}
     </div>
