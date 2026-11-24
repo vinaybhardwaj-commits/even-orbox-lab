@@ -86,7 +86,7 @@ export const MISSING_ASK: Partial<Record<V2Key, string>> = {
 /** The words of a question that name a section the note can answer from its own lines (Y5), in plain form with a space on each side. */
 export const QUESTION_SECTIONS: [RegExp, V2Key][] = [
   [/\s(?:blood loss|ebl|bleeding|blood)\s/, "blood"],
-  [/\s(?:anaesthetists?|anesthetists?|anaesthesia|anesthesia|surgeons?|assistants?)\s/, "team"],
+  [/\s(?:anaesthetists?|anesthetists?|anaesthesia|anesthesia|surgeons?|assistants?|assisted|assisting|assist|operated|operating)\s/, "team"],
   [/\s(?:antibiotics?|prophylaxis)\s/, "prophylaxis"],
   [/\s(?:drains?)\s/, "drains"],
   [/\s(?:implants?)\s/, "implants"],
@@ -97,16 +97,20 @@ export const QUESTION_SECTIONS: [RegExp, V2Key][] = [
   [/\s(?:specimens?)\s/, "specimens"],
 ];
 
-const QUESTION_WORD = /^(?:what|who|whom|whose|which|when|where|why|how|was|were|did|do|does|is|are|has|have|had|can|could|kya|kaun|kaunsa|kaunsi|kitna|kitni|kitne|kab|kahan|kisne|tell me|show me)\b/i;
-/** Without a "?" only these open a question ("Do the counts" or "Is this" may be an order or a remark, and go to the sort). */
-const WH_WORD = /^(?:what|who|whom|whose|which|when|where|why|how|kya|kaun|kaunsa|kaunsi|kitna|kitni|kitne|kab|kahan|kisne|tell me|show me)\b/i;
+/** The people of a question about the team: the role asked and the prefix its line carries in the note. "assisted", "assistant" and "assisting" are all the assistant. */
+export const TEAM_ROLES: [RegExp, RegExp][] = [
+  [/\s(?:surgeons?|operated|operating)\s/, /^\s*(?:operating\s+)?surgeons?\b/i],
+  [/\s(?:assisted|assistants?|assisting|assist)\s/, /^\s*assistants?\b/i],
+  [/\s(?:anaesthetists?|anesthetists?|gave anaesthesia|gave anesthesia|anaesthesia|anesthesia)\s/, /^\s*an(?:a)?esthe(?:tists?|sia)\b/i],
+];
 
-/** True when the whole utterance is one question and no fact: one sentence that ends in "?" (with no comma, or opening with a question word), or opens with a question word, has no figure and no comma. Compound "fact, and question" lines go to the sort. */
+const QUESTION_WORD = /^(?:what|who|whom|whose|which|when|where|why|how|was|were|did|do|does|is|are|has|have|had|can|could|kya|kaun|kaunsa|kaunsi|kitna|kitni|kitne|kab|kahan|kisne|tell me|show me)\b/i;
+
+/** True when the whole utterance is one question and no fact: one sentence that ends in "?" (with no comma, or opening with a question word). Only a line that ends in "?" skips the sort (Z2); every other line is sorted, whatever its first word. */
 export function isQuestionOnly(text: string): boolean {
   const said = text.replace(/\s+/g, " ").trim();
-  if (!said || /[.!?]\s+\S/.test(said.replace(/\?$/, ""))) return false;
-  if (/\?$/.test(said)) return QUESTION_WORD.test(plain(said)) || !/,/.test(said);
-  return WH_WORD.test(plain(said)) && !/[,\d]/.test(said) && said.split(" ").length <= 16;
+  if (!said || !/\?$/.test(said) || /[.!?]\s+\S/.test(said.replace(/\?$/, ""))) return false;
+  return QUESTION_WORD.test(plain(said)) || !/,/.test(said);
 }
 
 /** A bare "none" for a section that allows it ("None.", "No.", "Nil", "Nothing"): the answer to a missing-item question about specimens, implants, drains or complications. */
@@ -140,9 +144,9 @@ export const SORT_SYSTEM = [
 ].join("\n");
 
 /** The prompt of one utterance: the section keys and titles, the lines the note holds per section (text only), the question just asked (if any) and the utterance. */
-export function sortPrompt(utterance: string, lines: Partial<Record<V2Key, { id: string; text: string }[]>>, asked: V2Key | null): string {
+export function sortPrompt(utterance: string, lines: Partial<Record<V2Key, { id: string; text: string }[]>>, asked: V2Key | null, pick: string | null = null): string {
   const sections = DICTATABLE.map((section) => ({ key: section.key, title: section.title, lines: (lines[section.key] ?? []).slice(0, 8).map((line) => ({ id: line.id, text: line.text.slice(0, 200) })) }));
-  return JSON.stringify({ sections, ...(asked ? { asked: { key: asked, title: V2_SECTIONS.find((item) => item.key === asked)?.title } } : {}), utterance });
+  return JSON.stringify({ sections, ...(asked ? { asked: { key: asked, title: V2_SECTIONS.find((item) => item.key === asked)?.title } } : {}), ...(pick ? { open_pick: `The agent has asked the surgeon to choose a blood-loss figure: "${pick}" The reply may also hold other facts for the note; a blood-loss figure is a fact too. When the reply chooses one of the figures ("use 300", "go with 500"), give that choice as its own blood fact whose text is the figure as said, for example "300"; do not leave it out.` } : {}), utterance });
 }
 
 // ---- Checking the model's answer: a fact is made only of the utterance's own words -----------------------------------------

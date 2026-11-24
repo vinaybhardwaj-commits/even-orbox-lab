@@ -599,12 +599,32 @@ async function applyOnce(body: RequestBody, sessionId: string, context: Context)
     const left = () => Math.max(0, deadline - Date.now());
     const model = async (system: string, prompt: string): Promise<string | null> => {
       if (!modelRoute() || left() < 1_500) return null;
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), Math.min(5_300, left()));
-      try {
-        const raw = await askModel(system, prompt, controller.signal, { maxTokens: 1200, caller: "orbox-note-sort" });
-        return raw.trim() ? raw : null;
-      } catch { return null; } finally { clearTimeout(timer); }
+      // One call, and when it has not answered in 2.2 s a second identical call beside it (the slowest few calls of the pool take over 5 s, the usual one about 1 s): the first to answer is used.
+      const controllers: AbortController[] = [];
+      const once = async (): Promise<string | null> => {
+        const controller = new AbortController();
+        controllers.push(controller);
+        const timer = setTimeout(() => controller.abort(), Math.min(5_300, left()));
+        try {
+          const raw = await askModel(system, prompt, controller.signal, { maxTokens: 1200, caller: "orbox-note-sort" });
+          return raw.trim() ? raw : null;
+        } catch { return null; } finally { clearTimeout(timer); }
+      };
+      const winner = await new Promise<string | null>((resolve) => {
+        let pending = 1;
+        let done = false;
+        const finish = (value: string | null) => {
+          if (done) return;
+          if (value === null && (pending -= 1) > 0) return;
+          done = true;
+          clearTimeout(hedge);
+          resolve(value);
+        };
+        const hedge = setTimeout(() => { if (!done && left() >= 1_500) { pending += 1; void once().then(finish); } }, 2_200);
+        void once().then(finish);
+      });
+      controllers.forEach((controller) => controller.abort());
+      return winner;
     };
     const answerFrom = async (question: string, sources: { n: number; text: string }[]) => {
       const room = left();

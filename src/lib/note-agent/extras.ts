@@ -258,6 +258,8 @@ export function buildCandidates(
     const slotObj = slot ? sheet.slots.find((item) => item.id === slot) : null;
     if (!slot || TEAM_SLOTS.has(slot)) return null;
     const fact = factSentence(whole, slotObj);
+    // The sentence that is shown decides: one that ends in "?" is a question, whatever the rest of the line holds (Z10).
+    if (/\?["”')\s]*$/.test(fact.trim())) return null;
     return fact.replace(SPEECH_LEAD, "").trim() && fact.length <= MAX_FACT ? { slot, text: fact } : null;
   };
   const out: Candidate[] = [];

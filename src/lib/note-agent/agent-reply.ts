@@ -4,10 +4,10 @@ import type { WorkingNote } from "@/lib/op-note/working";
 import { V2_SECTIONS, sectionOf, slotForSection, type V2Key } from "@/lib/op-note/sections";
 import type { HistoryAnswer } from "@/lib/case-history/ask";
 import { isAcknowledgement, isFiller, keepUnplaced } from "./extras";
-import { MISSING_ASK, QUESTION_SECTIONS, SORT_SYSTEM, bareFigureCorrection, clausesFor, commandOf, isBareNone, isQuestionOnly, parseSort, plain, sortPrompt, type Command, type Fact } from "./sort";
+import { MISSING_ASK, QUESTION_SECTIONS, SORT_SYSTEM, TEAM_ROLES, bareFigureCorrection, clausesFor, commandOf, isBareNone, isQuestionOnly, parseSort, plain, sortPrompt, type Command, type Fact } from "./sort";
 import { wordsToDigits } from "./numwords";
 import { parseEblMl } from "@/lib/risk";
-import { applyUndo, diffUndo, placeFacts, pushUndo, resolvePick, undoWords, type CaseFigure, type Undo } from "./place";
+import { applyUndo, diffUndo, pickFigure, placeFacts, pushUndo, readOrder, resolvePick, undoWords, type CaseFigure, type PickReply, type Undo } from "./place";
 import { unresolvedConflicts } from "@/lib/note-agent";
 import type { SessionExtra } from "./session";
 
@@ -79,21 +79,28 @@ type Answer = { say: string; answer?: { text: string; cites: string[] }; failed?
 
 const MARK_NAME: Record<string, string> = { "SURGEON": "Surgeon note", "OT NOTE": "Hospital OT note", "HEARD": "Heard in the room", "RECORD": "Record", "PAC": "PAC", "BOOKING": "Booking", "ROOM CLOCK": "Room clock", "MONITOR": "Monitor", "FILM": "Film" };
 
-/** A question that names sections the note holds lines for (blood loss, anaesthetist, drain, ...): answered by code, from those lines with their sources. No model call. Null when it names none, or one of them is empty. */
-function sectionAnswer(working: WorkingNote | null, question: string): Answer | null {
+/**
+ * A question that names exactly one section the note holds lines for (blood loss, drain, antibiotic, ...): answered by code, from that section's lines with their sources. No model call.
+ * A question about the team is answered only when the section holds a line with the role asked (who operated, assisted, was the anaesthetist). A question naming two things, or one
+ * the lines do not answer, goes to the model: null.
+ */
+export function sectionAnswer(working: WorkingNote | null, question: string): Answer | null {
   if (!working) return null;
   const said = ` ${plain(question)} `;
   const keys = [...new Set(QUESTION_SECTIONS.filter(([pattern]) => pattern.test(said)).map(([, key]) => key))];
-  if (!keys.length) return null;
-  const parts: string[] = [];
-  for (const key of keys) {
-    const section = working.sections.find((item) => item.key === key);
-    const lines = section?.lines.filter((line) => !line.notRecorded) ?? [];
-    if (!section || !lines.length) return null;
-    parts.push(`${section.title}: ${lines.map((line) => `${line.text.replace(/[.\s]+$/, "")}${MARK_NAME[line.source] ? ` (${MARK_NAME[line.source]})` : ""}`).join("; ")}.`);
+  if (keys.length !== 1) return null;
+  const key = keys[0];
+  const section = working.sections.find((item) => item.key === key);
+  let lines = section?.lines.filter((line) => !line.notRecorded) ?? [];
+  if (!section || !lines.length) return null;
+  if (key === "team") {
+    const roles = TEAM_ROLES.filter(([ask]) => ask.test(said));
+    if (roles.length !== 1) return null;
+    lines = lines.filter((line) => roles[0][1].test(line.text));
+    if (!lines.length) return null;
   }
-  const say = parts.join(" ");
-  return { say, answer: { text: say, cites: keys.map(titleOf) } };
+  const say = `${section.title}: ${lines.map((line) => `${line.text.replace(/[.\s]+$/, "")}${MARK_NAME[line.source] ? ` (${MARK_NAME[line.source]})` : ""}`).join("; ")}.`;
+  return { say, answer: { text: say, cites: [titleOf(key)] } };
 }
 
 /** A question answered from the note's lines and the case record the note draws on. The "not found" reply is said only when both were searched. */
@@ -103,7 +110,10 @@ async function answer(deps: Deps, working: WorkingNote | null, question: string)
   const lines = (working?.sections ?? []).flatMap((section) => realLines(working!, section.key as V2Key).map((line) => ({ title: section.title, text: `${section.title}: ${line}` })));
   const record = deps.records ? await deps.records().catch(() => []) : [];
   const sources = [...lines.map((line) => line.text), ...record.map((line) => `Record: ${line}`)].map((line, index) => ({ n: index + 1, text: line }));
-  const verdict = sources.length ? await deps.answerFrom(`${question} (Answer from the note's own lines when they hold it; use the lines marked Record only when the note does not.)`, sources) : ({ status: "none" } as HistoryAnswer);
+  const ask = () => deps.answerFrom(`${question} (Answer from the note's own lines when they hold it; use the lines marked Record only when the note does not.)`, sources);
+  // One more try when the first gave no verdict and the reply's time budget still allows it (the route makes no call once under a second is left).
+  let verdict: HistoryAnswer = sources.length ? await ask() : ({ status: "none" } as HistoryAnswer);
+  if (verdict.status !== "answer" && verdict.status !== "none") verdict = await ask();
   if (verdict.status === "answer") {
     const cites = [...new Set(verdict.sources.map((n) => sources[n - 1]?.text.split(":")[0]).filter((item): item is string => Boolean(item)))];
     const say = verdict.answer.replace(/\s*\[\d+(?:\s*,\s*\d+)*\]/g, "").trim();
@@ -117,14 +127,9 @@ async function answer(deps: Deps, working: WorkingNote | null, question: string)
 export function pickWords(state: NoteAgentState): string | null {
   const open = unresolvedConflicts(state).find((entry) => entry.slot === "blood_loss");
   if (!open) return null;
-  // A surgeon line keeps the unit as said ("1.2 litres"); the others read as their value.
-  const figure = (line: { value?: string; text: string; source?: string }) => {
-    const litres = line.source === "surgeon" ? /(\d+(?:\.\d+)?)\s*(?:litres?|liters?|l)\b/i.exec(line.text) : null;
-    return litres ? `${litres[1]} ${Number(litres[1]) === 1 ? "litre" : "litres"}` : line.value ?? line.text;
-  };
-  const figures = [...new Set(open.options.map((option) => figure(option.line)))];
+  const figures = readOrder(open.options).map((option) => pickFigure(option.line));
   const hospital = open.options.find((option) => option.line.source === "ot_note");
-  if (hospital && open.options.length === 2) return `The hospital note says ${figure(hospital.line)}. Which is right?`;
+  if (hospital && open.options.length === 2) return `The hospital note says ${pickFigure(hospital.line)}. Which is right?`;
   const count = ["zero", "one", "two", "three", "four", "five", "six"][figures.length] ?? String(figures.length);
   const list = figures.length > 1 ? `${figures.slice(0, -1).join(", ")} and ${figures.at(-1)}` : figures[0];
   return `There are ${count} figures: ${list}. Which is right?`;
@@ -156,9 +161,9 @@ export async function agentReply(deps: Deps): Promise<Result> {
   }
 
   // A blood-loss pick is open and the reply names one figure ("300", "mine", "the hospital's"): by code, no model.
-  const picked = resolvePick(sheet, state, text);
+  const picked: PickReply | null = resolvePick(sheet, state, text);
   if (picked?.repeat) return { kind: "command", state, extra, say: join("That is not one of the figures.", pickWords(state)), changed: false, write: false };
-  if (picked) return { kind: "command", state: picked.state, extra, say: picked.say, changed: true, write: true };
+  if (picked && !picked.add) return { kind: "command", state: picked.state, extra, say: picked.say, changed: true, write: true };
 
   // b. A command, by code.
   const command = commandOf(text);
@@ -221,7 +226,11 @@ export async function agentReply(deps: Deps): Promise<Result> {
   const recent = placedIds(extra.undo);
   const bare = bareFigureCorrection(text);
   const lastBlood = bare ? (state.lines as NoteLineEx[]).find((line) => line.slot === "blood_loss" && line.id && recent.at(-1) === line.id) : undefined;
-  if (asked && bareNone) {
+  if (picked?.add) {
+    // A new figure while a pick is open: it becomes another option, by code, and the agent asks again with the full list.
+    kind = "dictation";
+    facts = [{ text: picked.add, section: "blood", mode: "add" }];
+  } else if (asked && bareNone) {
     // A bare "none" to "Specimens are not recorded. Was any tissue sent?" is the answer; no model is needed.
     kind = "dictation";
     facts = [{ text: "None.", section: asked, mode: "add" }];
@@ -233,12 +242,15 @@ export async function agentReply(deps: Deps): Promise<Result> {
   } else {
     const working = await deps.working(state);
     // A line that is only a question skips the sort: it is answered at once (from the note's lines when it names a section, else by the model with what is left of the reply's time).
-    if (deps.modelOn !== false && !asked && isQuestionOnly(text)) {
-      return asked_(await answer(deps, working, text));
+    // A question the note's own lines answer needs no model (Z11); any other needs it.
+    if (!asked && isQuestionOnly(text)) {
+      const byCode = sectionAnswer(working, text);
+      if (byCode) return asked_(byCode);
+      if (deps.modelOn !== false) return asked_(await answer(deps, working, text));
     }
     const lines: Partial<Record<V2Key, { id: string; text: string }[]>> = {};
     for (const section of working?.sections ?? []) lines[section.key as V2Key] = idLines(working!, section.key as V2Key);
-    const prompt = sortPrompt(text, lines, asked);
+    const prompt = sortPrompt(text, lines, asked, pickWords(state));
     const raw = await deps.model(SORT_SYSTEM, prompt);
     let sorted = raw ? parseSort(raw, text) : null;
     // The model left a number out of its facts: one more try, told which numbers; the better of the two answers is used (only while the first try left time).
@@ -267,6 +279,7 @@ export async function agentReply(deps: Deps): Promise<Result> {
   let sections: V2Key[] = [];
   let say: string | null = null;
   let answered: { text: string; cites: string[] } | undefined;
+  let tooBig = false;
   if (kind === "dictation") {
     // A blood figure the case holds that the store does not (the hospital OT note's, the room's) is another source for a figure dictated now (Y4).
     let caseFigure: CaseFigure | null = null;
@@ -275,15 +288,16 @@ export async function agentReply(deps: Deps): Promise<Result> {
       const ml = held ? parseEblMl(held.text) : null;
       if (held && ml !== null) caseFigure = { text: `${held.text.replace(/[.\s]+$/, "")}.`, ml, source: held.source === "HEARD" ? "heard" : held.source === "MONITOR" ? "monitor" : "ot_note" };
     }
-    const placed = placeFacts(sheet, state, facts, text, recent, caseFigure, asked === "blood");
+    const placed = placeFacts(sheet, state, facts, text, recent, caseFigure, asked === "blood" || pickWords(state) !== null);
     state = placed.state;
     ids = placed.ids;
     sections = placed.sections;
     const left = [...rejected, ...placed.skipped.map((fact) => fact.text)];
     if (left.length) { kept = clausesFor(text, left); state = keepUnplaced(state, kept); }
+    tooBig = Boolean(placed.tooBig);
     if (!sections.length) kind = "other";
     else {
-      say = `Placed in ${sections.map(titleOf).join(", ")}.${left.length ? " The rest is kept under Not placed." : ""}`;
+      say = `Placed in ${sections.map(titleOf).join(", ")}.${left.length ? " The rest is kept under Not placed." : ""}${tooBig ? " Please say the blood loss again." : ""}`;
       // A question inside the dictation is answered in the same reply; when it cannot be, its words are kept under Not placed.
       if (question) {
         const verdict = await answer(deps, await deps.working(state), question);
@@ -295,8 +309,9 @@ export async function agentReply(deps: Deps): Promise<Result> {
     }
   }
   if (kind === "other") {
-    state = keepUnplaced(state, raw);
-    say = why === "no verdict" && deps.modelOn !== false ? "The assistant is slow. Kept under Not placed." : "Kept under Not placed.";
+    // Words kept whole: when the dictation was sorted and all of it went to Not placed already (a figure too big), they are not kept twice.
+    if (!tooBig) state = keepUnplaced(state, raw);
+    say = tooBig ? "Kept under Not placed. Please say the blood loss again." : why === "no verdict" && deps.modelOn !== false ? "The assistant is slow. Kept under Not placed." : "Kept under Not placed.";
   }
 
   const entry = diffUndo(base, state);
