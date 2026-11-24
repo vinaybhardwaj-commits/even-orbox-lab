@@ -105,6 +105,15 @@ const rows = [
   ["Blood loss two fifty.", "Blood loss 250."],
   ["Blood loss was two fifty and two fifteen French drains.", "Blood loss was 250 and two fifteen French drains."],
   ["EBL two fifty ml, port two ten mm.", "EBL 250 ml, port two ten mm."],
+  // v2p3h: a pair counts as a blood figure only right after the blood-loss words; clock times later in the sentence stay as said.
+  ["Blood loss 300 ml tourniquet released at two forty", "Blood loss 300 ml tourniquet released at two forty"],
+  ["Blood loss was minimal incision closed at ten thirty", "Blood loss was minimal incision closed at ten thirty"],
+  ["EBL 200 ml closure finished at eleven fifteen", "EBL 200 ml closure finished at eleven fifteen"],
+  ["Loss of consciousness at two forty", "Loss of consciousness at two forty"],
+  ["Blood loss nil patient shifted at four thirty", "Blood loss nil patient shifted at four thirty"],
+  ["Blood loss was around two fifty", "Blood loss was around 250"],
+  ["Estimated blood loss about three fifty ml", "Estimated blood loss about 350 ml"],
+  ["Blood loss of two fifty ml tourniquet off at two forty", "Blood loss of 250 ml tourniquet off at two forty"],
 ];
 let bad = 0;
 for (const [input, want, pairs] of rows) { const got = wordsToDigits(input, pairs ? { pairs: true } : {}); if (got !== want) { bad += 1; console.log(`FAIL  ${JSON.stringify(input)}\n   got  ${JSON.stringify(got)}\n   want ${JSON.stringify(want)}`); } }

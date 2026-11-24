@@ -127,8 +127,8 @@ export function wordsToDigits(text: string, options: { pairs?: boolean } = {}): 
           if (second) {
             const lead = text.slice(0, tokens[at].start).split(/[.,;!?]|\s(?:and|aur|then)\s/i).pop() ?? "";
             const unitWord = tokens[at + used + second.used]?.word ?? "";
-            // One figure only (a) in a reply of just the figure and pick filler ("go with two fifty" is 250), or (b) in a clause that names blood loss, when no unit other than ml or litres follows it. Anywhere else both numbers stay as said.
-            const bloodClause = /\b(?:blood|ebl|bleeding|loss|khoon)\b/i.test(lead) && (!UNITS.has(unitWord) || /^(?:ml|mls|cc|millilitres?|milliliters?|litres?|liters?|l)$/.test(unitWord));
+            // One figure only (a) in a reply of just the figure and pick filler ("go with two fifty" is 250), or (b) right after the blood-loss words (with is/was/about/around/of between), when no unit other than ml or litres follows it. Anywhere else both numbers stay as said.
+            const bloodClause = /\b(?:blood|ebl|bleeding|loss|khoon)(?:\s+(?:is|was|of|about|around|approximately|approx|roughly|estimated|nearly|almost))*\s*$/i.test(lead) && (!UNITS.has(unitWord) || /^(?:ml|mls|cc|millilitres?|milliliters?|litres?|liters?|l)$/.test(unitWord));
             if (Number.isInteger(value) && value >= 1 && value <= 19 && second.value >= 10 && second.value <= 99 && (figureReply || bloodClause)) {
               made = { value: value * 100 + second.value, used: used + second.used, text: String(value * 100 + second.value) };
               figure = false;
