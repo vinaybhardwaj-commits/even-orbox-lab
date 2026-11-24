@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useRef, useState } from "react";
 import { activeEntries, CARDS, type CardKey } from "@/lib/anaes-record/model";
 import { Btn, localClock, type RecCtx } from "./ui";
 import { DuringTab, EntryList } from "./during-tab";
@@ -47,26 +47,56 @@ function TabBar({ tabs, tab, setTab, touch }: { tabs: ReturnType<typeof useRecor
   );
 }
 
-/** The entry dock, fixed to the bottom of the Handover surface (width 900 px or more): at most 30 % of the height, with the three tabs. */
-export function RecordDock({ ctx, onHeight }: { ctx: RecCtx; onHeight: (px: number) => void }) {
+export const DOCK_MIN = 20;
+export const DOCK_MAX = 75;
+export const DOCK_DEFAULT = 34;
+export const clampPct = (value: number) => Math.min(DOCK_MAX, Math.max(DOCK_MIN, value));
+
+/**
+ * The entry dock at the bottom of the Handover surface (width 900 px or more). Its height is `pct` of the surface (20 to 75 %); the grip on its top edge moves it
+ * (pointer: mouse, touch, pen; keyboard: arrow up and down move it 5 %; a double click or double tap brings it back to the default).
+ * The tab row stays at the top of the dock; only the body scrolls.
+ */
+export function RecordDock({ ctx, heightPx, pct, onPct, surface }: { ctx: RecCtx; heightPx: number; pct: number; onPct: (value: number) => void; surface: { current: HTMLElement | null } }) {
   const { tab, setTab, tabs, content } = useRecordTabs(ctx);
-  const [node, setNode] = useState<HTMLElement | null>(null);
-  useEffect(() => {
-    if (!node) return;
-    const watch = new ResizeObserver(() => onHeight(node.offsetHeight));
-    watch.observe(node);
-    onHeight(node.offsetHeight);
-    return () => { watch.disconnect(); onHeight(0); };
-  }, [node, onHeight]);
   const sign = signLine(ctx);
   const list = [...activeEntries(ctx.record)].reverse();
+  const dragging = useRef(false);
+  const lastTap = useRef(0);
+  const moved = useRef(false);
+  const at = (clientY: number) => {
+    const rect = surface.current?.getBoundingClientRect();
+    if (rect && rect.height > 0) onPct(clampPct(((rect.bottom - clientY) / rect.height) * 100));
+  };
   return (
-    <aside ref={setNode} data-rec-dock aria-label="Anaesthesia record entry" className="fixed inset-x-0 bottom-0 z-40 flex max-h-[30dvh] min-h-[120px] flex-col border-t-2 border-zinc-900 bg-white text-zinc-900 shadow-[0_-4px_12px_rgba(0,0,0,0.18)]">
-      <div className="flex shrink-0 flex-wrap items-center gap-3 border-b border-zinc-200 px-2 py-1">
+    <aside data-rec-dock aria-label="Anaesthesia record entry" style={{ height: heightPx }} className="absolute inset-x-0 bottom-0 z-40 flex min-h-0 flex-col border-t-2 border-zinc-900 bg-white text-zinc-900 shadow-[0_-4px_12px_rgba(0,0,0,0.18)]">
+      <div
+        role="separator" aria-orientation="horizontal" aria-label="Divider between the page and the record: drag, or use the arrow keys" aria-valuemin={DOCK_MIN} aria-valuemax={DOCK_MAX} aria-valuenow={Math.round(pct)}
+        tabIndex={0} data-rec-grip title="Drag to move. Double click to reset."
+        style={{ touchAction: "none" }}
+        className="group flex h-2 shrink-0 cursor-row-resize items-center justify-center bg-zinc-200 outline-none hover:bg-zinc-300 focus-visible:bg-sky-200 [@media(pointer:coarse)]:h-4"
+        onPointerDown={(event) => { dragging.current = true; moved.current = false; try { event.currentTarget.setPointerCapture(event.pointerId); } catch { /* not held */ } }}
+        onPointerMove={(event) => { if (dragging.current) { moved.current = true; at(event.clientY); } }}
+        onPointerUp={(event) => {
+          dragging.current = false;
+          try { if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId); } catch { /* not held */ }
+          if (!moved.current) { const now = Date.now(); if (now - lastTap.current < 400) { onPct(DOCK_DEFAULT); lastTap.current = 0; } else lastTap.current = now; }
+        }}
+        onPointerCancel={() => { dragging.current = false; }}
+        onDoubleClick={() => onPct(DOCK_DEFAULT)}
+        onKeyDown={(event) => {
+          if (event.key === "ArrowUp") { event.preventDefault(); onPct(clampPct(pct + 5)); }
+          else if (event.key === "ArrowDown") { event.preventDefault(); onPct(clampPct(pct - 5)); }
+          else if (event.key === "Home") { event.preventDefault(); onPct(DOCK_DEFAULT); }
+        }}
+      >
+        <span className="h-[3px] w-14 rounded-full bg-zinc-500 group-hover:bg-zinc-700" />
+      </div>
+      <div className="flex shrink-0 flex-wrap items-center gap-3 border-b border-zinc-200 bg-white px-2 py-1">
         <TabBar tabs={tabs} tab={tab} setTab={setTab} touch={false} />
         {sign && <p data-rec-sign className={`text-[12px] font-semibold ${ctx.record.signed ? "text-emerald-800" : "text-zinc-700"}`}>{sign}</p>}
       </div>
-      <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)_minmax(260px,24rem)] gap-3 overflow-hidden px-2 py-1">
+      <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)_minmax(260px,24rem)] gap-3 overflow-hidden px-2 pb-1 pt-1.5">
         <div className="min-h-0 overflow-y-auto overflow-x-hidden pr-1" data-scroll data-rec-content>{content}</div>
         <div className="min-h-0 overflow-y-auto border-l border-zinc-200 pl-2" data-scroll data-rec-list>
           <p className="mb-0.5 font-mono text-[9px] font-bold uppercase tracking-[0.12em] text-zinc-500">This case, newest first</p>

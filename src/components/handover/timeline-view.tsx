@@ -436,6 +436,8 @@ export type TimelineProps = {
   onFilmBar: (t: number) => void;
   /** The Record switch at the right of the header row. Absent: no switch. */
   recordSwitch?: { on: boolean; onToggle: () => void };
+  /** The timeline takes the height it is given (the sideways flow of the page with Record on); it keeps no minimum height of its own. */
+  fill?: boolean;
 };
 
 /** A lane: its name in the fixed column on the left, its drawing to the right. Both columns take the same height. */
@@ -446,7 +448,7 @@ function PlotLane({ spec }: { spec: LaneSpec }) {
   return <div ref={ref} data-lane={spec.id} className="relative min-h-0 border-t border-zinc-800/80" style={{ flex: `${spec.weight} 1 0`, minHeight: spec.min }}>{box.w > 0 && spec.draw(box)}</div>;
 }
 
-export function TimelineView({ pack, adult = true, etco2Off = false, bloodMarks, samples, domain, jumps, cursor, scale, onScale, onCursor, onJump, playing, onPlay, onFilmBar, recordSwitch }: TimelineProps) {
+export function TimelineView({ pack, adult = true, etco2Off = false, bloodMarks, samples, domain, jumps, cursor, scale, onScale, onCursor, onJump, playing, onPlay, onFilmBar, recordSwitch, fill = false }: TimelineProps) {
   const stamp = useStamp();
   const view: View = scale === "stay" && domain.stay ? domain.stay : { from: domain.from, to: domain.to };
   const [plotRef, plot] = useBox<HTMLDivElement>();
@@ -535,7 +537,7 @@ export function TimelineView({ pack, adult = true, etco2Off = false, bloodMarks,
   return (
     <AxisContext.Provider value={ax}>
     <ReadContext.Provider value={reads}>
-    <section data-zone="timeline" data-scale={scale} className="flex flex-1 basis-0 flex-col overflow-hidden border border-zinc-700 bg-[#0a0c0d] text-zinc-200" style={{ minHeight: `max(45dvh, ${25 + PHASE_H + AXIS_H + lanes.reduce((sum, lane) => sum + lane.min + 1, 0) + 4}px)` }}>
+    <section data-zone="timeline" data-scale={scale} className="flex flex-1 basis-0 flex-col overflow-hidden border border-zinc-700 bg-[#0a0c0d] text-zinc-200" style={{ minHeight: fill ? 0 : `max(45dvh, ${25 + PHASE_H + AXIS_H + lanes.reduce((sum, lane) => sum + lane.min + 1, 0) + 4}px)` }}>
       <div className="flex shrink-0 flex-wrap items-center gap-1.5 border-b border-zinc-800 px-2 py-px" data-timeline-bar>
         <span className="mr-1 font-mono text-[9px] font-bold uppercase tracking-[0.14em] text-zinc-500">Timeline</span>
         {jumps.map((jump) => (

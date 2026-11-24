@@ -22,7 +22,7 @@ import { FilmPanel } from "./film-panel";
 import { airwayLine, joinEntries, lineWords } from "@/lib/anaes-record/model";
 import { beforeOf, detectedMonitors, plannedOf } from "@/lib/anaes-record/plan";
 import { useAnaesRecord } from "./record/use-record";
-import { RecordDock, RecordPhonePanel } from "./record/record-layer";
+import { clampPct, DOCK_DEFAULT, RecordDock, RecordPhonePanel } from "./record/record-layer";
 import type { RecCtx } from "./record/ui";
 import { proposeTimes, proposeTotals, recordPlan } from "@/lib/anaes-record/close";
 
@@ -252,7 +252,48 @@ function HandoverInner({ pack, basePack, api, recordOn, onRecord, wide, now, onS
   const planned = useMemo(() => plannedOf(basePack), [basePack]);
   const before = useMemo(() => beforeOf(basePack), [basePack]);
   const monitorsHeld = useMemo(() => detectedMonitors(basePack), [basePack]);
-  const [dockH, setDockH] = useState(0);
+  // The divider: the dock takes `dockPct` of the surface (kept in this browser). The page above it flows sideways in columns of the height that is left.
+  const stored = useSyncExternalStore(() => () => undefined, () => { try { return window.localStorage.getItem("orbox-dock-pct"); } catch { return null; } }, () => null);
+  const [chosenPct, setChosenPct] = useState<number | null>(null);
+  const dockPct = chosenPct ?? (stored !== null && Number.isFinite(Number(stored)) ? clampPct(Number(stored)) : DOCK_DEFAULT);
+  const setDockPct = (value: number) => { setChosenPct(value); try { window.localStorage.setItem("orbox-dock-pct", String(Math.round(value * 10) / 10)); } catch { /* the page works without it */ } };
+  const flowMode = recordOn && wide;
+  const [rootH, setRootH] = useState(0);
+  const [more, setMore] = useState(false);
+  const [notice, setNotice] = useState("");
+  const flowRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const root = rootRef.current;
+    const flow = flowRef.current;
+    if (!flowMode || !root || !flow) return;
+    const measure = () => { setRootH(root.clientHeight); setMore(flow.scrollLeft + flow.clientWidth < flow.scrollWidth - 4); };
+    measure();
+    const watch = new ResizeObserver(measure);
+    watch.observe(root); watch.observe(flow);
+    for (const child of Array.from(flow.children)) watch.observe(child);
+    flow.addEventListener("scroll", measure, { passive: true });
+    return () => { watch.disconnect(); flow.removeEventListener("scroll", measure); };
+  }, [flowMode, dockPct, scale, columns, facts.course.length]);
+  const dockPx = Math.round((dockPct / 100) * rootH);
+  const flowH = Math.max(120, rootH - dockPx);
+  const colH = Math.max(170, flowH - 12);
+  // An entry that changes a column that is off screen says so for 3 s.
+  const watched = useRef<{ rev: number; given: string; airway: string | null; plan: string } | null>(null);
+  const noticeTimer = useRef(0);
+  useEffect(() => {
+    if (!api.ready) return;
+    const now = { rev: api.record.rev, given: JSON.stringify([given.rows, given.last, given.lines, given.position]), airway: recordAirway, plan: JSON.stringify(recordPlan(api.record)) };
+    const before = watched.current;
+    watched.current = now;
+    const flow = flowRef.current;
+    if (!before || before.rev === now.rev || !flowMode || !flow) return;
+    const out = (name: string) => { const column = flow.querySelector<HTMLElement>(`[data-col="${name}"]`); return Boolean(column) && column!.getBoundingClientRect().left >= flow.getBoundingClientRect().right - 8; };
+    const named = [before.given !== now.given && out("given") ? "Given and lost" : "", before.airway !== now.airway && out("airway") ? "Airway and ventilator" : "", before.plan !== now.plan && out("plan") ? "Plan and open items" : ""].filter(Boolean);
+    if (!named.length) return;
+    window.clearTimeout(noticeTimer.current);
+    window.setTimeout(() => setNotice(`${named.join(", ")} updated`), 0);
+    noticeTimer.current = window.setTimeout(() => setNotice(""), 3000);
+  });
   // The close-out reads the page at the end of the case: the facts and the Given and lost view there (worked out only while Record is on).
   const closeView = useMemo(() => {
     if (!recordOn) return null;
@@ -306,44 +347,87 @@ function HandoverInner({ pack, basePack, api, recordOn, onRecord, wide, now, onS
     );
   }
 
+  const timelineEl = (fill: boolean) => {
+    const timeline = <TimelineView adult={!child} etco2Off={Boolean(facts.z3?.off)} pack={pack} bloodMarks={bloodMarkList} samples={samples} domain={domain} jumps={jumps} cursor={cursor} scale={scale} onScale={changeScale} onCursor={(t) => { setPlaying(false); setCursor(t); }} onJump={jump} playing={playing} onPlay={togglePlay} onFilmBar={(t) => { setPlaying(false); setCursor(t); }} recordSwitch={{ on: recordOn, onToggle: () => onRecord(!recordOn) }} fill={fill} />;
+    // A pack that holds film: the timeline row is split, the timeline left and the film panel right (30 %). A pack with no film has the timeline alone.
+    return holdsFilm ? (
+      <div data-timeline-row className="flex min-h-0 flex-1 basis-0 gap-1">
+        {timeline}
+        {showFilm && <FilmPanel pack={pack} picture={picture} playing={filmPlaying} playable={picture.state === "fresh" || nextClipAfter(pack, cursor) !== null} onPlay={playFilm} onTick={followFilm} onEnd={() => setFilmPlaying(false)} onOpen={onOpenFilm} />}
+      </div>
+    ) : timeline;
+  };
+  const stateColumns = (h: number) => (
+    <>
+      {showMonitor && <MonitorColumn pack={pack} monitor={facts.z3?.off ? { ...monitor, etco2: null } : monitor} old={facts.z3?.off ? { ...oldNumbers, etco2: undefined } : oldNumbers} channels={channels} cursor={cursor} playing={playing} waves={waves} waveChannels={waveChannels} facts={facts} showUnder65={!t3 && !child} notes={notes} maxH={h} />}
+      {showWard && <WardColumn facts={facts} notes={notes} maxH={h} />}
+      {showAirway && <AirwayColumn facts={facts} maxH={h} compact={h < 300} recordLine={recordAirway} />}
+      {showGiven && <GivenColumn given={given} clock={clock} maxH={h} />}
+      {showAround && <AroundColumn around={around} clock={clock} maxH={h} />}
+    </>
+  );
+  const summaryEl = <Summary facts={facts} given={given} clock={clock} mapNow={(() => { const m = monitorAt(samples, at); return m.map ?? m.cuff?.map ?? null; })()} date={opDate} />;
+  const planEl = (part: "both" | "plan" | "scores") => <Plan part={part} facts={facts} ordersInWard={showWard} lines={lines} closed={closed} draftLine={draftLine} onDraft={setDraftLine} onAdd={(value) => { setLines((held) => [...held, value]); setDraftLine(""); }} ended={ended} recordPlan={plan} />;
+
+  if (flowMode) {
+    const col = (name: string, width: number, child: ReactNode) => <div key={name} data-col={name} className="flex h-full shrink-0 flex-col overflow-y-auto overflow-x-hidden" style={{ width }}>{child}</div>;
+    const scoresHeld = Boolean(facts.z7.scores) && ended;
+    return (
+      <ClockContext.Provider value={pack.manifest.clock.t0}>
+        <div ref={rootRef} data-handover data-record-flow data-case={caseId} data-now={Math.round(at)} data-cursor-now={Math.round(cursor)} tabIndex={-1} onKeyDown={onKey} className="relative box-border h-full w-full overflow-hidden bg-zinc-100 text-zinc-900 outline-none">
+          {/* A scrollbar that is always drawn (not the overlay one that hides until it is used): the page runs sideways. */}
+          <style>{"[data-flow]::-webkit-scrollbar{height:12px}[data-flow]::-webkit-scrollbar-track{background:#d4d4d8}[data-flow]::-webkit-scrollbar-thumb{background:#71717a;border-radius:6px;border:2px solid #d4d4d8}"}</style>
+          <div ref={flowRef} data-flow className="flex gap-1 overflow-x-auto overflow-y-hidden p-1" style={{ height: flowH }}>
+            <div data-col="timeline" className="flex h-full shrink-0 flex-col gap-1" style={{ width: "calc(100% - 8px)" }}>
+              <PatientBar pack={pack} facts={facts} />
+              {warning.length > 0 && <WatchStrip lines={warning} />}
+              {timelineEl(true)}
+            </div>
+            {showMonitor && col("monitor", waves ? 560 : 440, <MonitorColumn pack={pack} monitor={facts.z3?.off ? { ...monitor, etco2: null } : monitor} old={facts.z3?.off ? { ...oldNumbers, etco2: undefined } : oldNumbers} channels={channels} cursor={cursor} playing={playing} waves={waves} waveChannels={waveChannels} facts={facts} showUnder65={!t3 && !child} notes={notes} maxH={colH} />)}
+            {showWard && col("ward", 440, <WardColumn facts={facts} notes={notes} maxH={colH} />)}
+            {showAirway && col("airway", 420, <AirwayColumn facts={facts} maxH={colH} compact={colH < 300} recordLine={recordAirway} />)}
+            {showGiven && col("given", 420, <GivenColumn given={given} clock={clock} maxH={colH} />)}
+            {showAround && col("around", 420, <AroundColumn around={around} clock={clock} maxH={colH} />)}
+            {col("summary", 420, summaryEl)}
+            {(facts.z2.asa || facts.z2.diagnosis || facts.z2.plannedOperation || facts.z2.history || facts.z2.plan || facts.z2.baseline || facts.z2.fasting || facts.z2.comorbidities.length + facts.z2.medications.length + facts.z2.allergies.length > 0) && col("before", 460, <Before facts={facts} />)}
+            {col("plan", 420, planEl("plan"))}
+            {scoresHeld && col("scores", 420, planEl("scores"))}
+            {facts.course.length > 0 && col("course", 520, <CourseZone facts={facts} onSeek={setCursor} />)}
+          </div>
+          {(more || notice) && (
+            <button type="button" data-flow-cue aria-label="More to the right: scroll one column" onClick={() => flowRef.current?.scrollBy({ left: 440, behavior: "smooth" })} className="absolute right-0 z-30 flex items-center gap-1.5 bg-gradient-to-l from-zinc-900/90 via-zinc-900/70 to-transparent py-3 pl-10 pr-2 text-right text-white" style={{ top: Math.max(8, flowH / 2 - 28) }}>
+              <span className="text-[11px] font-semibold leading-tight" style={{ fontSize: 11 }}>{notice || "More to the right"}</span>
+              <span aria-hidden className="text-[22px] leading-none" style={{ fontSize: 22 }}>›</span>
+            </button>
+          )}
+          <RecordDock ctx={recCtx} heightPx={dockPx} pct={dockPct} onPct={setDockPct} surface={rootRef} />
+        </div>
+      </ClockContext.Provider>
+    );
+  }
+
   return (
     <ClockContext.Provider value={pack.manifest.clock.t0}>
       <div ref={rootRef} data-handover data-case={caseId} data-now={Math.round(at)} data-cursor-now={Math.round(cursor)} tabIndex={-1} onKeyDown={onKey} className="box-border h-full w-full min-w-[1100px] overflow-y-auto overflow-x-hidden bg-zinc-100 p-1 text-zinc-900 outline-none">
         <div className="flex min-h-full flex-col gap-1" data-fold>
           <PatientBar pack={pack} facts={facts} />
           {warning.length > 0 && <WatchStrip lines={warning} />}
-          {(() => {
-            const timeline = <TimelineView adult={!child} etco2Off={Boolean(facts.z3?.off)} pack={pack} bloodMarks={bloodMarkList} samples={samples} domain={domain} jumps={jumps} cursor={cursor} scale={scale} onScale={changeScale} onCursor={(t) => { setPlaying(false); setCursor(t); }} onJump={jump} playing={playing} onPlay={togglePlay} onFilmBar={(t) => { setPlaying(false); setCursor(t); }} recordSwitch={{ on: recordOn, onToggle: () => onRecord(!recordOn) }} />;
-            // A pack that holds film: the timeline row is split, the timeline left and the film panel right (30 %). A pack with no film has the timeline alone.
-            return holdsFilm ? (
-              <div data-timeline-row className="flex min-h-0 flex-1 basis-0 gap-1">
-                {timeline}
-                {showFilm && <FilmPanel pack={pack} picture={picture} playing={filmPlaying} playable={picture.state === "fresh" || nextClipAfter(pack, cursor) !== null} onPlay={playFilm} onTick={followFilm} onEnd={() => setFilmPlaying(false)} onOpen={onOpenFilm} />}
-              </div>
-            ) : timeline;
-          })()}
+          {timelineEl(false)}
           {columns > 0 && (
             <div data-state-row className="grid shrink-0 gap-1" style={{ gridTemplateColumns: [showMonitor ? `minmax(0, ${waves ? 1.7 : 1.1}fr)` : "", showWard ? "minmax(0, 1.3fr)" : "", showAirway ? `minmax(0, ${maxH < 300 ? 1.3 : 1}fr)` : "", showGiven ? "minmax(0, 1.05fr)" : "", showAround ? "minmax(0, 1fr)" : ""].filter(Boolean).join(" "), alignItems: "start" }}>
-              {showMonitor && <MonitorColumn pack={pack} monitor={facts.z3?.off ? { ...monitor, etco2: null } : monitor} old={facts.z3?.off ? { ...oldNumbers, etco2: undefined } : oldNumbers} channels={channels} cursor={cursor} playing={playing} waves={waves} waveChannels={waveChannels} facts={facts} showUnder65={!t3 && !child} notes={notes} maxH={maxH} />}
-              {showWard && <WardColumn facts={facts} notes={notes} maxH={maxH} />}
-              {showAirway && <AirwayColumn facts={facts} maxH={maxH} compact={maxH < 300} recordLine={recordAirway} />}
-              {showGiven && <GivenColumn given={given} clock={clock} maxH={maxH} />}
-              {showAround && <AroundColumn around={around} clock={clock} maxH={maxH} />}
+              {stateColumns(maxH)}
             </div>
           )}
         </div>
         <div className="mt-1.5 flex flex-col gap-1.5" data-below>
-          <Summary facts={facts} given={given} clock={clock} mapNow={(() => { const m = monitorAt(samples, at); return m.map ?? m.cuff?.map ?? null; })()} date={opDate} />
+          {summaryEl}
           <div className="grid grid-cols-12 gap-1.5">
             <Before facts={facts} />
-            <Plan facts={facts} ordersInWard={showWard} lines={lines} closed={closed} draftLine={draftLine} onDraft={setDraftLine} onAdd={(value) => { setLines((held) => [...held, value]); setDraftLine(""); }} ended={ended} recordPlan={plan} />
+            {planEl("both")}
           </div>
           {facts.course.length > 0 && <CourseZone facts={facts} onSeek={setCursor} />}
         </div>
-        {/* The page scrolls clear of the dock: room as high as the dock after the last block. */}
-        {recordOn && wide && <div aria-hidden data-dock-space style={{ height: dockH + 8 }} />}
       </div>
-      {recordOn && wide && <RecordDock ctx={recCtx} onHeight={setDockH} />}
     </ClockContext.Provider>
   );
 }
@@ -512,13 +596,13 @@ function Before({ facts }: { facts: HandoverFacts }) {
 }
 
 /** Plan and open items, then the risk scores of the case end. */
-function Plan({ facts, ordersInWard, lines, closed, draftLine, onDraft, onAdd, ended, recordPlan }: { recordPlan: RecordPlanView; facts: HandoverFacts; ordersInWard: boolean; lines: string[]; closed: boolean; draftLine: string; onDraft: (value: string) => void; onAdd: (value: string) => void; ended: boolean }) {
+function Plan({ facts, ordersInWard, lines, closed, draftLine, onDraft, onAdd, ended, recordPlan, part = "both" }: { part?: "both" | "plan" | "scores"; recordPlan: RecordPlanView; facts: HandoverFacts; ordersInWard: boolean; lines: string[]; closed: boolean; draftLine: string; onDraft: (value: string) => void; onAdd: (value: string) => void; ended: boolean }) {
   const { z8, z7 } = facts;
   const scores = z7.scores && { ...z7.scores, icu: z7.scores.icu && /\d/.test(z7.scores.icu) ? z7.scores.icu : null };
   const hasScores = Boolean(scores && (scores.sas || scores.sasa || scores.msas || scores.icu || scores.aged || scores.planned || scores.after || scores.band));
   return (
     <div className="col-span-5 flex min-w-0 flex-col gap-1.5">
-      <Block id="Z8" title="Plan and open items" span="">
+      {part !== "scores" && <Block id="Z8" title="Plan and open items" span="">
         <div data-z8>
           {z8.destination && <Row label={z8.destinationLabel} id="destination">{z8.destination}</Row>}
           {z8.pending.length > 0 && <Row label="Pending" id="pending">{z8.pending.join(", ")}</Row>}
@@ -543,8 +627,8 @@ function Plan({ facts, ordersInWard, lines, closed, draftLine, onDraft, onAdd, e
             </form>
           )}
         </div>
-      </Block>
-      {ended && hasScores && scores && (
+      </Block>}
+      {part !== "plan" && ended && hasScores && scores && (
         <Block id="Z7-scores" title="Risk scores at case end" span="">
           <div data-z7-scores>
             {scores.aged && <p data-item data-risk="aged">{scores.aged}</p>}
