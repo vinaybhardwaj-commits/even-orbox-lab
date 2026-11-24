@@ -21,9 +21,9 @@ export const picks = () => new Set(rj(join(R4, "surgeon-picks.json")).map((p) =>
 export const wid = (c, idx) => `${c}-w${String(idx).padStart(4, "0")}`;
 
 // combined list: true steps (S ids) and decoy steps (D ids), shuffled with a fixed seed, shown under neutral ids L01..
-export function listFor(c) {
+export function listFor(c, mode = "mixed") {
   const T = rj(join(R2, "steplists", `${c}.json`)), D = rj(join(R2, "steplists", `decoy-${FAM[c]}.json`));
-  const items = [...T.steps.map((s) => ({ ...s, real: s.id, kind: "true" })), ...D.steps.map((s) => ({ ...s, real: "D" + s.id.slice(1), kind: "decoy" }))];
+  const items = [...(mode === "decoy" ? [] : T.steps.map((s) => ({ ...s, real: s.id, kind: "true" }))), ...D.steps.map((s) => ({ ...s, real: "D" + s.id.slice(1), kind: "decoy" }))];
   return shuffled(items, 20261124 + Number(c.slice(1))).map((s, i) => ({ ...s, lid: "L" + String(i + 1).padStart(2, "0") }));
 }
 export const stepText = (L) => L.map((s) => `${s.lid}. ${s.name}\n   Camera shows: ${s.shows}\n   Can be confused with: ${s.confusable}`).join("\n");
@@ -35,18 +35,22 @@ export const SYSTEM = [
   "If the minute spans two steps, name the one that fills most of it. Give one sentence of evidence: what in the frames shows the step.",
   "Output JSON only: {\"step_id\":\"L<nn>\" or \"none of these\" or \"cannot tell\",\"evidence\":\"one sentence\",\"confidence\":\"high|medium|low\"}",
 ].join("\n");
-export const userText = (c) => `STEP LIST\n${stepText(listFor(c))}\n\nThe 12 frames follow, each preceded by its second within this minute.`;
-export const promptHash = (c) => sha(SYSTEM + "\n" + userText(c) + "\n[12 frames]");
+export const userText = (c, mode = "mixed") => `STEP LIST\n${stepText(listFor(c, mode))}\n\nThe 12 frames follow, each preceded by its second within this minute.`;
+export const promptHash = (c, mode = "mixed") => sha(SYSTEM + "\n" + userText(c, mode) + "\n[12 frames]");
 
 // map a model answer to a row
-export function toRow({ c, w, model, parsed, raw, extra = {} }) {
-  const L = listFor(c), a = String(parsed?.step_id ?? "").trim();
+export function toRow({ c, w, model, parsed, raw, mode = "mixed", extra = {} }) {
+  const L = listFor(c, mode);
+  // bare text answers ("none of these", "cannot tell", "L07") count as answers, not as unparsed
+  const bare = !parsed && raw != null && String(raw).trim().length < 60 ? String(raw).trim().replace(/^["'`\s]+|["'`.\s]+$/g, "") : "";
+  const a = String(parsed?.step_id ?? bare).trim(); if (bare && !parsed) parsed = { step_id: a, evidence: "(bare text answer)" };
   const hit = L.find((s) => s.lid === a.toUpperCase());
   let answer = "cannot", kind = null;
   if (hit) { answer = hit.real; kind = hit.kind; }
   else if (/none/i.test(a)) answer = "none";
   else if (/cannot/i.test(a)) answer = "cannot";
   else if (!parsed) answer = "unparsed";
+  else answer = "cannot";
   return { window: wid(c, w.idx), case: c, idx: w.idx, answer, answer_kind: kind, confidence: parsed?.confidence ?? null, evidence: parsed?.evidence ?? (parsed ? null : String(raw ?? "").slice(0, 300)), model: undefined, ...extra };
 }
 

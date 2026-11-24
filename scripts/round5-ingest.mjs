@@ -35,7 +35,7 @@ if (what === "refs") {
       const sec = {}; let anyNone = false;
       for (const cl of pa) { if (cl.part !== w.part) continue; const ov = Math.min(cl.t_to, w.t_to) - Math.max(cl.t_from, w.t_from); if (ov <= 0) continue; if (/^S\d+$/.test(cl.step_id)) sec[cl.step_id] = (sec[cl.step_id] ?? 0) + ov; else if (cl.step_id === "none") anyNone = true; }
       const best = Object.entries(sec).sort((a, b) => b[1] - a[1])[0];
-      qRows.push({ window: wid(c, w.idx), case: c, idx: w.idx, answer: best ? best[0] : anyNone ? "none" : "cannot", answer_kind: best ? "true" : null, confidence: null, evidence: best ? `round 1 captions overlapping this minute map to ${best[0]} for ${best[1]} s` : "no caption in this minute maps to a step", model: "round 1 Qwen3-VL captions mapped to steps (round 2 pass A, claude-sonnet-5-5, text only)", model_pinned: "qwen.qwen3-vl-235b-a22b + claude-sonnet-5-5", prompt_hash: "see round2/prompts.jsonl" });
+      qRows.push({ window: wid(c, w.idx), case: c, idx: w.idx, answer: best ? best[0] : anyNone ? "none" : "cannot", answer_kind: best ? "true" : null, confidence: null, evidence: best ? `round 1 captions overlapping this minute map to ${best[0]} for ${best[1]} s` : "no caption in this minute maps to a step", model: "round 1 Qwen3-VL captions mapped to steps (round 2 pass A, claude-sonnet-5-5, text only)", model_pinned: "qwen.qwen3-vl-235b-a22b + claude-sonnet-5-5", prompt_hash: "see round2/prompts-passB.jsonl (pass B) and round2 pass A text prompt in notepilot2-passa.mjs" });
     }
     out("gate", c, gRows); out("qwen-captions", c, qRows);
     const named = (r) => r.filter((x) => /^[SD]\d+$/.test(x.answer)).length; console.log(c, "gate named", named(gRows), "qwen named", named(qRows), "of", W.length);
