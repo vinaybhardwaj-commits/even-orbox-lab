@@ -69,7 +69,7 @@ export function givenAt(pack: CasePack, facts: HandoverFacts, now: number, conte
     const row = rows.find((item) => item.id === id);
     const mine = items.filter((item) => item.t_rel_ms <= now && item.group === group && entryKey(item.entry) === kind && (item.volume_ml !== undefined || item.units !== undefined));
     const own = mine.filter((item) => !isLogged(item));
-    if (!row || !own.length || mine.length === own.length) continue;
+    if (!row || !mine.length || mine.length === own.length) continue;
     row.source = [...new Set([sourceWord("log"), ...own.map((item) => (item.source === "log" ? "Theatre log" : sourceWord(item.source)))])].join(", ");
   }
   add("urine", "Urine", totals.urine_ml !== null ? `${totals.urine_ml} mL` : facts.z5.urine);

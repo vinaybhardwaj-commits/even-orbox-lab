@@ -4,7 +4,8 @@ import { useState } from "react";
 import { airwayLine, CARDS, clockToMs, isoAt, summaryOf, type CardKey } from "@/lib/anaes-record/model";
 import { AIRWAY_TYPES, DRUG_UNITS, TECHNIQUES, TRAY_PRESETS, nameCap, unitLabel, type TrayItem } from "@/lib/anaes-record/vocab";
 import { Btn, Field, fieldStyle, inputClass, selectStyle, textStyle, Say, type RecCtx } from "./ui";
-import { trayOf } from "./during-tab";
+import { antibioticStates } from "@/lib/anaes-record/apply";
+import { airwayStanding, trayOf } from "./during-tab";
 
 type Draft = Record<string, unknown>;
 type FieldDef = { key: string; label: string; kind: "text" | "number" | "select" | "yesno"; options?: string[]; w?: string; when?: (d: Draft) => boolean; placeholder?: string };
@@ -47,6 +48,13 @@ const FIELDS: Record<Exclude<CardKey, "antibiotic" | "tray">, FieldDef[]> = {
 
 const TITLE: Record<CardKey, string> = { before: "Before anaesthesia", technique: "Technique", airway: "Airway", lines: "Lines and equipment", antibiotic: "Antibiotic", tray: "Drug tray" };
 
+/** True when the row typed here differs from the stored row at the same place (name, dose, unit or time). */
+function abxChanged(row: Record<string, unknown>, stored: unknown, i: number): boolean {
+  const old = Array.isArray(stored) ? (stored[i] as Record<string, unknown> | undefined) : undefined;
+  if (!old) return true;
+  return String(old.name ?? "").trim().toLowerCase() !== String(row.name ?? "").trim().toLowerCase() || Number(old.dose ?? 0) !== Number(row.dose ?? 0) || String(old.unit ?? "mg") !== String(row.unit ?? "mg") || String(old.when ?? "Now") !== String(row.when ?? "Now");
+}
+
 function Control({ def, draft, set, touch }: { def: FieldDef; draft: Draft; set: (key: string, value: unknown) => void; touch: boolean }) {
   const value = draft[def.key];
   if (def.kind === "yesno") {
@@ -74,8 +82,10 @@ export function SetupTab({ ctx, drafts, setDrafts }: { ctx: RecCtx; drafts: Part
   const put = (card: CardKey, next: Draft) => setDrafts({ ...drafts, [card]: next });
   const setField = (card: CardKey) => (key: string, value: unknown) => put(card, { ...draftOf(card), [key]: value });
 
+  const signed = Boolean(record.signed);
   const confirm = async (card: CardKey) => {
     setSay("");
+    if (signed) return;
     let data = draftOf(card);
     if (card === "technique" && !(Array.isArray(data.techniques) && data.techniques.length)) { setSay("Choose at least one technique first."); return; }
     if (card === "airway" && !data.type) { setSay("Choose the airway first (or None)."); return; }
@@ -157,6 +167,7 @@ export function SetupTab({ ctx, drafts, setDrafts }: { ctx: RecCtx; drafts: Part
               <Field label="Dose"><input aria-label="Dose" inputMode="decimal" value={String(row.dose ?? "")} onChange={(event) => change(i, "dose", event.target.value)} style={fieldStyle(touch)} className={`${inputClass(touch)} w-20`} /></Field>
               <Field label="Unit"><select aria-label="Unit" value={String(row.unit ?? "mg")} onChange={(event) => change(i, "unit", event.target.value)} style={selectStyle(touch)} className={`${inputClass(touch)} w-20`}>{[...DRUG_UNITS, "g"].map((unit) => <option key={unit} value={unit}>{unitLabel(unit)}</option>)}</select></Field>
               <Field label="Time"><input aria-label="Time" placeholder="Now or 14:30" value={String(row.when ?? "Now")} onChange={(event) => change(i, "when", event.target.value)} style={textStyle(touch)} className={`${inputClass(touch)} w-28`} /></Field>
+              {antibioticStates(record)[i] === "cancelled" && !abxChanged(rows[i], record.setup.antibiotic?.data.rows, i) && <span className="self-center text-[11px] font-semibold text-zinc-600" data-rec-abx-cancelled>cancelled</span>}
               <Btn touch={touch} tone="warn" onClick={() => put(card, { rows: rows.filter((_, at) => at !== i) })}>Remove</Btn>
             </div>
           ))}
@@ -196,6 +207,12 @@ export function SetupTab({ ctx, drafts, setDrafts }: { ctx: RecCtx; drafts: Part
     const stored = record.setup[card];
     if (!stored) return null;
     if (card === "airway") return airwayLine(record)?.replace(/^Airway: /, "").replace(/ \(Anaesthesia record\)$/, "") ?? "";
+    if (card === "antibiotic") {
+      const states = antibioticStates(record);
+      const rows = Array.isArray(stored.data.rows) ? (stored.data.rows as Record<string, unknown>[]) : [];
+      const parts = rows.flatMap((row, i) => (typeof row.name === "string" && row.name.trim() ? [`${nameCap(row.name)}${typeof row.dose === "number" ? ` ${row.dose} ${unitLabel(String(row.unit ?? "mg"))}` : ""}${typeof row.when === "string" ? ` at ${row.when}` : ""}${states[i] === "cancelled" ? " (cancelled)" : ""}`] : []));
+      if (parts.length) return parts.join("; ");
+    }
     return summaryOf(card, stored.data) || "Confirmed";
   };
 
@@ -206,6 +223,7 @@ export function SetupTab({ ctx, drafts, setDrafts }: { ctx: RecCtx; drafts: Part
         <span className="text-[11px] text-zinc-600">{confirmed} of {CARDS.length} cards confirmed</span>
         {say && <Say id="setup-say">{say}</Say>}
         {api.error && <Say tone="bad" id="error">{api.error}</Say>}
+        {signed && <Say id="setup-signed">Signed. Reopen to change.</Say>}
       </div>
       {CARDS.map((card) => {
         const stored = record.setup[card];
@@ -217,12 +235,19 @@ export function SetupTab({ ctx, drafts, setDrafts }: { ctx: RecCtx; drafts: Part
               {stored && !isOpen && <p data-rec-summary className="min-w-0 flex-1 break-words text-[12px] text-zinc-800">{summary(card)}</p>}
               {!stored && !isOpen && <p className="min-w-0 flex-1 text-[11px] text-zinc-500">Not confirmed</p>}
               {stored && isOpen && <span className="flex-1" />}
-              <Btn touch={touch} id={`open-${card}`} onClick={() => setOpen(isOpen ? null : card)}>{isOpen ? "Close" : stored ? "Edit" : "Open"}</Btn>
+              <Btn touch={touch} id={`open-${card}`} disabled={signed} title={signed ? "Signed. Reopen to change." : undefined} onClick={() => setOpen(isOpen ? null : card)}>{isOpen ? "Close" : stored ? "Edit" : "Open"}</Btn>
             </div>
+            {card === "airway" && (() => {
+              const inEntry = airwayStanding(record);
+              const type = isOpen ? String(draftOf("airway").type ?? "") : String(record.setup.airway?.data.type ?? "");
+              const fits = !inEntry || (inEntry.entry === "intubation" ? type === "tracheal tube" : type === "laryngeal mask");
+              if (fits || !type) return null;
+              return <p data-rec-airway-in className="mt-0.5 text-[11px] font-semibold text-amber-800">An airway is in ({inEntry.entry === "intubation" ? "Intubation" : "LMA in"} at {ctx.clock(Date.parse(inEntry.t) - Date.parse(ctx.t0))}). Log its removal before changing the device.</p>;
+            })()}
             {isOpen && (
               <div className="mt-1 flex flex-col gap-1.5">
                 {body(card)}
-                <div className="flex items-center gap-2"><Btn touch={touch} tone="go" id={`confirm-${card}`} onClick={() => void confirm(card)}>Confirm</Btn></div>
+                <div className="flex items-center gap-2"><Btn touch={touch} tone="go" id={`confirm-${card}`} disabled={signed} title={signed ? "Signed. Reopen to change." : undefined} onClick={() => void confirm(card)}>Confirm</Btn></div>
               </div>
             )}
           </section>

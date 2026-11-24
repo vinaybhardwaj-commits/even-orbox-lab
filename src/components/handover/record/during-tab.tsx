@@ -19,6 +19,11 @@ export function trayOf(ctx: Pick<RecCtx, "record">): { items: TrayItem[]; confir
 }
 
 /** The words of an entry as the page reads them. */
+/** The last airway entry that put an airway in, when nothing took it out after it. */
+export function airwayStanding(record: Parameters<typeof activeEntries>[0]): RecEntry | undefined {
+  const last = [...activeEntries(record)].filter((entry) => entry.group === "airway").sort((a, b) => Date.parse(b.t) - Date.parse(a.t))[0];
+  return last && (last.entry === "intubation" || last.entry === "lma_in") ? last : undefined;
+}
 export const entryLine = (entry: RecEntry, t0: string) => { const item = toIntervention(entry, t0); return item ? lineOf(item) : entry.entry; };
 
 /** The entries in time order, newest first (the entry list and the last five). A tie keeps the later write first. */
@@ -57,7 +62,8 @@ export function DuringTab({ ctx, offset, setOffset }: { ctx: RecCtx; offset: num
   const atClock = ctx.clock(at);
   const last = (match: (entry: RecEntry) => boolean) => [...entries].filter(match).sort((a, b) => Date.parse(b.t) - Date.parse(a.t))[0];
   const tourniquetUp = last((entry) => entry.entry === "tourniquet_up" || entry.entry === "tourniquet_down")?.entry === "tourniquet_up";
-  const wentIn = last((entry) => entry.group === "airway" && (entry.entry === "intubation" || entry.entry === "lma_in"))?.entry;
+  // The airway that went in and is still in: the last airway entry, when it is an "in". Airway out follows it; the card only decides the words before anything went in.
+  const wentIn = airwayStanding(record)?.entry;
 
   // One tap is one undo unit: `raw` is one entry or the entries of one tap (a pair of drugs), written together; the Saved line names them all and Undo cancels them all.
   // The ids come from the server's reply, never from a comparison with the copy held here. `fromForm`: the entry is saved from the form a heard line opened.
@@ -74,7 +80,14 @@ export function DuringTab({ ctx, offset, setOffset }: { ctx: RecCtx; offset: num
     setOffset(0);
     setForm(form2);
   };
-  const undo = async (ids: string[]) => { const done = await api.post({ action: "void", ids }); if (done) setSaved(null); };
+  // Undo voids only the ids still standing (one may have been cancelled in the list); with none standing the Saved line just goes away.
+  const undo = async (ids: string[]) => {
+    const standing = new Set(activeEntries(record).map((entry) => entry.id));
+    const left = ids.filter((id) => standing.has(id));
+    if (!left.length) { setSaved(null); return; }
+    const done = await api.post({ action: "void", ids: left });
+    if (done) setSaved(null);
+  };
   const openForm = (next: Form) => { setHeardFrom(null); setForm(next); };
 
   const event = (entry: string, group: string = "event", extra: Record<string, unknown> = {}) => save({ group, entry, ...extra });
@@ -212,7 +225,10 @@ export function DuringTab({ ctx, offset, setOffset }: { ctx: RecCtx; offset: num
         {!hideAirway && <Btn touch={touch} id="ev-airway-in" onClick={() => (tube ? void event("intubation", "airway") : lma ? void event("lma_in", "airway") : openForm({ kind: "airway", dir: "in" }))}>{tube ? "Intubation" : lma ? "LMA in" : "Airway in"}</Btn>}
         <Btn touch={touch} id="ev-incision" onClick={() => void event("incision", "surgical")}>Incision</Btn>
         <Btn touch={touch} id="ev-tourniquet" active={tourniquetUp} onClick={() => void event(tourniquetUp ? "tourniquet_down" : "tourniquet_up", "surgical")}>{tourniquetUp ? "Tourniquet down" : "Tourniquet up"}</Btn>
-        {!hideAirway && <Btn touch={touch} id="ev-airway-out" onClick={() => (tube ? void event("extubation", "airway") : lma ? void event("lma_out", "airway") : wentIn ? void event(wentIn === "intubation" ? "extubation" : "lma_out", "airway") : openForm({ kind: "airway", dir: "out" }))}>{tube ? "Extubation" : lma ? "LMA out" : "Airway out"}</Btn>}
+        {(!hideAirway || wentIn) && (() => {
+          const outEntry = wentIn ? (wentIn === "intubation" ? "extubation" : "lma_out") : tube ? "extubation" : lma ? "lma_out" : null;
+          return <Btn touch={touch} id="ev-airway-out" onClick={() => (outEntry ? void event(outEntry, "airway") : openForm({ kind: "airway", dir: "out" }))}>{outEntry === "extubation" ? "Extubation" : outEntry === "lma_out" ? "LMA out" : "Airway out"}</Btn>;
+        })()}
         <Btn touch={touch} id="ev-problem" onClick={() => openForm({ kind: "problem", pick: "", text: "" })}>Problem</Btn>
         <Btn touch={touch} id="ev-more" onClick={() => openForm({ kind: "more", site: "" })}>More</Btn>
       </Row>

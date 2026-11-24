@@ -48,6 +48,27 @@ export const createdIds = (before: AnaesRecord, after: AnaesRecord): string[] =>
 const sameDrug = (a: { name?: string; dose?: number; unit?: string; t: string }, b: { name?: string; dose?: number; unit?: string; t: string }) =>
   (a.name ?? "").toLowerCase() === (b.name ?? "").toLowerCase() && a.dose === b.dose && (a.unit ?? "") === (b.unit ?? "") && Date.parse(a.t) === Date.parse(b.t);
 
+/** The entry a stored antibiotic row stands for, or null when the row names no drug. */
+const abxEntry = (row: unknown, i: number) => {
+  if (!row || typeof row !== "object" || Array.isArray(row)) return null;
+  const r = row as Record<string, unknown>;
+  if (typeof r.name !== "string" || !r.name.trim() || typeof r.t !== "string" || !Number.isFinite(Date.parse(r.t))) return null;
+  try { return cleanEntry({ group: "drug", entry: "antibiotic", name: r.name, t: r.t, ...(typeof r.dose === "number" && r.dose > 0 && typeof r.unit === "string" ? { dose: r.dose, unit: r.unit } : {}), from: `setup:antibiotic:${i}` }); } catch { return null; }
+};
+
+/** For each row of the stored antibiotic card: "cancelled" when its entry was cancelled in the list, else "standing" (or "none" for a row that wrote no entry). */
+export function antibioticStates(record: AnaesRecord): ("standing" | "cancelled" | "none")[] {
+  const rows = record.setup.antibiotic?.data.rows;
+  if (!Array.isArray(rows)) return [];
+  const standing = activeEntries(record);
+  return rows.map((row, i) => {
+    const entry = abxEntry(row, i);
+    if (!entry) return "none";
+    if (standing.some((item) => item.from?.startsWith("setup:antibiotic:") && sameDrug(item, entry))) return "standing";
+    return record.entries.some((item) => !item.voids && item.from?.startsWith("setup:antibiotic:") && sameDrug(item, entry)) ? "cancelled" : "none";
+  });
+}
+
 export function apply(record: AnaesRecord, input: Action, now: Date, newId: () => string): AnaesRecord {
   const stamp = now.toISOString();
   const next: AnaesRecord = { ...record, rev: record.rev + 1, updated_at: stamp };
@@ -86,6 +107,9 @@ export function apply(record: AnaesRecord, input: Action, now: Date, newId: () =
         // The antibiotic is an entry (drug, antibiotic) at its clock time, one for each row. A row whose drug, dose and time did not change keeps its entry; an entry whose row
         // changed or went is cancelled, and only a new or changed row is written.
         if (data.rows !== undefined && (!Array.isArray(data.rows) || data.rows.some((row) => !row || typeof row !== "object" || Array.isArray(row)))) throw new RecordError("The antibiotics must be a list of rows.");
+        for (const row of (Array.isArray(data.rows) ? data.rows : []) as Record<string, unknown>[]) {
+          if (typeof row.name !== "string" || (row.dose !== undefined && (typeof row.dose !== "number" || !Number.isFinite(row.dose))) || (row.unit !== undefined && typeof row.unit !== "string") || (row.t !== undefined && typeof row.t !== "string") || (row.when !== undefined && typeof row.when !== "string")) throw new RecordError("Each antibiotic needs a name (text), a dose (number), a unit (text) and a time (text).");
+        }
         const rows = (Array.isArray(data.rows) ? data.rows : []) as Record<string, unknown>[];
         const wanted = rows.flatMap((row, i) => {
           if (typeof row.name !== "string" || !row.name.trim()) return [];
@@ -95,7 +119,11 @@ export function apply(record: AnaesRecord, input: Action, now: Date, newId: () =
         const entries = [...record.entries];
         const held = activeEntries(record).filter((item) => item.from?.startsWith("setup:antibiotic:"));
         const kept = new Set<string>();
-        const fresh = wanted.filter((entry) => { const match = held.find((old) => !kept.has(old.id) && sameDrug(old, entry)); if (match) { kept.add(match.id); return false; } return true; });
+        // A row that is unchanged from the stored card and whose entry was cancelled in the list stays cancelled: it is not written again unless the user edits it.
+        const was = antibioticStates(record);
+        const stored = Array.isArray(record.setup.antibiotic?.data.rows) ? (record.setup.antibiotic?.data.rows as unknown[]) : [];
+        const cancelledRows = stored.flatMap((row, i) => (was[i] === "cancelled" ? abxEntry(row, i) ?? [] : []));
+        const fresh = wanted.filter((entry) => { const match = held.find((old) => !kept.has(old.id) && sameDrug(old, entry)); if (match) { kept.add(match.id); return false; } return !cancelledRows.some((old) => sameDrug(old, entry)); });
         for (const old of held) if (!kept.has(old.id)) entries.push({ id: newId(), t: old.t, group: old.group, entry: old.entry, made_at: stamp, by: label(input.by), voids: old.id });
         for (const entry of fresh) entries.push({ ...entry, id: newId(), made_at: stamp, by: label(input.by) });
         next.entries = entries;
@@ -143,7 +171,12 @@ export function apply(record: AnaesRecord, input: Action, now: Date, newId: () =
         const score: NonNullable<Closeout["score"]> = {};
         for (const key of SCORE_KEYS) { const v = data[key]; if (v === 0 || v === 1 || v === 2) score[key] = v; }
         closeout.score = score;
-      } else if (input.part === "orders") closeout.orders = data;
+      } else if (input.part === "orders") {
+        // Orders hold text and numbers; a list holds text or numbers only, never nulls or objects.
+        const bad = (value: unknown): boolean => value === null || (Array.isArray(value) ? value.some((item) => typeof item !== "string" && !(typeof item === "number" && Number.isFinite(item))) : typeof value === "object" ? Object.values(value as object).some(bad) : !["string", "number", "boolean"].includes(typeof value));
+        if (Object.values(data).some(bad)) throw new RecordError("The orders must hold text and numbers only.");
+        closeout.orders = data;
+      }
       else if (input.part === "transfer") {
         const to = data.to === "ICU" ? "ICU" : data.to === "Recovery" ? "Recovery" : null;
         if (!to || typeof data.t !== "string" || !Number.isFinite(Date.parse(data.t))) throw new RecordError("The transfer needs Recovery or ICU and a time.");

@@ -158,6 +158,8 @@ export function lineOf(item: Intervention): string {
     if (item.mode === "stop") return `${head}${name} stopped`;
     return `${head}${[name, dose].filter(Boolean).join(" ")}${[item.site, item.text].filter(Boolean).length ? `. ${[item.site, item.text].filter(Boolean).join(". ")}` : ""}`;
   }
+  // A note of the anaesthesia record reads "Note, <text>".
+  if (mine && item.group === "note" && item.text && !item.name) return `Note, ${item.text}`;
   const head = headOf(item);
   const amount = [
     item.dose !== undefined ? `${item.dose}${item.unit ? ` ${unitWord(item.unit)}` : ""}` : "",

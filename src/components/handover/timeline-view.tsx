@@ -477,11 +477,13 @@ export function TimelineView({ pack, adult = true, etco2Off = false, bloodMarks,
   const x = (t: number) => ax.x(t);
 
   // Labels of the record's lines in the Phase row. A label that would lie over the one before keeps only its tick; its words are in the hover text.
-  const labelled = marks.filter((mark) => inView(mark.t)).sort((a, b) => a.t - b.t).reduce<{ mark: (typeof marks)[number]; left: number; width: number; showLabel: boolean }[]>((out, mark) => {
+  const labelled = marks.filter((mark) => inView(mark.t)).sort((a, b) => a.t - b.t).reduce<{ mark: (typeof marks)[number]; left: number; width: number; showLabel: boolean; covered: boolean }[]>((out, mark) => {
     const left = x(mark.t);
     const width = mark.label.length * 6.4 + 10;
     const edge = out.reduce((far, item) => (item.showLabel ? Math.max(far, item.left + item.width) : far), -99);
-    out.push({ mark, left, width, showLabel: left >= edge + 3 && left + width <= plot.w });
+    const showLabel = left >= edge + 3 && left + width <= plot.w;
+    // A mark with no label of its own that lies under the label before it draws nothing in the label row, so the label is never cut by its edge.
+    out.push({ mark, left, width, showLabel, covered: !showLabel && left < edge + 3 });
     return out;
   }, []);
 
@@ -606,8 +608,8 @@ export function TimelineView({ pack, adult = true, etco2Off = false, bloodMarks,
           </div>
           {LABEL_H > 0 && (
             <div style={{ height: LABEL_H }} className="relative shrink-0 overflow-hidden" data-record-label-row>
-            {labelled.map(({ mark, left, width, showLabel }) => (
-              <button key={mark.id} type="button" data-record-mark={mark.id} data-record-label={showLabel ? mark.label : undefined} title={`${stamp(mark.t)} ${mark.full}. ${sourceWord("log")}`} onPointerDown={(event) => event.stopPropagation()} onClick={() => onCursor(mark.t)} className={`absolute inset-y-0 z-[5] overflow-hidden whitespace-nowrap border-l-2 border-sky-300 text-left text-[9px] font-bold leading-[13px] text-zinc-950 ${showLabel ? "bg-sky-400 px-1" : "bg-transparent"}`} style={{ left, width: showLabel ? width : 6, fontSize: 9, lineHeight: "13px" }}>{showLabel ? mark.label : ""}</button>
+            {labelled.map(({ mark, left, width, showLabel, covered }) => (
+              <button key={mark.id} type="button" data-record-mark={mark.id} data-record-label={showLabel ? mark.label : undefined} title={`${stamp(mark.t)} ${mark.full}. ${sourceWord("log")}`} onPointerDown={(event) => event.stopPropagation()} onClick={() => onCursor(mark.t)} className={`absolute inset-y-0 z-[5] overflow-hidden whitespace-nowrap text-left text-[9px] font-bold leading-[13px] text-zinc-950 ${covered ? "pointer-events-none border-l-0" : "border-l-2 border-sky-300"} ${showLabel ? "bg-sky-400 px-1" : "bg-transparent"}`} style={{ left, width: showLabel ? width : 6, fontSize: 9, lineHeight: "13px" }}>{showLabel ? mark.label : ""}</button>
             ))}
             </div>
           )}
@@ -624,7 +626,7 @@ export function TimelineView({ pack, adult = true, etco2Off = false, bloodMarks,
               <rect x={cursorX} y={TOP} width={Math.max(0, plot.w - cursorX)} height={Math.max(0, plot.h - TOP)} fill="#05080a" fillOpacity=".55" data-after-cursor />
               {ax.breaks.map((b) => <g key={b} data-axis-break><rect x={b - 3} y={TOP} width="6" height={Math.max(0, plot.h - TOP)} fill="#0a0c0d" /><path d={`M${b - 5} ${TOP + AXIS_H} l10 -6 M${b - 5} ${TOP + AXIS_H - 5} l10 -6`} stroke="#a1a1aa" strokeWidth="1.5" /></g>)}
               {hoverAt !== null && Math.abs(hoverAt - cursor) > 1000 && <line x1={x(hoverAt)} x2={x(hoverAt)} y1={TOP + AXIS_H} y2={plot.h} stroke="#f8fafc" strokeOpacity=".4" strokeDasharray="3 3" data-hover-line />}
-              {marks.filter((mark) => inView(mark.t)).map((mark) => <line key={mark.id} x1={x(mark.t)} x2={x(mark.t)} y1={PHASE_H} y2={plot.h} stroke="#38bdf8" strokeOpacity=".75" strokeWidth="1" strokeDasharray="5 2" data-record-line={mark.id} />)}
+              {marks.filter((mark) => inView(mark.t)).map((mark) => <line key={mark.id} x1={x(mark.t)} x2={x(mark.t)} y1={TOP} y2={plot.h} stroke="#38bdf8" strokeOpacity=".75" strokeWidth="1" strokeDasharray="5 2" data-record-line={mark.id} />)}
               <line x1={cursorX} x2={cursorX} y1="0" y2={plot.h} stroke="#f8fafc" strokeWidth="1.5" data-cursor-line />
             </svg>
             <span data-cursor-flag className="absolute top-0 -translate-x-1/2 whitespace-nowrap rounded-sm bg-sky-400 px-1.5 font-mono text-[10px] font-bold leading-[16px] text-zinc-950" style={{ left: flagLeft, marginTop: TOP }}>{flag}</span>
