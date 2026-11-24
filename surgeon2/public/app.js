@@ -31,7 +31,7 @@ async function startWork() {
   renderWho(); $("err").textContent = "";
   try { const p = await fetch("/progress?reviewer=" + encodeURIComponent(reviewer)).then((r) => r.json()); answers = {}; for (const [n, a] of Object.entries(p.answers || {})) answers[n] = a; }
   catch { $("err").textContent = C.load_failed; return; }
-  $("work").hidden = false; buildJump();
+  $("work").hidden = false; $("instructions").open = false; buildJump();
   let first = CFG.clips.find((c) => !answers[c.no]); show(first ? first.no : CFG.total);
 }
 
@@ -54,8 +54,8 @@ function save(no) {
   return saving;
 }
 function chosen(v) { const a = answers[cur] || (answers[cur] = {}); a.step_choice = v; refreshSteps(); refreshJump(); save(cur); }
-function onComment() { const a = answers[cur] || (answers[cur] = {}); a.comment = $("comment").value; clearTimeout(saveTimer); if (!a.step_choice) { msg(C.comment_wait, true); return; } saveTimer = setTimeout(() => save(cur), 500); }
-function flush() { clearTimeout(saveTimer); const a = answers[cur]; if (a && a.step_choice) save(cur); }
+function onComment() { const a = answers[cur] || (answers[cur] = {}); a.comment = $("comment").value; clearTimeout(saveTimer); if (!a.step_choice) { msg(C.comment_wait, true); return; } const no = cur; saveTimer = setTimeout(() => { saveTimer = 0; save(no); }, 500); }
+function flush() { if (!saveTimer) return; clearTimeout(saveTimer); saveTimer = 0; const a = answers[cur]; if (a && a.step_choice) save(cur); }
 $("comment").oninput = onComment; $("comment").onblur = flush;
 
 function refreshSteps() { const a = currentAnswer(); for (const l of $("steps").children) { const on = a && a.step_choice === l.dataset.v; l.classList.toggle("sel", !!on); l.querySelector("input").checked = !!on; } }
@@ -104,7 +104,7 @@ function layoutBand() {
   $("marked-text").textContent = f(C.marked_from_to, { a: mmss(a), b: mmss(b) });
 }
 const seek = (t) => { vid.currentTime = Math.min(Math.max(0, t), Math.max(0, dur() - 0.01)); paint(); };
-const stepFrame = (n) => { vid.pause(); fps = clipInfo().fps || 25; seek((Math.round(vid.currentTime * fps) + n) / fps + 0.5 / fps); };
+const stepFrame = (n) => { vid.pause(); fps = clipInfo().fps || 25; seek((Math.floor(vid.currentTime * fps + 1e-6) + n + 0.5) / fps); };
 const toggle = () => { if (vid.paused) vid.play(); else vid.pause(); };
 vid.addEventListener("timeupdate", paint); vid.addEventListener("play", paint); vid.addEventListener("pause", paint); vid.addEventListener("seeked", paint);
 vid.addEventListener("loadedmetadata", () => { layoutBand(); seek(clipInfo().lead_in + 0.5 / (clipInfo().fps || 25)); });
@@ -146,7 +146,7 @@ function show(n) {
   buildSteps(ci.op); refreshSteps(); const a = currentAnswer(); $("comment").value = (a && a.comment) || ""; refreshBest();
   $("b-start").textContent = f(C.play_from_start, { n: Math.round(ci.lead_in) }); $("b-start").hidden = ci.lead_in < 1;
   $("b-prev").disabled = n <= 1; $("b-next").disabled = n >= CFG.total;
-  vid.pause(); vid.src = `/clip/${n}.mp4`; vid.load(); layoutBand(); paint(); refreshJump(); self.scrollTo({ top: 0 });
+  vid.pause(); vid.src = `/clip/${n}.mp4`; vid.load(); layoutBand(); paint(); refreshJump(); $("op-title").scrollIntoView();
 }
 $("b-prev").onclick = () => show(cur - 1); $("b-next").onclick = () => show(cur + 1);
 self.addEventListener("beforeunload", flush);
