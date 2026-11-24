@@ -146,10 +146,10 @@ function show(n) {
   buildSteps(ci.op); refreshSteps(); const a = currentAnswer(); $("comment").value = (a && a.comment) || ""; refreshBest();
   $("b-start").textContent = f(C.play_from_start, { n: Math.round(ci.lead_in) }); $("b-start").hidden = ci.lead_in < 1;
   $("b-prev").disabled = n <= 1; $("b-next").disabled = n >= CFG.total;
-  vid.pause(); vid.src = `/clip/${n}.mp4`; vid.load(); layoutBand(); paint(); refreshJump(); window.scrollTo({ top: 0 });
+  vid.pause(); vid.src = `/clip/${n}.mp4`; vid.load(); layoutBand(); paint(); refreshJump(); self.scrollTo({ top: 0 });
 }
 $("b-prev").onclick = () => show(cur - 1); $("b-next").onclick = () => show(cur + 1);
-window.addEventListener("beforeunload", flush);
+self.addEventListener("beforeunload", flush);
 reviewer = (store.get("s2name") || "").trim();
 renderWho(); renderHeld(); if (reviewer) startWork();
 })();
