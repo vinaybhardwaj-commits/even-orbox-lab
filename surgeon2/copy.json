@@ -3,11 +3,11 @@
   "instructions_title": "How this works",
   "instructions": [
     "You will see 60 clips from 4 laparoscopic operations.",
-    "Each clip is 2 minutes long. One minute of each clip is marked on the bar under the video.",
+    "Each clip is about 2 minutes long. One minute of each clip is marked on the bar under the video.",
     "For each clip, choose the step of the operation that the marked minute shows.",
     "If the marked minute shows no step on the list, choose \"Not a step on this list\".",
     "If you cannot decide, choose \"Cannot tell from this clip\".",
-    "You can watch the film before and after the marked minute. It only gives you context.",
+    "The clip also shows up to 30 seconds before and after the marked minute. Use these parts for context.",
     "Your answers save by themselves. You can stop and come back later. Type the same name to continue.",
     "The task takes about 30 to 45 minutes."
   ],
@@ -32,7 +32,7 @@
   "jump_answered": "answered",
   "jump_open": "not answered",
   "saved": "Saved.",
-  "saving": "Saving.",
+  "saving": "Saving",
   "save_failed": "The answer did not save. Check your network. Then choose the step again.",
   "comment_wait": "Choose a step first. Then your comment saves.",
   "load_failed": "The page could not load. Reload the page to try again.",
