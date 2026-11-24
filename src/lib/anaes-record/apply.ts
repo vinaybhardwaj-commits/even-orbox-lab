@@ -1,7 +1,7 @@
 // Every write to the anaesthesia record, as one pure function: (record, action) -> new record. The store calls it under a lock.
 
 import { activeEntries, cleanEntry, emptyRecord, missingForSign, RecordError, SCORE_KEYS, TIME_KEYS, TOTAL_KEYS, CARDS, type AnaesRecord, type CardKey, type Closeout, type RecEntry } from "./model";
-import type { TrayItem } from "./vocab";
+import { saneTray, type TrayItem } from "./vocab";
 
 export type Action =
   | { action: "add"; entry?: unknown; entries?: unknown; by?: string }
@@ -25,6 +25,7 @@ function plain(value: unknown, max = 8000): Record<string, unknown> {
 }
 
 function cleanTray(raw: unknown): TrayItem {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new RecordError("A drug needs a name, a dose and a unit.");
   const item = plain(raw, 1000);
   const name = typeof item.name === "string" ? item.name.trim().slice(0, 60) : "";
   const dose = typeof item.dose === "number" && item.dose > 0 && item.dose <= 100000 ? item.dose : NaN;
@@ -144,7 +145,7 @@ export function apply(record: AnaesRecord, input: Action, now: Date, newId: () =
     case "tray_add": {
       writable();
       const item = cleanTray(input.item);
-      next.extra_tray = [...record.extra_tray.filter((held) => !(held.name === item.name && held.unit === item.unit)), item].slice(-40);
+      next.extra_tray = [...saneTray(record.extra_tray).filter((held) => !(held.name === item.name && held.unit === item.unit)), item].slice(-40);
       return next;
     }
     case "closeout": {

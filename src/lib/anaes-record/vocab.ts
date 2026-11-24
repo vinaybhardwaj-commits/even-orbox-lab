@@ -79,6 +79,20 @@ export const MORE_LINES = ["new_iv", "arterial_line_in", "central_line_in", "flu
 
 export type TrayItem = { name: string; dose: number; unit: string; entry?: string; infusion?: boolean; /** A second drug given with the first (neostigmine with glycopyrrolate). */ also?: { name: string; dose: number; unit: string; entry?: string } };
 
+/** A stored tray as the page may read it: only drugs with a name, a dose and a unit; a broken `also` is dropped. A damaged file can never stop the page. */
+const isDrug = (item: unknown): item is { name: string; dose: number; unit: string } => Boolean(item) && typeof item === "object" && typeof (item as TrayItem).name === "string" && typeof (item as TrayItem).dose === "number" && typeof (item as TrayItem).unit === "string";
+export function saneTray(items: unknown): TrayItem[] {
+  if (!Array.isArray(items)) return [];
+  return items.filter(isDrug).map((item) => {
+    const also = (item as TrayItem).also;
+    if (also === undefined) return item as TrayItem;
+    if (isDrug(also)) return item as TrayItem;
+    const rest = { ...(item as TrayItem) };
+    delete rest.also;
+    return rest;
+  });
+}
+
 const T = (name: string, dose: number, unit: string, extra: Partial<TrayItem> = {}): TrayItem => ({ name, dose, unit, entry: drugClass(name), ...extra });
 
 /** Presets by technique, from the OT3 log vocabulary and the ten paper records. The anaesthetists will correct them. */

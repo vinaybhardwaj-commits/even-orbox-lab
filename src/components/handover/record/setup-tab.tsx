@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { airwayLine, CARDS, clockToMs, isoAt, summaryOf, type CardKey } from "@/lib/anaes-record/model";
-import { AIRWAY_TYPES, DRUG_UNITS, TECHNIQUES, TRAY_PRESETS, nameCap, unitLabel, type TrayItem } from "@/lib/anaes-record/vocab";
+import { AIRWAY_TYPES, DRUG_UNITS, TECHNIQUES, TRAY_PRESETS, nameCap, unitLabel, saneTray, type TrayItem } from "@/lib/anaes-record/vocab";
 import { Btn, Field, fieldStyle, inputClass, selectStyle, textStyle, Say, type RecCtx } from "./ui";
 import { antibioticStates } from "@/lib/anaes-record/apply";
 import { airwayStanding, trayOf } from "./during-tab";
@@ -78,7 +78,8 @@ export function SetupTab({ ctx, drafts, setDrafts }: { ctx: RecCtx; drafts: Part
   const { record, api, touch } = ctx;
   const [open, setOpen] = useState<CardKey | null>(null);
   const [say, setSay] = useState("");
-  const draftOf = (card: CardKey): Draft => drafts[card] ?? (record.setup[card]?.data as Draft | undefined) ?? (card === "before" ? { ...ctx.before } : card === "tray" ? { items: trayOf(ctx).items } : card === "antibiotic" ? { rows: [] } : {});
+  const stored = (card: CardKey): Draft | undefined => { const data = record.setup[card]?.data as Draft | undefined; return data && card === "tray" ? { ...data, items: saneTray(data.items) } : data; };
+  const draftOf = (card: CardKey): Draft => drafts[card] ?? stored(card) ?? (card === "before" ? { ...ctx.before } : card === "tray" ? { items: trayOf(ctx).items } : card === "antibiotic" ? { rows: [] } : {});
   const put = (card: CardKey, next: Draft) => setDrafts({ ...drafts, [card]: next });
   const setField = (card: CardKey) => (key: string, value: unknown) => put(card, { ...draftOf(card), [key]: value });
 

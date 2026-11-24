@@ -5,7 +5,7 @@ import { heardIds } from "@/lib/anaes-record/close";
 import { activeEntries, airwayTypeOf, isoAt, techniquesOf, type RecEntry } from "@/lib/anaes-record/model";
 import { lineOf } from "@/lib/handover/interventions";
 import { toIntervention } from "@/lib/anaes-record/model";
-import { DRUG_PRESETS, DRUG_UNITS, FLUID_PRESETS, FLUID_QUICK, INFUSION_RATES, MORE_LINES, MORE_SURGICAL, nameCap, nameWords, OFFSETS_MIN, POSITIONS, PROBLEMS, TRAY_PRESETS, trayLine, unitLabel, drugClass, type TrayItem } from "@/lib/anaes-record/vocab";
+import { DRUG_PRESETS, DRUG_UNITS, FLUID_PRESETS, FLUID_QUICK, INFUSION_RATES, MORE_LINES, MORE_SURGICAL, nameCap, nameWords, OFFSETS_MIN, POSITIONS, PROBLEMS, TRAY_PRESETS, trayLine, unitLabel, drugClass, type TrayItem, saneTray } from "@/lib/anaes-record/vocab";
 import { Btn, Field, fieldStyle, inputClass, selectStyle, Row, Say, type RecCtx } from "./ui";
 
 /** The tray of this case: the confirmed card, else the preset of the technique (shown as presets), then the drugs added with "+ Drug". */
@@ -14,9 +14,8 @@ export function trayOf(ctx: Pick<RecCtx, "record">): { items: TrayItem[]; confir
   const techniques = techniquesOf(ctx.record);
   const regional = techniques.length > 0 && !techniques.includes("general");
   // A stored item that is not a drug with a name, a dose and a unit is left out, so a damaged card can never stop the page.
-  const sane = (item: unknown): item is TrayItem => Boolean(item) && typeof (item as TrayItem).name === "string" && typeof (item as TrayItem).dose === "number" && typeof (item as TrayItem).unit === "string";
-  const base = card && Array.isArray(card.data.items) ? (card.data.items as unknown[]).filter(sane) : TRAY_PRESETS[regional ? "regional" : "general"];
-  const extra = ctx.record.extra_tray.filter(sane).filter((item) => !base.some((held) => held.name === item.name && held.unit === item.unit));
+  const base = card && Array.isArray(card.data.items) ? saneTray(card.data.items) : TRAY_PRESETS[regional ? "regional" : "general"];
+  const extra = saneTray(ctx.record.extra_tray).filter((item) => !base.some((held) => held.name === item.name && held.unit === item.unit));
   return { items: [...base, ...extra], confirmed: Boolean(card) };
 }
 

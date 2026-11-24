@@ -3,7 +3,7 @@
 
 import type { Intervention, InterventionGroup } from "@/lib/handover/interventions";
 import { entryKey, LOG_PREFIX } from "@/lib/handover/interventions";
-import { ENTRIES, ENTRY_GROUPS, DRUG_UNITS, unitLabel, type TrayItem } from "./vocab";
+import { ENTRIES, ENTRY_GROUPS, DRUG_UNITS, saneTray, unitLabel, type TrayItem } from "./vocab";
 
 /** The prefix of the id of an item that comes from the record: the page tells a logged item by it. */
 export { LOG_PREFIX };
@@ -251,7 +251,7 @@ export function summaryOf(card: CardKey, data: Record<string, unknown>): string 
       break;
     }
     case "tray": {
-      const items = Array.isArray(data.items) ? (data.items as TrayItem[]) : [];
+      const items = saneTray(data.items);
       bits.push(`${items.length} drug${items.length === 1 ? "" : "s"}`);
       break;
     }
