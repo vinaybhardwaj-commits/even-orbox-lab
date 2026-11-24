@@ -33,6 +33,13 @@ function cleanTray(raw: unknown): TrayItem {
   return { name, dose, unit, entry: typeof item.entry === "string" ? item.entry : "other", ...(item.infusion === true ? { infusion: true } : {}) };
 }
 
+/** A tray card item: a drug with name, dose and unit, and an optional second drug given with it (`also`), checked the same way. Anything else is refused. */
+function cleanTrayCardItem(raw: unknown): TrayItem {
+  const item = cleanTray(raw);
+  const also = (raw as { also?: unknown } | null)?.also;
+  return also === undefined || also === null ? item : { ...item, also: cleanTray(also) };
+}
+
 /** The entries one tap writes: one entry, or `entries` (a pair of drugs), all or none. */
 function listOf(input: { entry?: unknown; entries?: unknown }): unknown[] {
   if (input.entries !== undefined) {
@@ -102,6 +109,10 @@ export function apply(record: AnaesRecord, input: Action, now: Date, newId: () =
       if (typeof input.card !== "string" || !(CARDS as readonly string[]).includes(input.card)) throw new RecordError("That card is not known.");
       const card = input.card as CardKey;
       const data = plain(input.data);
+      if (card === "tray") {
+        if (!Array.isArray(data.items) || data.items.length > 60) throw new RecordError("The tray must be a list of drugs.");
+        data.items = data.items.map(cleanTrayCardItem);
+      }
       next.setup = { ...record.setup, [card]: { data, confirmed_at: stamp, by: label(input.by) } };
       if (card === "antibiotic") {
         // The antibiotic is an entry (drug, antibiotic) at its clock time, one for each row. A row whose drug, dose and time did not change keeps its entry; an entry whose row
