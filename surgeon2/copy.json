@@ -1,5 +1,5 @@
 {
-  "title": "Step check",
+  "title": "Operation step check",
   "instructions_title": "How this works",
   "instructions": [
     "You will see 60 clips from 4 laparoscopic operations.",
@@ -7,8 +7,10 @@
     "For each clip, choose the step of the operation that the marked minute shows.",
     "If the marked minute shows no step on the list, choose \"Not a step on this list\".",
     "If you cannot decide, choose \"Cannot tell from this clip\".",
+    "If the marked minute shows two steps, choose the step that takes most of the minute.",
     "The clip also shows up to 30 seconds before and after the marked minute. Use these parts for context.",
     "Your answers save by themselves. You can stop and come back later. Type the same name to continue.",
+    "You can change an answer later. Go back to the clip and choose again.",
     "The task takes about 30 to 45 minutes."
   ],
   "name_label": "Your name",
@@ -36,7 +38,7 @@
   "save_failed": "The answer did not save. Check your network. Then choose the step again.",
   "comment_wait": "Choose a step first. Then your comment saves.",
   "load_failed": "The page could not load. Reload the page to try again.",
-  "band_label": "Answer for this part",
+  "band_label": "Marked minute",
   "play": "Play",
   "pause": "Pause",
   "play_from_start": "Play from {n} s before",
@@ -55,6 +57,6 @@
   "fullscreen": "Full screen",
   "time_of": "{t} of {d}",
   "marked_from_to": "Marked minute: {a} to {b}",
-  "keys": "Keys: space plays or pauses. Comma and full stop step one frame. Left and right arrows step 5 s. F is full screen.",
-  "zoom_help": "Tap or click the paused picture to zoom. Drag to move it."
+  "keys": "Keys: space plays or pauses. Comma steps one frame back. Full stop steps one frame forward. Left and right arrows step 5 s. F is full screen.",
+  "zoom_help": "Tap or click the paused picture to zoom to 2x. Tap again for 4x. Tap a third time to reset. Drag to move the picture."
 }

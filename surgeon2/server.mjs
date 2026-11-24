@@ -2,6 +2,7 @@
 import http from "node:http";
 import { readFileSync, appendFileSync, existsSync, createReadStream, statSync, writeFileSync, mkdirSync } from "node:fs";
 import { join, dirname } from "node:path";
+import { createHash } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { homedir } from "node:os";
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -17,7 +18,7 @@ const config = () => ({ total: data.clips.length, ops: Object.fromEntries(Object
 const ANS = join(S2, "answers.jsonl");
 const norm = (s) => String(s).replace(/[\u0000-\u001f\u007f]/g, " ").replace(/\s+/g, " ").trim();
 const key = (r) => norm(r).toLowerCase();
-const slug = (r) => key(r).replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40) || "reviewer";
+const slug = (r) => (key(r).replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 40) || "reviewer") + "-" + createHash("sha256").update(key(r)).digest("hex").slice(0, 6);
 const latest = (reviewer) => { const m = new Map(); if (!existsSync(ANS)) return m;
   for (const l of readFileSync(ANS, "utf8").split("\n")) { if (!l) continue; let a; try { a = JSON.parse(l); } catch { continue; } if (key(a.reviewer) === key(reviewer)) m.set(a.clip_no, a); } return m; };
 const tsv = (reviewer) => { const f = (s) => String(s ?? "").replace(/[\t\r\n]+/g, " ");

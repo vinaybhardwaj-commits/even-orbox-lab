@@ -11,6 +11,7 @@
   <h2 id="op-title"></h2>
   <p id="clip-line" class="big"></p>
   <div id="layout">
+   <div id="media">
     <div id="left">
       <div id="player">
         <div id="stage"><video id="vid" playsinline muted preload="auto"></video></div>
@@ -31,12 +32,13 @@
     <div id="right">
       <div id="held-wrap"><h3 id="held-title"></h3><p id="held-none" class="help"></p><div id="held"></div></div>
     </div>
-  </div>
+   </div>
   <form id="answer" onsubmit="return false">
     <fieldset><legend id="question"></legend><div id="steps"></div></fieldset>
     <label class="field"><span id="comment-label"></span><input id="comment" type="text" maxlength="400" autocomplete="off"></label>
     <div class="field"><b id="best-label"></b> <button type="button" id="b-best"></button> <button type="button" id="b-bestclear"></button> <span id="best-text"></span></div>
   </form>
+  </div>
   <div class="row" id="nav"><button id="b-prev"></button><button id="b-next"></button></div>
   <h3 id="jump-title"></h3><div id="jump"></div>
 </section>

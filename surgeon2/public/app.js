@@ -32,14 +32,15 @@ async function startWork() {
   try { const p = await fetch("/progress?reviewer=" + encodeURIComponent(reviewer)).then((r) => r.json()); answers = {}; for (const [n, a] of Object.entries(p.answers || {})) answers[n] = a; }
   catch { $("err").textContent = C.load_failed; return; }
   $("work").hidden = false; $("instructions").open = false; buildJump();
-  let first = CFG.clips.find((c) => !answers[c.no]); show(first ? first.no : CFG.total);
+  let first = CFG.clips.find((c) => !isDone(c.no)); show(first ? first.no : CFG.total);
 }
 
 // ---- jump list and progress
+const isDone = (n) => !!(answers[n] && answers[n].step_choice);
 function buildJump() { const j = $("jump"); j.textContent = ""; CFG.clips.forEach((c) => { const b = el("button", { type: "button", "data-n": c.no, text: String(c.no) }); b.onclick = () => show(c.no); j.append(b); }); refreshJump(); }
 function refreshJump() {
-  const n = Object.keys(answers).length; $("progress-line").textContent = f(C.answered_line, { a: n, total: CFG.total });
-  for (const b of $("jump").children) { const k = Number(b.dataset.n), d = !!answers[k]; b.className = (d ? "done " : "") + (k === cur ? "cur" : ""); b.setAttribute("aria-label", `${k}, ${d ? C.jump_answered : C.jump_open}`); b.textContent = d ? k + " ✓" : String(k); if (k === cur) b.setAttribute("aria-current", "true"); else b.removeAttribute("aria-current"); }
+  const n = CFG.clips.filter((c) => isDone(c.no)).length; $("progress-line").textContent = f(C.answered_line, { a: n, total: CFG.total });
+  for (const b of $("jump").children) { const k = Number(b.dataset.n), d = isDone(k); b.className = (d ? "done " : "") + (k === cur ? "cur" : ""); b.setAttribute("aria-label", `${k}, ${d ? C.jump_answered : C.jump_open}`); b.textContent = d ? k + " ✓" : String(k); if (k === cur) b.setAttribute("aria-current", "true"); else b.removeAttribute("aria-current"); }
 }
 
 // ---- save
@@ -53,7 +54,7 @@ function save(no) {
   saving = saving.then(() => fetch("/answer", { method: "POST", headers: { "content-type": "application/json" }, body }).then((r) => { if (!r.ok) throw 0; msg(C.saved); }).catch(() => msg(C.save_failed, true)));
   return saving;
 }
-function chosen(v) { const a = answers[cur] || (answers[cur] = {}); a.step_choice = v; refreshSteps(); refreshJump(); save(cur); }
+function chosen(v) { const a = answers[cur] || (answers[cur] = {}); a.step_choice = v; a.comment = $("comment").value; refreshSteps(); refreshJump(); save(cur); }
 function onComment() { const a = answers[cur] || (answers[cur] = {}); a.comment = $("comment").value; clearTimeout(saveTimer); if (!a.step_choice) { msg(C.comment_wait, true); return; } const no = cur; saveTimer = setTimeout(() => { saveTimer = 0; save(no); }, 500); }
 function flush() { if (!saveTimer) return; clearTimeout(saveTimer); saveTimer = 0; const a = answers[cur]; if (a && a.step_choice) save(cur); }
 $("comment").oninput = onComment; $("comment").onblur = flush;
@@ -120,9 +121,10 @@ speeds.forEach((s) => { const b = el("button", { type: "button", text: s + "x", 
 function setSpeed(s) { vid.playbackRate = s; for (const b of sp.querySelectorAll("button")) b.setAttribute("aria-pressed", String(Number(b.dataset.s) === s)); }
 setSpeed(1);
 const pl = $("player"); $("b-full").onclick = () => { const fs = document.fullscreenElement || document.webkitFullscreenElement; if (fs) (document.exitFullscreen || document.webkitExitFullscreen).call(document); else if (pl.requestFullscreen) pl.requestFullscreen(); else if (pl.webkitRequestFullscreen) pl.webkitRequestFullscreen(); else if (vid.webkitEnterFullscreen) vid.webkitEnterFullscreen(); };
+document.addEventListener("keyup", (e) => { if (e.key === " " && !$("work").hidden && !(e.target.tagName === "INPUT" && e.target.type === "text")) e.preventDefault(); });
 document.addEventListener("keydown", (e) => {
   if ($("work").hidden || e.ctrlKey || e.metaKey || e.altKey) return; const t = e.target.tagName; if (t === "INPUT" && e.target.type === "text" || t === "TEXTAREA") return;
-  if (e.key === " " && t !== "BUTTON") { e.preventDefault(); toggle(); } else if (e.key === ",") stepFrame(-1); else if (e.key === ".") stepFrame(1);
+  if (e.key === " ") { e.preventDefault(); toggle(); } else if (e.key === ",") stepFrame(-1); else if (e.key === ".") stepFrame(1);
   else if (e.key === "ArrowLeft") { e.preventDefault(); seek(vid.currentTime - 5); } else if (e.key === "ArrowRight") { e.preventDefault(); seek(vid.currentTime + 5); }
   else if (e.key === "f" || e.key === "F") $("b-full").click();
 });

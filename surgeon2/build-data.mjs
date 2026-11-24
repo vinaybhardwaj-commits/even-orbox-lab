@@ -7,7 +7,7 @@ const OPS = {
   C118: ["op1", "Laparoscopic hernia repair, both sides (TAPP)"],
   C104: ["op2", "Laparoscopic hernia repair, right side (TAPP)"],
   C121: ["op3", "Laparoscopic hysterectomy"],
-  C224: ["op4", "Total laparoscopic hysterectomy with removal of both tubes and ovaries"],
+  C224: ["op4", "Total laparoscopic hysterectomy with bilateral salpingo-oophorectomy"],
 };
 const ops = {};
 for (const [c, [key, title]] of Object.entries(OPS)) {
