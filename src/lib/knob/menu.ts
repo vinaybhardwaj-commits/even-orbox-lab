@@ -34,10 +34,11 @@ function drugNode(item: TrayItem): Node {
     const u = unitLabel(item.unit);
     return {
       kind: "list", id: `drug:${item.name}`, label: `${nameCap(item.name)} infusion`,
+      // Stop first: after "‹ Back" the first item is the most common one, and a running infusion is stopped as often as it is started.
       children: [
+        entryNode(`drug:${item.name}:stop`, "Stop", drugEntry(item, "stop")),
         ...rates.map((rate) => entryNode(`drug:${item.name}:start:${rate}`, `Start at ${rate} ${u}`, drugEntry(item, "infusion_start", rate))),
         ...rates.map((rate) => entryNode(`drug:${item.name}:rate:${rate}`, `Change rate to ${rate} ${u}`, drugEntry(item, "rate_change", rate))),
-        entryNode(`drug:${item.name}:stop`, "Stop", drugEntry(item, "stop")),
       ],
     };
   }
@@ -63,28 +64,33 @@ export function buildMenu(caseId: string, caseLabel: string, record: AnaesRecord
       ? entryNode(`event:airway-${dir}`, button.label, eventBody(button.entry, "airway"))
       : list(`event:airway-${dir}`, button.label, airwayChoices(dir).map(([entry, label]) => entryNode(`event:${entry}`, label, eventBody(entry, "airway"))));
   const up = tourniquetIsUp(record);
+  // Events, most common first: Induction, Airway in, Incision, Airway out (Extubation), then the rest in the page's order (Tourniquet).
   const events: Node[] = [
     entryNode("event:induction", "Induction", eventBody("induction")),
     ...(airway.in ? [airwayNode("in", airway.in)] : []),
     entryNode("event:incision", "Incision", eventBody("incision", "surgical")),
-    entryNode("event:tourniquet", up ? "Tourniquet down" : "Tourniquet up", eventBody(up ? "tourniquet_down" : "tourniquet_up", "surgical")),
     ...(airway.out ? [airwayNode("out", airway.out)] : []),
+    entryNode("event:tourniquet", up ? "Tourniquet down" : "Tourniquet up", eventBody(up ? "tourniquet_down" : "tourniquet_up", "surgical")),
   ];
+  // HOME ORDER (the ring wraps; index 0 is the start, and the cursor returns to it after a store, an undo or the Result timing out).
+  // Going right from 0: the tray drugs in tray order. Going left from 0: Events (-1), Blood loss total (-2), Urine total (-3), Fluids (-4),
+  // Position (-5), Problem (-6), Blood (-7), More (-8), Last 5 (-9), Case (-10). The array below is that ring read from index 0 to the right.
+  // This is the only place the order is set; nav.ts shows the menu as it comes.
   const home: Node[] = [
     ...trayOf({ record }).items.map(drugNode),
-    totalNode(record, "estimated_blood_loss", "Blood loss total"),
-    totalNode(record, "urine_output", "Urine total"),
-    list("events", "Events", events),
-    list("fluids", "Fluids", FLUID_QUICK.map((q, i) => entryNode(`fluid:${i}`, `${nameCap(q.name)} ${q.volume_ml} mL ${q.status}`, fluidBody(q)))),
-    list("blood", "Blood", ENTRIES.blood.map((entry) => entryNode(`blood:${entry}`, `${cap(nameWords(entry))} 1 unit`, bloodBody(entry, 1)))),
-    list("position", "Position", POSITIONS.map((entry) => entryNode(`position:${entry}`, cap(nameWords(entry)), eventBody(entry, "position")))),
-    list("problem", "Problem", PROBLEMS.map((pick) => entryNode(`problem:${pick}`, cap(pick), problemBody(pick)))),
+    { kind: "case" },
+    { kind: "last" },
     list("more", "More", [
       ...MORE_SURGICAL.map((entry) => entryNode(`more:${entry}`, cap(nameWords(entry)), eventBody(entry, "surgical"))),
       ...MORE_LINES.map((entry) => entryNode(`more:${entry}`, cap(nameWords(entry)), lineBody(entry))),
     ]),
-    { kind: "last" },
-    { kind: "case" },
+    list("blood", "Blood", ENTRIES.blood.map((entry) => entryNode(`blood:${entry}`, `${cap(nameWords(entry))} 1 unit`, bloodBody(entry, 1)))),
+    list("problem", "Problem", PROBLEMS.map((pick) => entryNode(`problem:${pick}`, cap(pick), problemBody(pick)))),
+    list("position", "Position", POSITIONS.map((entry) => entryNode(`position:${entry}`, cap(nameWords(entry)), eventBody(entry, "position")))),
+    list("fluids", "Fluids", FLUID_QUICK.map((q, i) => entryNode(`fluid:${i}`, `${nameCap(q.name)} ${q.volume_ml} mL ${q.status}`, fluidBody(q)))),
+    totalNode(record, "urine_output", "Urine total"),
+    totalNode(record, "estimated_blood_loss", "Blood loss total"),
+    list("events", "Events", events),
   ];
   return { v: 1, vocab_version: VOCAB_VERSION, caseId, case: { label: caseLabel }, offsets: OFFSETS_MIN, home };
 }
