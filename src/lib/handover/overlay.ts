@@ -4,6 +4,7 @@ import type { CasePack } from "@/lib/case-types";
 import { momentOf } from "./asof";
 import type { CaseRecord, RecordCourseEntry } from "@/lib/case-types";
 import { afterTheatreMs, recordV2 } from "@/lib/record-v2";
+import { pacOrSample } from "@/lib/pac";
 
 // The sample record for the /dev route: fills record v2 fields a pack lacks. Never used by the surface itself.
 
@@ -22,7 +23,7 @@ export function withSample(pack: CasePack, discharged = false): CasePack {
   const course = own.course?.length ? own.course : (sample.course ?? []).map(({ after_min, ...entry }) => ({ ...entry, at: at(after_min) }));
   const record: CaseRecord = {
     ...own,
-    pac: own.pac ?? sample.pac,
+    pac: pacOrSample(pack.meta, sample.pac),
     ot_note: own.ot_note ?? sample.ot_note,
     course,
     discharged_at: own.discharged_at ?? (discharged && sample.discharged_after_min != null ? at(sample.discharged_after_min) : null),

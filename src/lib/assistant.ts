@@ -3,6 +3,7 @@ import { processKind, MILESTONE_WINDOW_MS, roomClock } from "./milestones";
 import { sentenceLabel } from "./label";
 import type { AssistantAnswer, CasePack, Citation, PackAnswer } from "./case-types";
 import { recordOfMeta } from "./record-v2";
+import { pacOf } from "./pac";
 import { cleanRows } from "./vitals";
 import { alarmCounts, hasVentilator, maxOf, minOf, modeRuns } from "./vent";
 import { afterLine, eblWords, headerAsa, medianWords, recordDrain, recordEbl, riskAnswer, riskFor, SOURCE_NAME, type RiskContext } from "./risk";
@@ -740,7 +741,7 @@ function answerFor(question: string, pack: CasePack): Found {
     const held = pac && [pac.airway, pac.allergies, pac.comorbidities].every((value) => value && !/^(PAC · )?not in this (pack|record)/i.test(value));
     if (held) return { answer: `Airway: ${pac.airway}. Allergies: ${pac.allergies}. Comorbidities: ${pac.comorbidities}.`, ids: [] };
     // The PAC of the hospital record, when the pack has no role.json PAC: the parts it holds.
-    const record = recordOfMeta(pack.meta).pac;
+    const record = pacOf(pack)?.facts ?? null;
     const parts = record ? [record.airway ? `Airway: ${record.airway}.` : "", record.allergies.length ? `Allergies: ${record.allergies.join(", ")}.` : "", record.comorbidities.length ? `Comorbidities: ${record.comorbidities.join(", ")}.` : ""].filter(Boolean) : [];
     return parts.length ? { answer: parts.join(" "), ids: [] } : miss;
   }

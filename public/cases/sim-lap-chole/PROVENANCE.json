@@ -2,5 +2,109 @@
   "note": "Read by nobody in the viewer. Provenance of the files of this pack.",
   "files": {
     "derived/interventions.json": "derived/interventions.json: items with source record are the PAC plan and the OT note figures; source heard are lines of tracks/transcript.jsonl read by the model and kept only when name and number are in the line; source log are generated for this pack (technique, induction agent, opioid, relaxant, intubation, antibiotic, crystalloid volumes, urine output, and where the pack allows reversal and extubation) to fit weight, phases and vitals. The screen does not mark them."
-  }
+  },
+  "records": [
+    {
+      "field": "record.pac.asa",
+      "value": 2,
+      "source": "PAC, 2026-09-16T10:30:00+01:00",
+      "kind": "generated",
+      "date": "2026-11-25"
+    },
+    {
+      "field": "record.pac.anaesthesia_plan",
+      "value": "General anaesthesia with endotracheal intubation",
+      "source": "PAC, 2026-09-16T10:30:00+01:00",
+      "kind": "generated",
+      "date": "2026-11-25"
+    },
+    {
+      "field": "record.pac.comorbidities",
+      "value": [
+        "Hypertension"
+      ],
+      "source": "PAC, 2026-09-16T10:30:00+01:00",
+      "kind": "generated",
+      "date": "2026-11-25"
+    },
+    {
+      "field": "record.pac.medications",
+      "value": [
+        "Amlodipine 5 mg daily"
+      ],
+      "source": "PAC, 2026-09-16T10:30:00+01:00",
+      "kind": "generated",
+      "date": "2026-11-25"
+    },
+    {
+      "field": "record.pac.allergies",
+      "value": [
+        "No known drug allergy"
+      ],
+      "source": "PAC, 2026-09-16T10:30:00+01:00",
+      "kind": "generated",
+      "date": "2026-11-25"
+    },
+    {
+      "field": "record.pac.airway",
+      "value": "Mallampati class 2; mouth opening 3 fingers; neck movement full",
+      "source": "PAC, 2026-09-16T10:30:00+01:00",
+      "kind": "generated",
+      "date": "2026-11-25"
+    },
+    {
+      "field": "record.pac.baseline",
+      "value": {
+        "sbp": 136,
+        "dbp": 82,
+        "hr": 74,
+        "spo2": 98,
+        "rr": 16,
+        "weight_kg": 72,
+        "height_cm": 170
+      },
+      "source": "PAC, 2026-09-16T10:30:00+01:00",
+      "kind": "generated",
+      "date": "2026-11-25"
+    },
+    {
+      "field": "record.pac.fasting",
+      "value": "Nil by mouth for 6 hours for solids and 2 hours for clear fluids",
+      "source": "PAC, 2026-09-16T10:30:00+01:00",
+      "kind": "generated",
+      "date": "2026-11-25"
+    },
+    {
+      "field": "record.pac.investigations",
+      "value": [
+        "Hb 13.8 g/dL",
+        "Creatinine 0.9 mg/dL",
+        "ECG: sinus rhythm"
+      ],
+      "source": "PAC, 2026-09-16T10:30:00+01:00",
+      "kind": "generated",
+      "date": "2026-11-25"
+    },
+    {
+      "field": "record.pac.diagnosis",
+      "value": "Symptomatic gallstones",
+      "source": "PAC, 2026-09-16T10:30:00+01:00",
+      "kind": "generated",
+      "date": "2026-11-25"
+    },
+    {
+      "field": "record.pac.planned_operation",
+      "value": "Laparoscopic cholecystectomy",
+      "source": "PAC, 2026-09-16T10:30:00+01:00",
+      "kind": "generated",
+      "date": "2026-11-25"
+    },
+    {
+      "field": "record.pac.date",
+      "value": "2026-09-16T10:30:00+01:00",
+      "source": "PAC, 2026-09-16T10:30:00+01:00",
+      "kind": "generated",
+      "date": "2026-11-25"
+    }
+  ]
 }

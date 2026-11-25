@@ -68,6 +68,8 @@ export type CaseMeta = {
   fill?: { ebl_ml?: number; asa?: number } | null;
   /** Facts pulled from the hospital record (OT note, PAC, bed transfer). Written by scripts/apply-record.mjs; each is in PROVENANCE.json. */
   record?: CaseRecord | null;
+  /** How each fact of meta.record was made, by field ("record.pac.asa" -> "record" or "generated"), read from PROVENANCE.json by the pack loader. Never shown. */
+  record_kinds?: Record<string, "record" | "generated"> | null;
 };
 
 export type CaseRecord = {
@@ -117,6 +119,10 @@ export type RecordPac = {
   examination?: string | null;
   plan?: string | null;
   fasting?: string | null;
+  /** Premedication ordered at the PAC, when the form holds it. */
+  premedication?: string | null;
+  /** Mallampati class when the form holds it on its own; else it is read from the airway text. */
+  mallampati?: string | null;
   investigations?: string[] | null;
   date?: string | null;
   source?: string | null;

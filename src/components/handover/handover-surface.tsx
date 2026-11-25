@@ -19,9 +19,10 @@ import { ClockContext } from "@/components/timeline/clock";
 import { AirwayColumn, AroundColumn, GivenColumn, MonitorColumn, WardColumn } from "./state-columns";
 import { cursorKey, TimelineView, type Scale } from "./timeline-view";
 import { FilmPanel } from "./film-panel";
-import { airwayLine, joinEntries, lineWords } from "@/lib/anaes-record/model";
+import { airwayLine, joinEntries, lineWords, type AnaesRecord } from "@/lib/anaes-record/model";
 import { beforeOf, detectedMonitors, plannedOf } from "@/lib/anaes-record/plan";
 import { useAnaesRecord } from "./record/use-record";
+import { PacBlock, PacPhone } from "./pac-block";
 import { clampPct, DOCK_DEFAULT, RecordDock, RecordPhonePanel } from "./record/record-layer";
 import type { RecCtx } from "./record/ui";
 import { proposeTimes, proposeTotals, recordPlan } from "@/lib/anaes-record/close";
@@ -336,6 +337,7 @@ function HandoverInner({ pack, basePack, api, recordOn, onRecord, wide, now, onS
               {measured.map(([label, v]) => (v ? <span key={label} className="whitespace-nowrap">{label} {v.text}<span className="font-normal text-zinc-500"> {v.age === "now" ? "now" : v.age}</span></span> : null))}
               {measured.every(([, v]) => v === null) && <span className="font-normal text-zinc-500">No measured values at this time</span>}
             </p>
+            {facts.z2.pac && <PacPhone pac={facts.z2.pac} record={api.record} />}
             <RecordPhonePanel ctx={recCtx} />
             <section data-rec-totals className="border border-zinc-300 bg-white px-2 py-1 text-[12px]">
               <p className="mb-0.5 font-mono text-[9px] font-bold uppercase tracking-[0.12em] text-zinc-500">Running totals</p>
@@ -389,7 +391,7 @@ function HandoverInner({ pack, basePack, api, recordOn, onRecord, wide, now, onS
             {showGiven && col("given", 420, <GivenColumn given={given} clock={clock} maxH={colH} />)}
             {showAround && col("around", 420, <AroundColumn around={around} clock={clock} maxH={colH} />)}
             {col("summary", 420, summaryEl)}
-            {(facts.z2.asa || facts.z2.diagnosis || facts.z2.plannedOperation || facts.z2.history || facts.z2.plan || facts.z2.baseline || facts.z2.fasting || facts.z2.comorbidities.length + facts.z2.medications.length + facts.z2.allergies.length > 0) && col("before", 460, <Before facts={facts} />)}
+            {(facts.z2.pac || facts.z2.asa || facts.z2.diagnosis || facts.z2.plannedOperation || facts.z2.history || facts.z2.plan || facts.z2.baseline || facts.z2.fasting || facts.z2.comorbidities.length + facts.z2.medications.length + facts.z2.allergies.length > 0) && col("before", 460, <Before facts={facts} record={api.record} />)}
             {col("plan", 420, planEl("plan"))}
             {scoresHeld && col("scores", 420, planEl("scores"))}
             {facts.course.length > 0 && col("course", 520, <CourseZone facts={facts} onSeek={setCursor} />)}
@@ -422,7 +424,7 @@ function HandoverInner({ pack, basePack, api, recordOn, onRecord, wide, now, onS
         <div className="mt-1.5 flex flex-col gap-1.5" data-below>
           {summaryEl}
           <div className="grid grid-cols-12 gap-1.5">
-            <Before facts={facts} />
+            <Before facts={facts} record={api.record} />
             {planEl("both")}
           </div>
           {facts.course.length > 0 && <CourseZone facts={facts} onSeek={setCursor} />}
@@ -573,8 +575,9 @@ const Row = ({ label, children, id }: { label: string; children: ReactNode; id?:
 );
 
 /** Before surgery, from the PAC, in two columns. The airway is in the airway column, once. */
-function Before({ facts }: { facts: HandoverFacts }) {
+function Before({ facts, record }: { facts: HandoverFacts; record: AnaesRecord | null }) {
   const { z2 } = facts;
+  if (z2.pac) return <PacBlock pac={z2.pac} record={record} />;
   const held = [z2.asa, z2.diagnosis, z2.plannedOperation, z2.history, z2.plan, z2.baseline, z2.fasting].some(Boolean) || z2.comorbidities.length + z2.medications.length + z2.allergies.length > 0;
   if (!held) return null;
   return (

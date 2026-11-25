@@ -55,7 +55,18 @@ function abxChanged(row: Record<string, unknown>, stored: unknown, i: number): b
   return String(old.name ?? "").trim().toLowerCase() !== String(row.name ?? "").trim().toLowerCase() || Number(old.dose ?? 0) !== Number(row.dose ?? 0) || String(old.unit ?? "mg") !== String(row.unit ?? "mg") || String(old.when ?? "Now") !== String(row.when ?? "Now");
 }
 
-function Control({ def, draft, set, touch }: { def: FieldDef; draft: Draft; set: (key: string, value: unknown) => void; touch: boolean }) {
+/** True when a typed value is the value the PAC (or the monitor) gave: same words, or the same number. */
+export function sameValue(a: unknown, b: unknown): boolean {
+  const x = String(a ?? "").trim().toLowerCase();
+  const y = String(b ?? "").trim().toLowerCase();
+  if (x === y) return true;
+  return x !== "" && y !== "" && Number.isFinite(Number(x)) && Number.isFinite(Number(y)) && Number(x) === Number(y);
+}
+
+/** The small mark under a field of the Before card: where its value came from, or what it replaced. */
+const Mark = ({ text }: { text: string }) => <span data-rec-mark className="text-[9px] font-semibold uppercase leading-none tracking-wide text-sky-800">{text}</span>;
+
+function Control({ def, draft, set, touch, mark = null }: { def: FieldDef; draft: Draft; set: (key: string, value: unknown) => void; touch: boolean; mark?: string | null }) {
   const value = draft[def.key];
   if (def.kind === "yesno") {
     return (
@@ -66,11 +77,11 @@ function Control({ def, draft, set, touch }: { def: FieldDef; draft: Draft; set:
   }
   if (def.kind === "select") {
     return (
-      <Field label={def.label}><select aria-label={def.label} value={typeof value === "string" ? value : ""} onChange={(event) => set(def.key, event.target.value)} style={selectStyle(touch)} className={`${inputClass(touch)} ${def.w ?? "w-28"}`}><option value="">{def.key === "asa" || def.key === "mallampati" ? "Not recorded" : "Choose"}</option>{def.options?.map((option) => <option key={option} value={option}>{option}</option>)}</select></Field>
+      <Field label={def.label}><select aria-label={def.label} value={typeof value === "string" ? value : ""} onChange={(event) => set(def.key, event.target.value)} style={selectStyle(touch)} className={`${inputClass(touch)} ${def.w ?? "w-28"}`}><option value="">{def.key === "asa" || def.key === "mallampati" ? "Not recorded" : "Choose"}</option>{def.options?.map((option) => <option key={option} value={option}>{option}</option>)}</select>{mark && <Mark text={mark} />}</Field>
     );
   }
   return (
-    <Field label={def.label}><input aria-label={def.label} inputMode={def.kind === "number" ? "decimal" : "text"} placeholder="Not recorded" value={typeof value === "string" || typeof value === "number" ? String(value) : ""} onChange={(event) => set(def.key, event.target.value)} style={textStyle(touch)} className={`${inputClass(touch)} ${def.w ?? "w-24"}`} /></Field>
+    <Field label={def.label}><input aria-label={def.label} inputMode={def.kind === "number" ? "decimal" : "text"} placeholder="Not recorded" value={typeof value === "string" || typeof value === "number" ? String(value) : ""} onChange={(event) => set(def.key, event.target.value)} style={textStyle(touch)} className={`${inputClass(touch)} ${def.w ?? "w-24"}`} />{mark && <Mark text={mark} />}</Field>
   );
 }
 
@@ -79,7 +90,7 @@ export function SetupTab({ ctx, drafts, setDrafts }: { ctx: RecCtx; drafts: Part
   const [open, setOpen] = useState<CardKey | null>(null);
   const [say, setSay] = useState("");
   const stored = (card: CardKey): Draft | undefined => { const data = record.setup[card]?.data as Draft | undefined; return data && card === "tray" ? { ...data, items: saneTray(data.items) } : data; };
-  const draftOf = (card: CardKey): Draft => drafts[card] ?? stored(card) ?? (card === "before" ? { ...ctx.before } : card === "tray" ? { items: trayOf(ctx).items } : card === "antibiotic" ? { rows: [] } : {});
+  const draftOf = (card: CardKey): Draft => drafts[card] ?? stored(card) ?? (card === "before" ? Object.fromEntries(Object.entries(ctx.before).map(([key, fill]) => [key, fill.value])) : card === "tray" ? { items: trayOf(ctx).items } : card === "antibiotic" ? { rows: [] } : {});
   const put = (card: CardKey, next: Draft) => setDrafts({ ...drafts, [card]: next });
   const setField = (card: CardKey) => (key: string, value: unknown) => put(card, { ...draftOf(card), [key]: value });
 
@@ -144,8 +155,12 @@ export function SetupTab({ ctx, drafts, setDrafts }: { ctx: RecCtx; drafts: Part
     if (card === "before") {
       return (
         <div className="flex flex-wrap items-end gap-1.5">
-          {FIELDS.before.map((def) => <Control key={def.key} def={def} draft={draft} set={setField(card)} touch={touch} />)}
-          {Object.keys(ctx.before).length > 0 && <span className="w-full text-[11px] text-zinc-600">{Object.keys(ctx.before).filter((key) => draft[key] === ctx.before[key]).length > 0 ? "From the pre-anaesthesia record: " + Object.keys(ctx.before).filter((key) => draft[key] === ctx.before[key]).map((key) => FIELDS.before.find((def) => def.key === key)?.label ?? key).join(", ") + "." : ""}</span>}
+          {FIELDS.before.map((def) => {
+            const fill = ctx.before[def.key];
+            const mark = fill ? (sameValue(draft[def.key], fill.value) ? fill.mark : `Changed. ${fill.mark}: ${fill.value}`) : null;
+            return <Control key={def.key} def={def} draft={draft} set={setField(card)} touch={touch} mark={mark} />;
+          })}
+          {Object.keys(ctx.before).length > 0 && <span data-rec-before-note className="w-full text-[11px] text-zinc-600">Filled from the PAC and the first monitor values. Confirm, or change what is different today.</span>}
         </div>
       );
     }
@@ -234,7 +249,8 @@ export function SetupTab({ ctx, drafts, setDrafts }: { ctx: RecCtx; drafts: Part
             <div className="flex flex-wrap items-center gap-2">
               <h3 className="text-[12px] font-bold text-zinc-900">{TITLE[card]}</h3>
               {stored && !isOpen && <p data-rec-summary className="min-w-0 flex-1 break-words text-[12px] text-zinc-800">{summary(card)}</p>}
-              {!stored && !isOpen && <p className="min-w-0 flex-1 text-[11px] text-zinc-500">Not confirmed</p>}
+              {!stored && !isOpen && <p className="min-w-0 flex-1 text-[11px] text-zinc-500">{card === "before" && Object.keys(ctx.before).length > 0 ? `From the PAC: ${summaryOf("before", Object.fromEntries(Object.entries(ctx.before).map(([key, fill]) => [key, fill.value])))}` : "Not confirmed"}</p>}
+              {card === "before" && !stored && !isOpen && Object.keys(ctx.before).length > 0 && <Btn touch={touch} tone="go" id="confirm-before" disabled={signed} title={signed ? "Signed. Reopen to change." : "Confirm the card as filled from the PAC"} onClick={() => void confirm("before")}>Confirm</Btn>}
               {stored && isOpen && <span className="flex-1" />}
               <Btn touch={touch} id={`open-${card}`} disabled={signed} title={signed ? "Signed. Reopen to change." : undefined} onClick={() => setOpen(isOpen ? null : card)}>{isOpen ? "Close" : stored ? "Edit" : "Open"}</Btn>
             </div>

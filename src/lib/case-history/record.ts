@@ -1,5 +1,6 @@
 import type { CasePack } from "../case-types";
 import { caseEndMs, caseStartMs, recordV2 } from "../record-v2";
+import { pacOf } from "../pac";
 
 // The hospital record is read by src/lib/record-v2.ts. This file only holds the /dev sample overlay.
 
@@ -25,7 +26,7 @@ export function withSampleRecord(pack: CasePack, sample: Record<string, unknown>
   const record: Record<string, unknown> = { ...(object(pack.meta.record) ?? {}) };
   const pac = object(sample.pac);
   const note = object(sample.ot_note);
-  if (!held.pac && pac) record.pac = { ...strip(pac), date: iso(pac) };
+  if (!pacOf(pack) && pac) record.pac = { ...strip(pac), date: iso(pac) };
   if (!held.otNote && note) record.ot_note = strip(note);
   if (!held.course.length && Array.isArray(sample.course)) {
     const hasAfter = Boolean(pack.meta.record?.after?.ward);

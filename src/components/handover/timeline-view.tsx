@@ -9,6 +9,7 @@ import { mapSeries } from "@/lib/handover/asof";
 import { stampOf, ventMarks } from "@/lib/handover/facts";
 import { courseOf } from "@/lib/handover/record";
 import { recordV2 } from "@/lib/record-v2";
+import { pacOf } from "@/lib/pac";
 import { entryKey, headOf, lineOf, sourceWord, type Intervention, type InterventionGroup } from "@/lib/handover/interventions";
 import { isLogged } from "@/lib/anaes-record/model";
 import { axisOf, channelsOf, clockTicks, monitorAt, type Axis, type Monitor, filmBars, lastAtOrBefore, spokenLines, type Domain, type GivenMark, type Jump } from "@/lib/handover/timeline";
@@ -377,9 +378,10 @@ export function recordMarks(pack: CasePack, view: View): RecordMark[] {
   const start = Date.parse(pack.manifest.clock.t0);
   const out: RecordMark[] = [];
   const first = (text: string) => text.split(/\n+/).map((line) => line.trim()).find(Boolean) ?? "";
-  if (record.pac) {
-    const at = Date.parse(record.pac.date ?? "");
-    out.push({ id: "pac", t: Number.isFinite(at) ? at - start : view.from, edge: !Number.isFinite(at) || at - start < view.from, kind: "pac", line: `Before surgery${record.pac.asa ? `, ASA ${record.pac.asa}` : ""}`, colour: RECORD_COLOUR.pac });
+  const pac = pacOf(pack)?.facts ?? null;
+  if (pac) {
+    const at = Date.parse(pac.date ?? "");
+    out.push({ id: "pac", t: Number.isFinite(at) ? at - start : view.from, edge: !Number.isFinite(at) || at - start < view.from, kind: "pac", line: `Before surgery${pac.asa ? `, ASA ${pac.asa}` : ""}`, colour: RECORD_COLOUR.pac });
   }
   if (record.otNote) {
     const stamped = Date.parse(/\d{4}-\d\d-\d\dT[\d:.]+(?:Z|[+-]\d\d:?\d\d)?/.exec(record.otNote.source ?? "")?.[0] ?? record.otNote.to ?? "");

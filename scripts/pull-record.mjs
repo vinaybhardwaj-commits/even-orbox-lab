@@ -3,6 +3,9 @@
 // Usage: node scripts/pull-record.mjs <metabase-dir> [--out facts.json] [--case <id>]
 //   <metabase-dir>/<case id>/{pac,ot_note,progress,transfers,labs}.json, each a list of row objects (a missing file is skipped).
 //   KX template rows hold their fields in a component_json string; it is parsed and its fields read by code.
+//   pac.json may hold the PAC rows of SEVERAL encounters of the patient (a PAC is made before admission, often on an OP encounter, not the IP encounter of the
+//   surgery). The row used is the latest finalised PAC made before the operation (the OT note's start time; with no OT note, the latest PAC). A PAC made
+//   after the operation start is never used. A row is finalised when its status says so or it names who finalised it; when no row carries either mark, all are.
 // Prints a count-only report (codes of unmapped fields, never values). Facts go to --out, or stdout when --out is not given.
 // Rules: a field with no value is left out (never "" and never 0). Every field it cannot map is kept under record.raw.<form>.<code>.
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -92,10 +95,30 @@ const setRaw = (raw, form, f, used) => {
 };
 const compact = (o) => { for (const k of Object.keys(o)) { const v = o[k]; if (v && typeof v === "object" && !Array.isArray(v)) { compact(v); if (!Object.keys(v).length) delete o[k]; } else if (!present(v)) delete o[k]; } return o; };
 
-function mapPac(rows, rec, raw) {
+/** True for a form row that was finalised: its status says so, or it names who finalised it. */
+const isFinal = (f) => /final|complete|signed|submitted/i.test(String(pick(f, "status", "form_status", "state")?.value ?? "")) || present(pick(f, "finalized_by_username", "finalised_by", "finalized_by")?.value) || String(pick(f, "is_finalized", "is_finalised", "finalized", "finalised")?.value ?? "").toLowerCase() === "true";
+
+/** The one PAC row to use: the latest finalised one made before the operation start `opAt` (ISO or null). A row with no time counts only when no row has one. */
+export function choosePac(rows, opAt) {
+  const all = latest(rows);
+  const final = all.filter((x) => isFinal(x.f));
+  const pool = final.length ? final : all;
+  const limit = opAt ? Date.parse(opAt) : NaN;
+  const stamped = pool.filter((x) => x.at && Number.isFinite(Date.parse(x.at)));
+  if (stamped.length) {
+    const before = Number.isFinite(limit) ? stamped.filter((x) => Date.parse(x.at) <= limit) : stamped;
+    return before.length ? [before.reduce((a, b) => (Date.parse(b.at) >= Date.parse(a.at) ? b : a))] : [];
+  }
+  return Number.isFinite(limit) ? [] : pool.slice(-1);
+}
+
+/** The start of the operation from the OT note rows, ISO, or null. */
+const operationStart = (rows) => (rows ?? []).map((r) => iso(pick(fieldsOf(r), "ot-from", "ot_from")?.value)).filter(Boolean).sort((a, b) => Date.parse(a) - Date.parse(b))[0] ?? null;
+
+function mapPac(rows, rec, raw, opAt = null) {
   if (!rows?.length) return;
   const pac = {};
-  for (const { f, at } of latest(rows)) {
+  for (const { f, at } of choosePac(rows, opAt)) {
     const used = new Set();
     const asaRaw = text(get(f, used, "WWW8S", "asa"));
     const ROMAN = { I: 1, II: 2, III: 3, IV: 4, V: 5, VI: 6 };
@@ -110,6 +133,7 @@ function mapPac(rows, rec, raw) {
     if (allergies.length) pac.allergies = [...new Set(allergies)];
     const meds = [...(list(get(f, used, "Q6D5F")) ?? []), ...(list(get(f, used, "SC85FA")) ?? []), ...(list(get(f, used, "medications", "long_term_medication")) ?? [])];
     if (meds.length) pac.medications = [...new Set(meds)];
+    set("premedication", text(get(f, used, "premedication", "premed")));
     const airway = [text(get(f, used, "OKDLKD", "airway", "mallampati")), text(get(f, used, "Others  Specify"))].filter(Boolean);
     if (airway.length) pac.airway = airway.join(". ");
     // k8976: a JSON list of { name, value, units }
@@ -215,7 +239,7 @@ export function pullCase(folder) {
   const rec = {};
   const raw = {};
   const rows = Object.fromEntries(FORMS.map((n) => [n, loadRows(join(folder, `${n}.json`))]));
-  mapPac(rows.pac, rec, raw);
+  mapPac(rows.pac, rec, raw, operationStart(rows.ot_note));
   mapOtNote(rows.ot_note, rec, raw);
   const parts = [entriesOf(rows.progress, "progress_note", raw, "progress"), entriesOf(rows.transfers, "transfer", raw, "transfers"), entriesOf(rows.labs, "lab", raw, "labs")];
   const course = parts.flatMap((p) => p.out).sort((a, b) => new Date(a.at) - new Date(b.at));

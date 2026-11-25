@@ -1,4 +1,5 @@
 import type { CasePack, RecordCourseEntry, RecordCourseKind, RecordOtNote, RecordPac } from "./case-types";
+import { pacFactsOf, type PacFacts } from "./pac";
 
 /**
  * The one reader of the hospital record, contract v2 (meta.record.pac, ot_note, course, discharged_at).
@@ -8,8 +9,7 @@ import type { CasePack, RecordCourseEntry, RecordCourseKind, RecordOtNote, Recor
 
 export type { RecordCourseEntry, RecordCourseKind, RecordOtNote, RecordPac };
 
-/** The PAC as read: the four lists are always arrays. */
-export type PacFacts = Omit<RecordPac, "comorbidities" | "medications" | "allergies" | "investigations"> & { comorbidities: string[]; medications: string[]; allergies: string[]; investigations: string[] };
+export type { PacFacts };
 /** The OT note as read: the orders are always an array. */
 export type OtNoteFacts = Omit<RecordOtNote, "post_op_orders"> & { post_op_orders: string[] };
 /** One course entry as read: `ms` is its time in epoch ms, `text` is never empty. */
@@ -41,15 +41,6 @@ function clean(value: Record<string, unknown>): Record<string, unknown> {
     else { const o = object(item); if (o) { const c = clean(o); if (Object.keys(c).length) out[key] = c; } }
   }
   return out;
-}
-
-function readPac(value: unknown): PacFacts | null {
-  const raw = object(value);
-  if (!raw) return null;
-  const pac = clean(raw) as RecordPac;
-  const lists = { comorbidities: list(raw.comorbidities), medications: list(raw.medications), allergies: list(raw.allergies), investigations: list(raw.investigations) };
-  const held = Object.keys(pac).length > 0;
-  return held ? { ...pac, ...lists } : null;
 }
 
 function readOtNote(value: unknown): OtNoteFacts | null {
@@ -103,7 +94,7 @@ function readCourse(value: unknown): CourseRow[] {
 export function recordOfMeta(meta: { record?: unknown } | null | undefined): RecordFacts {
   const raw = object(meta?.record);
   const when = Date.parse(text(raw?.discharged_at) ?? "");
-  return { pac: readPac(raw?.pac), otNote: readOtNote(raw?.ot_note), course: readCourse(raw?.course), dischargedAt: Number.isFinite(when) ? when : null };
+  return { pac: pacFactsOf(meta), otNote: readOtNote(raw?.ot_note), course: readCourse(raw?.course), dischargedAt: Number.isFinite(when) ? when : null };
 }
 
 /** The record of the pack. */

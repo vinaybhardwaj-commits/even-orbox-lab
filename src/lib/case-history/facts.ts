@@ -6,6 +6,7 @@ import { saidBloodLoss, recordFacts } from "../note-agent/extras";
 import { englishText, speakerPrefix } from "../transcript";
 import { cleanRows } from "../vitals";
 import { caseEndMs, caseStartMs, recordV2, type CourseRow as CourseEntry } from "../record-v2";
+import { pacOf } from "../pac";
 import { calm, nameCase } from "./calm";
 import { orderSets } from "../order-sets";
 import { minutesUnder65, momentOf } from "../handover/asof";
@@ -153,7 +154,7 @@ export function buildHistory(pack: CasePack, nowValue: NowValue, context: RiskCo
   const wanderer = wandererFor(pack, context);
 
   // ---- Before surgery: PAC (text as written) ------------------------------------------------------------------------
-  const pac = record.pac;
+  const pac = pacOf(pack)?.facts ?? null;
   const asa = headerAsa(pack);
   const pacAt = pac?.date ? Date.parse(pac.date) : NaN;
   const pacSort = Number.isFinite(pacAt) ? pacAt : start - 60000;

@@ -6,6 +6,7 @@ import { cleanRows } from "@/lib/vitals";
 import { afterLine, bandWords, eblStatement, eblWords, headerAsa, icuPlanned, medianWords, packAge, riskFor, SOURCE_NAME, type Risk, type RiskContext } from "@/lib/risk";
 import { centralLineStated, givenDrug, rankedBlood, labsSent, statementUnits, wandererFor, type Wanderer } from "@/lib/wanderer";
 import { recordV2, type RecordCourseEntry } from "../record-v2";
+import { pacOf, type Pac } from "../pac";
 import { courseOf, dischargedMs } from "./record";
 import { orderSets } from "../order-sets";
 import { inputsAt, mapSeries, minutesUnder65, momentOf, packAsOf, riskContextAt, type Moment } from "./asof";
@@ -22,7 +23,7 @@ export type HandoverFacts = {
   moment: Moment;
   caseId: string;
   z1: { patient: string | null; age: number | null; sex: string | null; operation: string; stage: string; /** Before the first monitor row (or the table-on time). */ before: boolean; minutes: number | null; /** A pack with no table-on time: minutes from its first monitor row. */ monitorMinutes: number | null; discharge: string | null; where: string | null; whereSince: string | null; nowAt: string | null };
-  z2: { asa: string | null; plan: string | null; diagnosis: string | null; plannedOperation: string | null; history: string | null; comorbidities: string[]; medications: string[]; allergies: string[]; airway: string | null; baseline: string | null; fasting: string | null };
+  z2: { asa: string | null; plan: string | null; diagnosis: string | null; plannedOperation: string | null; history: string | null; comorbidities: string[]; medications: string[]; allergies: string[]; airway: string | null; baseline: string | null; fasting: string | null; /** The whole PAC, for the PAC block; null when the case has none. */ pac: Pac | null };
   z3: { tiles: { label: string; value: string }[]; off: OffVentilator | null; runs: ModeRun[]; marks: Mark[]; from: number; to: number } | null;
   z4: {
     series: { t: number; map: number | null; hr: number | null; spo2: number | null }[];
@@ -227,7 +228,8 @@ export function handoverFacts(pack: CasePack, now: number, context: FactsContext
   };
 
   // Z2
-  const pac = record.pac ?? null;
+  const pacHeld = pacOf(pack);
+  const pac = pacHeld?.facts ?? null;
   const rolePac = pack.role?.pac;
   const asaTile = headerAsa(view);
   const base = pac?.baseline;
@@ -245,6 +247,7 @@ export function handoverFacts(pack: CasePack, now: number, context: FactsContext
     airway: keep(text(pac?.airway) || text(rolePac?.airway)),
     baseline: baseline || null,
     fasting: keep(text(pac?.fasting)),
+    pac: pacHeld,
   };
 
   // Z3 and Z4 read the theatre rows up to `until`.

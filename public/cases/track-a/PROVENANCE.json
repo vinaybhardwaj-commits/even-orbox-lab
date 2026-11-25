@@ -2,5 +2,94 @@
   "note": "Read by nobody in the viewer. Provenance of the files of this pack.",
   "files": {
     "derived/interventions.json": "derived/interventions.json: items with source record are the PAC plan and the OT note figures; source heard are lines of tracks/transcript.jsonl read by the model and kept only when name and number are in the line; source log are generated for this pack (technique, induction agent, opioid, relaxant, intubation, antibiotic, crystalloid volumes, urine output, and where the pack allows reversal and extubation) to fit weight, phases and vitals. The screen does not mark them."
-  }
+  },
+  "records": [
+    {
+      "field": "record.pac.asa",
+      "value": 2,
+      "source": "PAC, 2026-08-16T10:15:00Z",
+      "kind": "generated",
+      "date": "2026-11-25"
+    },
+    {
+      "field": "record.pac.anaesthesia_plan",
+      "value": "General anaesthesia",
+      "source": "PAC, 2026-08-16T10:15:00Z",
+      "kind": "generated",
+      "date": "2026-11-25"
+    },
+    {
+      "field": "record.pac.comorbidities",
+      "value": [
+        "Type 2 diabetes"
+      ],
+      "source": "PAC, 2026-08-16T10:15:00Z",
+      "kind": "generated",
+      "date": "2026-11-25"
+    },
+    {
+      "field": "record.pac.medications",
+      "value": [
+        "Metformin 500 mg twice daily"
+      ],
+      "source": "PAC, 2026-08-16T10:15:00Z",
+      "kind": "generated",
+      "date": "2026-11-25"
+    },
+    {
+      "field": "record.pac.allergies",
+      "value": [
+        "No known drug allergy"
+      ],
+      "source": "PAC, 2026-08-16T10:15:00Z",
+      "kind": "generated",
+      "date": "2026-11-25"
+    },
+    {
+      "field": "record.pac.airway",
+      "value": "Mallampati class 2; mouth opening 3 fingers",
+      "source": "PAC, 2026-08-16T10:15:00Z",
+      "kind": "generated",
+      "date": "2026-11-25"
+    },
+    {
+      "field": "record.pac.baseline",
+      "value": {
+        "sbp": 132,
+        "dbp": 80,
+        "hr": 76,
+        "spo2": 98,
+        "rr": 16,
+        "weight_kg": 70,
+        "height_cm": 168
+      },
+      "source": "PAC, 2026-08-16T10:15:00Z",
+      "kind": "generated",
+      "date": "2026-11-25"
+    },
+    {
+      "field": "record.pac.fasting",
+      "value": "Nil by mouth for 6 hours for solids and 2 hours for clear fluids",
+      "source": "PAC, 2026-08-16T10:15:00Z",
+      "kind": "generated",
+      "date": "2026-11-25"
+    },
+    {
+      "field": "record.pac.investigations",
+      "value": [
+        "Hb 13.2 g/dL",
+        "Creatinine 0.9 mg/dL"
+      ],
+      "source": "PAC, 2026-08-16T10:15:00Z",
+      "kind": "generated",
+      "date": "2026-11-25"
+    },
+    {
+      "field": "record.pac.date",
+      "value": "2026-08-16T10:15:00Z",
+      "source": "PAC, 2026-08-16T10:15:00Z",
+      "kind": "generated",
+      "date": "2026-11-25"
+    }
+  ]
 }

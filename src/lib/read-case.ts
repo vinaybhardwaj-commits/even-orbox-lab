@@ -3,6 +3,7 @@ import "server-only";
 import { plainCaseLabel } from "./case-label";
 import { alarmLabel, alarmProse, alarmProseDeep, sentenceLabel } from "./label";
 import { parseInterventions } from "./handover/interventions";
+import { kindsFromProvenance } from "./pac";
 
 export { alarmLabel };
 
@@ -561,9 +562,11 @@ export async function readCase(caseId: string): Promise<CasePack> {
   // The raw export of the hospital record (identifiers, phone and birth-date fields) never goes to the browser.
   const { raw: _raw, ...recordWithoutRaw } = meta.record ?? {};
   void _raw;
+  // How each PAC field was made (from the hospital record, or made for the pack): PROVENANCE.json, read here and never shown.
+  const recordKinds = meta.record?.pac ? kindsFromProvenance(await optionalText(join(base, "PROVENANCE.json")).then((text) => (text ? JSON.parse(text) : null)).catch(() => null)) : null;
   return {
     manifest,
-    meta: meta.record ? { ...meta, record: recordWithoutRaw } : meta,
+    meta: meta.record ? { ...meta, record: recordWithoutRaw, ...(recordKinds ? { record_kinds: recordKinds } : {}) } : meta,
     events: events.map((event) => ({ ...event, label: alarmProse(sentenceLabel(event.label)), note: alarmProse(event.note) })),
     clips: clips.map((clip) => ({ ...clip, title: alarmProse(clip.title), note: alarmProse(clip.note) })),
     timeline,

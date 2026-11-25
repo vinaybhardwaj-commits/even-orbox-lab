@@ -3,6 +3,7 @@
 import type { ReactNode } from "react";
 import type { AnaesRecord } from "@/lib/anaes-record/model";
 import type { RecordApi } from "./use-record";
+import type { PacFill } from "@/lib/pac";
 import type { HandoverFacts } from "@/lib/handover/facts";
 import type { GivenView } from "@/lib/handover/given";
 import type { TimeKey, TimeProposal, TotalKey, TotalProposal } from "@/lib/anaes-record/close";
@@ -24,7 +25,7 @@ export type RecCtx = {
   /** What the pack holds of the plan: technique words and an airway kind, else null. */
   planned: { techniques: string[]; airway: string | null } | null;
   /** The pre-anaesthesia facts of the pack for card 1. */
-  before: Record<string, string>;
+  before: Record<string, PacFill>;
   touch: boolean;
   domain: { from: number; to: number; left: number };
   /** The close-out proposals: the four times and the four totals as the page states them at the end of the case. */

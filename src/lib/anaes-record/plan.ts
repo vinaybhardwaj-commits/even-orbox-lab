@@ -1,7 +1,8 @@
 // What the case pack already holds for the set-up cards: the plan, the pre-anaesthesia facts, the monitors the capture holds. Read only.
 
 import type { CasePack } from "@/lib/case-types";
-import { recordV2 } from "@/lib/record-v2";
+import { pacOf, type PacFill } from "@/lib/pac";
+import { cleanRows } from "@/lib/vitals";
 import { entryKey } from "@/lib/handover/interventions";
 import { isLogged } from "./model";
 
@@ -15,7 +16,7 @@ export function plannedOf(pack: CasePack): Planned | null {
   const add = (...names: string[]) => { for (const name of names) if (!techniques.includes(name)) techniques.push(name); };
   const items = (pack.interventions ?? []).filter((item) => !isLogged(item));
   for (const item of items) if (item.group === "technique") add(...(BY_ENTRY[entryKey(item.entry)] ?? []));
-  const pac = recordV2(pack).pac;
+  const pac = pacOf(pack)?.facts ?? null;
   const plan = [pac?.anaesthesia_plan, pac?.plan].filter(Boolean).join(" ");
   if (!techniques.length && plan) {
     if (/\b(?:general|\bGA\b|ETT|intubat)/i.test(plan)) add("general");
@@ -34,20 +35,30 @@ export function plannedOf(pack: CasePack): Planned | null {
   return techniques.length || airway ? { techniques, airway } : null;
 }
 
-/** The facts of the pre-anaesthesia record for card 1, as strings; a missing one is left out. */
-export function beforeOf(pack: CasePack): Record<string, string> {
-  const pac = recordV2(pack).pac;
-  const out: Record<string, string> = {};
-  if (!pac) return out;
-  if (pac.asa != null) out.asa = String(pac.asa);
-  const base = pac.baseline;
-  if (base?.weight_kg != null) out.weight = String(base.weight_kg);
-  if (base?.sbp != null) out.sbp = String(base.sbp);
-  if (base?.dbp != null) out.dbp = String(base.dbp);
-  if (base?.hr != null) out.pulse = String(base.hr);
-  if (base?.spo2 != null) out.spo2 = String(base.spo2);
-  if (pac.fasting) out.npo = pac.fasting;
-  if (pac.allergies?.length) out.allergy = pac.allergies.join(", ");
+/**
+ * What card 1 ("Before anaesthesia") opens with. ASA, Mallampati, weight, fasting, allergy and premedication come from the PAC (mark "PAC");
+ * the same-day pressure, pulse and SpO₂ come from the first monitor values of the case (mark "Monitor"). A field the pack lacks is left out.
+ */
+export function beforeOf(pack: CasePack): Record<string, PacFill> {
+  const out: Record<string, PacFill> = {};
+  const pac = pacOf(pack);
+  if (pac) {
+    const put = (key: string, value: string | null | undefined) => { if (value) out[key] = { value, mark: "PAC" }; };
+    put("asa", pac.asa !== null ? String(pac.asa) : null);
+    put("mallampati", pac.mallampati);
+    put("weight", pac.weightKg !== null ? String(pac.weightKg) : null);
+    put("npo", pac.facts.fasting);
+    put("allergy", pac.facts.allergies.length ? pac.facts.allergies.join(", ") : null);
+    put("premed", pac.facts.premedication);
+  }
+  const rows = cleanRows(pack.physio);
+  const pressure = rows.find((row) => row.art || row.cuff);
+  const reading = pressure?.art ?? pressure?.cuff ?? null;
+  if (reading) { out.sbp = { value: String(Math.round(reading.sys)), mark: "Monitor" }; out.dbp = { value: String(Math.round(reading.dia)), mark: "Monitor" }; }
+  const rate = rows.find((row) => (row.hr ?? row.pulse) != null);
+  if (rate) out.pulse = { value: String(Math.round((rate.hr ?? rate.pulse) as number)), mark: "Monitor" };
+  const spo2 = rows.find((row) => row.spo2 != null);
+  if (spo2) out.spo2 = { value: String(Math.round(spo2.spo2 as number)), mark: "Monitor" };
   return out;
 }
 
