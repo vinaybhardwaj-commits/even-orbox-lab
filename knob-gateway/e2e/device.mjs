@@ -1,0 +1,282 @@
+// End-to-end check: a headless knob device against the real gateway (wss, test CA) and the real app (record API).
+// Env: GW_URL, CA_FILE, TOKEN_FILE, APP_URL, CASE_ID, RESTART (path of gw-restart.sh; needs GW_PIDFILE and KNOB_GATEWAY_CONFIG in the env).
+// No patient data: case ids only. Exit code 0 when every check passes.
+import { readFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { execFileSync } from "node:child_process";
+import path from "node:path";
+import { pathToFileURL, fileURLToPath } from "node:url";
+import WebSocket from "ws";
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
+const env = (k, d) => process.env[k] ?? d;
+const GW_URL = env("GW_URL", "wss://127.0.0.1:43146");
+const CA = readFileSync(env("CA_FILE", "/tmp/knob-int-certs/ca.crt"));
+const TOKEN = readFileSync(env("TOKEN_FILE", "/tmp/knob-int-token"), "utf8").trim();
+const APP = env("APP_URL", "http://127.0.0.1:43145");
+const CASE = env("CASE_ID", "open-maxfac-hyled");
+const RESTART = env("RESTART", path.join(ROOT, "knob-gateway/e2e/gw-restart.sh"));
+const DEVICE = "e2e";
+const FROM = (seq) => `knob:${DEVICE}:${seq}`;
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+const jitiPath = createRequire(path.join(ROOT, "package.json")).resolve("jiti");
+const { createJiti } = await import(pathToFileURL(jitiPath).href);
+const jiti = createJiti(import.meta.url, { alias: { "@": path.join(ROOT, "src") }, interopDefault: true });
+const N = await jiti.import(path.join(ROOT, "src/lib/knob/nav.ts"));
+const golden = JSON.parse(readFileSync(path.join(ROOT, "src/lib/knob/golden.json"), "utf8"));
+
+let passed = 0, failed = 0, recordGets = 0;
+const check = (ok, what, extra) => { if (ok) passed++; else { failed++; console.log("FAIL", what, extra === undefined ? "" : JSON.stringify(extra)); } };
+const step = (name) => console.log(`\n== ${name}`);
+
+// ---- the app record (read side only; the device itself never writes there) ----
+async function getRecord() {
+  recordGets++;
+  const res = await fetch(`${APP}/api/anaes-record?caseId=${CASE}`);
+  const json = await res.json();
+  return json.record;
+}
+const voided = (rec) => new Set(rec.entries.filter((e) => e.voids).map((e) => e.voids));
+const standing = (rec) => { const v = voided(rec); return rec.entries.filter((e) => !e.voids && !v.has(e.id)); };
+const byFrom = (rec, from) => rec.entries.filter((e) => e.from === from && !e.voids);
+async function appSetup(card, data) {
+  const res = await fetch(`${APP}/api/anaes-record`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ caseId: CASE, action: "setup", card, data, by: "E2E setup" }) });
+  if (!res.ok) throw new Error(`setup ${card}: ${res.status} ${await res.text()}`);
+}
+
+// ---- the device ----
+class Dev {
+  constructor() { this.frames = []; this.closed = false; this.waiters = []; }
+  async connect() {
+    this.frames = []; this.closed = false;
+    const ws = new WebSocket(GW_URL, { ca: CA });
+    await new Promise((res, rej) => { ws.once("open", res); ws.once("error", rej); });
+    ws.on("message", (d) => { this.frames.push(JSON.parse(d.toString())); this.poke(); });
+    ws.on("close", (code) => { this.closed = code; this.poke(); });
+    ws.on("error", () => {});
+    this.ws = ws;
+    ws.send(JSON.stringify({ type: "hello", device: DEVICE, token: TOKEN, fw: "e2e" }));
+    await this.next((f) => f.type === "welcome");
+  }
+  poke() { this.waiters.splice(0).forEach((w) => w()); }
+  async next(match, ms = 8000) {
+    const end = Date.now() + ms;
+    for (;;) {
+      const i = this.frames.findIndex(match);
+      if (i >= 0) return this.frames.splice(i, 1)[0];
+      if (this.closed !== false) throw new Error(`socket closed (${this.closed})`);
+      if (Date.now() > end) throw new Error("timeout waiting for a frame");
+      await new Promise((r) => { this.waiters.push(r); setTimeout(r, 50); });
+    }
+  }
+  send(m) { this.ws.send(JSON.stringify(m)); }
+  async entry(seq, caseId, t, body) { this.send({ type: "entry", seq, caseId, t, body }); return this.next((f) => f.type === "ack" && f.seq === seq); }
+  async undo(seq) { this.send({ type: "undo", seq }); return this.next((f) => f.type === "undone" && f.seq === seq); }
+  async menu(caseId = CASE) { this.send({ type: "menu", caseId }); return (await this.next((f) => f.type === "menu" || f.type === "error")).menu; }
+  close() { try { this.ws.close(); } catch {} }
+}
+
+// ---- time: spread inside the case window ----
+const manifest = JSON.parse(readFileSync(path.join(env("PRIVATE_CASES_DIR", path.join(process.env.HOME, "eta-data/orbox-staging/demo-three/cases")), CASE, "manifest.json"), "utf8"));
+const T0 = Date.parse(manifest.clock.t0), DUR = manifest.clock.duration_ms;
+let slot = 0;
+const nextT = (offsetMin = 0) => { slot++; return new Date(T0 + Math.round((slot * DUR) / 80) + offsetMin * 60000).toISOString(); };
+
+const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+const fieldsMatch = (rec, want) => Object.entries(want).every(([k, v]) => rec[k] === v);
+
+const dev = new Dev();
+const sent = new Map(); // seq -> { t, body, ids }
+let seq = 0;
+
+// Plays one golden sequence on the REAL menu, like the firmware: effects go to the gateway, acks and menu re-fetches go back in.
+async function play(sc, label) {
+  const menu = await dev.menu();
+  let state = N.initial(menu, { cases: [], tzMin: 330, seq });
+  const now = Date.now();
+  const effects = [];
+  const apply = async (input) => {
+    const r = N.step(state, input, now);
+    state = r.state;
+    if (!r.effect) return;
+    effects.push(r.effect);
+    if (r.effect.store) {
+      const s = r.effect.store;
+      seq = Math.max(seq, s.seq);
+      const t = nextT(s.t_offset_min);
+      const ack = await dev.entry(s.seq, s.caseId, t, s.body);
+      check(ack.ok === true && Array.isArray(ack.ids) && ack.ids.length >= 1, `${label}: ack ok`, ack);
+      sent.set(s.seq, { t, body: s.body, caseId: s.caseId, ids: ack.ids });
+      state = N.step(state, { type: "ack", seq: s.seq, ok: ack.ok, ids: ack.ids, error: ack.error }, now).state;
+      state = N.step(state, { type: "menu", menu: await dev.menu() }, now).state; // firmware rule: re-fetch after a store
+    } else if (r.effect.undo !== undefined) {
+      const ack = await dev.undo(r.effect.undo);
+      check(ack.ok === true, `${label}: undo ack ok`, ack);
+      state = N.step(state, { type: "undo_ack", seq: r.effect.undo, ok: ack.ok, error: ack.error }, now).state;
+      state = N.step(state, { type: "menu", menu: await dev.menu() }, now).state;
+    }
+  };
+  for (const name of sc.inputs) {
+    const input = name === "turn+" ? { type: "turn", dir: 1 } : name === "turn-" ? { type: "turn", dir: -1 } : { type: name };
+    await apply(input);
+  }
+  return effects;
+}
+
+try {
+  step("1. connect (wss, test CA) and read the real menu");
+  await dev.connect();
+  const menu0 = await dev.menu();
+  check(menu0.caseId === CASE, "menu is for the case", menu0.caseId);
+  check(Array.isArray(menu0.home) && menu0.home.length >= 21, "real menu has the home ring", menu0.home?.length);
+  const rec0 = await getRecord();
+  check(rec0.entries.length === 0, "record starts empty", rec0.entries.length);
+
+  step("2. seed the blood loss total (250 mL) so the 250 -> 350 sequence has its starting point");
+  seq = 1;
+  const seedT = nextT();
+  const seedBody = { entry: { group: "loss", entry: "estimated_blood_loss", volume_ml: 250 } };
+  const seedAck = await dev.entry(1, CASE, seedT, seedBody);
+  check(seedAck.ok === true, "seed ack ok", seedAck);
+  sent.set(1, { t: seedT, body: seedBody, caseId: CASE, ids: seedAck.ids });
+
+  step("3. golden entries on the real menu (general tray), then the regional ones");
+  const entrySeqs = golden.sequences.map((s, i) => ({ s, i })).filter(({ s }) => s.store && !s.undo);
+  const order = [...entrySeqs.filter(({ s }) => s.menu === "general"), ...entrySeqs.filter(({ s }) => s.menu === "regional")];
+  const goldenSeq = new Map();
+  for (const { s, i } of order) {
+    if (s.menu === "regional" && !goldenSeq.has("regional-ready")) {
+      await appSetup("technique", { techniques: ["spinal"] }); // the regional tray comes from the technique card (app setup, not the knob)
+      goldenSeq.set("regional-ready", true);
+      const m = await dev.menu();
+      check(m.home.some((n) => n.id === "drug:dexmedetomidine"), "regional menu offers dexmedetomidine after the technique card");
+    }
+    const before = seq;
+    const effects = await play(s, `golden ${i} ${s.name}`);
+    const stores = effects.filter((e) => e.store);
+    check(stores.length === 1, `golden ${i}: one store effect`, effects.length);
+    if (stores.length === 1) {
+      check(same(stores[0].store.body, s.store.body), `golden ${i}: body equals golden`, { got: stores[0].store.body, want: s.store.body });
+      check(stores[0].store.t_offset_min === s.store.t_offset_min, `golden ${i}: t_offset_min`);
+      goldenSeq.set(i, stores[0].store.seq);
+      check(stores[0].store.seq > before, `golden ${i}: seq advances`);
+    }
+  }
+  const rec1 = await getRecord();
+  let bodiesOk = 0;
+  for (const [s, info] of sent) {
+    const want = "entries" in info.body ? info.body.entries : [info.body.entry];
+    const got = byFrom(rec1, FROM(s));
+    check(got.length === want.length, `record has ${want.length} entry(ies) for ${FROM(s)}`, got.length);
+    want.forEach((w, k) => {
+      const g = got[k];
+      if (!g) return;
+      const ok = fieldsMatch(g, w) && g.by === "Knob e2e" && g.from === FROM(s) && Date.parse(g.t) === Date.parse(info.t);
+      check(ok, `record entry ${FROM(s)}[${k}] exact body, by "Knob e2e", t as sent`, { g, w });
+      if (ok) bodiesOk++;
+    });
+  }
+  console.log(`   record GET #${recordGets}: ${rec1.entries.length} entries, ${standing(rec1).length} standing, ${bodiesOk} bodies matched exactly`);
+
+  step("4. undo one entry (golden: store then hold on the Result)");
+  const undoSc = golden.sequences.find((s) => s.undo);
+  const ue = await play(undoSc, "undo golden");
+  check(ue.some((e) => e.undo !== undefined), "undo effect produced");
+  const undoneSeq = ue.find((e) => e.undo !== undefined)?.undo;
+  const rec2 = await getRecord();
+  const target = byFrom(rec2, FROM(undoneSeq))[0];
+  check(!!target && voided(rec2).has(target.id), `entry ${FROM(undoneSeq)} is cancelled in the record`);
+  const again = await dev.undo(undoneSeq);
+  check(again.ok === true, "second undo of the same entry is ok (already cancelled)", again);
+  console.log(`   record GET #${recordGets}: ${rec2.entries.length} entries, ${standing(rec2).length} standing`);
+
+  step("5. resend 3 old seqs: dup, nothing written");
+  const oldSeqs = [...sent.keys()].filter((s) => s !== undoneSeq).slice(0, 3);
+  const countBefore = (await getRecord()).entries.length;
+  for (const s of oldSeqs) {
+    const info = sent.get(s);
+    const ack = await dev.entry(s, info.caseId, info.t, info.body);
+    check(ack.ok === true && ack.dup === true && same(ack.ids, info.ids), `seq ${s} resend is dup with the same ids`, ack);
+  }
+  const countAfter = (await getRecord()).entries.length;
+  check(countAfter === countBefore, "nothing written by the 3 resends", { countBefore, countAfter });
+  console.log(`   record GETs so far ${recordGets}: ${countBefore} -> ${countAfter} entries`);
+
+  step("6. refusals: wrong case, forbidden actions");
+  const base = (await getRecord()).entries.length;
+  const t = nextT();
+  const refuse = async (what, p) => { const ack = await p; check(ack.ok === false && typeof ack.error === "string", `${what} refused`, ack); };
+  await refuse("unknown case", dev.entry(900, "no-such-case-zz", t, { entry: { group: "event", entry: "induction" } }));
+  await refuse("old seq sent for another case", dev.entry(oldSeqs[0], "ot3-20261111-case1", sent.get(oldSeqs[0]).t, sent.get(oldSeqs[0]).body));
+  await refuse("action sign in body", dev.entry(901, CASE, t, { entry: { group: "event", entry: "induction" }, action: "sign" }));
+  await refuse("action closeout in body", dev.entry(902, CASE, t, { action: "closeout", entry: { group: "event", entry: "induction" } }));
+  await refuse("setup in body", dev.entry(903, CASE, t, { setup: { card: "tray", data: {} } }));
+  // Forged record fields (voids, from, by) are dropped by the gateway's allow-list: the entry is written with the gateway's own from and by and no voids.
+  const forged = [[904, { voids: "x" }], [905, { from: "setup:antibiotic:0" }], [906, { by: "Dr X" }]];
+  for (const [fs, extra] of forged) {
+    const ack = await dev.entry(fs, CASE, t, { entry: { group: "event", entry: "induction", ...extra } });
+    check(ack.ok === true, `forged ${Object.keys(extra)[0]} does not stop the entry`, ack);
+    const w = byFrom(await getRecord(), FROM(fs))[0];
+    check(!!w && w.by === "Knob e2e" && w.from === FROM(fs) && w.voids === undefined, `forged ${Object.keys(extra)[0]} had no effect`, w);
+  }
+  dev.send({ type: "sign", caseId: CASE }); const e1 = await dev.next((f) => f.type === "error");
+  check(typeof e1.error === "string", "message type sign gets an error frame", e1);
+  dev.send({ type: "void", caseId: CASE, ids: ["x"] }); const e2 = await dev.next((f) => f.type === "error");
+  check(typeof e2.error === "string", "message type void gets an error frame", e2);
+  const afterRefuse = (await getRecord()).entries.length;
+  check(afterRefuse === base + 3, "refusals wrote nothing; the 3 allow-listed entries wrote 3", { base, afterRefuse });
+
+  step("7. menu re-fetch after a store shows the new blood loss total");
+  const lossLabel = (m) => JSON.stringify(m.home.find((n) => n.id === "loss:estimated_blood_loss"));
+  const lossBefore = lossLabel(await dev.menu());
+  seq = Math.max(seq, 950);
+  const lt = nextT();
+  const lack = await dev.entry(951, CASE, lt, { entry: { group: "loss", entry: "estimated_blood_loss", volume_ml: 450 } });
+  check(lack.ok === true, "blood loss 450 stored", lack);
+  const lossAfter = lossLabel(await dev.menu());
+  check(JSON.parse(lossBefore).body.entry.volume_ml === 350, "before: menu total is 350", lossBefore.slice(0, 200));
+  check(JSON.parse(lossAfter).body.entry.volume_ml === 450, "after: menu total is 450", lossAfter.slice(0, 200));
+
+  step("8. SIGKILL the gateway (by PID), queue 20 entries, restart, replay in order");
+  const recPre = await getRecord();
+  const preStanding = standing(recPre).length;
+  execFileSync("sh", [RESTART, "kill"], { stdio: "inherit" });
+  const code = await (async () => { for (let i = 0; i < 50 && dev.closed === false; i++) await sleep(100); return dev.closed; })();
+  check(code !== false, "device sees the socket close after the kill", code);
+  const queue = [];
+  for (let k = 0; k < 20; k++) queue.push({ seq: 1001 + k, caseId: CASE, t: nextT(), body: { entry: { group: "drug", entry: "opioid", name: "fentanyl", dose: 25, unit: "mcg", mode: "bolus" } } });
+  let down = false;
+  try { await dev.connect(); } catch { down = true; }
+  check(down, "gateway is down while the queue builds");
+  execFileSync("sh", [RESTART, "start"], { stdio: "inherit" });
+  let up = false;
+  for (let i = 0; i < 50 && !up; i++) { try { await dev.connect(); up = true; } catch { await sleep(200); } }
+  check(up, "device reconnects after the restart");
+  const order2 = [];
+  for (const q of queue) {
+    const ack = await dev.entry(q.seq, q.caseId, q.t, q.body);
+    check(ack.ok === true && ack.dup !== true, `queued seq ${q.seq} acked ok, not dup`, ack);
+    order2.push(q.seq);
+    await sleep(120);
+  }
+  const recPost = await getRecord();
+  const written = queue.map((q) => byFrom(recPost, FROM(q.seq)));
+  check(written.every((w) => w.length === 1), "each of the 20 queued seqs appears exactly once", written.map((w) => w.length));
+  const idx = queue.map((q) => recPost.entries.findIndex((e) => e.from === FROM(q.seq)));
+  check(idx.every((v, k) => k === 0 || v > idx[k - 1]), "the 20 are in the record in send order", idx);
+  check(standing(recPost).length === preStanding + 20, "standing entries grew by exactly 20", { preStanding, now: standing(recPost).length });
+  // replay the whole queue again: all dup, nothing more written
+  for (const q of queue.slice(0, 5)) { const a = await dev.entry(q.seq, q.caseId, q.t, q.body); check(a.ok === true && a.dup === true, `second replay of ${q.seq} is dup`, a); await sleep(120); }
+  check((await getRecord()).entries.length === recPost.entries.length, "second replay wrote nothing");
+  console.log(`   record GETs so far ${recordGets}: ${recPost.entries.length} entries, ${standing(recPost).length} standing`);
+
+  const final = await getRecord();
+  console.log(`\nFINAL record: ${final.entries.length} entries, ${standing(final).length} standing, ${voided(final).size} cancelled; record GETs ${recordGets}`);
+} catch (e) {
+  failed++; console.log("ERROR", e?.stack ?? e);
+} finally {
+  dev.close();
+}
+console.log(`\nRESULT passed=${passed} failed=${failed}`);
+process.exit(failed === 0 ? 0 : 1);
