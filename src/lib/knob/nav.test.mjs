@@ -189,7 +189,8 @@ test("tap selects and presses", () => {
   assert.equal(r.state.mode.kind, "confirm");
   assert.equal(r.state.mode.id, "drug:midazolam");
   const inList = run(s, [...goTo(GENERAL, "position"), P]).state;
-  assert.equal(N.step(inList, { type: "tap", index: 2 }, NOW).effect.store.body.entry.group, "position");
+  assert.equal(N.step(inList, { type: "tap", index: 2 }, NOW).effect, undefined); // a tap on an entry opens Confirm (G1)
+  assert.equal(N.step(inList, { type: "tap", index: 2 }, NOW).state.mode.kind, "confirm");
   assert.equal(N.step(inList, { type: "tap", index: 0 }, NOW).state.mode.kind, "home");
   assert.equal(N.step(inList, { type: "tap", index: 99 }, NOW).effect, undefined);
 });
@@ -249,6 +250,160 @@ test("menu: options, totals, pair, infusion, labels", () => {
   assert.ok(JSON.stringify(menu).length < 60000);
 });
 
+// ---- touch (A3) ------------------------------------------------------------------------------------------------------------------------
+const tap = (index) => ({ type: "tap", index });
+const sw = (dir) => ({ type: "swipe", dir });
+const btn = (id) => ({ type: "button", id });
+const SAVE = btn("save");
+const wordT = (i) => (i.type === "turn" ? `turn${i.dir > 0 ? "+" : "-"}` : i.type === "tap" ? `tap:${i.index}` : i.type === "swipe" ? `swipe:${i.dir}` : i.type === "button" ? `button:${i.id}` : i.type);
+const measureT = (inputs) => { let moves = 0, prev = false; for (const i of inputs) { const t = i.type === "turn"; if (!(t && prev)) moves++; prev = t; } return moves; };
+// The 10 golden entries by touch: the same bodies as the knob path; each tap is on a row visible on screen at that moment.
+const TOUCH = [
+  { name: GOLDEN[0].name, menu: "general", inputs: [tap(2), SAVE], body: GOLDEN[0].body },
+  { name: GOLDEN[1].name, menu: "general", inputs: [tap(2), sw("down"), sw("down"), SAVE], body: GOLDEN[1].body },
+  { name: GOLDEN[2].name, menu: "general", inputs: [sw("up"), sw("up"), tap(8), SAVE], body: GOLDEN[2].body },
+  { name: GOLDEN[3].name, menu: "general", inputs: [sw("left"), tap(20), tap(1), SAVE], body: GOLDEN[3].body },
+  { name: GOLDEN[4].name, menu: "regional", inputs: [sw("up"), tap(7), tap(2), SAVE], body: GOLDEN[4].body },
+  { name: GOLDEN[5].name, menu: "regional", inputs: [sw("up"), tap(7), tap(1), SAVE], body: GOLDEN[5].body },
+  { name: GOLDEN[6].name, menu: "general", inputs: [sw("down"), tap(17), tap(1), SAVE], body: GOLDEN[6].body },
+  { name: GOLDEN[7].name, menu: "general", inputs: [sw("left"), tap(19), sw("up"), sw("up"), SAVE], body: GOLDEN[7].body },
+  { name: GOLDEN[8].name, menu: "general", inputs: [sw("down"), tap(16), tap(2), SAVE], body: GOLDEN[8].body },
+  { name: GOLDEN[9].name, menu: "general", inputs: [sw("down"), tap(15), tap(1), SAVE], body: GOLDEN[9].body },
+];
+
+test("touch golden: same bodies as the knob path; at most 4 moves (one entry is the known exception)", () => {
+  const over = [];
+  for (const g of TOUCH) {
+    const r = run(fresh(menuNamed(g.menu)), g.inputs);
+    assert.equal(r.effects.length, 1, g.name);
+    assert.deepEqual(r.effects[0].store.body, g.body, g.name);
+    assert.equal(r.effects[0].store.t_offset_min, 0);
+    if (measureT(g.inputs) > 4) over.push(`${g.name}: ${measureT(g.inputs)}`);
+  }
+  // Blood loss total +100 mL needs tap + two option steps + Save after the first swipe: 5 moves (G4: one option step per swipe).
+  assert.deepEqual(over, [`${GOLDEN[7].name}: 5`]);
+});
+
+test("touch undo: tap Undo, then Undo - sure? within 3 s", () => {
+  const stored = run(fresh(), [tap(2), SAVE]);
+  const armed = run(stored.state, [btn("undo")]);
+  assert.deepEqual(armed.effects, []);
+  assert.equal(N.screen(armed.state).buttons[0].label, "Undo — sure?");
+  assert.deepEqual(run(armed.state, [btn("undo")]).effects, [{ undo: 1 }]);
+  // after 3 s the arm lapses; the second tap only arms again
+  const lapsed = N.step(armed.state, { type: "tick" }, NOW + 3000).state;
+  assert.equal(N.screen(lapsed).buttons[0].label, "Undo");
+  assert.deepEqual(N.step(lapsed, btn("undo"), NOW + 3100).effect, undefined);
+  assert.deepEqual(N.step(armed.state, btn("undo"), NOW + 3100).effect, undefined); // too late
+  // hold still undoes at once
+  assert.deepEqual(run(stored.state, [H]).effects, [{ undo: 1 }]);
+});
+
+test("G1: a tap on an entry opens Confirm; Save or press stores; Cancel entry leaves; the knob press still stores at once", () => {
+  const inList = run(fresh(), [...goTo(GENERAL, "position"), P]).state;
+  const conf = N.step(inList, tap(2), NOW);
+  assert.equal(conf.state.mode.kind, "confirm");
+  assert.equal(conf.effect, undefined);
+  assert.deepEqual(N.screen(conf.state).buttons.map((b) => b.label), ["Save", "Cancel entry"]);
+  assert.equal(run(conf.state, [tap(0)]).effects.length, 0); // a stray tap on the body does nothing
+  assert.equal(run(conf.state, [SAVE]).effects[0].store.body.entry.entry, "lithotomy");
+  assert.equal(run(conf.state, [P]).effects[0].store.body.entry.entry, "lithotomy");
+  const cancelled = run(conf.state, [btn("cancel")]);
+  assert.equal(cancelled.effects.length, 0);
+  assert.equal(cancelled.state.mode.kind, "list");
+  assert.equal(cancelled.state.mode.i, 2);
+  assert.equal(run(inList, [...T(1), P]).effects.length, 1);
+});
+
+test("G2 swipe right: Back one level; Home, Result, Last, Case go to Home 0", () => {
+  const s = fresh();
+  const inList = run(s, [...goTo(GENERAL, "events"), P, ...T(1), P]).state; // inside Airway in
+  assert.equal(inList.mode.path.length, 2);
+  const up = N.step(inList, sw("right"), NOW).state;
+  assert.equal(up.mode.kind, "list"); assert.equal(up.mode.path.length, 1); assert.equal(up.mode.i, 2);
+  assert.equal(N.step(up, sw("right"), NOW).state.mode.kind, "home");
+  const conf = run(s, [P]).state;
+  assert.equal(N.step(conf, sw("right"), NOW).state.mode.kind, "home");
+  assert.equal(N.step(N.step(run(s, [...goTo(GENERAL, "position"), P, ...T(1), H]).state, sw("right"), NOW).state, sw("right"), NOW).state.mode.i, GENERAL.home.length - 5);
+  for (const mode of [{ kind: "home", i: 7 }, { kind: "last", i: 0 }, { kind: "case", i: 1, confirm: 1 }, { kind: "result", result: "saved", line: "x", clock: "10:00", entrySeq: 1, until_ms: NOW + 9000 }]) {
+    const r = N.step({ ...s, mode }, sw("right"), NOW);
+    assert.deepEqual(r.state.mode, { kind: "home", i: 0 });
+    assert.equal(r.effect, undefined);
+  }
+});
+
+test("G3 swipe left on Home: Events, Blood loss, Urine, Fluids, Position, Problem, Blood, More, Last, Case, then tray 0; elsewhere nothing", () => {
+  let st = fresh();
+  const ids = [];
+  for (let k = 0; k < 11; k++) { st = N.step(st, sw("left"), NOW).state; ids.push(st.mode.i === 0 ? "start" : st.menu.home[st.mode.i].id ?? st.menu.home[st.mode.i].kind); }
+  assert.deepEqual(ids, ["events", "loss:estimated_blood_loss", "loss:urine_output", "fluids", "position", "problem", "blood", "more", "last", "case", "start"]);
+  const mid = N.step({ ...fresh(), mode: { kind: "home", i: 4 } }, sw("left"), NOW).state; // from a tray drug
+  assert.equal(mid.mode.i, GENERAL.home.length - 1);
+  const inList = run(fresh(), [...goTo(GENERAL, "position"), P]).state;
+  assert.deepEqual(N.step(inList, sw("left"), NOW).state.mode, inList.mode);
+});
+
+test("G4 swipe up/down: a page of 5 on Home and lists, one step on Confirm and Offset", () => {
+  const s = fresh();
+  assert.equal(N.step(s, sw("up"), NOW).state.mode.i, 5);
+  assert.equal(N.step(s, sw("down"), NOW).state.mode.i, GENERAL.home.length - 5);
+  const inList = run(s, [...goTo(GENERAL, "position"), P]).state; // Back + 7
+  assert.equal(N.step(inList, sw("up"), NOW).state.mode.i, 6);
+  const conf = run(s, [...T(2), P]).state; // fentanyl at index 3
+  assert.equal(N.step(conf, sw("up"), NOW).state.mode.option, 4);
+  assert.equal(N.step(conf, sw("down"), NOW).state.mode.option, 2);
+  const off = run(s, [...T(2), P, H]).state;
+  assert.equal(off.mode.kind, "offset");
+  assert.equal(N.step(off, sw("up"), NOW).state.mode.i, 1);
+  assert.equal(N.step(off, sw("down"), NOW).state.mode.i, 3);
+  // Offset: a tap only selects; Save stores at that offset
+  const sel = N.step(off, tap(2), NOW);
+  assert.equal(sel.effect, undefined);
+  assert.equal(N.step(sel.state, SAVE, NOW).effect.store.t_offset_min, 5);
+});
+
+test("G0: a swipe never stores, undoes, cancels or switches a case (500 swipe-only sequences, and 500 mixed ones checked at every swipe)", () => {
+  let seed = 12345;
+  const rnd = (n) => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed % n; };
+  const dirs = ["left", "right", "up", "down"];
+  const others = [turn(1), turn(-1), P, H, tap(0), tap(1), tap(2), tap(3), btn("save"), btn("cancel"), btn("keep"), btn("switch"), btn("undo"), { type: "tick" }];
+  for (let k = 0; k < 500; k++) {
+    let st = fresh(k % 2 ? REGIONAL : GENERAL);
+    for (let j = 0; j < 30; j++) {
+      const input = sw(dirs[rnd(4)]);
+      const before = st.done.length, seq = st.seq;
+      const r = N.step(st, input, NOW + j);
+      assert.equal(r.effect, undefined, `swipe emitted an effect (${k}/${j})`);
+      assert.equal(r.state.done.length, before); assert.equal(r.state.seq, seq);
+      assert.ok(r.state.done.every((d, i) => d.undone === st.done[i].undone));
+      st = r.state;
+    }
+  }
+  for (let k = 0; k < 500; k++) {
+    let st = fresh(k % 2 ? REGIONAL : GENERAL);
+    for (let j = 0; j < 40; j++) {
+      const swipe = rnd(2) === 0;
+      const input = swipe ? sw(dirs[rnd(4)]) : others[rnd(others.length)];
+      const r = N.step(st, input, NOW + j * 500);
+      if (swipe) {
+        assert.equal(r.effect, undefined, `swipe emitted an effect (mixed ${k}/${j})`);
+        assert.equal(r.state.mode.kind === "loading", st.mode.kind === "loading");
+        assert.ok(r.state.done.every((d, i) => d.undone === st.done[i].undone));
+      }
+      st = r.state;
+      if (r.effect && "switch_case" in r.effect) st = N.step(st, { type: "menu", menu: fresh().menu }, NOW).state;
+    }
+  }
+});
+
+test("Case by touch: tap asks, the Switch button switches; a swipe never does", () => {
+  const open = run(fresh(), [...goTo(GENERAL, "case"), P]).state;
+  const asked = N.step(open, tap(1), NOW).state;
+  assert.equal(N.screen(asked).items[1].text, "Switch to OT other, knee case?");
+  assert.equal(N.step(asked, sw("up"), NOW).effect, undefined);
+  assert.deepEqual(N.step(asked, btn("switch"), NOW).effect, { switch_case: "other" });
+});
+
 test("write golden.json", () => {
   const word = (i) => (i.type === "turn" ? `turn${i.dir > 0 ? "+" : "-"}` : i.type);
   const sequences = GOLDEN.map((g) => ({ name: g.name, menu: g.menu, inputs: g.inputs.map(word), store: { body: g.body, t_offset_min: g.t_offset_min }, ...measure(g.inputs) }));
@@ -257,5 +412,6 @@ test("write golden.json", () => {
     v: 2,
     note: "Replay on initial(menus[menu], {tzMin:330}); play the inputs in order; the store effect must carry the body and t_offset_min. moves: a run of turns is one move, each press/hold/tap is one; detents: single turn steps.",
     menus: { general: GENERAL, regional: REGIONAL }, sequences: [...sequences, undo],
+    touch: { note: "Touch path: tap:N is a tap on the item whose screen().items[].index is N at that moment; swipe:left|right|up|down; button:save|undo|... is a tap on a screen().buttons id. moves: each tap, swipe or button is one move.", sequences: [...TOUCH.map((g) => ({ name: g.name, menu: g.menu, inputs: g.inputs.map(wordT), store: { body: g.body, t_offset_min: 0 }, moves: measureT(g.inputs), detents: 0 })), { name: "undo by touch: Undo, then Undo - sure? within 3 s", menu: "general", inputs: ["tap:2", "button:save", "button:undo", "button:undo"], undo: 1, moves: 2, note: "moves count the two Undo taps" }] },
   }, null, 1));
 });

@@ -5,6 +5,7 @@ import { HOLD_MS, initial, screen, step, type Effect, type Input, type State } f
 import { directTransport, type KnobTransport } from "@/lib/knob/transport";
 
 const SEQ_KEY = "knob-sim-seq";
+const SWIPE_PX = 40;
 const RING = { green: "#22c55e", amber: "#f59e0b", red: "#ef4444" } as const;
 type Log = { at: string; text: string };
 
@@ -108,20 +109,29 @@ export default function KnobSim({ caseId, transport, now }: { caseId: string; tr
     lastWheel.current = at;
     dispatch({ type: "turn", dir: event.deltaY > 0 ? 1 : -1 });
   };
-  // Pointer: a short click on an item is a tap, elsewhere a press; a long click is a hold.
-  const pointer = useRef<{ index: number | null; timer: number; held: boolean } | null>(null);
+  // Pointer (mouse or touch): a drag of 40 px or more is a swipe; a click is a tap on an item or on a button; a still long press is a hold.
+  const pointer = useRef<{ x: number; y: number; timer: number; held: boolean; moved: boolean; index: number | null; button: string | null } | null>(null);
   const onDown = (event: React.PointerEvent) => {
-    const target = (event.target as HTMLElement).closest("[data-index]") as HTMLElement | null;
-    const index = target ? Number(target.dataset.index) : null;
-    const timer = window.setTimeout(() => { if (pointer.current) { pointer.current.held = true; dispatch({ type: "hold" }); } }, HOLD_MS);
-    pointer.current = { index, timer, held: false };
+    const el = event.target as HTMLElement;
+    const item = el.closest("[data-index]") as HTMLElement | null;
+    const btn = el.closest("[data-button]") as HTMLElement | null;
+    const timer = window.setTimeout(() => { if (pointer.current && !pointer.current.moved) { pointer.current.held = true; dispatch({ type: "hold" }); } }, HOLD_MS);
+    pointer.current = { x: event.clientX, y: event.clientY, timer, held: false, moved: false, index: item ? Number(item.dataset.index) : null, button: btn ? (btn.dataset.button ?? null) : null };
   };
-  const onUp = () => {
+  const onMove = (event: React.PointerEvent) => {
+    const p = pointer.current;
+    if (p && Math.hypot(event.clientX - p.x, event.clientY - p.y) > 12) p.moved = true;
+  };
+  const onUp = (event: React.PointerEvent) => {
     const p = pointer.current;
     if (!p) return;
     window.clearTimeout(p.timer);
     pointer.current = null;
-    if (!p.held) dispatch(p.index !== null ? { type: "tap", index: p.index } : { type: "press" });
+    if (p.held) return;
+    const dx = event.clientX - p.x, dy = event.clientY - p.y;
+    if (Math.max(Math.abs(dx), Math.abs(dy)) >= SWIPE_PX) { dispatch({ type: "swipe", dir: Math.abs(dx) >= Math.abs(dy) ? (dx > 0 ? "right" : "left") : dy > 0 ? "down" : "up" }); return; }
+    if (p.button) dispatch({ type: "button", id: p.button as never });
+    else if (p.index !== null) dispatch({ type: "tap", index: p.index });
   };
 
   const view = state ? screen(state) : null;
@@ -137,7 +147,7 @@ export default function KnobSim({ caseId, transport, now }: { caseId: string; tr
       </div>
       <div
         data-knob-screen data-ring={view?.ring ?? "none"}
-        onWheel={onWheel} onPointerDown={onDown} onPointerUp={onUp} onPointerLeave={() => { if (pointer.current) { window.clearTimeout(pointer.current.timer); pointer.current = null; } }}
+        onWheel={onWheel} onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerLeave={() => { if (pointer.current) { window.clearTimeout(pointer.current.timer); pointer.current = null; } }}
         style={{ width: size, height: size, borderRadius: "50%", background: "#0b0f14", boxShadow: `0 0 0 ${Math.round(size * 0.035)}px ${ring}`, transition: "box-shadow 150ms", color: "#e5e7eb", userSelect: "none", touchAction: "none", overflow: "hidden", position: "relative", fontFamily: "system-ui, sans-serif" }}
       >
         {view && (
@@ -150,11 +160,16 @@ export default function KnobSim({ caseId, transport, now }: { caseId: string; tr
                 <div key={item.index} data-index={item.index} data-selected={item.selected} style={{ fontSize: 12 * k, padding: `${3 * k}px ${10 * k}px`, borderRadius: 999, background: item.selected ? "#2563eb" : "transparent", color: item.selected ? "#fff" : "#cbd5e1", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", textAlign: "center", cursor: "pointer" }}>{item.text}</div>
               ))}
             </div>
+            {view.buttons.length > 0 && (
+              <div style={{ display: "flex", gap: 6 * k, marginTop: 6 * k }}>
+                {view.buttons.map((b) => <div key={b.id} data-button={b.id} style={{ fontSize: 11 * k, fontWeight: 700, padding: `${4 * k}px ${10 * k}px`, borderRadius: 999, background: b.id === "save" || b.id === "switch" ? "#16a34a" : b.id === "undo" || b.id === "cancel" ? "#b91c1c" : "#475569", color: "#fff", cursor: "pointer", whiteSpace: "nowrap" }}>{b.label}</div>)}
+              </div>
+            )}
             <div data-knob-hint style={{ marginTop: "auto", fontSize: 9 * k, lineHeight: 1.15, color: "#94a3b8", textAlign: "center", maxWidth: "58%", paddingBottom: 6 * k }}>{view.hint}</div>
           </div>
         )}
       </div>
-      <p className="max-w-md text-center text-xs text-zinc-600">Wheel or arrow keys turn. Click or Enter presses. Hold the click or Enter for 1 s to hold. Click an item to tap it.</p>
+      <p data-gesture-hint className="max-w-md text-center text-xs text-zinc-600">Knob: wheel or arrow keys turn, Enter presses, hold Enter 1 s to hold. Touch: click an item or button to tap, drag 40 px or more to swipe (right: back, left on Menu: next group, up or down: page or step), press still 1 s to hold. A swipe never saves, undoes or switches case.</p>
       <ul data-knob-log className="w-full max-w-md text-xs text-zinc-700">{log.map((row, i) => <li key={i}><span className="font-mono">{row.at}</span> {row.text}</li>)}</ul>
     </main>
   );

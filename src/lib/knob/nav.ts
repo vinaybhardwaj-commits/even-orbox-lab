@@ -11,8 +11,12 @@ export type Input =
   | { type: "press" }
   /** The press was held for HOLD_MS or more. */
   | { type: "hold" }
-  /** A touch on an item: select it and press. `index` is the item's `index` in screen(). */
+  /** A touch on an item. On Home and in lists it opens the item (an `entry` opens Confirm: a stray touch never stores). `index` is the item's `index` in screen(). */
   | { type: "tap"; index: number }
+  /** A swipe never stores, undoes, cancels or confirms a case switch. right = back one level; left on Home = next group to the left; up = next page or option, down = previous. */
+  | { type: "swipe"; dir: "left" | "right" | "up" | "down" }
+  /** A tap on an explicit on-screen button of screen().buttons. These, press and hold are the only inputs that store, undo or cancel. */
+  | { type: "button"; id: "save" | "cancel" | "undo" | "keep" | "switch" }
   | { type: "tick" }
   // Host events (not the person's hands): the transport's answer for an entry, a new menu, a new list of cases.
   | { type: "ack"; seq: number; ok: boolean; ids?: string[]; error?: string }
@@ -31,7 +35,7 @@ export type Mode =
   | { kind: "list"; path: string[]; i: number }
   | { kind: "confirm"; path: string[]; id: string; option: number; offsetMin: number }
   | { kind: "offset"; pending: Pending; i: number; back: Mode }
-  | { kind: "result"; result: "saved" | "queued" | "refused"; line: string; clock: string; ids?: string[]; entrySeq: number; until_ms: number }
+  | { kind: "result"; result: "saved" | "queued" | "refused"; line: string; clock: string; ids?: string[]; entrySeq: number; until_ms: number; /** The Undo button was tapped once: a second tap before this time undoes. */ arm?: number | null }
   | { kind: "last"; i: number }
   | { kind: "cancel"; seq: number }
   | { kind: "case"; i: number; confirm: number | null }
@@ -59,7 +63,6 @@ function listAt(menu: Menu, path: string[]): Node[] {
 }
 const nodeText = (node: Node): string => (node.kind === "last" ? "Last entries" : node.kind === "case" ? "Case" : node.kind === "list" ? `${node.label} ›` : node.label);
 const asItems = (nodes: Node[]): Item[] => nodes.map((node) => ({ text: nodeText(node), node }));
-const nodeOf = (menu: Menu, path: string[], id: string): AdjustNode | undefined => listAt(menu, path).find((n): n is AdjustNode => n.kind === "adjust" && n.id === id);
 
 const standing = (state: State) => state.done.filter((d) => !d.undone && d.status !== "refused").slice(0, 5);
 const wrap = (i: number, n: number) => (n <= 0 ? 0 : ((i % n) + n) % n);
@@ -90,6 +93,9 @@ function itemsOf(state: State): Item[] | null {
 type Out = { state: State; effect?: Effect };
 const to = (state: State, mode: Mode, effect?: Effect): Out => ({ state: { ...state, mode }, ...(effect ? { effect } : {}) });
 const home = (state: State, i = 0): Out => to(state, { kind: "home", i });
+const out = (state: State): Out => ({ state });
+export const ARM_MS = 3000;
+const PAGE = 5;
 
 function store(state: State, pending: Pending, offsetMin: number, now: number): Out {
   const seq = state.seq + 1;
@@ -100,22 +106,30 @@ function store(state: State, pending: Pending, offsetMin: number, now: number): 
     { store: { caseId: state.menu.caseId, body: pending.body, t_offset_min: offsetMin, seq, line: pending.line } });
 }
 
-function pressItem(state: State, item: Item, path: string[] | null, now: number): Out {
-  if (item.back) {
-    if (!path || !path.length) return home(state);
-    const parent = path.slice(0, -1);
-    const at = listAt(state.menu, parent).findIndex((n) => n.kind === "list" && n.id === path[path.length - 1]);
-    return parent.length ? to(state, { kind: "list", path: parent, i: at + 1 }) : home(state, Math.max(at, 0));
-  }
+/** Back one level from a list: the parent list (or Home) with the list's own row selected. */
+function backFrom(state: State, path: string[]): Out {
+  if (!path.length) return home(state);
+  const parent = path.slice(0, -1);
+  const at = listAt(state.menu, parent).findIndex((n) => n.kind === "list" && n.id === path[path.length - 1]);
+  return parent.length ? to(state, { kind: "list", path: parent, i: at + 1 }) : home(state, Math.max(at, 0));
+}
+/** Back from a Confirm: the list (or Home) it was opened from, with its row selected. */
+function backFromConfirm(state: State, m: Extract<Mode, { kind: "confirm" }>): Out {
+  const at = listAt(state.menu, m.path).findIndex((n) => (n as { id?: string }).id === m.id);
+  return m.path.length ? to(state, { kind: "list", path: m.path, i: at + 1 }) : home(state, Math.max(at, 0));
+}
+
+/** `touch`: the item was tapped. An entry then opens Confirm; the knob's press stores it at once. */
+function pressItem(state: State, item: Item, path: string[] | null, now: number, touch: boolean): Out {
+  if (item.back) return backFrom(state, path ?? []);
   const node = item.node;
   if (!node) return out(state);
   if (node.kind === "list") return to(state, { kind: "list", path: [...(path ?? []), node.id], i: node.children.length ? 1 : 0 });
-  if (node.kind === "entry") return store(state, { label: node.label, line: node.line, body: node.body }, 0, now);
+  if (node.kind === "entry") return touch ? to(state, { kind: "confirm", path: path ?? [], id: node.id, option: 0, offsetMin: 0 }) : store(state, { label: node.label, line: node.line, body: node.body }, 0, now);
   if (node.kind === "adjust") return to(state, { kind: "confirm", path: path ?? [], id: node.id, option: node.index, offsetMin: 0 });
   if (node.kind === "last") return to(state, { kind: "last", i: 0 });
   return to(state, { kind: "case", i: 0, confirm: null });
 }
-const out = (state: State): Out => ({ state });
 
 function ack(state: State, input: Extract<Input, { type: "ack" }>): Out {
   const status = input.ok ? "saved" : "refused";
@@ -125,35 +139,96 @@ function ack(state: State, input: Extract<Input, { type: "ack" }>): Out {
   return to({ ...state, done }, mode);
 }
 
+const undoSeq = (state: State, seq: number): Out => to({ ...state, done: state.done.map((d) => (d.seq === seq ? { ...d, undone: true } : d)) }, { kind: "home", i: 0 }, { undo: seq });
+
+/** The node a Confirm shows: an adjust node (amount) or an entry node (tapped). */
+function confirmNode(menu: Menu, path: string[], id: string): AdjustNode | EntryNode | undefined {
+  return listAt(menu, path).find((n): n is AdjustNode | EntryNode => (n.kind === "adjust" || n.kind === "entry") && n.id === id);
+}
+const pendingOf = (node: AdjustNode | EntryNode, option: number): Pending =>
+  node.kind === "entry" ? { label: node.label, line: node.line, body: node.body } : { label: node.label, line: fill(node.line_template, node.options[option]), body: bodyWith(node, node.options[option]) };
+
+/** Swipes move and go back; they never reach store() or an undo or a switch. */
+function swipe(state: State, dir: "left" | "right" | "up" | "down"): Out {
+  const m = state.mode;
+  const items = itemsOf(state) ?? [];
+  const sign = dir === "up" ? 1 : -1;
+  if (dir === "right") {
+    if (m.kind === "list") return backFrom(state, m.path);
+    if (m.kind === "confirm") return backFromConfirm(state, m);
+    if (m.kind === "offset") return to(state, m.back);
+    if (m.kind === "cancel") return to(state, { kind: "last", i: 0 });
+    if (m.kind === "home" || m.kind === "result" || m.kind === "last" || m.kind === "case") return home(state);
+    return out(state);
+  }
+  if (dir === "left") {
+    if (m.kind !== "home") return out(state);
+    const n = state.menu.home.length;
+    const c = state.menu.home.findIndex((x) => x.kind === "case");
+    if (c < 0) return out(state);
+    return home(state, m.i < c ? n - 1 : m.i === c ? 0 : m.i - 1);
+  }
+  if (m.kind === "confirm") {
+    const node = confirmNode(state.menu, m.path, m.id);
+    return node?.kind === "adjust" ? to(state, { ...m, option: Math.min(node.options.length - 1, Math.max(0, m.option + sign)) }) : out(state);
+  }
+  if (m.kind === "offset") return to(state, { ...m, i: wrap(m.i + sign, items.length) });
+  if (m.kind === "home" || m.kind === "list" || m.kind === "last" || m.kind === "case") return items.length ? to(state, { ...m, i: wrap(m.i + sign * PAGE, items.length), ...(m.kind === "case" ? { confirm: null } : {}) } as Mode) : out(state);
+  return out(state);
+}
+
+function button(state: State, id: Extract<Input, { type: "button" }>["id"], now: number): Out {
+  const m = state.mode;
+  if (m.kind === "confirm") {
+    const node = confirmNode(state.menu, m.path, m.id);
+    if (!node) return home(state);
+    if (id === "save") return store(state, pendingOf(node, m.option), m.offsetMin, now);
+    if (id === "cancel") return backFromConfirm(state, m);
+  } else if (m.kind === "offset") {
+    if (id === "save") return store(state, m.pending, state.menu.offsets[m.i] ?? 0, now);
+  } else if (m.kind === "result") {
+    if (id === "undo" && m.result !== "refused") return m.arm && now < m.arm ? undoSeq(state, m.entrySeq) : to(state, { ...m, arm: now + ARM_MS });
+  } else if (m.kind === "cancel") {
+    if (id === "cancel") return to({ ...state, done: state.done.map((d) => (d.seq === m.seq ? { ...d, undone: true } : d)) }, { kind: "last", i: 0 }, { undo: m.seq });
+    if (id === "keep") return to(state, { kind: "last", i: 0 });
+  } else if (m.kind === "case") {
+    const c = m.confirm !== null ? state.cases[m.confirm] : undefined;
+    if (id === "switch" && c) return c.id === state.menu.caseId ? home(state) : to(state, { kind: "loading", caseId: c.id }, { switch_case: c.id });
+  }
+  return out(state);
+}
+
 export function step(state: State, input: Input, now_ms: number): Out {
   if (input.type === "ack") return ack(state, input);
   if (input.type === "cases") return out({ ...state, cases: input.cases });
   if (input.type === "menu") return home({ ...state, menu: input.menu });
   const m = state.mode;
   if (m.kind === "loading") return out(state);
-  if (input.type === "tick") return m.kind === "result" && now_ms >= m.until_ms ? home(state) : out(state);
+  if (input.type === "tick") {
+    if (m.kind !== "result") return out(state);
+    if (now_ms >= m.until_ms) return home(state);
+    return m.arm && now_ms >= m.arm ? to(state, { ...m, arm: null }) : out(state);
+  }
+  if (input.type === "swipe") return swipe(state, input.dir);
+  if (input.type === "button") return button(state, input.id, now_ms);
 
-  // The result screen: hold undoes, any turn or press leaves.
+  // The result screen: hold undoes, any turn, press or tap leaves.
   if (m.kind === "result") {
-    if (input.type === "hold") {
-      const done = state.done.map((d) => (d.seq === m.entrySeq ? { ...d, undone: true } : d));
-      return m.result === "refused" ? home(state) : to({ ...state, done }, { kind: "home", i: 0 }, { undo: m.entrySeq });
-    }
+    if (input.type === "hold") return m.result === "refused" ? home(state) : undoSeq(state, m.entrySeq);
     return input.type === "turn" || input.type === "press" || input.type === "tap" ? home(state) : out(state);
   }
 
   if (m.kind === "confirm") {
-    const node = nodeOf(state.menu, m.path, m.id);
+    const node = confirmNode(state.menu, m.path, m.id);
     if (!node) return home(state);
-    const pending = (): Pending => ({ label: node.label, line: fill(node.line_template, node.options[m.option]), body: bodyWith(node, node.options[m.option]) });
-    if (input.type === "turn") return to(state, { ...m, option: Math.min(node.options.length - 1, Math.max(0, m.option + input.dir)) });
-    if (input.type === "press" || input.type === "tap") return store(state, pending(), m.offsetMin, now_ms);
-    if (input.type === "hold") return to(state, { kind: "offset", pending: pending(), i: 0, back: m });
-    return out(state);
+    if (input.type === "turn") return node.kind === "adjust" ? to(state, { ...m, option: Math.min(node.options.length - 1, Math.max(0, m.option + input.dir)) }) : out(state);
+    if (input.type === "press") return store(state, pendingOf(node, m.option), m.offsetMin, now_ms);
+    if (input.type === "hold") return to(state, { kind: "offset", pending: pendingOf(node, m.option), i: 0, back: m });
+    return out(state); // a tap on the body of Confirm does nothing; "Save" is a button
   }
 
   if (m.kind === "cancel") {
-    if (input.type === "press" || input.type === "tap") return to({ ...state, done: state.done.map((d) => (d.seq === m.seq ? { ...d, undone: true } : d)) }, { kind: "last", i: 0 }, { undo: m.seq });
+    if (input.type === "press") return to({ ...state, done: state.done.map((d) => (d.seq === m.seq ? { ...d, undone: true } : d)) }, { kind: "last", i: 0 }, { undo: m.seq });
     return input.type === "turn" || input.type === "hold" ? to(state, { kind: "last", i: 0 }) : out(state);
   }
 
@@ -163,18 +238,27 @@ export function step(state: State, input: Input, now_ms: number): Out {
 
   if (input.type === "turn") return items.length ? to(state, setI(wrap(i + input.dir, items.length))) : out(state);
 
-  if (input.type === "tap" || input.type === "press") {
-    const pos = input.type === "tap" ? input.index : i;
-    if (input.type === "tap" && (pos < 0 || pos >= items.length)) return out(state);
-    const base = input.type === "tap" ? { ...state, mode: setI(pos) } : state;
-    if (m.kind === "home") return pressItem(base, items[pos], null, now_ms);
-    if (m.kind === "list") return pressItem(base, items[pos], m.path, now_ms);
-    if (m.kind === "offset") return store(state, m.pending, state.menu.offsets[pos] ?? 0, now_ms);
+  if (input.type === "tap") {
+    const pos = input.index;
+    if (pos < 0 || pos >= items.length) return out(state);
+    const base = { ...state, mode: setI(pos) };
+    if (m.kind === "home") return pressItem(base, items[pos], null, now_ms, true);
+    if (m.kind === "list") return pressItem(base, items[pos], m.path, now_ms, true);
+    if (m.kind === "offset") return to(state, setI(pos)); // selects; "Save" stores
     if (m.kind === "last") { const d = standing(state)[pos]; return d ? to(state, { kind: "cancel", seq: d.seq }) : out(state); }
+    if (m.kind === "case") return state.cases[pos] ? to(state, { kind: "case", i: pos, confirm: pos }) : out(state); // asks; "Switch" confirms
+    return out(state);
+  }
+
+  if (input.type === "press") {
+    if (m.kind === "home") return pressItem(state, items[i], null, now_ms, false);
+    if (m.kind === "list") return pressItem(state, items[i], m.path, now_ms, false);
+    if (m.kind === "offset") return store(state, m.pending, state.menu.offsets[i] ?? 0, now_ms);
+    if (m.kind === "last") { const d = standing(state)[i]; return d ? to(state, { kind: "cancel", seq: d.seq }) : out(state); }
     if (m.kind === "case") {
-      const c = state.cases[pos];
+      const c = state.cases[i];
       if (!c) return out(state);
-      if (m.confirm !== pos) return to(state, { kind: "case", i: pos, confirm: pos });
+      if (m.confirm !== i) return to(state, { kind: "case", i, confirm: i });
       if (c.id === state.menu.caseId) return home(state);
       return to(state, { kind: "loading", caseId: c.id }, { switch_case: c.id });
     }
@@ -196,6 +280,7 @@ export function step(state: State, input: Input, now_ms: number): Out {
 // ---- the screen -------------------------------------------------------------------------------------------------------------------
 
 export type ScreenItem = { index: number; text: string; selected: boolean };
+export type ScreenButton = { id: Extract<Input, { type: "button" }>["id"]; label: string };
 export type Screen = {
   /** The case label: on every screen. */
   header: string;
@@ -206,6 +291,8 @@ export type Screen = {
   hint: string;
   /** The big line of Confirm, Result and CancelConfirm. */
   value?: string;
+  /** On-screen buttons (the only touch targets that store, undo or cancel). */
+  buttons: ScreenButton[];
   ring: "green" | "amber" | "red" | null;
 };
 
@@ -217,24 +304,25 @@ export function screen(state: State): Screen {
     const start = Math.max(0, Math.min(all.length - WINDOW, sel - 2));
     return all.slice(start, start + WINDOW).map((item, k) => ({ index: start + k, text: item.text, selected: start + k === sel }));
   };
+  const base = { header, items: [] as ScreenItem[], selected: 0, buttons: [] as ScreenButton[], ring: null as Screen["ring"] };
   switch (m.kind) {
     case "home": case "list": {
       const all = itemsOf(state) ?? [];
       const node = all[m.i]?.node;
-      const hint = !node ? "press: back" : node.kind === "entry" ? "press: store · hold: time" : node.kind === "adjust" ? "press: set amount" : node.kind === "list" ? "press: open" : "press: open";
+      const hint = !node ? "press: back" : node.kind === "entry" ? "press: store · hold: time" : node.kind === "adjust" ? "press: set amount" : "press: open";
       const title = m.kind === "home" ? "Menu" : (listAt(state.menu, m.path.slice(0, -1)).find((n) => n.kind === "list" && n.id === m.path[m.path.length - 1]) as ListNode | undefined)?.label ?? "Menu";
-      return { header, title, items: windowOf(all, m.i), selected: m.i, hint, ring: null };
+      return { ...base, title, items: windowOf(all, m.i), selected: m.i, hint };
     }
     case "confirm": {
-      const node = nodeOf(state.menu, m.path, m.id);
-      const value = node ? fill(node.line_template, node.options[m.option]) : "";
-      return { header, title: "Confirm", items: [], selected: 0, hint: "turn: amount · press: store · hold: time", value, ring: null };
+      const node = confirmNode(state.menu, m.path, m.id);
+      const value = node ? pendingOf(node, m.option).line : "";
+      return { ...base, title: "Confirm", hint: "press: store · hold: time", value, buttons: [{ id: "save", label: "Save" }, { id: "cancel", label: "Cancel entry" }] };
     }
-    case "offset": return { header, title: "When?", items: windowOf(itemsOf(state) ?? [], m.i), selected: m.i, hint: "turn · press: store", value: m.pending.line, ring: null };
-    case "result": return { header, title: m.result === "saved" ? "Saved" : m.result === "queued" ? "Queued" : "Not saved", items: [], selected: 0, hint: m.result === "refused" ? "press: leave" : "hold: undo", value: m.result === "refused" ? m.line : `${m.line} at ${m.clock}`, ring: m.result === "saved" ? "green" : m.result === "queued" ? "amber" : "red" };
-    case "last": { const all = itemsOf(state) ?? []; return { header, title: "Last entries", items: all.length ? windowOf(all, m.i) : [{ index: 0, text: "None yet", selected: true }], selected: m.i, hint: "press: undo · hold: leave", ring: null }; }
-    case "cancel": { const d = state.done.find((x) => x.seq === m.seq); return { header, title: "Undo this?", items: [], selected: 0, hint: "press: undo · turn: keep", value: d ? `${d.clock} ${d.line}` : "", ring: null }; }
-    case "case": return { header, title: "Case", items: windowOf(itemsOf(state) ?? [], m.i), selected: m.i, hint: m.confirm === null ? "press: choose" : "press again: switch", ring: null };
-    case "loading": return { header, title: "Switching", items: [], selected: 0, hint: "wait", ring: null };
+    case "offset": return { ...base, title: "When?", items: windowOf(itemsOf(state) ?? [], m.i), selected: m.i, hint: "press: store · hold: back", value: m.pending.line, buttons: [{ id: "save", label: "Save" }] };
+    case "result": return { ...base, title: m.result === "saved" ? "Saved" : m.result === "queued" ? "Queued" : "Not saved", hint: m.result === "refused" ? "press: leave" : "hold: undo", value: m.result === "refused" ? m.line : `${m.line} at ${m.clock}`, buttons: m.result === "refused" ? [] : [{ id: "undo", label: m.arm ? "Undo — sure?" : "Undo" }], ring: m.result === "saved" ? "green" : m.result === "queued" ? "amber" : "red" };
+    case "last": { const all = itemsOf(state) ?? []; return { ...base, title: "Last entries", items: all.length ? windowOf(all, m.i) : [{ index: 0, text: "None yet", selected: true }], selected: m.i, hint: "press: choose · hold: leave" }; }
+    case "cancel": { const d = state.done.find((x) => x.seq === m.seq); return { ...base, title: "Cancel this entry?", hint: "press: cancel entry", value: d ? `${d.clock} ${d.line}` : "", buttons: [{ id: "cancel", label: "Cancel entry" }, { id: "keep", label: "Keep" }] }; }
+    case "case": return { ...base, title: "Case", items: windowOf(itemsOf(state) ?? [], m.i), selected: m.i, hint: m.confirm === null ? "press: choose" : "press again: switch", buttons: m.confirm === null ? [] : [{ id: "switch", label: "Switch" }] };
+    case "loading": return { ...base, title: "Switching", hint: "wait" };
   }
 }

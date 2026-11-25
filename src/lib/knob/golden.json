@@ -2435,5 +2435,265 @@
    "detents": 0,
    "note": "moves and detents count the hold alone; the first inputs store the entry"
   }
- ]
+ ],
+ "touch": {
+  "note": "Touch path: tap:N is a tap on the item whose screen().items[].index is N at that moment; swipe:left|right|up|down; button:save|undo|... is a tap on a screen().buttons id. moves: each tap, swipe or button is one move.",
+  "sequences": [
+   {
+    "name": "tray drug at its tray dose (Fentanyl 100 mcg)",
+    "menu": "general",
+    "inputs": [
+     "tap:2",
+     "button:save"
+    ],
+    "store": {
+     "body": {
+      "entry": {
+       "group": "drug",
+       "entry": "opioid",
+       "name": "fentanyl",
+       "dose": 100,
+       "unit": "mcg",
+       "mode": "bolus"
+      }
+     },
+     "t_offset_min": 0
+    },
+    "moves": 2,
+    "detents": 0
+   },
+   {
+    "name": "tray drug at another dose (Fentanyl 50 mcg)",
+    "menu": "general",
+    "inputs": [
+     "tap:2",
+     "swipe:down",
+     "swipe:down",
+     "button:save"
+    ],
+    "store": {
+     "body": {
+      "entry": {
+       "group": "drug",
+       "entry": "opioid",
+       "name": "fentanyl",
+       "dose": 50,
+       "unit": "mcg",
+       "mode": "bolus"
+      }
+     },
+     "t_offset_min": 0
+    },
+    "moves": 4,
+    "detents": 0
+   },
+   {
+    "name": "neostigmine with glycopyrrolate (pair)",
+    "menu": "general",
+    "inputs": [
+     "swipe:up",
+     "swipe:up",
+     "tap:8",
+     "button:save"
+    ],
+    "store": {
+     "body": {
+      "entries": [
+       {
+        "group": "drug",
+        "entry": "reversal",
+        "name": "neostigmine",
+        "dose": 2.5,
+        "unit": "mg",
+        "mode": "bolus"
+       },
+       {
+        "group": "drug",
+        "entry": "anticholinergic",
+        "name": "glycopyrrolate",
+        "dose": 0.5,
+        "unit": "mg",
+        "mode": "bolus"
+       }
+      ]
+     },
+     "t_offset_min": 0
+    },
+    "moves": 4,
+    "detents": 0
+   },
+   {
+    "name": "Event: Induction",
+    "menu": "general",
+    "inputs": [
+     "swipe:left",
+     "tap:20",
+     "tap:1",
+     "button:save"
+    ],
+    "store": {
+     "body": {
+      "entry": {
+       "group": "event",
+       "entry": "induction"
+      }
+     },
+     "t_offset_min": 0
+    },
+    "moves": 4,
+    "detents": 0
+   },
+   {
+    "name": "Infusion start at 0.2 mcg/kg/h (dexmedetomidine, regional tray)",
+    "menu": "regional",
+    "inputs": [
+     "swipe:up",
+     "tap:7",
+     "tap:2",
+     "button:save"
+    ],
+    "store": {
+     "body": {
+      "entry": {
+       "group": "drug",
+       "entry": "other",
+       "name": "dexmedetomidine",
+       "dose": 0.2,
+       "unit": "mcg_kg_h",
+       "mode": "infusion_start"
+      }
+     },
+     "t_offset_min": 0
+    },
+    "moves": 4,
+    "detents": 0
+   },
+   {
+    "name": "Infusion stop (dexmedetomidine, regional tray)",
+    "menu": "regional",
+    "inputs": [
+     "swipe:up",
+     "tap:7",
+     "tap:1",
+     "button:save"
+    ],
+    "store": {
+     "body": {
+      "entry": {
+       "group": "drug",
+       "entry": "other",
+       "name": "dexmedetomidine",
+       "mode": "stop"
+      }
+     },
+     "t_offset_min": 0
+    },
+    "moves": 4,
+    "detents": 0
+   },
+   {
+    "name": "Fluid: first quick chip",
+    "menu": "general",
+    "inputs": [
+     "swipe:down",
+     "tap:17",
+     "tap:1",
+     "button:save"
+    ],
+    "store": {
+     "body": {
+      "entry": {
+       "group": "fluid",
+       "entry": "crystalloid",
+       "name": "ringer lactate",
+       "volume_ml": 500,
+       "status": "completed"
+      }
+     },
+     "t_offset_min": 0
+    },
+    "moves": 4,
+    "detents": 0
+   },
+   {
+    "name": "Blood loss total, 100 mL above the last (250 -> 350)",
+    "menu": "general",
+    "inputs": [
+     "swipe:left",
+     "tap:19",
+     "swipe:up",
+     "swipe:up",
+     "button:save"
+    ],
+    "store": {
+     "body": {
+      "entry": {
+       "group": "loss",
+       "entry": "estimated_blood_loss",
+       "volume_ml": 350
+      }
+     },
+     "t_offset_min": 0
+    },
+    "moves": 5,
+    "detents": 0
+   },
+   {
+    "name": "Position: lithotomy",
+    "menu": "general",
+    "inputs": [
+     "swipe:down",
+     "tap:16",
+     "tap:2",
+     "button:save"
+    ],
+    "store": {
+     "body": {
+      "entry": {
+       "group": "position",
+       "entry": "lithotomy"
+      }
+     },
+     "t_offset_min": 0
+    },
+    "moves": 4,
+    "detents": 0
+   },
+   {
+    "name": "Problem: hypotension treated",
+    "menu": "general",
+    "inputs": [
+     "swipe:down",
+     "tap:15",
+     "tap:1",
+     "button:save"
+    ],
+    "store": {
+     "body": {
+      "entry": {
+       "group": "event",
+       "entry": "problem",
+       "name": "hypotension treated"
+      }
+     },
+     "t_offset_min": 0
+    },
+    "moves": 4,
+    "detents": 0
+   },
+   {
+    "name": "undo by touch: Undo, then Undo - sure? within 3 s",
+    "menu": "general",
+    "inputs": [
+     "tap:2",
+     "button:save",
+     "button:undo",
+     "button:undo"
+    ],
+    "undo": 1,
+    "moves": 2,
+    "note": "moves count the two Undo taps"
+   }
+  ]
+ }
 }
