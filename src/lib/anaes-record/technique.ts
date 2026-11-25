@@ -79,22 +79,29 @@ export const SOURCE_WORDS: Record<TechSource, string> = { setup: "Set-up", pack:
 
 // ---- the new entries --------------------------------------------------------------------------------------------------
 
-/** The entries this module adds to the group `event`: a block height and a Bromage score. */
-export const BLOCK_ENTRIES = ["block_height", "bromage"] as const;
+/** The entries this module adds to the group `event`: a block height, a Bromage score, a block check (a nerve block), a sedation score. */
+export const BLOCK_ENTRIES = ["block_height", "bromage", "block_check", "sedation_score"] as const;
 export const isBlockEntry = (entry: string) => (BLOCK_ENTRIES as readonly string[]).includes(entry);
 
 /** Dermatomes of a block height, T2 to L1. */
 export const DERMATOMES = ["T2", "T3", "T4", "T5", "T6", "T7", "T8", "T9", "T10", "T11", "T12", "L1"] as const;
 export const HEIGHT_METHODS = ["cold", "pinprick"] as const;
+export const LIMBS = ["left arm", "right arm", "left leg", "right leg"] as const;
 export const BROMAGE_WORDS = ["Full movement of legs and feet", "Just able to flex knees, feet move freely", "Unable to flex knees, feet move", "Unable to move legs or feet"] as const;
+export const RASS_WORDS: Record<number, string> = { 4: "Combative", 3: "Very agitated", 2: "Agitated", 1: "Restless", 0: "Alert and calm", [-1]: "Drowsy", [-2]: "Light sedation", [-3]: "Moderate sedation", [-4]: "Deep sedation", [-5]: "Unarousable" };
+export const RASS_SCALE = [4, 3, 2, 1, 0, -1, -2, -3, -4, -5];
+export const rassText = (score: number) => (score > 0 ? `+${score}` : score < 0 ? `−${Math.abs(score)}` : "0");
 
 export const isDermatome = (value: unknown): value is (typeof DERMATOMES)[number] => typeof value === "string" && (DERMATOMES as readonly string[]).includes(value);
 
+const yesNo = (value: unknown) => (value === true ? "yes" : "no");
 /** The words of a block entry, kept in the item's `text`: "left T8, right T8, cold". */
-export function blockWords(entry: Pick<RecEntry, "entry" | "left" | "right" | "method" | "score">): string {
+export function blockWords(entry: Pick<RecEntry, "entry" | "left" | "right" | "method" | "score" | "limb" | "onset" | "sensory" | "motor">): string {
   switch (entry.entry) {
     case "block_height": return entry.left && entry.right ? (entry.left === entry.right ? `${entry.left} both sides` : `left ${entry.left}, right ${entry.right}`) + (entry.method ? `, ${entry.method}` : "") : "";
     case "bromage": return entry.score !== undefined ? String(entry.score) : "";
+    case "block_check": return `${entry.limb ?? "limb"}, onset ${yesNo(entry.onset)}, sensory ${yesNo(entry.sensory)}, motor ${yesNo(entry.motor)}`;
+    case "sedation_score": return entry.score !== undefined ? `RASS ${rassText(entry.score)}` : "";
     default: return "";
   }
 }
@@ -174,6 +181,17 @@ export function blockView(ctx: BlockContext): BlockView {
     rows.push({ id: "height", label: "Block height", value: height ? `${heightLevel(height)}, ${height.method} at ${at(height)}` : "Not checked yet" });
     rows.push({ id: "bromage", label: "Bromage", value: bromage?.score !== undefined ? `${bromage.score} at ${at(bromage)}` : "Not scored yet" });
   }
+  if (tech.block) {
+    const name = card("nerve block.name");
+    rows.push({ id: "block", label: "Block", value: `${[name ? words(name) : "Nerve block", card("nerve block.side")].filter(Boolean).join(", ")}${tech.neuraxial || !tech.source ? "" : ` (${SOURCE_WORDS[tech.source]})`}` });
+    const guide = card("nerve block.guide");
+    if (guide) rows.push({ id: "guidance", label: "Guided by", value: guide });
+    const dose = [card("nerve block.drug"), card("nerve block.conc") ? `${card("nerve block.conc")} %` : "", card("nerve block.volume") ? `${card("nerve block.volume")} mL per side` : ""].filter(Boolean).map(words).join(" ");
+    if (!tech.neuraxial) rows.push({ id: "injected", label: "Injected", value: injected(dose) });
+    else if (dose) rows.push({ id: "block-drug", label: "Block drug", value: dose });
+    const check = lastEntry(record, ctx.t0, ctx.cursor, "block_check");
+    rows.push({ id: "check", label: "Block check", value: check ? `${blockWords(check)} at ${at(check)}` : "Not checked yet" });
+  }
   if (closeBlock && (closeBlock.left || closeBlock.bromage !== undefined || closeBlock.urine || closeBlock.sensory_t)) {
     const bits = [closeBlock.left && closeBlock.right ? `block to ${heightLevel(closeBlock)}` : "", closeBlock.bromage !== undefined ? `Bromage ${closeBlock.bromage}` : "", closeBlock.sensory_t ? `last sensory check ${ctx.clock(Date.parse(closeBlock.sensory_t) - Date.parse(ctx.t0))}` : "", closeBlock.urine ? `urine ${closeBlock.urine}` : ""].filter(Boolean);
     rows.push({ id: "handover", label: "At handover", value: bits.join(", ") });
@@ -181,8 +199,9 @@ export function blockView(ctx: BlockContext): BlockView {
 
   // The sentence of the summary.
   let sentence: string | null = null;
+  const sedation = lastEntry(record, ctx.t0, ctx.cursor, "sedation_score");
   if (tech.unnamed) sentence = "No ventilation recorded";
-  else if (tech.neuraxial) {
+  else if (tech.neuraxial || tech.block || tech.sedation || tech.names.includes("local infiltration")) {
     const parts: string[] = [];
     const when = injection ? ` at ${ctx.clock(injection.t_rel_ms)}` : "";
     if (tech.neuraxial) {
@@ -190,7 +209,22 @@ export function blockView(ctx: BlockContext): BlockView {
       parts.push(heightShown ? `block to ${heightLevel(heightShown)}` : "block height not checked yet");
       if (bromageShown !== undefined) parts.push(`Bromage ${bromageShown}${ctx.ended && closeBlock?.bromage !== undefined ? " at handover" : ""}`);
     }
+    if (tech.block) {
+      const name = card("nerve block.name");
+      const side = card("nerve block.side");
+      parts.push(`${cap(`${side ? `${side} ` : ""}${name ? `${words(name)} block` : "nerve block"}`)}${tech.neuraxial ? "" : when}`);
+      const check = lastEntry(record, ctx.t0, ctx.cursor, "block_check");
+      parts.push(check ? `${check.limb ?? "limb"} ${check.sensory ? "numb" : "not numb"}, motor ${check.motor ? "blocked" : "free"}` : "block not checked yet");
+    }
+    if (tech.sedation) parts.push(sedation?.score !== undefined ? `Under sedation, RASS ${rassText(sedation.score)}` : "Under sedation, no score yet");
+    if (tech.names.includes("local infiltration")) parts.push(tech.localOnly ? "Under local infiltration" : "local infiltration");
     sentence = parts.join(", ");
   }
   return { rows, sentence };
 }
+
+/** True when a nerve block of this name is a block of a limb. A block of the trunk, the head or the eye is not (a name that is not given counts as a limb block). */
+export const limbBlock = (name: string): boolean => !/\b(tap|transversus|erector|quadratus|rectus sheath|paravertebral|pecs?|serratus|scalp|ilioinguinal|iliohypogastric|stellate|retrobulbar|peribulbar|sub-?tenon|glossopharyngeal|laryngeal|caudal|intercostal|penile|pudendal)\b/i.test(name);
+
+/** The default recovery order of a limb block. */
+export const NUMB_LIMB_ORDER = "Protect the numb limb";

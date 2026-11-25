@@ -6,7 +6,7 @@ import { activeEntries, airwayTypeOf, isoAt, techniquesOf, type RecEntry } from 
 import { lineOf } from "@/lib/handover/interventions";
 import { toIntervention } from "@/lib/anaes-record/model";
 import { DRUG_UNITS, DRUGS, FLUID_PRESETS, FLUID_QUICK, GASES, genericOf, drugSearch, INFUSION_RATES, INFUSIONS, runningOf, MORE_LINES, MORE_SURGICAL, nameCap, nameWords, OFFSETS_MIN, POSITIONS, PROBLEMS, TRAY_PRESETS, trayKeyOf, trayLine, unitLabel, drugClass, type Drug, type Infusion, type TrayItem, saneTray } from "@/lib/anaes-record/vocab";
-import { BROMAGE_WORDS, DERMATOMES, HEIGHT_METHODS } from "@/lib/anaes-record/technique";
+import { BROMAGE_WORDS, DERMATOMES, HEIGHT_METHODS, LIMBS, RASS_SCALE, RASS_WORDS, rassText } from "@/lib/anaes-record/technique";
 import { Btn, Field, fieldStyle, inputClass, selectStyle, Row, Say, type RecCtx } from "./ui";
 
 /** The tray of this case: the confirmed card, else the preset of the technique (shown as presets), then the drugs added with "+ Drug". */
@@ -44,7 +44,9 @@ type Form =
   | { kind: "problem"; pick: string; text: string }
   | { kind: "more"; site: string }
   | { kind: "height"; left: string; right: string; method: string }
-  | { kind: "bromage" };
+  | { kind: "bromage" }
+  | { kind: "check"; limb: string; onset: boolean | null; sensory: boolean | null; motor: boolean | null }
+  | { kind: "rass" };
 
 const numberOf = (text: string) => { const n = Number(text.replace(",", ".")); return text.trim() !== "" && Number.isFinite(n) ? n : null; };
 
@@ -61,8 +63,10 @@ export function DuringTab({ ctx, offset, setOffset }: { ctx: RecCtx; offset: num
   const tube = airwayType === "tracheal tube";
   const lma = airwayType === "laryngeal mask";
   // Face mask, cannula, oxygen mask and none have neither button. With no Airway card the buttons ask what goes in or comes out.
+  // A case that is not general (spinal, block, sedation, local) with no airway card has no airway buttons either, until an airway goes in.
   const { tech } = ctx;
-  const hideAirway = ["none", "face mask", "nasal cannula", "simple oxygen mask", "non-rebreather mask"].includes(airwayType);
+  const noAirwayCase = (tech.neuraxial || tech.block || tech.sedation || tech.localOnly) && !tech.general && airwayType === "";
+  const hideAirway = noAirwayCase || ["none", "face mask", "nasal cannula", "simple oxygen mask", "non-rebreather mask"].includes(airwayType);
   const lastHeight = [...entries].filter((entry) => entry.entry === "block_height").sort((a, b) => Date.parse(b.t) - Date.parse(a.t))[0];
   const at = ctx.cursor - offset * 60000;
   const atClock = ctx.clock(at);
@@ -220,6 +224,20 @@ export function DuringTab({ ctx, offset, setOffset }: { ctx: RecCtx; offset: num
     formNode = formBox("Bromage score", <>
       {BROMAGE_WORDS.map((words, n) => <Btn key={n} touch={touch} id={`bromage-${n}`} title={words} onClick={() => void save({ group: "event", entry: "bromage", score: n }, null, true)}>{n}: {words}</Btn>)}
     </>);
+  } else if (form?.kind === "check") {
+    const f = form;
+    const yn = (key: "onset" | "sensory" | "motor", label: string) => (
+      <Field label={label}><span className="inline-flex gap-0.5">{[true, false].map((v) => <Btn key={String(v)} touch={touch} active={f[key] === v} id={`check-${key}-${v ? "yes" : "no"}`} onClick={() => setForm({ ...f, [key]: v })}>{v ? "Yes" : "No"}</Btn>)}</span></Field>
+    );
+    formNode = formBox("Block check", <>
+      <Field label="Limb"><select aria-label="Limb" value={f.limb} onChange={(event) => setForm({ ...f, limb: event.target.value })} style={selectStyle(touch)} className={`${inputClass(touch)} w-28`}>{LIMBS.map((limb) => <option key={limb} value={limb}>{limb}</option>)}</select></Field>
+      {yn("onset", "Onset")}{yn("sensory", "Sensory block")}{yn("motor", "Motor block")}
+      <Btn touch={touch} tone="go" id="check-save" onClick={() => { if (f.onset === null || f.sensory === null || f.motor === null) { setSay("Answer yes or no for onset, sensory and motor."); return; } void save({ group: "event", entry: "block_check", limb: f.limb, onset: f.onset, sensory: f.sensory, motor: f.motor }, null, true); }}>Save</Btn>
+    </>);
+  } else if (form?.kind === "rass") {
+    formNode = formBox("Sedation score (RASS)", <>
+      {RASS_SCALE.map((n) => <Btn key={n} touch={touch} id={`rass-${n}`} title={RASS_WORDS[n]} onClick={() => void save({ group: "event", entry: "sedation_score", score: n }, null, true)}>{rassText(n)} {RASS_WORDS[n]}</Btn>)}
+    </>);
   } else if (form?.kind === "more") {
     const f = form;
     formNode = formBox("More", <>
@@ -281,6 +299,8 @@ export function DuringTab({ ctx, offset, setOffset }: { ctx: RecCtx; offset: num
         })()}
         {tech.neuraxial && <Btn touch={touch} id="ev-block-height" onClick={() => openForm({ kind: "height", left: lastHeight?.left ?? "", right: lastHeight?.right ?? "", method: lastHeight?.method ?? "" })}>Block height</Btn>}
         {tech.neuraxial && <Btn touch={touch} id="ev-bromage" onClick={() => openForm({ kind: "bromage" })}>Bromage</Btn>}
+        {tech.block && <Btn touch={touch} id="ev-block-check" onClick={() => openForm({ kind: "check", limb: "right leg", onset: null, sensory: null, motor: null })}>Block check</Btn>}
+        {tech.sedation && <Btn touch={touch} id="ev-sedation" onClick={() => openForm({ kind: "rass" })}>Sedation score</Btn>}
         <Btn touch={touch} id="ev-problem" onClick={() => openForm({ kind: "problem", pick: "", text: "" })}>Problem</Btn>
         <Btn touch={touch} id="ev-more" onClick={() => openForm({ kind: "more", site: "" })}>More</Btn>
       </Row>

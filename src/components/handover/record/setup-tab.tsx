@@ -122,7 +122,9 @@ export function SetupTab({ ctx, drafts, setDrafts }: { ctx: RecCtx; drafts: Part
     if (stored) { setOpen(null); setDrafts({ ...drafts, [card]: undefined }); }
   };
 
-  const confirmed = CARDS.filter((card) => record.setup[card]).length;
+  // A local case has no airway card.
+  const cards = ctx.tech.localOnly ? CARDS.filter((card) => card !== "airway") : CARDS;
+  const confirmed = cards.filter((card) => record.setup[card]).length;
   const asPlanned = () => {
     if (!ctx.planned) return;
     setDrafts({
@@ -238,12 +240,12 @@ export function SetupTab({ ctx, drafts, setDrafts }: { ctx: RecCtx; drafts: Part
     <div data-rec-setup className="flex min-w-0 flex-col gap-1">
       <div className="flex flex-wrap items-center gap-2">
         {ctx.planned && <Btn touch={touch} id="as-planned" onClick={asPlanned}>As planned</Btn>}
-        <span className="text-[11px] text-zinc-600">{confirmed} of {CARDS.length} cards confirmed</span>
+        <span className="text-[11px] text-zinc-600">{confirmed} of {cards.length} cards confirmed</span>
         {say && <Say id="setup-say">{say}</Say>}
         {api.error && <Say tone="bad" id="error">{api.error}</Say>}
         {signed && <Say id="setup-signed">Signed. Reopen to change.</Say>}
       </div>
-      {CARDS.map((card) => {
+      {cards.map((card) => {
         const stored = record.setup[card];
         const isOpen = open === card;
         return (

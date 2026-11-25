@@ -241,7 +241,7 @@ function HandoverInner({ pack, basePack, api, recordOn, onRecord, wide, now, onS
   const recordAirway = airwayLine(api.record);
   const showBreathing = tech.breathing;
   const showBlock = blockHeld && blockV.rows.length > 0;
-  const showAirway = !showBreathing && (ventHeld || recordAirway !== null);
+  const showAirway = !tech.localOnly && !showBreathing && (ventHeld || recordAirway !== null);
   const aroundHeld = around.speech.length + around.events.length + around.alarms.length > 0;
   const showAround = aroundHeld;
   // A column with one line joins its neighbour: the line goes under the numbers of the monitor (or, with no monitor, under the ward).
@@ -250,7 +250,7 @@ function HandoverInner({ pack, basePack, api, recordOn, onRecord, wide, now, onS
   const showGiven = (holdsGiven(pack) || givenCount > 0) && !givenThin && givenCount > 0;
   const notes = [
     givenThin && givenCount === 1 ? (given.lines.length ? `Lines in place ${given.lines.join(", ")}` : given.position ? `Position ${given.position}` : given.rows.length ? `${given.rows[0].label} ${given.rows[0].range ?? given.rows[0].value}${given.rows[0].source ? ` (${given.rows[0].source})` : ""}` : "") : "",
-    !showAirway && !showBreathing && facts.z2.airway ? `Airway before surgery ${facts.z2.airway}` : "",
+    !showAirway && !showBreathing && !tech.localOnly && facts.z2.airway ? `Airway before surgery ${facts.z2.airway}` : "",
   ].filter(Boolean);
   const showFilm = holdsFilm && !after; // after theatre the panel is not drawn
   const columns = [showMonitor, showWard, showAirway, showBreathing, showBlock, showGiven, showAround].filter(Boolean).length;

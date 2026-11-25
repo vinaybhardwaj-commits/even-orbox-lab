@@ -5,7 +5,7 @@ import type { CasePack } from "@/lib/case-types";
 import type { Intervention, InterventionGroup } from "@/lib/handover/interventions";
 import { entryKey, LOG_PREFIX } from "@/lib/handover/interventions";
 import { ENTRIES, ENTRY_GROUPS, DRUG_UNITS, saneTray, unitLabel, type TrayItem } from "./vocab";
-import { blockWords, DERMATOMES, HEIGHT_METHODS, isBlockEntry, isDermatome } from "./technique";
+import { blockWords, DERMATOMES, HEIGHT_METHODS, isBlockEntry, isDermatome, LIMBS, localOnlyNames } from "./technique";
 
 /** The prefix of the id of an item that comes from the record: the page tells a logged item by it. */
 export { LOG_PREFIX };
@@ -26,11 +26,15 @@ export type RecEntry = {
   text?: string;
   mode?: string;
   status?: "started" | "completed";
-  /** A block height: the dermatome of each side (T2 to L1) and the method. A Bromage score: `score`. */
+  /** A block height: the dermatome of each side (T2 to L1) and the method. A Bromage or a sedation score: `score`. A block check: the limb and three yes/no answers. */
   left?: string;
   right?: string;
   method?: string;
   score?: number;
+  limb?: string;
+  onset?: boolean;
+  sensory?: boolean;
+  motor?: boolean;
   /** Where the entry came from: "setup:antibiotic:0" for an antibiotic of the set-up card, "heard:<id>" for a suggestion that was added. */
   from?: string;
   /** Server time of the write. */
@@ -164,6 +168,7 @@ function cleanBlockEntry(body: Record<string, unknown>, entry: string, out: Omit
     if (!isDermatome(level)) throw new RecordError(`The ${side} level must be a dermatome from ${DERMATOMES[0]} to ${DERMATOMES[DERMATOMES.length - 1]}.`);
     return level;
   };
+  const yesNo = (value: unknown, what: string) => { if (typeof value !== "boolean") throw new RecordError(`Answer yes or no for ${what}.`); return value; };
   if (entry === "block_height") {
     out.left = dermatome(body.left, "left"); out.right = dermatome(body.right, "right");
     const method = typeof body.method === "string" ? body.method.trim().toLowerCase() : "";
@@ -173,6 +178,15 @@ function cleanBlockEntry(body: Record<string, unknown>, entry: string, out: Omit
     const score = whole(body.score, 0, 3);
     if (score === undefined) throw new RecordError("The Bromage score is 0, 1, 2 or 3.");
     out.score = score;
+  } else if (entry === "sedation_score") {
+    const score = whole(body.score, -5, 4);
+    if (score === undefined) throw new RecordError("The sedation score (RASS) is a whole number from -5 to +4.");
+    out.score = score;
+  } else if (entry === "block_check") {
+    const limb = typeof body.limb === "string" ? body.limb.trim().toLowerCase() : "";
+    if (!(LIMBS as readonly string[]).includes(limb)) throw new RecordError("Choose the limb of the block check: left arm, right arm, left leg or right leg.");
+    out.limb = limb;
+    out.onset = yesNo(body.onset, "onset"); out.sensory = yesNo(body.sensory, "sensory block"); out.motor = yesNo(body.motor, "motor block");
   }
   const words = blockWords({ ...out, entry });
   if (words) out.text = words;
@@ -324,7 +338,7 @@ export function lineWords(record: Pick<AnaesRecord, "setup"> | null): string[] {
 export function missingForSign(record: AnaesRecord): string[] {
   const out: string[] = [];
   if (!record.setup.technique || !techniquesOf(record).length) out.push("A technique is not confirmed");
-  if (!record.setup.airway) out.push("The airway card is not confirmed");
+  if (!record.setup.airway && !localOnlyNames(techniquesOf(record))) out.push("The airway card is not confirmed");
   const names: Record<string, string> = { anaes_start: "anaesthesia start", anaes_end: "anaesthesia end", surgery_start: "surgery start", surgery_end: "surgery end" };
   for (const key of TIME_KEYS) if (!record.closeout.times?.[key]) out.push(`The ${names[key]} time is not set`);
   const totals: Record<string, string> = { crystalloid: "crystalloid", red_cells: "red cells", plasma: "plasma", platelets: "platelets", urine: "urine", loss: "blood loss" };

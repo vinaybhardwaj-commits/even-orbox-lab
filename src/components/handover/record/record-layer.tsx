@@ -23,11 +23,12 @@ export function useRecordTabs(ctx: RecCtx) {
   const [tab, setTab] = useState<TabKey>("during");
   const [offset, setOffset] = useState(0);
   const [drafts, setDrafts] = useState<Partial<Record<CardKey, Record<string, unknown>>>>({});
-  const confirmed = CARDS.filter((card) => ctx.record.setup[card]).length;
+  const cards = ctx.tech.localOnly ? CARDS.filter((card) => card !== "airway") : CARDS;
+  const confirmed = cards.filter((card) => ctx.record.setup[card]).length;
   const during = activeEntries(ctx.record).length;
   const close = closeoutProgress(ctx.record);
   const tabs: { key: TabKey; label: string; progress: string }[] = [
-    { key: "setup", label: "Set-up", progress: `${confirmed} of ${CARDS.length}` },
+    { key: "setup", label: "Set-up", progress: `${confirmed} of ${cards.length}` },
     { key: "during", label: "During", progress: during ? `${during} ${during === 1 ? "entry" : "entries"}` : "none yet" },
     { key: "closeout", label: "Close-out", progress: `${close.done} of ${close.total}` },
   ];

@@ -19,7 +19,7 @@ export const ENTRIES: Record<InterventionGroup, string[]> = {
   line: ["new_iv", "arterial_line_in", "central_line_in", "flush_or_sample", "transducer_zero", "cuff_moved"],
   surgical: ["incision", "insufflation_on", "insufflation_off", "tourniquet_up", "tourniquet_down", "cement", "clamp_on", "clamp_off", "closure_start"],
   note: ["note"],
-  event: ["induction", "anaesthesia_start", "anaesthesia_end", "surgery_start", "surgery_end", "problem", "block_height", "bromage"],
+  event: ["induction", "anaesthesia_start", "anaesthesia_end", "surgery_start", "surgery_end", "problem", "block_height", "bromage", "block_check", "sedation_score"],
 };
 
 export const DRUG_UNITS = ["mg", "mcg", "ml", "units", "mcg_kg_min", "mcg_kg_h", "mg_h", "ml_h", "mcg_min", "percent", "meq"] as const;

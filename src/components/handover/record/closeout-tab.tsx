@@ -2,7 +2,7 @@
 
 import { useState, type ReactNode } from "react";
 import { activeEntries, clockToMs, isoAt, SCORE_KEYS, TIME_KEYS, TOTAL_KEYS, type AnaesRecord, type CloseBlock } from "@/lib/anaes-record/model";
-import { BROMAGE_WORDS, DERMATOMES, HEIGHT_METHODS } from "@/lib/anaes-record/technique";
+import { BROMAGE_WORDS, DERMATOMES, HEIGHT_METHODS, limbBlock, NUMB_LIMB_ORDER } from "@/lib/anaes-record/technique";
 import { DISCHARGE_RULE, DRUG_ORDER_KEYS, SCORE_WORDS, scoreTotal, TIME_LABEL, TOTAL_LABEL, TOTAL_UNIT, type DrugOrder, type TimeKey, type TotalKey } from "@/lib/anaes-record/close";
 import { Btn, Field, fieldStyle, inputClass, selectStyle, textStyle, localClock, Say, type RecCtx } from "./ui";
 
@@ -41,6 +41,9 @@ export function CloseoutTab({ ctx }: { ctx: RecCtx }) {
   const [orderEdits, setOrderEdits] = useState<Record<string, unknown>>({});
   const [transferEdit, setTransferEdit] = useState<"Recovery" | "ICU" | null>(null);
   const orders: Record<string, unknown> = { ...(c.orders ?? {}), ...orderEdits };
+  // A limb block was given: "Protect the numb limb" is the order unless the anaesthetist changed or cleared it.
+  const nerveName = String(record.setup.technique?.data["nerve block.name"] ?? "");
+  if (ctx.tech.block && limbBlock(nerveName) && orders.other === undefined) orders.other = NUMB_LIMB_ORDER;
   const transferTo: "Recovery" | "ICU" | "" = transferEdit ?? c.transfer?.to ?? "";
   const [sure, setSure] = useState(false);
   const rememberSigner = (name: string) => { setSigner(name); try { window.localStorage.setItem("orbox-signer", name); } catch { /* not kept */ } };
@@ -131,7 +134,7 @@ export function CloseoutTab({ ctx }: { ctx: RecCtx }) {
   return (
     <div data-rec-closeout className="flex min-w-0 flex-col gap-1.5">
       <div className="flex flex-wrap items-end gap-2">
-        <Field label="Anaesthetist (signs the record)"><input aria-label="Anaesthetist" value={signer} onChange={(event) => rememberSigner(event.target.value)} disabled={locked} style={fieldStyle(touch)} className={`${inputClass(touch)} w-56`} /></Field>
+        <Field label={ctx.tech.localOnly ? "Nurse or anaesthetist (signs the record)" : "Anaesthetist (signs the record)"}><input aria-label="Anaesthetist" value={signer} onChange={(event) => rememberSigner(event.target.value)} disabled={locked} style={fieldStyle(touch)} className={`${inputClass(touch)} w-56`} /></Field>
         {locked && <span className="text-[12px] font-semibold text-emerald-800" data-rec-signed>Signed by {record.signed?.name}, {localClock(record.signed!.at)}.</span>}
         {locked && <Btn touch={touch} tone="warn" id="reopen" onClick={() => { void api.post({ action: "reopen" }).then((done) => { if (done) setSay("The signature was cleared. The record is open again and not signed."); }); }}>Reopen</Btn>}
       </div>
@@ -264,7 +267,7 @@ export function CloseoutTab({ ctx }: { ctx: RecCtx }) {
         <Section id="sign" title="6. Sign">
           <div className="flex flex-wrap items-center gap-2">
             <Btn touch={touch} tone="go" id="sign" disabled={locked} onClick={() => void sign()}>Sign record</Btn>
-            <span className="text-[11px] text-zinc-600">Signing needs a technique, the airway card, the four times in order, the six totals and the transfer.</span>
+            <span className="text-[11px] text-zinc-600">Signing needs a technique, {ctx.tech.localOnly ? "" : "the airway card, "}the four times in order, the six totals and the transfer.</span>
           </div>
         </Section>
       </fieldset>
