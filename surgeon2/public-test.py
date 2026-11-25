@@ -70,6 +70,24 @@ try:
     # cookie dies when the hash changes
     subprocess.run(['node', HERE + '/set-password.mjs'], input='another-pass-5678', text=True, capture_output=True, env=env)
     ok('old cookie dies after the hash file changes', req('GET', '/api/config', headers=H)[0] == 401 and login(PW, '5.5.5.5')[0] == 401 and login('another-pass-5678', '6.6.6.6')[0] == 200)
+    # global limit (fresh server so the count starts at zero); no header is trusted for it
+    env2 = {**env, 'PORT': '43144', 'PUBLIC_PORT': '43143'}; procs.append(subprocess.Popen(['node', HERE + '/server.mjs'], env=env2, stdout=logs, stderr=logs)); time.sleep(1.2)
+    subprocess.run(['node', HERE + '/set-password.mjs'], input=PW, text=True, capture_output=True, env=env2)
+    codes = [req('POST', '/login', {'password': 'wrong%d' % i}, {'x-forwarded-for': '10.1.%d.%d' % (i // 200, i % 200)}, port=43143)[0] for i in range(30)]
+    ok('30 wrong passwords from 30 different clients are all answered 401', codes == [401] * 30, set(codes))
+    s31 = req('POST', '/login', {'password': 'wrong'}, {'x-forwarded-for': '10.2.0.1'}, port=43143)
+    ok('31st wrong from a new client: 429 with the wait text', s31[0] == 429 and b'The password is not correct. Try again. Wait 10 minutes.' in s31[2], s31[0])
+    sr = req('POST', '/login', {'password': PW}, {'x-forwarded-for': '10.3.0.1'}, port=43143); ok('right password during the global wait is refused (429, no cookie)', sr[0] == 429 and 'set-cookie' not in sr[1])
+    sn = req('POST', '/login', {'password': PW}, port=43143); ok('right password with no header is refused too', sn[0] == 429)
+    ok('tailnet listener unaffected by the global wait', req('GET', '/api/config', port=43144)[0] == 200)
+    # throttle module with a fake clock: expiry, old entries dropped, table bounded
+    js = """import { createThrottle } from './throttle.mjs'; let t = 1e9; const now = () => t; let bad = [];
+    const a = createThrottle({ now }); for (let i = 0; i < 5; i++) a.failed('x'); if (!a.locked('x')) bad.push('client lock'); if (a.locked('y')) bad.push('other client locked'); t += 599000; if (!a.locked('x')) bad.push('lock ended early'); t += 2000; if (a.locked('x')) bad.push('lock did not end');
+    const b = createThrottle({ now }); for (let i = 0; i < 30; i++) b.failed('c' + i); if (!b.locked('new')) bad.push('global lock'); t += 601000; if (b.locked('new')) bad.push('global lock did not end');
+    const c = createThrottle({ now, maxGlobal: 1e9, maxClients: 100 }); for (let i = 0; i < 5000; i++) { c.failed('k' + i); if (c.size() > 100) { bad.push('table over cap ' + c.size()); break; } }
+    const d = createThrottle({ now, maxGlobal: 1e9 }); for (let i = 0; i < 3000; i++) { d.failed('o' + i); t += 1; } t += 700000; d.failed('z'); if (d.size() > 5) bad.push('old entries kept ' + d.size());
+    console.log(JSON.stringify(bad));"""
+    r = subprocess.run(['node', '--input-type=module', '-e', js], cwd=HERE, capture_output=True, text=True); ok('throttle: locks end after 10 min, old entries dropped, table capped at 100 of 5000 clients', r.stdout.strip() == '[]', r.stdout.strip() + r.stderr[-200:])
     log = open(T + '/server.log').read(); ok('server log holds no password, hash or cookie', PW not in log and 'another-pass' not in log and 's2gate' not in log and open(GF).read().split('GATE_HASH=')[1].strip() not in log)
 finally:
     for p_ in procs: p_.terminate()

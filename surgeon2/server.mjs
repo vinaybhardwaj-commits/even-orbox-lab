@@ -2,6 +2,7 @@
 import http from "node:http";
 import { readFileSync, appendFileSync, existsSync, createReadStream, statSync, writeFileSync, mkdirSync } from "node:fs";
 import { join, dirname } from "node:path";
+import { createThrottle } from "./throttle.mjs";
 import { createHash, createHmac, scryptSync, timingSafeEqual } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { homedir } from "node:os";
@@ -33,20 +34,18 @@ const cookieKey = (g) => createHash("sha256").update("s2gate-cookie:" + g.GATE_H
 const sign = (g, exp) => createHmac("sha256", cookieKey(g)).update(String(exp)).digest("base64url");
 const cookieOk = (g, header) => { const m = /(?:^|;\s*)s2gate=([0-9]{10,13})\.([A-Za-z0-9_-]{43})/.exec(header ?? ""); if (!m || Number(m[1]) < Date.now()) return false; const a = Buffer.from(sign(g, m[1])), b = Buffer.from(m[2]); return a.length === b.length && timingSafeEqual(a, b); };
 const passOk = (g, pw) => { const d = scryptSync(String(pw).normalize("NFC"), Buffer.from(g.GATE_SALT, "hex"), 32); return timingSafeEqual(d, Buffer.from(g.GATE_HASH, "hex")); };
-const tries = new Map(); const WINDOW = 600000, MAX_TRIES = 5;
+const throttle = createThrottle();
 const clientOf = (req) => (req.headers["x-forwarded-for"] ?? "").split(",")[0].trim() || req.socket.remoteAddress || "?";
-const locked = (c) => { const t = tries.get(c); if (!t) return false; const now = Date.now(); t.fails = t.fails.filter((x) => now - x < WINDOW); if (t.until && t.until > now) return true; if (t.until) t.until = 0; return false; };
-const failed = (c) => { const now = Date.now(), t = tries.get(c) ?? { fails: [], until: 0 }; t.fails = t.fails.filter((x) => now - x < WINDOW); t.fails.push(now); if (t.fails.length >= MAX_TRIES) { t.until = now + WINDOW; t.fails = []; } tries.set(c, t); if (tries.size > 5000) for (const [k, v] of tries) if (!v.until || v.until < now) tries.delete(k); };
 function gate(req, res, p) { // returns true when the request may go on
   const g = readGate();
   if (!g) { html(res, 503, notOpen()); return false; }
   if (req.method === "POST" && p === "/login") {
     let body = ""; req.on("data", (d) => { body += d; if (body.length > 2000) req.destroy(); });
     req.on("end", () => { const c = clientOf(req), C = COPY();
-      if (locked(c)) return send(res, 429, { error: C.login_error + " " + C.login_wait });
+      if (throttle.locked(c)) return send(res, 429, { error: C.login_error + " " + C.login_wait });
       let pw; try { pw = JSON.parse(body).password; } catch { pw = null; }
-      if (typeof pw !== "string" || pw.length > 200 || !passOk(g, pw)) { failed(c); return send(res, 401, { error: C.login_error }); }
-      tries.delete(c); const exp = Date.now() + 30 * 86400000;
+      if (typeof pw !== "string" || pw.length > 200 || !passOk(g, pw)) { throttle.failed(c); return send(res, 401, { error: C.login_error }); }
+      throttle.ok(c); const exp = Date.now() + 30 * 86400000;
       res.writeHead(200, { "content-type": "application/json", "cache-control": "private, no-store", "set-cookie": `s2gate=${exp}.${sign(g, exp)}; Max-Age=${30 * 86400}; Path=/; HttpOnly; Secure; SameSite=Lax` }); res.end('{"ok":true}'); });
     return false;
   }
