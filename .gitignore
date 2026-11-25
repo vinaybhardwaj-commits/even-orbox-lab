@@ -1,0 +1,6 @@
+*.local
+secrets.*
+build/
+*.bin
+*.elf
+install.log
