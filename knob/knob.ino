@@ -11,11 +11,11 @@
 #include <esp_heap_caps.h>
 #include "driver/gpio.h"
 #include "menu.h"
-#include "nav_tmp.h"
+#include "nav.h"
 #include "queue.h"
-#include "fixture.h"
+#include "golden.h"
 
-#define FW_VERSION "knob-fw1 0.1"
+#define FW_VERSION "knob-fw2a 0.1"
 #define PIN_LED 48
 #define PIN_POWER_LIGHT 40  // HIGH = off
 #define PIN_BACKLIGHT 46
@@ -57,8 +57,9 @@ static const char *panelSrc = "default";
 static Adafruit_NeoPixel ring(LED_MAX, PIN_LED, NEO_GRB + NEO_KHZ800);
 static Preferences cfg;
 static Queue Q;
-static Menu menu;
-static Nav nav;
+static Menu menus[2];
+static int curMenu = 0;
+static nav::State ns;
 static QueueHandle_t evq;
 static uint32_t ledOffAt = 0;
 static volatile bool selfHold = false;
@@ -67,8 +68,8 @@ static volatile bool selfHold = false;
 static volatile uint32_t cEdges = 0, cCw = 0, cCcw = 0, cPress = 0, cHold = 0, cTap = 0;
 static volatile int32_t detentTotal = 0;
 
-enum EvType : uint8_t { EV_TURN, EV_PRESS, EV_HOLD, EV_TAP };
-struct Ev { uint8_t type; int16_t a, b; };
+enum EvType : uint8_t { EV_TURN, EV_PRESS, EV_HOLD, EV_TAP, EV_TAPI, EV_SWIPE, EV_BUTTON, EV_TOUCHHOLD };
+struct Ev { uint8_t type; int16_t a, b; char s[14]; };
 
 // ---- encoder ISR: quadrature table, 4 valid transitions = 1 detent (as Elecrow 1.28 example) ----
 static volatile int8_t encQ = 0;
@@ -91,8 +92,9 @@ void IRAM_ATTR encISR() {
   portEXIT_CRITICAL_ISR(&encMux);
 }
 
-static void pushEv(uint8_t t, int a = 0, int b = 0) {
-  Ev e{t, (int16_t)a, (int16_t)b};
+static void pushEv(uint8_t t, int a = 0, int b = 0, const char *str = "") {
+  Ev e{t, (int16_t)a, (int16_t)b, {0}};
+  strncpy(e.s, str, sizeof(e.s) - 1);
   xQueueSend(evq, &e, 0);
 }
 
@@ -118,14 +120,18 @@ static void inputTask(void *) {
   }
 }
 
-// ---- touch (CST816D @0x15, polled in the main loop) ----
+// ---- touch (CST816D @0x15, polled in the main loop). Tap and swipe are derived from the coordinates; the chip's own gesture byte is logged. ----
 static uint8_t touchId = 0;
-static bool touchRead(uint16_t &x, uint16_t &y) {
+static volatile uint32_t gestSeen[16] = {0};
+static volatile uint8_t gestLast = 0;
+static bool touchLog = false;
+static bool touchRead(uint16_t &x, uint16_t &y, uint8_t &gest) {
   uint8_t b[6];
   Wire.beginTransmission(0x15); Wire.write(0x01);
   if (Wire.endTransmission(false) != 0) return false;
   if (Wire.requestFrom(0x15, 6) != 6) return false;
   for (int i = 0; i < 6; i++) b[i] = Wire.read();
+  gest = b[0];
   x = ((b[2] & 0x0F) << 8) | b[3];
   y = ((b[4] & 0x0F) << 8) | b[5];
   return b[1] > 0;
@@ -136,7 +142,31 @@ static void touchInit() {
   Wire.beginTransmission(0x15); Wire.write(0xA7);
   if (Wire.endTransmission(false) == 0 && Wire.requestFrom(0x15, 1) == 1) touchId = Wire.read();
 }
-static void touchPoll(uint32_t now);
+static void touchPoll(uint32_t now) {
+  static uint32_t lastPoll = 0, t0 = 0;
+  static bool down = false;
+  static uint16_t x0, y0, lx, ly;
+  static uint8_t gs = 0;
+  if (now - lastPoll < 12) return;
+  lastPoll = now;
+  uint16_t x, y; uint8_t g = 0;
+  bool t = touchRead(x, y, g);
+  if (g && g < 16) { gestSeen[g]++; gestLast = g; gs = g; if (touchLog) Serial.printf("touch: chip gesture 0x%02X\n", g); }
+  if (t && !down) { down = true; t0 = now; x0 = lx = x; y0 = ly = y; gs = 0; if (touchLog) Serial.printf("touch: down %u,%u\n", x, y); }
+  else if (t) { lx = x; ly = y; }
+  else if (!t && down) {
+    down = false;
+    int dx = (int)lx - (int)x0, dy = (int)ly - (int)y0;
+    int adx = abs(dx), ady = abs(dy);
+    int thr = SW / 7;  // swipe threshold: ~34 px on 240, ~51 px on 360
+    const char *res = "tap";
+    if (adx >= thr && adx >= ady) { res = dx > 0 ? "right" : "left"; pushEv(EV_SWIPE, 0, 0, res); }
+    else if (ady >= thr) { res = dy < 0 ? "up" : "down"; pushEv(EV_SWIPE, 0, 0, res); }  // finger moving up = "up" (next page)
+    else if (now - t0 < 700) { cTap++; pushEv(EV_TAP, x0, y0); }
+    else { res = "touch-hold"; pushEv(EV_TOUCHHOLD); }
+    if (touchLog) Serial.printf("touch: up %u,%u d=(%d,%d) %ums chip=0x%02X -> %s\n", lx, ly, dx, dy, (unsigned)(now - t0), gs, res);
+  }
+}
 
 // ---- LED ring feedback ----
 static void ledFlash(int kind) {
@@ -149,11 +179,14 @@ static void ledTick() {
   if (ledOffAt && (int32_t)(millis() - ledOffAt) >= 0) { ring.clear(); ring.show(); ledOffAt = 0; }
 }
 
-// ---- UI (LVGL 9, round layout) ----
-static lv_obj_t *uiRing, *uiTitle, *uiHint, *uiBig, *uiSub, *uiRow[5], *uiRowL[5];
+// ---- UI (LVGL 9, round layout), drawn from nav::screen() ----
+struct Rect { int x, y, w, h; };
+static lv_obj_t *uiRing, *uiHeader, *uiTitle, *uiHint, *uiValue, *uiRow[5], *uiRowL[5], *uiBtn[6], *uiBtnL[6];
 static const lv_font_t *fRow, *fSmall, *fBig;
-static int rowTop[5], rowH;
-static View curView;
+static Rect rowR[5], btnR[6], valR;
+static int nRows = 0, nBtns = 0, rowItem[5];
+static String btnId[6];
+static nav::Screen curScreen;
 static String lastKey;
 
 static void flushCb(lv_display_t *d, const lv_area_t *a, uint8_t *px) {
@@ -161,6 +194,81 @@ static void flushCb(lv_display_t *d, const lv_area_t *a, uint8_t *px) {
   gfx->pushImageDMA(a->x1, a->y1, a->x2 - a->x1 + 1, a->y2 - a->y1 + 1, (lgfx::rgb565_t *)px);
   gfx->waitDMA();
   lv_display_flush_ready(d);
+}
+
+// The built-in Montserrat fonts have no U+2039, U+203A, U+2212, U+2014 or U+00B7: draw ASCII stand-ins (nav strings stay unchanged).
+static String asciiFy(const String &s) {
+  String o;
+  for (size_t i = 0; i < s.length();) {
+    uint8_t c = s[i];
+    if (c < 0x80) { o += (char)c; i++; continue; }
+    int n = (c >> 5) == 6 ? 2 : (c >> 4) == 14 ? 3 : 4;
+    if (i + n > s.length()) break;
+    uint32_t cp = c & (0xFF >> (n + 1));
+    for (int k = 1; k < n; k++) cp = (cp << 6) | (s[i + k] & 0x3F);
+    i += n;
+    switch (cp) {
+      case 0x2039: o += '<'; break;
+      case 0x203A: o += '>'; break;
+      case 0x2212: o += '-'; break;
+      case 0x2014: o += '-'; break;
+      case 0xB7: o += '|'; break;
+      default: o += '?';
+    }
+  }
+  return o;
+}
+
+static int chordW(int yTop, int yBot, int margin) {
+  float R = SW / 2.0f;
+  float dy = max(fabsf(yTop - R), fabsf(yBot - R));
+  if (dy >= R) return 20;
+  return max(20, (int)(2 * sqrtf(R * R - dy * dy)) - margin);
+}
+static bool isStep(const String &id) { return id.startsWith("step:"); }
+
+static void layoutFor(const nav::Screen &s) {
+  float W = SW, H = SH;
+  nRows = min((int)s.items.size(), 5);
+  float rh = (s.buttons.empty() ? 0.105f : 0.085f) * H;
+  for (int k = 0; k < nRows; k++) {
+    int top = (int)(0.235f * H + k * rh), h = (int)rh - 3;
+    int w = chordW(top, top + h, 14);
+    rowR[k] = {(int)((SW - w) / 2), top, w, h};
+    rowItem[k] = s.items[k].index;
+  }
+  nBtns = 0;
+  int ns_ = 0, nm = 0;
+  for (auto &b : s.buttons) { if (isStep(b.id)) ns_++; else nm++; }
+  int gap = 4;
+  if (ns_) {
+    int top = (int)(0.535f * H), h = (int)(0.095f * H), tw = chordW(top, top + h, 10);
+    tw = min(tw, (int)(0.84f * W));
+    int bw = (tw - gap * (ns_ - 1)) / ns_, x0 = (SW - tw) / 2, k = 0;
+    for (auto &b : s.buttons) if (isStep(b.id) && nBtns < 6) { btnR[nBtns] = {x0 + k * (bw + gap), top, bw, h}; btnId[nBtns] = b.id; nBtns++; k++; }
+  }
+  if (nm) {
+    int top = (int)(0.69f * H), h = (int)(0.115f * H), tw = min(chordW(top, top + h, 10), (int)((nm == 1 ? 0.5f : 0.7f) * W));
+    int bw = (tw - gap * (nm - 1)) / nm, x0 = (SW - tw) / 2, k = 0;
+    for (auto &b : s.buttons) if (!isStep(b.id) && nBtns < 6) { btnR[nBtns] = {x0 + k * (bw + gap), top, bw, h}; btnId[nBtns] = b.id; nBtns++; k++; }
+  }
+  valR = {(int)(0.14f * W), (int)(0.24f * H), (int)(0.72f * W), (int)(0.26f * H)};
+}
+
+static void uiLabel(lv_obj_t *l, const lv_font_t *f, uint32_t col, int w) {
+  lv_obj_set_width(l, w);
+  lv_obj_set_style_text_align(l, LV_TEXT_ALIGN_CENTER, 0);
+  lv_obj_set_style_text_font(l, f, 0);
+  lv_obj_set_style_text_color(l, lv_color_hex(col), 0);
+}
+static lv_obj_t *uiBox(lv_obj_t *s, lv_obj_t **lbl, int r) {
+  lv_obj_t *o = lv_obj_create(s);
+  lv_obj_set_style_radius(o, r, 0); lv_obj_set_style_border_width(o, 0, 0); lv_obj_set_style_pad_all(o, 0, 0);
+  lv_obj_remove_flag(o, LV_OBJ_FLAG_SCROLLABLE); lv_obj_remove_flag(o, LV_OBJ_FLAG_CLICKABLE);
+  *lbl = lv_label_create(o);
+  lv_label_set_long_mode(*lbl, LV_LABEL_LONG_DOT);
+  lv_obj_set_style_text_align(*lbl, LV_TEXT_ALIGN_CENTER, 0);
+  return o;
 }
 
 static void uiBuild() {
@@ -171,126 +279,115 @@ static void uiBuild() {
   lv_obj_t *s = lv_screen_active();
   lv_obj_set_style_bg_color(s, lv_color_black(), 0);
   lv_obj_remove_flag(s, LV_OBJ_FLAG_SCROLLABLE);
-  float R = SW / 2.0f;
-  rowH = SH * 0.115f;
   uiRing = lv_obj_create(s);
   lv_obj_set_size(uiRing, SW, SH); lv_obj_set_pos(uiRing, 0, 0);
   lv_obj_set_style_radius(uiRing, LV_RADIUS_CIRCLE, 0); lv_obj_set_style_bg_opa(uiRing, LV_OPA_TRANSP, 0);
   lv_obj_set_style_border_width(uiRing, 6, 0); lv_obj_set_style_border_opa(uiRing, LV_OPA_TRANSP, 0);
   lv_obj_remove_flag(uiRing, LV_OBJ_FLAG_SCROLLABLE); lv_obj_remove_flag(uiRing, LV_OBJ_FLAG_CLICKABLE);
-  uiTitle = lv_label_create(s);
-  lv_obj_set_width(uiTitle, SW * 0.55f); lv_label_set_long_mode(uiTitle, LV_LABEL_LONG_DOT);
-  lv_obj_set_style_text_align(uiTitle, LV_TEXT_ALIGN_CENTER, 0);
-  lv_obj_set_style_text_font(uiTitle, fSmall, 0); lv_obj_set_style_text_color(uiTitle, lv_color_hex(0x9AA0A6), 0);
-  lv_obj_align(uiTitle, LV_ALIGN_TOP_MID, 0, SH * 0.09f);
-  uiHint = lv_label_create(s);
-  lv_obj_set_width(uiHint, SW * 0.6f); lv_label_set_long_mode(uiHint, LV_LABEL_LONG_DOT);
-  lv_obj_set_style_text_align(uiHint, LV_TEXT_ALIGN_CENTER, 0);
-  lv_obj_set_style_text_font(uiHint, fSmall, 0); lv_obj_set_style_text_color(uiHint, lv_color_hex(0x9AA0A6), 0);
-  lv_obj_align(uiHint, LV_ALIGN_BOTTOM_MID, 0, -(int)(SH * 0.09f));
-  for (int k = 0; k < 5; k++) {
-    int dy = (k - 2) * rowH;
-    float edge = abs(dy) + rowH / 2.0f;
-    int w = (int)(2 * sqrtf(R * R - edge * edge)) - 12;
-    uiRow[k] = lv_obj_create(s);
-    lv_obj_set_size(uiRow[k], w, rowH - 3); lv_obj_set_pos(uiRow[k], (SW - w) / 2, SH / 2 + dy - rowH / 2 + 1);
-    lv_obj_set_style_radius(uiRow[k], rowH / 2, 0); lv_obj_set_style_border_width(uiRow[k], 0, 0);
-    lv_obj_set_style_pad_all(uiRow[k], 0, 0);
-    lv_obj_remove_flag(uiRow[k], LV_OBJ_FLAG_SCROLLABLE); lv_obj_remove_flag(uiRow[k], LV_OBJ_FLAG_CLICKABLE);
-    uiRowL[k] = lv_label_create(uiRow[k]);
-    lv_obj_set_width(uiRowL[k], w - 14); lv_label_set_long_mode(uiRowL[k], LV_LABEL_LONG_DOT);
-    lv_obj_set_style_text_align(uiRowL[k], LV_TEXT_ALIGN_CENTER, 0);
-    lv_obj_set_style_text_font(uiRowL[k], fRow, 0);
-    lv_obj_center(uiRowL[k]);
-    rowTop[k] = SH / 2 + dy - rowH / 2;
-  }
-  uiBig = lv_label_create(s);
-  lv_obj_set_width(uiBig, SW * 0.7f); lv_label_set_long_mode(uiBig, LV_LABEL_LONG_WRAP);
-  lv_obj_set_style_text_align(uiBig, LV_TEXT_ALIGN_CENTER, 0);
-  lv_obj_set_style_text_font(uiBig, fBig, 0); lv_obj_set_style_text_color(uiBig, lv_color_white(), 0);
-  lv_obj_align(uiBig, LV_ALIGN_CENTER, 0, -(int)(SH * 0.06f));
-  uiSub = lv_label_create(s);
-  lv_obj_set_width(uiSub, SW * 0.6f); lv_label_set_long_mode(uiSub, LV_LABEL_LONG_WRAP);
-  lv_obj_set_style_text_align(uiSub, LV_TEXT_ALIGN_CENTER, 0);
-  lv_obj_set_style_text_font(uiSub, fSmall, 0); lv_obj_set_style_text_color(uiSub, lv_color_hex(0xBBBBBB), 0);
-  lv_obj_align(uiSub, LV_ALIGN_CENTER, 0, SH * 0.14f);
+  uiHeader = lv_label_create(s); lv_label_set_long_mode(uiHeader, LV_LABEL_LONG_SCROLL_CIRCULAR); uiLabel(uiHeader, fSmall, 0x9AA0A6, SW * 0.5f);
+  lv_obj_align(uiHeader, LV_ALIGN_TOP_MID, 0, SH * 0.07f);
+  uiTitle = lv_label_create(s); lv_label_set_long_mode(uiTitle, LV_LABEL_LONG_SCROLL_CIRCULAR); uiLabel(uiTitle, fSmall, 0xE8EAED, SW * 0.5f);
+  lv_obj_align(uiTitle, LV_ALIGN_TOP_MID, 0, SH * 0.15f);
+  uiHint = lv_label_create(s); lv_label_set_long_mode(uiHint, LV_LABEL_LONG_SCROLL_CIRCULAR); uiLabel(uiHint, fSmall, 0x9AA0A6, SW * 0.5f);
+  lv_obj_align(uiHint, LV_ALIGN_BOTTOM_MID, 0, -(int)(SH * 0.085f));
+  for (int k = 0; k < 5; k++) { uiRow[k] = uiBox(s, &uiRowL[k], 12); lv_obj_set_style_text_font(uiRowL[k], fRow, 0); }
+  for (int k = 0; k < 6; k++) { uiBtn[k] = uiBox(s, &uiBtnL[k], 10); lv_obj_set_style_text_font(uiBtnL[k], fSmall, 0); lv_obj_set_style_text_color(uiBtnL[k], lv_color_white(), 0); }
+  uiValue = lv_label_create(s); lv_label_set_long_mode(uiValue, LV_LABEL_LONG_WRAP); uiLabel(uiValue, fBig, 0xFFFFFF, SW * 0.72f);
 }
 
-static void uiRender(const View &v) {
-  lv_label_set_text(uiTitle, v.title.c_str());
-  lv_label_set_text(uiHint, v.hint.c_str());
-  uint32_t fbc = v.fb == 1 ? 0x00C853 : v.fb == 2 ? 0xFFB300 : v.fb == 3 ? 0xFF1744 : 0;
+static uint32_t btnColour(const String &id) {
+  if (id == "save") return 0x1B8E3E;
+  if (id == "undo") return 0xB36B00;
+  if (id == "cancel") return 0x8A2B2B;
+  if (id == "switch") return 0x1E6BFF;
+  if (isStep(id)) return 0x24407A;
+  return 0x3A3A3A;  // keep
+}
+
+static void uiRender(const nav::Screen &s) {
+  layoutFor(s);
+  lv_label_set_text(uiHeader, asciiFy(s.header).c_str());
+  lv_label_set_text(uiTitle, asciiFy(s.title).c_str());
+  lv_label_set_text(uiHint, asciiFy(s.hint).c_str());
+  uint32_t fbc = s.ring == 1 ? 0x00C853 : s.ring == 2 ? 0xFFB300 : s.ring == 3 ? 0xFF1744 : 0;
   lv_obj_set_style_border_color(uiRing, lv_color_hex(fbc), 0);
-  lv_obj_set_style_border_opa(uiRing, v.fb ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
+  lv_obj_set_style_border_opa(uiRing, s.ring ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
   for (int k = 0; k < 5; k++) {
-    bool show = !v.bigMode && k < v.rows;
-    if (show) lv_obj_remove_flag(uiRow[k], LV_OBJ_FLAG_HIDDEN); else lv_obj_add_flag(uiRow[k], LV_OBJ_FLAG_HIDDEN);
-    if (!show) continue;
-    bool sel = k == v.sel;
+    if (k >= nRows) { lv_obj_add_flag(uiRow[k], LV_OBJ_FLAG_HIDDEN); continue; }
+    lv_obj_remove_flag(uiRow[k], LV_OBJ_FLAG_HIDDEN);
+    lv_obj_set_size(uiRow[k], rowR[k].w, rowR[k].h); lv_obj_set_pos(uiRow[k], rowR[k].x, rowR[k].y);
+    lv_obj_set_style_radius(uiRow[k], rowR[k].h / 2, 0);
+    bool sel = s.items[k].selected;
     lv_obj_set_style_bg_color(uiRow[k], lv_color_hex(sel ? 0x1E6BFF : 0x1C1C1C), 0);
     lv_obj_set_style_text_color(uiRowL[k], lv_color_hex(sel ? 0xFFFFFF : 0xB0B0B0), 0);
-    lv_label_set_text(uiRowL[k], v.text[k].c_str());
+    lv_obj_set_width(uiRowL[k], rowR[k].w - 12);
+    lv_label_set_text(uiRowL[k], asciiFy(s.items[k].text).c_str());
+    lv_obj_center(uiRowL[k]);
   }
-  if (v.bigMode) { lv_obj_remove_flag(uiBig, LV_OBJ_FLAG_HIDDEN); lv_obj_remove_flag(uiSub, LV_OBJ_FLAG_HIDDEN); }
-  else { lv_obj_add_flag(uiBig, LV_OBJ_FLAG_HIDDEN); lv_obj_add_flag(uiSub, LV_OBJ_FLAG_HIDDEN); }
-  lv_label_set_text(uiBig, v.big.c_str());
-  lv_label_set_text(uiSub, v.sub.c_str());
+  for (int k = 0; k < 6; k++) {
+    if (k >= nBtns) { lv_obj_add_flag(uiBtn[k], LV_OBJ_FLAG_HIDDEN); continue; }
+    lv_obj_remove_flag(uiBtn[k], LV_OBJ_FLAG_HIDDEN);
+    lv_obj_set_size(uiBtn[k], btnR[k].w, btnR[k].h); lv_obj_set_pos(uiBtn[k], btnR[k].x, btnR[k].y);
+    lv_obj_set_style_bg_color(uiBtn[k], lv_color_hex(btnColour(btnId[k])), 0);
+    String lab; for (auto &b : s.buttons) if (b.id == btnId[k]) lab = b.label;
+    lv_obj_set_width(uiBtnL[k], btnR[k].w - 6);
+    lv_label_set_text(uiBtnL[k], asciiFy(lab).c_str());
+    lv_obj_center(uiBtnL[k]);
+  }
+  bool showVal = s.hasValue && s.items.empty();
+  if (showVal) {
+    lv_obj_remove_flag(uiValue, LV_OBJ_FLAG_HIDDEN);
+    lv_label_set_text(uiValue, asciiFy(s.value).c_str());
+    lv_obj_align(uiValue, LV_ALIGN_TOP_MID, 0, valR.y + valR.h / 2 - 20);
+  } else lv_obj_add_flag(uiValue, LV_OBJ_FLAG_HIDDEN);
+  if (s.hasValue && !s.items.empty()) lv_label_set_text(uiTitle, asciiFy(s.title + " " + s.value).c_str());
 }
 
-static int rowAtPoint(int x, int y) {
-  (void)x;
-  for (int k = 0; k < curView.rows && !curView.bigMode; k++)
-    if (y >= rowTop[k] && y < rowTop[k] + rowH) return k;
-  return -1;
+/** Map a touch point to a nav input: a button, a row (tap on its absolute item index) or a bare tap (index -1). */
+static nav::Input touchToInput(int x, int y) {
+  nav::Input in; in.type = nav::Input::TAP; in.index = -1;
+  for (int k = 0; k < nBtns; k++)
+    if (x >= btnR[k].x && x < btnR[k].x + btnR[k].w && y >= btnR[k].y && y < btnR[k].y + btnR[k].h) { in.type = nav::Input::BUTTON; in.s = btnId[k]; return in; }
+  for (int k = 0; k < nRows; k++)
+    if (y >= rowR[k].y && y < rowR[k].y + rowR[k].h + 3) { in.index = rowItem[k]; return in; }
+  return in;
 }
 
-// ---- input -> nav ----
-static void applyEffect(const Effect &ef) {
-  if (ef.kind == 1) {
-    uint32_t s = Q.bump();
-    bool ok = Q.push(s, menu.caseId, ef.body, ef.line, ef.off, millis());
-    nav.onStored(ok, s, ef.line, millis());
-    ledFlash(ok ? 2 : 3);
-    Serial.printf("STORE seq=%u ok=%d off=%d line=\"%s\" body=%s\n", (unsigned)s, ok, ef.off, ef.line.c_str(), ef.body.c_str());
-  } else if (ef.kind == 2) {
-    bool ok = Q.remove(ef.seq);
-    Serial.printf("UNDO seq=%u removed=%d\n", (unsigned)ef.seq, ok);
+// ---- input -> nav, effects -> queue / LED ----
+static int64_t nowMs() { return (int64_t)millis(); }  // no gateway clock yet: Result clocks show uptime hh:mm
+
+static void feed(const nav::Input &in) {
+  nav::Effect e = nav::step(ns, in, nowMs());
+  if (e.kind == nav::Effect::STORE) {
+    uint32_t cur = Q.seq();
+    if ((uint32_t)e.seq > cur) Q.p.putUInt("seq", e.seq);  // counter committed before the entry file is written; it only grows
+    bool ok = Q.push(e.seq, e.caseId, e.body, e.line, e.t_offset_min, millis());
+    Serial.printf("STORE seq=%d ok=%d off=%d line=\"%s\"\n", e.seq, ok, e.t_offset_min, e.line.c_str());
+    if (ok) ledFlash(2);
+    else { nav::Input a; a.type = nav::Input::ACK; a.seq = e.seq; a.ok = false; a.error = "Could not store on the knob."; nav::step(ns, a, nowMs()); ledFlash(3); }
+  } else if (e.kind == nav::Effect::UNDO) {
+    bool ok = Q.remove(e.seq);
+    Serial.printf("UNDO seq=%d removed=%d\n", e.seq, ok);
+  } else if (e.kind == nav::Effect::SWITCH_CASE) {
+    Serial.printf("SWITCH_CASE %s req=%d (no gateway in this stage: aborting the switch, staying on the loaded case)\n", e.caseId.c_str(), e.req);
+    nav::Mode h; ns.mode = h;  // no network yet: an unanswered switch would hang on Loading, so return Home
   }
 }
+
 static void handleEv(const Ev &e) {
-  Effect ef;
-  uint32_t now = millis();
+  nav::Input in;
   switch (e.type) {
-    case EV_TURN: ef = nav.step(IN_TURN, e.a, now); break;
-    case EV_PRESS: ef = nav.step(IN_PRESS, 0, now); break;
-    case EV_HOLD: ef = nav.step(IN_HOLD, 0, now); break;
-    case EV_TAP: {
-      View v; nav.view(v);
-      int k = -1;
-      for (int i = 0; i < v.rows; i++) if (e.b >= rowTop[i] && e.b < rowTop[i] + rowH) k = i;
-      int absIdx = (k >= 0 && !v.bigMode) ? v.abs[k] : -1;
-      ef = nav.step(IN_TAP, absIdx, now);
-      break;
-    }
+    case EV_TURN: in.type = nav::Input::TURN; in.dir = e.a; break;
+    case EV_PRESS: in.type = nav::Input::PRESS; break;
+    case EV_HOLD: in.type = nav::Input::HOLD; break;
+    case EV_TOUCHHOLD: in.type = nav::Input::TOUCH_HOLD; break;
+    case EV_SWIPE: in.type = nav::Input::SWIPE; in.s = e.s; break;
+    case EV_BUTTON: in.type = nav::Input::BUTTON; in.s = e.s; break;
+    case EV_TAPI: in.type = nav::Input::TAP; in.index = e.a; break;
+    case EV_TAP: in = touchToInput(e.a, e.b); break;
+    default: return;
   }
-  applyEffect(ef);
-}
-
-static void touchPoll(uint32_t now) {
-  static uint32_t lastPoll = 0, t0 = 0;
-  static bool down = false;
-  static uint16_t x0, y0, lx, ly;
-  if (now - lastPoll < 15) return;
-  lastPoll = now;
-  uint16_t x, y;
-  bool t = touchRead(x, y);
-  if (t && !down) { down = true; t0 = now; x0 = lx = x; y0 = ly = y; }
-  else if (t) { lx = x; ly = y; }
-  else if (!t && down) {
-    down = false;
-    int dist = abs((int)lx - (int)x0) + abs((int)ly - (int)y0);
-    if (now - t0 < 600 && dist < 30) { cTap++; pushEv(EV_TAP, x0, y0); }
-  }
+  feed(in);
 }
 
 // ---- serial config + commands (secrets are never echoed) ----
@@ -385,13 +482,44 @@ static void selftest() {
                 (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL), (unsigned)ESP.getFreePsram(), (unsigned)ESP.getPsramSize());
   Serial.printf("  lfs: total=%u used=%u\n", (unsigned)LittleFS.totalBytes(), (unsigned)LittleFS.usedBytes());
   Serial.printf("  power light pin40=%d (HIGH=off)\n", digitalRead(PIN_POWER_LIGHT));
+  nav::Screen sc = nav::screen(ns);
+  Serial.printf("  nav: mode=%d title=\"%s\" seq=%d done=%u menu=\"%s\" (%u home nodes)\n", (int)ns.mode.kind, sc.title.c_str(), ns.seq, (unsigned)ns.done.size(), ns.menu->caseLabel.c_str(), (unsigned)ns.menu->home.size());
+  Serial.printf("  chip gestures seen:");
+  bool any = false; for (int g = 1; g < 16; g++) if (gestSeen[g]) { Serial.printf(" 0x%02X x%u", g, (unsigned)gestSeen[g]); any = true; }
+  Serial.println(any ? "" : " none yet (nothing swiped since boot)");
   (void)x; (void)y;
 }
 static void printView() {
-  View v; nav.view(v);
-  Serial.printf("VIEW title=\"%s\" hint=\"%s\" fb=%d\n", v.title.c_str(), v.hint.c_str(), v.fb);
-  if (v.bigMode) Serial.printf("  big=\"%s\" sub=\"%s\"\n", v.big.c_str(), v.sub.c_str());
-  for (int k = 0; k < v.rows; k++) Serial.printf("  %c [%d] %s\n", k == v.sel ? '>' : ' ', v.abs[k], v.text[k].c_str());
+  nav::Screen sc = nav::screen(ns);
+  Serial.printf("SCREEN header=\"%s\" title=\"%s\" ring=%d\n", sc.header.c_str(), sc.title.c_str(), sc.ring);
+  for (auto &i : sc.items) Serial.printf("  %c [%d] %s\n", i.selected ? '>' : ' ', i.index, i.text.c_str());
+  if (sc.hasValue) Serial.printf("  value: %s\n", sc.value.c_str());
+  for (auto &b : sc.buttons) Serial.printf("  button %s: %s\n", b.id.c_str(), b.label.c_str());
+  Serial.printf("  hint: %s\n", sc.hint.c_str());
+}
+
+// ---- menu loading over serial (chunked): menu load <bytes> / menu c <text> ... / menu end ----
+static String menuBuf; static int menuExpect = 0; static bool menuRx = false;
+static bool menuInstall(const char *json, bool persist) {
+  int nxt = 1 - curMenu;
+  if (!loadMenu(json, menus[nxt])) return false;
+  // A dev load is a fresh start on that case (nav ignores another case's menu outside a confirmed switch).
+  ns = nav::initial(&menus[nxt], {{menus[nxt].caseId, menus[nxt].caseLabel}}, 0, (int)Q.seq());
+  curMenu = nxt;
+  if (persist) { File f = LittleFS.open("/menu.json", "w"); if (f) { f.print(json); f.close(); } }
+  return true;
+}
+static void menuCmd(const String &rest) {
+  if (rest.startsWith("load")) { menuExpect = rest.substring(4).toInt(); menuBuf = ""; menuBuf.reserve(menuExpect + 16); menuRx = true; Serial.printf("menu: send %d bytes in 'menu c <text>' chunks, then 'menu end'\n", menuExpect); }
+  else if (rest.startsWith("c ")) { if (!menuRx) { Serial.println("menu: no load in progress"); return; } menuBuf += rest.substring(2); Serial.printf("menu: ok %u\n", (unsigned)menuBuf.length()); }
+  else if (rest == "end") {
+    menuRx = false;
+    if ((int)menuBuf.length() != menuExpect) { Serial.printf("menu: size mismatch (%u of %d), not installed\n", (unsigned)menuBuf.length(), menuExpect); return; }
+    bool ok = menuInstall(menuBuf.c_str(), true);
+    Serial.printf("menu: %s (%u bytes) case=\"%s\" nodes=%u\n", ok ? "installed" : "PARSE FAILED, kept the old menu", (unsigned)menuBuf.length(), ns.menu->caseLabel.c_str(), (unsigned)ns.menu->home.size());
+    menuBuf = "";
+  } else if (rest == "clear") { LittleFS.remove("/menu.json"); Serial.println("menu: stored menu removed, restarting"); delay(150); ESP.restart(); }
+  else Serial.printf("menu: case=\"%s\" id=%s nodes=%u (%s)\n", ns.menu->caseLabel.c_str(), ns.menu->caseId.c_str(), (unsigned)ns.menu->home.size(), LittleFS.exists("/menu.json") ? "from /menu.json" : "embedded golden fixture");
 }
 
 static void runCmd(String line) {
@@ -401,8 +529,14 @@ static void runCmd(String line) {
   String c = sp < 0 ? line : line.substring(0, sp);
   String rest = sp < 0 ? "" : line.substring(sp + 1);
   if (c == "help") {
-    Serial.println("cmds: help | selftest [enc] | cfg | set <ssid|pass|gw|name|token> <v> | set ca (then lines, end with '.') | unset <key> | panel <128|146|auto>");
-    Serial.println("      wifi | status | sim turn <+1|-1> | sim press | sim hold | sim tap <item> | view | q len|list|add|ack <seq>|clear | led <green|amber|red> | reset");
+    Serial.println("cmds: help | golden | fuzz [n] | selftest [enc] | cfg | status | set <ssid|pass|gw|name|token> <v> | set ca (lines, end '.') | unset <key> | panel <128|146|auto>");
+    Serial.println("      view | sim turn <+1|-1> | sim press | sim hold | sim tap <index> | sim button <id> | gesture <up|down|left|right|tap|hold> | gestures | touchlog <on|off>");
+    Serial.println("      menu load <bytes> / menu c <text> / menu end | menu | menu clear | q len|list|add|ack <seq>|clear | led <green|amber|red> | wifi | reset");
+  } else if (c == "golden") { golden::run(true, 500); }
+  else if (c == "fuzz") {
+    JsonDocument doc; Menu gen, reg; nav::Effect dummy; (void)dummy;
+    if (!golden::loadFixtures(doc, gen, reg)) { Serial.println("fixtures failed"); return; }
+    golden::Counts k; golden::fuzz(gen, reg, rest.length() ? rest.toInt() : 500, k);
   } else if (c == "selftest") {
     if (rest == "enc") { Serial.println("SELFTEST enc (pin-driven, open-drain on A/B/SW; mechanical knob not exercised)"); selftestEnc(); }
     else selftest();
@@ -426,30 +560,41 @@ static void runCmd(String line) {
     cfg.remove(key); Serial.printf("%s unset\n", key);
   } else if (c == "panel") {
     if (rest == "128" || rest == "146") { cfg.putInt("panel", rest.toInt()); Serial.println("panel set, restarting"); delay(150); ESP.restart(); }
-    else if (rest == "auto") { cfg.remove("panel"); Serial.println("panel auto, restarting"); delay(150); ESP.restart(); }
+    else if (rest == "auto") { cfg.remove("panel"); Serial.println("panel auto (default 128), restarting"); delay(150); ESP.restart(); }
     else Serial.println("panel: 128|146|auto");
   } else if (c == "wifi") wifiConnect(true);
   else if (c == "sim") {
     if (rest.startsWith("turn")) pushEv(EV_TURN, rest.indexOf('-') >= 0 ? -1 : 1);
     else if (rest == "press") pushEv(EV_PRESS);
     else if (rest == "hold") pushEv(EV_HOLD);
-    else if (rest.startsWith("tap")) {
-      int item = rest.substring(3).toInt();
-      View v; nav.view(v);
-      int y = -1;
-      for (int k = 0; k < v.rows; k++) if (v.abs[k] == item) y = rowTop[k] + rowH / 2;
-      pushEv(EV_TAP, SW / 2, y);
-    } else Serial.println("sim: turn <+1|-1> | press | hold | tap <item>");
-    delay(60);
+    else if (rest.startsWith("tap")) pushEv(EV_TAPI, rest.substring(3).toInt());
+    else if (rest.startsWith("button")) { String id = rest.substring(6); id.trim(); pushEv(EV_BUTTON, 0, 0, id.c_str()); }
+    else { Serial.println("sim: turn <+1|-1> | press | hold | tap <index> | button <id>"); return; }
+    delay(80);
     printView();
-  } else if (c == "view") printView();
+  } else if (c == "gesture") {
+    if (rest == "up" || rest == "down" || rest == "left" || rest == "right") pushEv(EV_SWIPE, 0, 0, rest.c_str());
+    else if (rest == "hold") pushEv(EV_TOUCHHOLD);
+    else if (rest == "tap") { nav::Screen sc = nav::screen(ns); layoutFor(sc); pushEv(EV_TAPI, sc.items.empty() ? -1 : sc.selected); }
+    else { Serial.println("gesture: up|down|left|right|tap"); return; }
+    delay(80);
+    printView();
+  } else if (c == "gestures") {
+    Serial.printf("chip gestures seen:");
+    bool any = false; for (int g = 1; g < 16; g++) if (gestSeen[g]) { Serial.printf(" 0x%02X x%u", g, (unsigned)gestSeen[g]); any = true; }
+    Serial.println(any ? "" : " none (nothing swiped since boot)");
+    Serial.println("CST816D codes: 0x01 slide, 0x02 slide, 0x03 left, 0x04 right, 0x05 single tap, 0x0B double tap, 0x0C long press (up/down order per Elecrow header; direction here is taken from coordinates)");
+  } else if (c == "touchlog") { touchLog = rest == "on"; Serial.printf("touchlog %s\n", touchLog ? "on" : "off"); }
+  else if (c == "view") printView();
+  else if (c == "menu") menuCmd(rest);
   else if (c == "q") {
     if (rest == "len") Serial.printf("queue len=%d seq=%u\n", Q.length(), (unsigned)Q.seq());
     else if (rest == "list") { Serial.printf("queue len=%d seq=%u\n", Q.length(), (unsigned)Q.seq()); Q.list(Serial); }
     else if (rest == "add") {
       uint32_t s = Q.bump();
-      bool ok = Q.push(s, menu.caseId, "{\"entry\":{\"group\":\"test\"}}", "Test entry", 0, millis());
+      bool ok = Q.push(s, ns.menu->caseId, "{\"entry\":{\"group\":\"test\"}}", "Test entry", 0, millis());
       Serial.printf("q add seq=%u ok=%d\n", (unsigned)s, ok);
+      if ((int)s > ns.seq) ns.seq = s;
     } else if (rest.startsWith("ack")) { uint32_t s = rest.substring(3).toInt(); Serial.printf("q ack seq=%u removed=%d\n", (unsigned)s, Q.remove(s)); }
     else if (rest == "clear") Serial.printf("q cleared %d\n", Q.clear());
     else Serial.println("q: len|list|add|ack <seq>|clear");
@@ -495,9 +640,12 @@ void setup() {
   gfx->init(); gfx->initDMA(); gfx->startWrite(); gfx->fillScreen(TFT_BLACK);
   touchInit();
   bool qok = Q.begin();
-  bool mok = loadMenu(FIXTURE_JSON, menu);
-  Serial.printf("queue %s, menu %s (%u home nodes, case \"%s\")\n", qok ? "ok" : "FAILED", mok ? "ok" : "FAILED", (unsigned)menu.home.size(), menu.caseLabel.c_str());
-  nav.init(&menu);
+  // menu: the stored one from `menu load` if present, else the embedded golden "general" fixture
+  bool mok = false; const char *msrc = "embedded golden fixture";
+  if (qok && LittleFS.exists("/menu.json")) { File f = LittleFS.open("/menu.json"); String js = f.readString(); f.close(); mok = loadMenu(js.c_str(), menus[0]); if (mok) msrc = "/menu.json"; }
+  if (!mok) { JsonDocument d; if (!deserializeJson(d, GOLDEN_JSON, DeserializationOption::NestingLimit(32))) mok = loadMenuVar(d["menus"]["general"], menus[0]); }
+  Serial.printf("queue %s, menu %s from %s (%u home nodes, case \"%s\")\n", qok ? "ok" : "FAILED", mok ? "ok" : "FAILED", msrc, (unsigned)menus[0].home.size(), menus[0].caseLabel.c_str());
+  ns = nav::initial(&menus[0], {{menus[0].caseId, menus[0].caseLabel}}, 0, (int)Q.seq());
 
   lv_init();
   lv_tick_set_cb(millis);
@@ -510,7 +658,7 @@ void setup() {
   lv_display_set_flush_cb(disp, flushCb);
   lv_display_set_buffers(disp, b1, b2, bsz, LV_DISPLAY_RENDER_MODE_PARTIAL);
   uiBuild();
-  nav.view(curView); uiRender(curView); lastKey = curView.key();
+  curScreen = nav::screen(ns); uiRender(curScreen); lastKey = curScreen.key();
   lv_timer_handler(); lv_timer_handler();
 
   pinMode(PIN_ENC_A, INPUT); pinMode(PIN_ENC_B, INPUT); pinMode(PIN_SW, INPUT_PULLUP);
@@ -531,10 +679,10 @@ void loop() {
   touchPoll(now);
   Ev e;
   while (xQueueReceive(evq, &e, 0) == pdTRUE) if (!selfHold) handleEv(e);
-  if (!selfHold) nav.step(IN_TICK, 0, now);
-  nav.view(curView);
-  String k = curView.key();
-  if (k != lastKey) { lastKey = k; uiRender(curView); }
+  if (!selfHold) { nav::Input t; t.type = nav::Input::TICK; nav::step(ns, t, nowMs()); }
+  curScreen = nav::screen(ns);
+  String k = curScreen.key();
+  if (k != lastKey) { lastKey = k; uiRender(curScreen); }
   ledTick();
   lv_timer_handler();
   delay(3);
