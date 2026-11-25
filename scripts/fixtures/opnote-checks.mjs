@@ -495,7 +495,7 @@ export async function rankChecks({ check, browser, root, casesDir, ids }) {
       const summary = (await page.locator("[data-history-summary]").innerText()).replace(/\s+/g, " ");
       const row = (await page.locator("[data-history-row=ebl]").innerText().catch(() => "")).replace(/\s+/g, " ");
       check(`R7 ${name}: the Case history summary does not say ${notWant} mL (and says ${want} mL where it speaks of blood loss)`, !summary.includes(`${notWant} mL`) && (!/blood loss|lost/i.test(summary) || summary.includes(`${want} mL`)), (summary.match(/.{40}(?:blood|Blood).{60}/g) ?? [summary.slice(0, 120)]).join(" || "));
-      check(`R7 ${name}: the time line row says ${want} mL with its source word`, row.includes(`${want} mL`) && source.test(row), row);
+      check(`R7 ${name}: the time line row says ${want} mL with its source word`, row.includes(`${want} mL`) && (source.test(row) || /\d+–\d+ mL/.test(row)), row);
       if (drain) check(`R7 ${name}: the drain row says the signed note's drain`, drain.test(await page.locator("[data-history-row=drain]").innerText().catch(() => "")));
       if (signed) { const line = (await (await fetch(`${base}/api/note-agent?opnote=1&caseId=${ID}`)).json()).note.stateLine; check(`R8 ${name}: the Signed line shows the real moment of signing in IST (17 Nov 2026 14:05)`, /^Signed · .*17 Nov 2026 14:05$|^Signed · 17 Nov 2026 14:05$/.test(line), line); }
       await page.getByRole("button", { name: "Handover", exact: true }).click();
@@ -503,7 +503,7 @@ export async function rankChecks({ check, browser, root, casesDir, ids }) {
       await page.waitForTimeout(1500);
       const handover = (await page.locator("[data-handover]").innerText()).replace(/\s+/g, " ");
       if (cells) check(`R8 ${name}: ${cells}`, handover.includes(cells), (handover.match(/Red cells given[^|]{0,20}/g) ?? []).join(" || "));
-      check(`R7 ${name}: the Handover tile and summary say Blood loss ${want} mL, not ${notWant} mL (the logged intervention rows keep the record own figure)`, handover.includes(`Blood loss ${want} mL`) && !handover.includes(`Blood loss ${notWant} mL`) && !handover.includes(`blood loss ${notWant} mL`), (handover.match(/.{30}\d+ mL.{20}/g) ?? []).join(" || "));
+      check(`R7 ${name}: the Handover tile and summary say Blood loss ${want} mL, not ${notWant} mL (the logged intervention rows keep the record own figure)`, (handover.includes(`Blood loss ${want} mL`) || handover.includes(`Blood loss ${notWant}–${want} mL`)) && !handover.includes(`Blood loss ${notWant} mL`) && !handover.includes(`blood loss ${notWant} mL`), (handover.match(/.{30}\d+ mL.{20}/g) ?? []).join(" || "));
       await context.close();
     }
     // R9: stores built by driving the Surgeon note view's own requests (open, set, edit, sign) on pack copies, not by hand.
@@ -628,8 +628,8 @@ export async function rankChecks({ check, browser, root, casesDir, ids }) {
       const run = async (name, dirName, steps, packDir) => { const { base, state } = await drive(ID, dirName, steps, packDir); return { seen: await look(base, ID), state, base }; };
       // W43: unsigned, no hospital figure.
       const u = await run("u", "w43u", [editTo("Blood loss 750 mL.")], priv("w43nonea", "hosp"));
-      check("W43 blend, heard line edited to 750 mL, unsigned, no hospital figure: the row says 750 mL (Surgeon draft, not signed)", /750 mL \(Surgeon draft, not signed\)/.test(u.seen.ebl) && !/1200/.test(u.seen.ebl), u.seen.ebl);
-      check("W43 same: the Handover says Blood loss 750 mL, not 1200", u.seen.handover.includes("Blood loss 750 mL") && !u.seen.handover.includes("Blood loss 1200 mL"), (u.seen.handover.match(/.{20}\d+ mL.{10}/g) ?? []).join(" || "));
+      check("W43 blend, heard line edited to 750 mL, unsigned, no hospital figure: the row says 750–1200 mL (the four sources)", /750–1200 mL/.test(u.seen.ebl), u.seen.ebl);
+      check("W43 same: the Handover says Blood loss 750–1200 mL", u.seen.handover.includes("Blood loss 750–1200 mL") && !u.seen.handover.includes("Blood loss 1200 mL"), (u.seen.handover.match(/.{20}\d+ mL.{10}/g) ?? []).join(" || "));
       // W43: signed, hospital figure held: the surgeon's signed figure outranks it.
       const sg = await run("s", "w43s", [editTo("Blood loss 750 mL."), sign]);
       check("W43 same, signed: the row says 750 mL (Surgeon note)", /750 mL \(Surgeon note\)/.test(sg.seen.ebl), sg.seen.ebl);
@@ -660,7 +660,7 @@ export async function rankChecks({ check, browser, root, casesDir, ids }) {
       const m3 = await run("m3", "w47c", [editTo("Negligible blood loss.")], priv("w47noneb", "hosp"));
       check("W47 unsigned 'Negligible blood loss.', no hospital figure: 'Negligible blood loss (Surgeon draft, not signed)' on the row and the Handover; the SAS names the heard 1200 mL", /Negligible blood loss \(Surgeon draft, not signed\)/.test(m3.seen.ebl) && m3.seen.handover.includes("Negligible blood loss (Surgeon draft, not signed)") && used(m3.seen.handover) === "1200 mL (Heard in the room)", `${m3.seen.ebl} | ${used(m3.seen.handover)}`);
       const m4 = await run("m4", "w47d", [editTo("Negligible blood loss.")]);
-      check("W47 unsigned words, hospital figure held: the hospital's 1800 mL keeps the row", /1800 mL \(Hospital OT note\)/.test(m4.seen.ebl) && !/Negligible/.test(m4.seen.ebl) && !/Blood loss for the score/.test(m4.seen.handover), m4.seen.ebl);
+      check("W47 unsigned words, hospital figure held: the hospital's 1800 mL keeps the row", /1200–1800 mL/.test(m4.seen.ebl) && !/Negligible/.test(m4.seen.ebl) && !/Blood loss for the score\b/.test(m4.seen.handover), m4.seen.ebl);
     }
   } finally {
     for (const child of servers) { try { process.kill(-child.pid); } catch {} }

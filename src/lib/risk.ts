@@ -555,9 +555,9 @@ export function bandAnswer(risk: Risk): string {
   const out = outcomeSpan(risk);
   if (!risk.ends || !out || out.shared) return bandWords(risk.band);
   if (!out.percents.length) return "";
-  const named = `Surgical Apgar Score ${out.lo}–${out.hi}: major complication or death within 30 days`;
-  // An end whose band has no published figure is said so; no figure is made up for it.
-  return out.percents.length === 2 ? `${named} ${percentSpan(out.percents)} %` : `${named} ${percentSpan(out.percents)} % at score ${out.low !== null ? out.lo : out.hi}, no published figure at score ${out.low !== null ? out.hi : out.lo}`;
+  // One end has a figure in our table (the 0–4 band or the 9–10 band), the other does not: the sentence names that band. band() takes a 7–8 figure when one is added.
+  if (out.percents.length === 1) return `Surgical Apgar Score ${out.lo}–${out.hi}: major complication or death occurred in ${percentSpan(out.percents)} % of patients with a score of ${out.low !== null ? "4 or less" : "9 or more"}.`;
+  return `Surgical Apgar Score ${out.lo}–${out.hi}: major complication or death within 30 days ${percentSpan(out.percents)} %`;
 }
 
 /** Under 16: the inputs the pack holds, in words, and the line that says no adult score is applied. */

@@ -40,7 +40,7 @@ export const TRIGGERS: Trigger[] = [
       ? `Major complication or death occurred in ${percentSpan(data.percents)} % of patients with ${data.lo === data.hi ? "this score" : "these scores"}. Plan a monitored bed.`
       : data.percents.length > 1
         ? `Major complication or death occurred in ${percentSpan(data.percents)} % of patients with these scores. Plan a monitored bed.`
-        : `Major complication or death occurred in ${percentSpan(data.percents)} % of patients with a score of ${data.low !== null ? data.lo : data.hi}; the other end of the range has no published figure. Plan a monitored bed.`,
+        : `Surgical Apgar Score ${data.lo}–${data.hi}: major complication or death occurred in ${percentSpan(data.percents)} % of patients with a score of ${data.low !== null ? "4 or less" : "9 or more"}. Plan a monitored bed.`,
     basis: (data) => `Surgical Apgar Score ${data.lo === data.hi ? data.lo : `${data.lo}–${data.hi}`} of 10`,
   }),
   entry<{ p: string }>({
