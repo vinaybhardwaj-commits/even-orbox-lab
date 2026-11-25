@@ -58,5 +58,11 @@
   "time_of": "{t} of {d}",
   "marked_from_to": "Marked minute: {a} to {b}",
   "keys": "Keys: space plays or pauses. Comma steps one frame back. Full stop steps one frame forward. Left and right arrows step 5 s. F is full screen.",
-  "zoom_help": "Tap or click the paused picture to zoom to 2x. Tap again for 4x. Tap a third time to reset. Drag to move the picture."
+  "zoom_help": "Tap or click the paused picture to zoom to 2x. Tap again for 4x. Tap a third time to reset. Drag to move the picture.",
+  "login_line": "Type the password that you got from Dr Vinay Bhardwaj.",
+  "login_field": "Password",
+  "login_button": "Open",
+  "login_error": "The password is not correct. Try again.",
+  "login_wait": "Wait 10 minutes.",
+  "not_open": "This page is not open yet."
 }

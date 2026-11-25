@@ -1,9 +1,10 @@
 "use strict";
 (async () => {
+const BASE = location.pathname.endsWith("/") ? location.pathname : location.pathname + "/";
 const $ = (id) => document.getElementById(id);
 const el = (t, a = {}, ...k) => { const e = document.createElement(t); for (const [n, v] of Object.entries(a)) { if (n === "text") e.textContent = v; else e.setAttribute(n, v); } k.forEach((x) => e.append(x)); return e; };
 let C, CFG;
-try { [C, CFG] = await Promise.all([fetch("/copy.json").then((r) => r.json()), fetch("/api/config").then((r) => r.json())]); } catch { $("err").textContent = "The page could not load. Reload the page to try again."; return; }
+try { [C, CFG] = await Promise.all([fetch(BASE + "copy.json").then((r) => r.json()), fetch(BASE + "api/config").then((r) => r.json())]); } catch { $("err").textContent = "The page could not load. Reload the page to try again."; return; }
 const f = (s, o) => s.replace(/\{(\w+)\}/g, (_, k) => o[k]);
 const mmss = (t) => { t = Math.max(0, Math.round(t)); return String(Math.floor(t / 60)).padStart(2, "0") + ":" + String(t % 60).padStart(2, "0"); };
 const NONE = C.none_step, CANNOT = C.cannot_tell;
@@ -29,7 +30,7 @@ function renderWho() {
 }
 async function startWork() {
   renderWho(); $("err").textContent = "";
-  try { const p = await fetch("/progress?reviewer=" + encodeURIComponent(reviewer)).then((r) => r.json()); answers = {}; for (const [n, a] of Object.entries(p.answers || {})) answers[n] = a; }
+  try { const p = await fetch(BASE + "progress?reviewer=" + encodeURIComponent(reviewer)).then((r) => r.json()); answers = {}; for (const [n, a] of Object.entries(p.answers || {})) answers[n] = a; }
   catch { $("err").textContent = C.load_failed; return; }
   $("work").hidden = false; $("instructions").open = false; buildJump();
   let first = CFG.clips.find((c) => !isDone(c.no)); show(first ? first.no : CFG.total);
@@ -51,7 +52,7 @@ function save(no) {
   const a = answers[no]; if (!a || !a.step_choice) return Promise.resolve();
   const body = JSON.stringify({ reviewer, clip_no: no, step_choice: a.step_choice, comment: a.comment || "", best_time_s: a.best_time_s ?? null, ts: new Date().toISOString() });
   msg(C.saving);
-  saving = saving.then(() => fetch("/answer", { method: "POST", headers: { "content-type": "application/json" }, body }).then((r) => { if (!r.ok) throw 0; msg(C.saved); }).catch(() => msg(C.save_failed, true)));
+  saving = saving.then(() => fetch(BASE + "answer", { method: "POST", headers: { "content-type": "application/json" }, body }).then((r) => { if (!r.ok) throw 0; msg(C.saved); }).catch(() => msg(C.save_failed, true)));
   return saving;
 }
 function chosen(v) { const a = answers[cur] || (answers[cur] = {}); a.step_choice = v; a.comment = $("comment").value; refreshSteps(); refreshJump(); save(cur); }
@@ -148,7 +149,7 @@ function show(n) {
   buildSteps(ci.op); refreshSteps(); const a = currentAnswer(); $("comment").value = (a && a.comment) || ""; refreshBest();
   $("b-start").textContent = f(C.play_from_start, { n: Math.round(ci.lead_in) }); $("b-start").hidden = ci.lead_in < 1;
   $("b-prev").disabled = n <= 1; $("b-next").disabled = n >= CFG.total;
-  vid.pause(); vid.src = `/clip/${n}.mp4`; vid.load(); layoutBand(); paint(); refreshJump(); $("op-title").scrollIntoView();
+  vid.pause(); vid.src = `${BASE}clip/${n}.mp4`; vid.load(); layoutBand(); paint(); refreshJump(); $("op-title").scrollIntoView();
 }
 $("b-prev").onclick = () => show(cur - 1); $("b-next").onclick = () => show(cur + 1);
 self.addEventListener("beforeunload", flush);
