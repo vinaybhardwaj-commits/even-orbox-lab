@@ -2,30 +2,13 @@
 
 import { useMemo, useState } from "react";
 import { heardIds } from "@/lib/anaes-record/close";
-import { activeEntries, airwayTypeOf, isoAt, techniquesOf, type RecEntry } from "@/lib/anaes-record/model";
-import { lineOf } from "@/lib/handover/interventions";
-import { toIntervention } from "@/lib/anaes-record/model";
-import { DRUG_PRESETS, DRUG_UNITS, FLUID_PRESETS, FLUID_QUICK, INFUSION_RATES, MORE_LINES, MORE_SURGICAL, nameCap, nameWords, OFFSETS_MIN, POSITIONS, PROBLEMS, TRAY_PRESETS, trayLine, unitLabel, drugClass, type TrayItem, saneTray } from "@/lib/anaes-record/vocab";
+import { activeEntries, isoAt, type RecEntry } from "@/lib/anaes-record/model";
+import { DRUG_PRESETS, DRUG_UNITS, FLUID_PRESETS, FLUID_QUICK, INFUSION_RATES, MORE_LINES, MORE_SURGICAL, nameCap, nameWords, OFFSETS_MIN, POSITIONS, PROBLEMS, trayLine, unitLabel, drugClass, type TrayItem } from "@/lib/anaes-record/vocab";
+import { airwayButtons, airwayChoices, airwayStanding, bloodBody, drugEntry, entryLine, eventBody, fluidBody, lineBody, lossBody, noteBody, problemBody, tourniquetIsUp, trayBodies, trayOf } from "@/lib/anaes-record/bodies";
 import { Btn, Field, fieldStyle, inputClass, selectStyle, Row, Say, type RecCtx } from "./ui";
 
-/** The tray of this case: the confirmed card, else the preset of the technique (shown as presets), then the drugs added with "+ Drug". */
-export function trayOf(ctx: Pick<RecCtx, "record">): { items: TrayItem[]; confirmed: boolean } {
-  const card = ctx.record.setup.tray;
-  const techniques = techniquesOf(ctx.record);
-  const regional = techniques.length > 0 && !techniques.includes("general");
-  // A stored item that is not a drug with a name, a dose and a unit is left out, so a damaged card can never stop the page.
-  const base = card && Array.isArray(card.data.items) ? saneTray(card.data.items) : TRAY_PRESETS[regional ? "regional" : "general"];
-  const extra = saneTray(ctx.record.extra_tray).filter((item) => !base.some((held) => held.name === item.name && held.unit === item.unit));
-  return { items: [...base, ...extra], confirmed: Boolean(card) };
-}
-
-/** The words of an entry as the page reads them. */
-/** The last airway entry that put an airway in, when nothing took it out after it. */
-export function airwayStanding(record: Parameters<typeof activeEntries>[0]): RecEntry | undefined {
-  const last = [...activeEntries(record)].filter((entry) => entry.group === "airway").sort((a, b) => Date.parse(b.t) - Date.parse(a.t))[0];
-  return last && (last.entry === "intubation" || last.entry === "lma_in") ? last : undefined;
-}
-export const entryLine = (entry: RecEntry, t0: string) => { const item = toIntervention(entry, t0); return item ? lineOf(item) : entry.entry; };
+// The tray, the airway helpers and the entry bodies live in lib/anaes-record/bodies.ts (the knob builds the same bodies); re-exported here for the other tabs.
+export { airwayStanding, entryLine, trayOf };
 
 /** The entries in time order, newest first (the entry list and the last five). A tie keeps the later write first. */
 export const newestFirst = (entries: RecEntry[]): RecEntry[] => entries.map((entry, i) => ({ entry, i })).sort((a, b) => Date.parse(b.entry.t) - Date.parse(a.entry.t) || b.i - a.i).map((item) => item.entry);
@@ -54,17 +37,10 @@ export function DuringTab({ ctx, offset, setOffset }: { ctx: RecCtx; offset: num
   const [heardFrom, setHeardFrom] = useState<string | null>(null);
   const entries = useMemo(() => activeEntries(record), [record]);
   const tray = trayOf(ctx);
-  const airwayType = airwayTypeOf(record);
-  const tube = airwayType === "tracheal tube";
-  const lma = airwayType === "laryngeal mask";
-  // Face mask, cannula, oxygen mask and none have neither button. With no Airway card the buttons ask what goes in or comes out.
-  const hideAirway = ["none", "face mask", "nasal cannula", "simple oxygen mask", "non-rebreather mask"].includes(airwayType);
+  const airway = airwayButtons(record);
   const at = ctx.cursor - offset * 60000;
   const atClock = ctx.clock(at);
-  const last = (match: (entry: RecEntry) => boolean) => [...entries].filter(match).sort((a, b) => Date.parse(b.t) - Date.parse(a.t))[0];
-  const tourniquetUp = last((entry) => entry.entry === "tourniquet_up" || entry.entry === "tourniquet_down")?.entry === "tourniquet_up";
-  // The airway that went in and is still in: the last airway entry, when it is an "in". Airway out follows it; the card only decides the words before anything went in.
-  const wentIn = airwayStanding(record)?.entry;
+  const tourniquetUp = tourniquetIsUp(record);
 
   // One tap is one undo unit: `raw` is one entry or the entries of one tap (a pair of drugs), written together; the Saved line names them all and Undo cancels them all.
   // The ids come from the server's reply, never from a comparison with the copy held here. `fromForm`: the entry is saved from the form a heard line opened.
@@ -91,11 +67,9 @@ export function DuringTab({ ctx, offset, setOffset }: { ctx: RecCtx; offset: num
   };
   const openForm = (next: Form) => { setHeardFrom(null); setForm(next); };
 
-  const event = (entry: string, group: string = "event", extra: Record<string, unknown> = {}) => save({ group, entry, ...extra });
+  const event = (entry: string, group: string = "event", extra: Record<string, unknown> = {}) => save(eventBody(entry, group, extra));
 
-  // A stop stores neither a dose nor a unit: `dose` is given for a bolus, a start and a rate change only.
-  const drugEntry = (item: { name: string; unit: string; entry?: string }, mode: string, dose?: number) => ({ group: "drug", entry: item.entry ?? drugClass(item.name), name: nameWords(item.name), ...(dose !== undefined ? { dose, unit: item.unit } : {}), mode });
-  const giveTray = (item: TrayItem, dose = item.dose, fromForm = false) => save([drugEntry(item, "bolus", dose), ...(item.also ? [drugEntry(item.also, "bolus", item.also.dose)] : [])], null, fromForm);
+  const giveTray = (item: TrayItem, dose = item.dose, fromForm = false) => save(trayBodies(item, dose), null, fromForm);
 
   // The pack's events of kind drugs/fluids and haemostasis/blood loss within 2 minutes before the entry time.
   const taken = heardIds(record);
@@ -114,7 +88,7 @@ export function DuringTab({ ctx, offset, setOffset }: { ctx: RecCtx; offset: num
 
   let formNode: React.ReactNode = null;
   if (form?.kind === "airway") {
-    const choices = form.dir === "in" ? [["intubation", "Intubation"], ["lma_in", "LMA in"]] : [["extubation", "Extubation"], ["lma_out", "LMA out"]];
+    const choices = airwayChoices(form.dir);
     formNode = formBox(form.dir === "in" ? "Airway in" : "Airway out", <>{choices.map(([entry, name]) => <Btn key={entry} touch={touch} id={`airway-${entry}`} onClick={() => void event(entry, "airway")}>{name}</Btn>)}</>);
   } else if (form?.kind === "dose") {
     const f = form;
@@ -154,14 +128,14 @@ export function DuringTab({ ctx, offset, setOffset }: { ctx: RecCtx; offset: num
       {input(f.volume, (v) => setForm({ ...f, volume: v }), { label: "Volume, mL" })}
       <Btn touch={touch} active={f.status === "started"} onClick={() => setForm({ ...f, status: "started" })}>Started</Btn>
       <Btn touch={touch} active={f.status === "completed"} onClick={() => setForm({ ...f, status: "completed" })}>Completed</Btn>
-      <Btn touch={touch} tone="go" id="fluid-save" onClick={() => { const n = numberOf(f.volume); if (n === null || n <= 0) { setSay("Type the volume in mL."); return; } void save({ group: "fluid", entry: f.entry, name: nameWords(f.name), volume_ml: n, status: f.status }, null, true); }}>Save</Btn>
+      <Btn touch={touch} tone="go" id="fluid-save" onClick={() => { const n = numberOf(f.volume); if (n === null || n <= 0) { setSay("Type the volume in mL."); return; } void save(fluidBody({ entry: f.entry, name: f.name, volume_ml: n, status: f.status }), null, true); }}>Save</Btn>
     </>);
   } else if (form?.kind === "blood") {
     const f = form;
     formNode = formBox("Blood", <>
       {["red_cells", "plasma", "platelets"].map((entry) => <Btn key={entry} touch={touch} active={f.entry === entry} onClick={() => setForm({ ...f, entry })}>{nameWords(entry)}</Btn>)}
       {input(f.units, (v) => setForm({ ...f, units: v }), { label: "Units" })}
-      <Btn touch={touch} tone="go" id="blood-save" onClick={() => { const n = numberOf(f.units); if (n === null || n <= 0) { setSay("Type the number of units."); return; } void save({ group: "blood", entry: f.entry, units: n }, null, true); }}>Save</Btn>
+      <Btn touch={touch} tone="go" id="blood-save" onClick={() => { const n = numberOf(f.units); if (n === null || n <= 0) { setSay("Type the number of units."); return; } void save(bloodBody(f.entry, n), null, true); }}>Save</Btn>
     </>);
   } else if (form?.kind === "loss") {
     const f = form;
@@ -170,20 +144,20 @@ export function DuringTab({ ctx, offset, setOffset }: { ctx: RecCtx; offset: num
     formNode = formBox(urine ? "Urine, total so far" : "Blood loss, total so far", <>
       {input(f.volume, (v) => setForm({ ...f, volume: v }), { label: "Total so far, mL" })}
       {held?.volume_ml !== undefined && <span className="text-[11px] text-zinc-600">Last in the record: {held.volume_ml} mL</span>}
-      <Btn touch={touch} tone="go" id="loss-save" onClick={() => { const n = numberOf(f.volume); if (n === null) { setSay("Type the total in mL."); return; } void save({ group: "loss", entry: f.entry, volume_ml: n }, null, true); }}>Save</Btn>
+      <Btn touch={touch} tone="go" id="loss-save" onClick={() => { const n = numberOf(f.volume); if (n === null) { setSay("Type the total in mL."); return; } void save(lossBody(f.entry, n), null, true); }}>Save</Btn>
     </>);
   } else if (form?.kind === "note") {
     const f = form;
     formNode = formBox("Note", <>
       <Field label="Words" wide><textarea aria-label="Note" value={f.text} onChange={(event) => setForm({ ...f, text: event.target.value })} rows={2} style={fieldStyle(touch)} className={`${inputClass(touch)} w-72 py-1`} /></Field>
-      <Btn touch={touch} tone="go" id="note-save" onClick={() => { if (!f.text.trim()) { setSay("Type the words of the note."); return; } void save({ group: "note", entry: "note", text: f.text.trim() }, null, true); }}>Save</Btn>
+      <Btn touch={touch} tone="go" id="note-save" onClick={() => { if (!f.text.trim()) { setSay("Type the words of the note."); return; } void save(noteBody(f.text.trim()), null, true); }}>Save</Btn>
     </>);
   } else if (form?.kind === "problem") {
     const f = form;
     formNode = formBox("Problem", <>
       {PROBLEMS.map((pick) => <Btn key={pick} touch={touch} active={f.pick === pick} onClick={() => setForm({ ...f, pick })}>{pick}</Btn>)}
       {input(f.text, (v) => setForm({ ...f, text: v }), { label: "Words (optional)", w: "w-48", mode: "text" })}
-      <Btn touch={touch} tone="go" id="problem-save" onClick={() => { if (!f.pick) { setSay("Pick the problem."); return; } void save({ group: "event", entry: "problem", name: f.pick, ...(f.text.trim() ? { text: f.text.trim() } : {}) }, null, true); }}>Save</Btn>
+      <Btn touch={touch} tone="go" id="problem-save" onClick={() => { if (!f.pick) { setSay("Pick the problem."); return; } void save(problemBody(f.pick, f.text), null, true); }}>Save</Btn>
     </>);
   } else if (form?.kind === "more") {
     const f = form;
@@ -193,7 +167,7 @@ export function DuringTab({ ctx, offset, setOffset }: { ctx: RecCtx; offset: num
       {MORE_SURGICAL.map((entry) => <Btn key={entry} touch={touch} onClick={() => void event(entry, "surgical")}>{nameWords(entry)}</Btn>)}
       <span className="w-full" />
       {input(f.site, (v) => setForm({ ...f, site: v }), { label: "Site (for a line)", w: "w-40", mode: "text" })}
-      {MORE_LINES.map((entry) => <Btn key={entry} touch={touch} onClick={() => void event(entry, "line", f.site.trim() ? { site: f.site.trim() } : {})}>{nameWords(entry)}</Btn>)}
+      {MORE_LINES.map((entry) => <Btn key={entry} touch={touch} onClick={() => void save(lineBody(entry, f.site))}>{nameWords(entry)}</Btn>)}
     </>);
   }
 
@@ -223,13 +197,10 @@ export function DuringTab({ ctx, offset, setOffset }: { ctx: RecCtx; offset: num
       </Row>
       <Row label="Events">
         <Btn touch={touch} id="ev-induction" onClick={() => void event("induction")}>Induction</Btn>
-        {!hideAirway && <Btn touch={touch} id="ev-airway-in" onClick={() => (tube ? void event("intubation", "airway") : lma ? void event("lma_in", "airway") : openForm({ kind: "airway", dir: "in" }))}>{tube ? "Intubation" : lma ? "LMA in" : "Airway in"}</Btn>}
+        {airway.in && <Btn touch={touch} id="ev-airway-in" onClick={() => (airway.in?.entry ? void event(airway.in.entry, "airway") : openForm({ kind: "airway", dir: "in" }))}>{airway.in.label}</Btn>}
         <Btn touch={touch} id="ev-incision" onClick={() => void event("incision", "surgical")}>Incision</Btn>
         <Btn touch={touch} id="ev-tourniquet" active={tourniquetUp} onClick={() => void event(tourniquetUp ? "tourniquet_down" : "tourniquet_up", "surgical")}>{tourniquetUp ? "Tourniquet down" : "Tourniquet up"}</Btn>
-        {(!hideAirway || wentIn) && (() => {
-          const outEntry = wentIn ? (wentIn === "intubation" ? "extubation" : "lma_out") : tube ? "extubation" : lma ? "lma_out" : null;
-          return <Btn touch={touch} id="ev-airway-out" onClick={() => (outEntry ? void event(outEntry, "airway") : openForm({ kind: "airway", dir: "out" }))}>{outEntry === "extubation" ? "Extubation" : outEntry === "lma_out" ? "LMA out" : "Airway out"}</Btn>;
-        })()}
+        {airway.out && <Btn touch={touch} id="ev-airway-out" onClick={() => (airway.out?.entry ? void event(airway.out.entry, "airway") : openForm({ kind: "airway", dir: "out" }))}>{airway.out.label}</Btn>}
         <Btn touch={touch} id="ev-problem" onClick={() => openForm({ kind: "problem", pick: "", text: "" })}>Problem</Btn>
         <Btn touch={touch} id="ev-more" onClick={() => openForm({ kind: "more", site: "" })}>More</Btn>
       </Row>
@@ -241,7 +212,7 @@ export function DuringTab({ ctx, offset, setOffset }: { ctx: RecCtx; offset: num
       </Row>
       <Row label="In and out">
         <Btn touch={touch} id="io-fluid" onClick={() => openForm({ kind: "fluid", entry: "crystalloid", name: "ringer_lactate", volume: "500", status: "completed" })}>Fluid</Btn>
-        {FLUID_QUICK.map((q, i) => <Btn key={i} touch={touch} onClick={() => void save({ group: "fluid", entry: q.entry, name: nameWords(q.name), volume_ml: q.volume_ml, status: q.status })}>{nameCap(q.name)} {q.volume_ml} mL {q.status}</Btn>)}
+        {FLUID_QUICK.map((q, i) => <Btn key={i} touch={touch} onClick={() => void save(fluidBody(q))}>{nameCap(q.name)} {q.volume_ml} mL {q.status}</Btn>)}
         <Btn touch={touch} id="io-blood" onClick={() => openForm({ kind: "blood", entry: "red_cells", units: "1" })}>Blood</Btn>
         <Btn touch={touch} id="io-urine" onClick={() => openForm({ kind: "loss", entry: "urine_output", volume: "" })}>Urine</Btn>
         <Btn touch={touch} id="io-loss" onClick={() => openForm({ kind: "loss", entry: "estimated_blood_loss", volume: "" })}>Blood loss</Btn>
