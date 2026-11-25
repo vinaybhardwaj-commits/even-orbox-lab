@@ -41,14 +41,15 @@ Put `tokenHash` into the config, and the token into the device (NVS). The gatewa
 
 ## Messages
 
-JSON, one per frame, with a `type` field. The first frame must be `hello`; anything else closes the socket (code 4401), as does a bad token, an unknown device or a device name outside the pattern. A client that fails 10 times in a minute from one address is closed before its token is checked.
+JSON, one per frame, with a `type` field. The first frame must be `hello`; anything else closes the socket (code 4401), as does a bad token, an unknown device or a device name outside the pattern. Failed hellos are counted per address and device name; the count only quiets the log. A hello with a valid token is never refused because of other clients' failures. Device names are looked up as own keys only (`constructor` and `__proto__` are unknown devices), and every handler is wrapped so a bad frame gets an error line, never a crash; `main.js` also logs and survives an uncaught error.
 
 | from | message |
 |---|---|
 | device | `hello { device, token, fw }`, `cases {}`, `menu { caseId }`, `entry { seq, caseId, t, body }`, `undo { seq }` |
 | gateway | `welcome { now }`, `cases { cases }`, `menu { menu }`, `ack { seq, ok, ids, line, dup? }`, `ack { seq, ok: false, error, retry? }`, `undone { seq, ok, error?, retry? }`, `error { error, for?, retry? }` |
 
-- `seq` is a positive safe integer from the device's counter. `t` is ISO, made by the device. `body` is exactly `{ entry }` or `{ entries: [1 to 10] }`; any other key, or an `action` inside an entry, is refused. `t`, `from`, `by`, `id`, `made_at` and `voids` inside an entry are dropped, and the gateway sets `t` and `from` itself and `by = "Knob <device>"`.
+- `seq` is a positive safe integer from the device's counter. `t` is ISO, made by the device. `body` is exactly `{ entry }` or `{ entries: [1 to 10] }`; any other key, or an `action` inside an entry, is refused. Only these entry fields are passed on: group, entry, name, dose, unit, mode, status, volume_ml, units, site, text (text or numbers only); everything else, including `t`, `from`, `by` and `id`, is dropped, and the gateway sets `t` and `from` itself and `by = "Knob <device>"`.
+- The state keeps, per seq, the case, `t` and a hash of the body sent. The same seq with another case, time or body is refused with "That entry number was already used for a different entry." (`ok:false`, no write, state kept). With the state lost, the record's `from` decides: the stored entry must equal the sent one (group, entry, name, dose, unit, volume_ml, units, mode, status, t), else the same refusal. A state file that cannot be parsed is renamed to `<device>.json.bad-<ms>` and the device starts empty.
 - Before adding, the gateway reads the record. An entry (cancelled or not) with the same `from` means "written already": the ack is `ok: true, dup: true` with those ids, and nothing is written. So a replay after a lost ack, after a gateway restart or after an undo never writes twice.
 - `undo` voids the ids stored for that seq that still stand. Nothing standing means `ok: true` and no write. An unknown seq is `ok: false` with a plain line.
 - `ack.line` is a generic join of the stored fields ("Test drug 50 mcg"). The app's own words are in the menu's `line`, which the device shows first.

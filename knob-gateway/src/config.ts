@@ -49,7 +49,7 @@ export function parseConfig(raw: unknown, baseDir: string): Config {
   if (typeof raw.app_base_url !== "string" || !/^https?:\/\/[^\s]+$/.test(raw.app_base_url)) throw new ConfigError("app_base_url must be an http(s) URL.");
   if (typeof raw.state_dir !== "string" || !raw.state_dir) throw new ConfigError("state_dir is required.");
   if (!isObject(raw.devices) || Object.keys(raw.devices).length === 0) throw new ConfigError("devices must list at least one device.");
-  const devices: Record<string, string> = {};
+  const devices: Record<string, string> = Object.create(null) as Record<string, string>;
   for (const [name, hash] of Object.entries(raw.devices)) {
     if (!DEVICE_NAME.test(name)) throw new ConfigError("A device name is 1 to 16 characters of a-z, 0-9 and -.");
     if (typeof hash !== "string" || !TOKEN_HASH.test(hash)) throw new ConfigError("A device is given as a tokenHash (sha256:<64 hex>), never a plain token.");

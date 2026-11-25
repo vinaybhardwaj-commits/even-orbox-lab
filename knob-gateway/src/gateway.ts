@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { createServer as createHttp, type Server as HttpServer } from "node:http";
 import { createServer as createHttps } from "node:https";
@@ -13,7 +14,11 @@ const HELLO_WITHIN_MS = 5000;
 const CASE_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$/;
 /** The `from` of an entry: "knob:<device>:<seq>", at most 60 characters (the record keeps 60). */
 export const fromOf = (device: string, seq: number) => `knob:${device}:${seq}`;
-const STRIPPED = ["t", "from", "by", "id", "made_at", "voids"];
+/** The only fields of an entry the gateway passes on: what the app's `cleanEntry` reads (t and from are set by the gateway). Values must be text or numbers. */
+const COPIED = ["group", "entry", "name", "dose", "unit", "mode", "status", "volume_ml", "units", "site", "text"] as const;
+/** The fields compared when a seq comes again: does the entry on record equal the entry now sent? */
+const COMPARED = ["group", "entry", "name", "dose", "unit", "volume_ml", "units", "mode", "status", "t"] as const;
+const REUSED = "That entry number was already used for a different entry.";
 
 const isObject = (value: unknown): value is Record<string, unknown> => !!value && typeof value === "object" && !Array.isArray(value);
 const refused = "That message is not allowed.";
@@ -29,12 +34,26 @@ export function checkBody(body: unknown): { shape: "entry" | "entries"; items: R
   const items: Record<string, unknown>[] = [];
   for (const item of raw) {
     if (!isObject(item) || "action" in item) return "That is not an entry.";
-    const copy = { ...item };
-    for (const key of STRIPPED) delete copy[key];
+    const copy: Record<string, unknown> = {};
+    for (const key of COPIED) {
+      const value = Object.hasOwn(item, key) ? item[key] : undefined;
+      if (value === undefined) continue;
+      if (typeof value !== "string" && !(typeof value === "number" && Number.isFinite(value))) return "That is not an entry.";
+      copy[key] = value;
+    }
     items.push(copy);
   }
   return { shape: keys[0], items };
 }
+
+const normal = (field: string, value: unknown): unknown => {
+  if (typeof value !== "string") return value;
+  const text = value.trim();
+  return field === "entry" ? text.toLowerCase().replace(/\s+/g, "_") : field === "name" ? text.slice(0, 60) : text;
+};
+/** An entry as the fields that tell one entry from another, in a fixed order. */
+export const fingerprint = (entry: Record<string, unknown>): string => JSON.stringify(COMPARED.map((field) => normal(field, Object.hasOwn(entry, field) ? entry[field] : null) ?? null));
+const sha = (text: string) => createHash("sha256").update(text, "utf8").digest("hex");
 
 /** The stored line as a generic join of the fields the app kept. The menu's own `line` (the app's words) is what the device shows first; this is the fallback in the ack. */
 export function lineOf(entries: Pick<AppEntry, "entry" | "name" | "dose" | "unit" | "volume_ml" | "units" | "text">[]): string {
@@ -56,11 +75,11 @@ export function createGateway(config: Config, options: Options = {}): Gateway {
   const app = options.app ?? createAppClient(config.appBaseUrl);
   const now = options.now ?? (() => new Date());
   const log = options.log ?? ((line: Record<string, unknown>) => process.stdout.write(`${JSON.stringify({ ts: now().toISOString(), ...line })}\n`));
-  const seqs = createSeqStore(config.stateDir);
+  const seqs = createSeqStore(config.stateDir, (line) => log(line));
   const locks = new Map<string, Promise<unknown>>();
   const stamps = new Map<string, number[]>();
   const failures = new Map<string, number[]>();
-
+  
   const withLock = <T>(key: string, step: () => Promise<T>): Promise<T> => {
     const run = (locks.get(key) ?? Promise.resolve()).then(step, step);
     const tail = run.catch(() => undefined);
@@ -77,11 +96,14 @@ export function createGateway(config: Config, options: Options = {}): Gateway {
     stamps.set(key, recent);
     return true;
   };
-  const tooManyFailures = (ip: string): boolean => {
+  /** Failed hellos are counted per address and device name. It only decides whether a failure is logged: a hello with a valid token is never refused because of it. */
+  const failedHello = (key: string): boolean => {
     const t = Date.now();
-    const recent = (failures.get(ip) ?? []).filter((at) => t - at < 60000);
-    failures.set(ip, recent);
-    return recent.length >= 10;
+    if (failures.size > 2000) for (const [k, list] of failures) if (!list.some((at) => t - at < 60000)) failures.delete(k);
+    const recent = (failures.get(key) ?? []).filter((at) => t - at < 60000);
+    recent.push(t);
+    failures.set(key, recent);
+    return recent.length > 10;
   };
 
   let server: HttpServer | null = null;
@@ -95,21 +117,31 @@ export function createGateway(config: Config, options: Options = {}): Gateway {
     const body = checkBody(msg.body);
     if (typeof body === "string") return fail(body);
     const caseId = msg.caseId;
+    const t = msg.t;
     const from = fromOf(device, seq);
+    const items = body.items.map((item) => ({ ...item, t }));
+    const prints = items.map(fingerprint);
+    const h = sha(JSON.stringify(prints));
+    const reused = () => { log({ ev: "entry", device, seq, case: caseId, ok: false, reused: true }); return fail(REUSED); };
     try {
       return await withLock(`${device}`, async () => {
+        // A seq that was used for another case, time or body is never a resend.
+        const known = await seqs.get(device, seq);
+        if (known && known.t !== undefined && known.h !== undefined && (known.caseId !== caseId || known.t !== t || known.h !== h)) return reused();
         const record = await app.record(caseId);
-        // The same `from`, cancelled or not, means this entry was written once already: report it and write nothing.
+        // The same `from`, cancelled or not, means this entry was written once already: report it and write nothing (if it is the same entry).
         const same = record.entries.filter((item) => item.from === from && !item.voids);
         if (same.length) {
+          if (same.length !== items.length || same.some((item, i) => fingerprint(item as unknown as Record<string, unknown>) !== prints[i])) return reused();
           const ids = same.map((item) => item.id);
-          await seqs.put(device, seq, { caseId, ids });
+          await keep(device, seq, { caseId, t, h, ids });
           log({ ev: "entry", device, seq, case: caseId, ok: true, dup: true });
           return { type: "ack", seq, ok: true, ids, line: lineOf(same), dup: true };
         }
-        const items = body.items.map((item) => ({ ...item, t: msg.t as string, from }));
-        const done = await app.add(caseId, `Knob ${device}`, body.shape === "entry" ? { entry: items[0] } : { entries: items });
-        await seqs.put(device, seq, { caseId, ids: done.ids });
+        const sent = items.map((item) => ({ ...item, from }));
+        const done = await app.add(caseId, `Knob ${device}`, body.shape === "entry" ? { entry: sent[0] } : { entries: sent });
+        if (done.ids.length !== sent.length) throw new AppError("The record did not confirm the entry. Try again.", 502, true);
+        await keep(device, seq, { caseId, t, h, ids: done.ids });
         log({ ev: "entry", device, seq, case: caseId, ok: true });
         return { type: "ack", seq, ok: true, ids: done.ids, line: lineOf(done.entries) };
       });
@@ -118,6 +150,11 @@ export function createGateway(config: Config, options: Options = {}): Gateway {
       log({ ev: "entry", device, seq, case: caseId, ok: false, status: e.status });
       return fail(e.message, e.transient);
     }
+  }
+
+  /** The entry is written already when this runs: a state file that cannot be written must not turn the ack into a retry loop (the record's `from` still guards a resend). */
+  async function keep(device: string, seq: number, info: { caseId: string; t: string; h: string; ids: string[] }): Promise<void> {
+    try { await seqs.put(device, seq, info); } catch { log({ ev: "state-write-failed", device, seq }); }
   }
 
   async function undoEntry(device: string, seq: number): Promise<Record<string, unknown>> {
@@ -189,34 +226,48 @@ export function createGateway(config: Config, options: Options = {}): Gateway {
     socket.on("error", () => { /* the close event follows */ });
 
     let chain: Promise<unknown> = Promise.resolve();
+    const internal = (error: unknown) => {
+      log({ ev: "error", where: "message", kind: error instanceof Error ? error.name : typeof error });
+      send({ type: "error", error: "That could not be done just now. Try again." });
+    };
     socket.on("message", (data: RawData, isBinary: boolean) => {
-      if (isBinary) { socket.close(4003, "text only"); return; }
-      let msg: unknown;
-      try { msg = JSON.parse(data.toString("utf8")); } catch { send({ type: "error", error: "That message could not be read." }); return; }
-      if (!isObject(msg) || typeof msg.type !== "string") { send({ type: "error", error: refused }); return; }
-      if (session.device === null) {
-        // The first message must be hello. Nothing else is read before it.
-        if (msg.type !== "hello") { socket.close(4401, "refused"); return; }
-        if (tooManyFailures(ip)) { socket.close(4401, "refused"); return; }
-        const name = msg.device;
-        const stored = typeof name === "string" && DEVICE_NAME.test(name) ? config.devices[name] : undefined;
-        if (typeof name !== "string" || !tokenMatches(msg.token, stored)) { failures.set(ip, [...(failures.get(ip) ?? []), Date.now()]); log({ ev: "hello", ok: false }); socket.close(4401, "refused"); return; }
-        clearTimeout(helloTimer);
-        session.device = name;
-        log({ ev: "hello", device: name, ok: true, fw: typeof msg.fw === "string" ? msg.fw.slice(0, 32) : undefined });
-        send({ type: "welcome", now: now().toISOString() });
-        return;
+      try {
+        if (isBinary) { socket.close(4003, "text only"); return; }
+        let msg: unknown;
+        try { msg = JSON.parse(data.toString("utf8")); } catch { send({ type: "error", error: "That message could not be read." }); return; }
+        if (!isObject(msg) || typeof msg.type !== "string") { send({ type: "error", error: refused }); return; }
+        if (session.device === null) {
+          // The first message must be hello. Nothing else is read before it.
+          if (msg.type !== "hello") { socket.close(4401, "refused"); return; }
+          const name = msg.device;
+          // Own keys only: "constructor" or "__proto__" is a name that passes the pattern but is no device.
+          const stored = typeof name === "string" && DEVICE_NAME.test(name) && Object.hasOwn(config.devices, name) ? config.devices[name] : undefined;
+          if (typeof name !== "string" || !tokenMatches(msg.token, stored)) {
+            const flood = failedHello(`${ip}|${typeof name === "string" ? name.slice(0, 40) : ""}`);
+            if (!flood) log({ ev: "hello", ok: false });
+            socket.close(4401, "refused");
+            return;
+          }
+          clearTimeout(helloTimer);
+          session.device = name;
+          log({ ev: "hello", device: name, ok: true, fw: typeof msg.fw === "string" ? msg.fw.slice(0, 32) : undefined });
+          send({ type: "welcome", now: now().toISOString() });
+          return;
+        }
+        if (!allowed(session.device)) {
+          const seq = typeof msg.seq === "number" && Number.isSafeInteger(msg.seq) ? msg.seq : undefined;
+          if (seq !== undefined && msg.type === "entry") send({ type: "ack", seq, ok: false, error: tooFast, retry: true });
+          else if (seq !== undefined && msg.type === "undo") send({ type: "undone", seq, ok: false, error: tooFast, retry: true });
+          else send({ type: "error", error: tooFast, retry: true });
+          return;
+        }
+        if (msg.type === "hello") { send({ type: "error", error: refused }); return; }
+        // One message at a time per connection, so replies keep the order of the requests.
+        chain = chain.then(() => handle(socket, session, msg as Record<string, unknown>)).catch(internal);
+      } catch (error) {
+        internal(error);
+        if (session.device === null) { try { socket.close(4401, "refused"); } catch { /* closing */ } }
       }
-      if (!allowed(session.device)) {
-        const seq = typeof msg.seq === "number" && Number.isSafeInteger(msg.seq) ? msg.seq : undefined;
-        if (seq !== undefined && msg.type === "entry") send({ type: "ack", seq, ok: false, error: tooFast, retry: true });
-        else if (seq !== undefined && msg.type === "undo") send({ type: "undone", seq, ok: false, error: tooFast, retry: true });
-        else send({ type: "error", error: tooFast, retry: true });
-        return;
-      }
-      if (msg.type === "hello") { send({ type: "error", error: refused }); return; }
-      // One message at a time per connection, so replies keep the order of the requests.
-      chain = chain.then(() => handle(socket, session, msg as Record<string, unknown>)).catch(() => send({ type: "error", error: "That could not be done just now. Try again." }));
     });
   }
 
@@ -229,7 +280,8 @@ export function createGateway(config: Config, options: Options = {}): Gateway {
         server = createHttp((_req, res) => { res.statusCode = 404; res.end(); });
       }
       wss = new WebSocketServer({ server, maxPayload: MAX_FRAME });
-      wss.on("connection", (socket, req) => onConnection(socket, req.socket.remoteAddress ?? "unknown"));
+      wss.on("connection", (socket, req) => { try { onConnection(socket, req.socket.remoteAddress ?? "unknown"); } catch { log({ ev: "error", where: "connection" }); socket.terminate(); } });
+      wss.on("error", () => log({ ev: "error", where: "server" }));
       await new Promise<void>((resolve, reject) => { server!.once("error", reject); server!.listen(config.port, config.host, () => resolve()); });
       return { port: (server.address() as AddressInfo).port };
     },

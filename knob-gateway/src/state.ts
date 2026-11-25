@@ -2,11 +2,12 @@ import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { randomBytes } from "node:crypto";
 
-export type SeqInfo = { caseId: string; ids: string[] };
+/** What is kept per seq: the case, the entry time `t` and a hash `h` of the body that was sent (so a reused seq is told from a resend), and the ids written. */
+export type SeqInfo = { caseId: string; ids: string[]; t?: string; h?: string };
 const KEEP = 2000;
 
 /** seq -> { caseId, ids } per device, one JSON file per device in the state directory (written whole, then renamed). Holds ids and case ids only. */
-export function createSeqStore(dir: string) {
+export function createSeqStore(dir: string, warn: (line: Record<string, unknown>) => void = () => undefined) {
   const loaded = new Map<string, Map<number, SeqInfo>>();
   const writes = new Map<string, Promise<unknown>>();
 
@@ -14,10 +15,25 @@ export function createSeqStore(dir: string) {
     const held = loaded.get(device);
     if (held) return held;
     const map = new Map<number, SeqInfo>();
-    try {
-      const parsed = JSON.parse(await readFile(join(dir, `${device}.json`), "utf8")) as { seqs?: Record<string, SeqInfo> };
-      for (const [key, value] of Object.entries(parsed.seqs ?? {})) if (value && typeof value.caseId === "string" && Array.isArray(value.ids)) map.set(Number(key), { caseId: value.caseId, ids: value.ids.filter((id) => typeof id === "string") });
-    } catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
+    const file = join(dir, `${device}.json`);
+    let text: string | null = null;
+    try { text = await readFile(file, "utf8"); } catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
+    if (text !== null) {
+      try {
+        const parsed = JSON.parse(text) as { seqs?: unknown };
+        if (!parsed || typeof parsed !== "object" || !parsed.seqs || typeof parsed.seqs !== "object" || Array.isArray(parsed.seqs)) throw new Error("shape");
+        for (const [key, value] of Object.entries(parsed.seqs as Record<string, SeqInfo>)) {
+          if (value && typeof value.caseId === "string" && Array.isArray(value.ids)) {
+            map.set(Number(key), { caseId: value.caseId, ids: value.ids.filter((id) => typeof id === "string"), ...(typeof value.t === "string" ? { t: value.t } : {}), ...(typeof value.h === "string" ? { h: value.h } : {}) });
+          }
+        }
+      } catch {
+        // A damaged state file is moved aside (never deleted) and the device starts empty; the record's `from` check still stops double writes.
+        const aside = `${file}.bad-${Date.now()}`;
+        try { await rename(file, aside); } catch { /* the next write replaces the file */ }
+        warn({ ev: "state-moved-aside", device });
+      }
+    }
     loaded.set(device, map);
     return map;
   }

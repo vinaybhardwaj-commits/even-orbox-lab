@@ -9,10 +9,12 @@ export const hashToken = (token: string): string => `sha256:${createHash("sha256
 export const newToken = (): string => randomBytes(32).toString("base64url");
 
 /** True when `token` hashes to `stored`. The work is the same for an unknown device (`stored` undefined), and the compare is constant time. */
-export function tokenMatches(token: unknown, stored: string | undefined): boolean {
+export function tokenMatches(token: unknown, stored: unknown): boolean {
   const text = typeof token === "string" && token.length > 0 && token.length <= 200 ? token : "";
   const given = Buffer.from(hashToken(text));
-  const want = Buffer.from(stored ?? hashToken("\u0000no-such-device"));
+  // `stored` is trusted only when it is a string of the stored form; anything else (undefined, a function from a prototype, a short string) compares against a dummy.
+  const valid = typeof stored === "string" && TOKEN_HASH.test(stored);
+  const want = Buffer.from(valid ? (stored as string) : hashToken("\u0000no-such-device"));
   const same = given.length === want.length && timingSafeEqual(given, want);
-  return same && stored !== undefined && text !== "";
+  return same && valid && text !== "";
 }

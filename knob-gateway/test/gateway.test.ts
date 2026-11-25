@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readdirSync, readFileSync } from "node:fs";
+import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { after, afterEach, beforeEach, describe, it } from "node:test";
 import { lineOf } from "../src/gateway.js";
@@ -257,18 +257,6 @@ describe("refusals", () => {
     }
   });
 
-  it("an address that fails hello 10 times in a minute is closed even with the right token", async () => {
-    for (let i = 0; i < 10; i++) {
-      const d = await Device.connect(`ws://127.0.0.1:${port}`);
-      d.send({ type: "hello", device: DEVICE, token: "wrong" });
-      assert.equal(await d.waitClosed(), 4401);
-    }
-    const d = await Device.connect(`ws://127.0.0.1:${port}`);
-    d.send({ type: "hello", device: DEVICE, token: TOKEN });
-    assert.equal(await d.waitClosed(), 4401);
-    assert.ok(!d.frames.some((f) => f.type === "welcome"));
-  });
-
   it("anything before hello closes the socket", async () => {
     const d = await Device.connect(`ws://127.0.0.1:${port}`);
     d.send({ type: "entry", seq: 1, caseId: "case-a", t: t0, body: body() });
@@ -308,6 +296,189 @@ describe("refusals", () => {
   });
 });
 
+describe("robustness", () => {
+  const internalErrors = () => logs.filter((l) => l.ev === "error");
+
+  it("a device name that is a prototype key is just an unknown device, not a crash", async () => {
+    for (const name of ["constructor", "__proto__", "toString", "valueof", "hasownproperty", "tostring", "isprototypeof"]) {
+      const d = await Device.connect(`ws://127.0.0.1:${port}`);
+      d.send({ type: "hello", device: name, token: TOKEN });
+      assert.equal(await d.waitClosed(), 4401, name);
+    }
+    // names the pattern allows but that are Object.prototype members
+    for (const name of ["constructor", "__proto__", "toString"]) { const d = await Device.connect(`ws://127.0.0.1:${port}`); d.send({ type: "hello", device: name, token: "x" }); assert.equal(await d.waitClosed(), 4401); }
+    assert.deepEqual(internalErrors(), [], "refused by the lookup, not by a caught exception");
+    const d = await dev(); // the gateway still serves
+    assert.equal((await ent(d, 1)).ok, true);
+  });
+
+  it("a token that is not a string, empty, or the wrong length is refused", async () => {
+    for (const token of [undefined, null, 5, true, {}, [], ["a"], "", "short", "x".repeat(300), `${TOKEN} `]) {
+      const d = await Device.connect(`ws://127.0.0.1:${port}`);
+      d.send({ type: "hello", device: DEVICE, token });
+      assert.equal(await d.waitClosed(), 4401, JSON.stringify(token));
+    }
+    assert.deepEqual(internalErrors(), []);
+  });
+
+  it("a stored hash of the wrong form never matches (hand-made config)", async () => {
+    config.devices["bad-hash"] = "sha256:abc";
+    config.devices["fn-hash"] = (() => 1) as unknown as string;
+    for (const name of ["bad-hash", "fn-hash"]) { const d = await Device.connect(`ws://127.0.0.1:${port}`); d.send({ type: "hello", device: name, token: "abc" }); assert.equal(await d.waitClosed(), 4401); }
+    assert.deepEqual(internalErrors(), []);
+  });
+
+  it("200 random malformed frames leave the gateway answering and the app untouched", async () => {
+    config.maxPerSecond = 100000;
+    let seed = 0x9e3779b9;
+    const rnd = () => { seed = (seed + 0x6d2b79f5) | 0; let x = Math.imul(seed ^ (seed >>> 15), 1 | seed); x = (x + Math.imul(x ^ (x >>> 7), 61 | x)) ^ x; return ((x ^ (x >>> 14)) >>> 0) / 4294967296; };
+    const pick = <T,>(list: T[]): T => list[Math.floor(rnd() * list.length)]!;
+    const junk = (depth = 0): unknown => {
+      const base: unknown[] = [null, true, false, 0, -1, 1.5, 2 ** 60, -0, "", "x", "constructor", "__proto__", "toString", "case-a", t0, "a".repeat(3000), "ünï", "\u0000", [], {}];
+      if (depth < 3 && rnd() < 0.3) return pick([() => [junk(depth + 1), junk(depth + 1)], () => ({ entry: junk(depth + 1) }), () => ({ entries: [junk(depth + 1)] }), () => ({ [pick(["__proto__", "constructor", "group", "entry", "dose", "action"])]: junk(depth + 1) })])();
+      return pick(base);
+    };
+    const frame = (): string => {
+      const roll = rnd();
+      if (roll < 0.1) return pick(["", "{", "[", "null", "5", "\"x\"", "{\"type\":", "[[[[[[", "{\"type\":\"entry\"", "\u0000"]);
+      if (roll < 0.2) return JSON.stringify(junk());
+      const type = rnd() < 0.7 ? pick(["entry", "undo", "cases", "menu", "hello", "setup", "closeout", "sign", "constructor", "__proto__", "toString"]) : junk();
+      const msg: Record<string, unknown> = { type };
+      for (const key of ["device", "token", "seq", "caseId", "t", "body", "fw", "now", "ids"]) if (rnd() < 0.6) msg[key] = rnd() < 0.4 ? pick([DEVICE, TOKEN, 1, 2, "case-a", t0, { entry: { group: "note", entry: "note", text: "x" } }]) : junk();
+      return JSON.stringify(msg);
+    };
+    const d = await dev();
+    for (let i = 0; i < 100; i++) { d.ws.send(frame()); if (i % 17 === 0) d.ws.send(Buffer.from([1, 2, 3])); if (d.closed) break; }
+    for (let i = 0; i < 100; i++) {
+      const f = await Device.connect(`ws://127.0.0.1:${port}`);
+      f.ws.send(frame());
+      if (i % 9 === 0) f.ws.send(Buffer.from([0, 255]));
+      await sleep(5);
+      f.ws.terminate();
+    }
+    await sleep(300);
+    assert.deepEqual(internalErrors(), [], "every malformed frame was refused by a check, not by a caught exception");
+    assert.ok(app.posts.every((p) => p.action === "add" || p.action === "void"));
+    // still answering: on a fresh socket and (if it was not closed for a bad frame) on the old one
+    const fresh = await dev();
+    const last = await ent(fresh, 4242); assert.equal(last.ok, true, JSON.stringify(last) + JSON.stringify(app.posts.slice(-3)));
+    assert.deepEqual((await fresh.request({ type: "cases" }, "cases")).cases, CASES);
+  });
+
+  it("a flood of bad hellos from the same address does not stop the real device", async () => {
+    for (let i = 0; i < 60; i++) {
+      const f = await Device.connect(`ws://127.0.0.1:${port}`);
+      f.send({ type: "hello", device: i % 2 ? DEVICE : `x${i}`, token: "wrong" });
+      await f.waitClosed();
+    }
+    const d = await dev(); // right token, same address, right after the flood
+    assert.equal((await ent(d, 1)).ok, true);
+  });
+
+  it("a state file that cannot be read is moved aside, the entry is acked normally and undo works", async () => {
+    writeFileSync(join(config.stateDir, `${DEVICE}.json`), "{not json");
+    const d = await dev();
+    const ack = await ent(d, 1);
+    assert.equal(ack.ok, true);
+    assert.equal(ack.retry, undefined);
+    assert.equal(app.entries("case-a").length, 1);
+    const files = readdirSync(config.stateDir);
+    assert.ok(files.some((f) => f.startsWith(`${DEVICE}.json.bad-`)), `moved aside: ${files.join(",")}`);
+    assert.equal(readFileSync(join(config.stateDir, files.find((f) => f.startsWith(`${DEVICE}.json.bad-`))!), "utf8"), "{not json");
+    assert.equal((await d.request({ type: "undo", seq: 1 }, "undone")).ok, true);
+    // a file of the wrong shape is treated the same way
+    writeFileSync(join(config.stateDir, "knob-2.json"), JSON.stringify({ seqs: 5 }));
+    const d2 = await dev("knob-2", "other-token");
+    assert.equal((await ent(d2, 1)).ok, true);
+  });
+
+  it("the per-device lock: the same entry sent at once on two sockets is written once", async () => {
+    app.setDelay(120);
+    const d1 = await dev();
+    const d2 = await dev();
+    const msg = { type: "entry", seq: 3, caseId: "case-a", t: t0, body: body() };
+    d1.send(msg); d2.send(msg);
+    const [a, b] = await Promise.all([d1.next((f) => f.type === "ack", 5000), d2.next((f) => f.type === "ack", 5000)]);
+    assert.equal(a.ok, true); assert.equal(b.ok, true);
+    assert.equal([a, b].filter((x) => x.dup === true).length, 1);
+    assert.equal(app.entries("case-a").length, 1);
+    assert.equal(app.posts.filter((p) => p.action === "add").length, 1);
+  });
+});
+
+describe("a reused seq", () => {
+  const same = { type: "entry", seq: 1, caseId: "case-a", t: t0, body: body() };
+  const used = "That entry number was already used for a different entry.";
+  const refusedAs = (ack: Record<string, unknown>) => assert.deepEqual({ ok: ack.ok, error: ack.error, retry: ack.retry }, { ok: false, error: used, retry: undefined });
+
+  it("the same seq, case, time and body is a duplicate", async () => {
+    const d = await dev();
+    await d.request(same, "ack");
+    const again = await d.request(same, "ack");
+    assert.deepEqual({ ok: again.ok, dup: again.dup }, { ok: true, dup: true });
+  });
+
+  it("the same seq with another time is refused, nothing is written, and the state is not overwritten", async () => {
+    const d = await dev();
+    const first = await d.request(same, "ack");
+    const posts = app.posts.length;
+    refusedAs(await d.request({ ...same, t: "2026-11-25T10:05:00+05:30" }, "ack"));
+    assert.equal(app.posts.length, posts);
+    assert.equal(app.entries("case-a").length, 1);
+    // undo still cancels the first entry
+    assert.equal((await d.request({ type: "undo", seq: 1 }, "undone")).ok, true);
+    assert.deepEqual(app.entries("case-a").filter((e) => e.voids).map((e) => e.voids), first.ids);
+  });
+
+  it("the same seq with another dose is refused (the new dose is not silently dropped)", async () => {
+    const d = await dev();
+    await d.request(same, "ack");
+    const posts = app.posts.length;
+    refusedAs(await d.request({ ...same, body: body(3) }, "ack"));
+    refusedAs(await d.request({ ...same, body: { entry: { ...body().entry, name: "Other drug" } } }, "ack"));
+    refusedAs(await d.request({ ...same, body: { entries: [body().entry, body().entry] } }, "ack"));
+    assert.equal(app.posts.length, posts);
+  });
+
+  it("the same seq on another case is refused, writes nothing there, and undo still reaches the first case", async () => {
+    const d = await dev();
+    const first = await d.request(same, "ack");
+    refusedAs(await d.request({ ...same, caseId: "case-b" }, "ack"));
+    assert.equal(app.entries("case-b").length, 0);
+    assert.equal((await d.request({ type: "undo", seq: 1 }, "undone")).ok, true);
+    assert.deepEqual(app.entries("case-a").filter((e) => e.voids).map((e) => e.voids), first.ids);
+    assert.equal(app.entries("case-b").length, 0);
+  });
+
+  it("with the state lost, the record's `from` still decides: a different body is refused, the same body is a duplicate", async () => {
+    const d = await dev();
+    await d.request(same, "ack");
+    d.close();
+    await gateway.stop();
+    config.stateDir = plainConfig(app.url).stateDir; // an empty state directory
+    ({ gateway, port } = await startGateway(config));
+    const d2 = await dev();
+    const posts = app.posts.length;
+    refusedAs(await d2.request({ ...same, body: body(4) }, "ack"));
+    refusedAs(await d2.request({ ...same, t: "2026-11-25T11:00:00+05:30" }, "ack"));
+    assert.equal(app.posts.length, posts);
+    assert.equal((await d2.request(same, "ack")).dup, true);
+    assert.equal(app.entries("case-a").length, 1);
+  });
+
+  it("a pair resent with one drug changed is refused with the state lost", async () => {
+    const d = await dev();
+    const pair = (dose: number) => ({ type: "entry", seq: 9, caseId: "case-a", t: t0, body: { entries: [{ group: "drug", entry: "reversal", name: "A", dose: 2.5, unit: "mg" }, { group: "drug", entry: "anticholinergic", name: "B", dose, unit: "mg" }] } });
+    await d.request(pair(0.4), "ack");
+    d.close(); await gateway.stop();
+    config.stateDir = plainConfig(app.url).stateDir;
+    ({ gateway, port } = await startGateway(config));
+    const d2 = await dev();
+    refusedAs(await d2.request(pair(0.5), "ack"));
+    assert.equal((await d2.request(pair(0.4), "ack")).dup, true);
+  });
+});
+
 describe("offline replay", () => {
   it("20 queued entries arrive in order with no duplicates, through a lost ack, a drop and a reconnect", async () => {
     config.maxPerSecond = 5; // the real limit: the device backs off on a retry ack
@@ -326,7 +497,8 @@ describe("offline replay", () => {
     await sleep(100);
     app.setDown(true); // the app drops while the device is away
     d = await dev();
-    const down = await d.request({ type: "entry", seq: 8, caseId: "case-a", t: t0, body: body() }, "ack");
+    const down = await d.request({ type: "entry", seq: 8, caseId: "case-a", t: `2026-11-25T10:08:00+05:30`, body: body(8) }, "ack");
+    assert.equal(down.retry, true, "the app is down: a retry ack, not a refusal");
     assert.equal(down.ok, false);
     app.setDown(false);
     d.close();

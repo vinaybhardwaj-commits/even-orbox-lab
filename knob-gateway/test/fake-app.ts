@@ -10,6 +10,8 @@ export type FakeApp = {
   posts: Record<string, unknown>[];
   gets: string[];
   setDown(down: boolean): void;
+  /** Every reply waits this long (ms). */
+  setDelay(ms: number): void;
   voidDirect(caseId: string, id: string): void;
   close(): Promise<void>;
 };
@@ -19,11 +21,12 @@ export async function startFakeApp(cases: { id: string; label: string }[]): Prom
   const posts: Record<string, unknown>[] = [];
   const gets: string[] = [];
   let down = false;
+  let delay = 0;
   const id = () => randomBytes(4).toString("hex");
   const known = (c: string) => cases.some((item) => item.id === c);
   const standing = (list: Entry[]) => { const cancelled = new Set(list.flatMap((e) => (e.voids ? [e.voids] : []))); return list.filter((e) => !e.voids && !cancelled.has(e.id)); };
 
-  const server: Server = createServer((req, res) => {
+  const handle = (req: import("node:http").IncomingMessage, res: import("node:http").ServerResponse) => {
     if (down) { req.socket.destroy(); return; }
     const url = new URL(req.url ?? "/", "http://x");
     const send = (status: number, body: unknown) => { res.statusCode = status; res.setHeader("content-type", "application/json"); res.end(JSON.stringify(body)); };
@@ -49,7 +52,7 @@ export async function startFakeApp(cases: { id: string; label: string }[]): Prom
     if (req.method === "POST" && url.pathname === "/api/anaes-record") {
       let text = "";
       req.on("data", (chunk) => { text += chunk; });
-      req.on("end", () => {
+      req.on("end", () => { try {
         const body = JSON.parse(text) as Record<string, unknown>;
         posts.push(body);
         const c = String(body.caseId ?? "");
@@ -84,17 +87,19 @@ export async function startFakeApp(cases: { id: string; label: string }[]): Prom
         }
         // Anything else would be written by the real route; the tests assert none of it ever arrives.
         send(200, { record: { entries: list }, ids: [] });
-      });
+      } catch { send(400, { error: "That request could not be read." }); } });
       return;
     }
     send(405, { error: "No." });
-  });
+  };
+  const server: Server = createServer((req, res) => { if (delay > 0) setTimeout(() => handle(req, res), delay); else handle(req, res); });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", () => resolve()));
   return {
     url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
     entries: (c) => records.get(c) ?? [],
     posts, gets,
     setDown: (value) => { down = value; },
+    setDelay: (ms) => { delay = ms; },
     voidDirect(c, target) {
       const list = records.get(c) ?? [];
       const hit = list.find((e) => e.id === target)!;
