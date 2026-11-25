@@ -499,7 +499,12 @@ export function eblRangeStatement(inputs: Pick<RiskInputs, "eblRange">): string 
 }
 
 /** Two figures of a range, low-risk end first: "5–4", or one value when both ends agree. `lowEnd` is the figure at the low blood loss, `highEnd` the figure at the high blood loss. */
-export const pairWords = (lowEnd: string | number, highEnd: string | number): string => (String(lowEnd) === String(highEnd) ? String(lowEnd) : `${lowEnd}–${highEnd}`);
+/** Two ends of a score in words, smaller number first ("4–7"), one value when equal. */
+export const pairWords = (lowEnd: string | number, highEnd: string | number): string => {
+  if (String(lowEnd) === String(highEnd)) return String(lowEnd);
+  const [a, b] = [Number(lowEnd), Number(highEnd)];
+  return Number.isFinite(a) && Number.isFinite(b) && a > b ? `${highEnd}–${lowEnd}` : `${lowEnd}–${highEnd}`;
+};
 
 /** The blood-loss input of the scores in words: the range and the sources behind it ("150–400 mL (Surgeon 400 mL, Heard in the room 150 mL)"). Null with no range. */
 export function eblRangeWords(inputs: Pick<RiskInputs, "eblRange">): string | null {
