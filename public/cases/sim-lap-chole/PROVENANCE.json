@@ -28,15 +28,6 @@
       "date": "2026-11-25"
     },
     {
-      "field": "record.pac.medications",
-      "value": [
-        "Amlodipine 5 mg daily"
-      ],
-      "source": "PAC, 2026-09-16T10:30:00+01:00",
-      "kind": "generated",
-      "date": "2026-11-25"
-    },
-    {
       "field": "record.pac.allergies",
       "value": [
         "No known drug allergy"

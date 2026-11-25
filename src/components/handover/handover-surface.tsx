@@ -337,7 +337,7 @@ function HandoverInner({ pack, basePack, api, recordOn, onRecord, wide, now, onS
               {measured.map(([label, v]) => (v ? <span key={label} className="whitespace-nowrap">{label} {v.text}<span className="font-normal text-zinc-500"> {v.age === "now" ? "now" : v.age}</span></span> : null))}
               {measured.every(([, v]) => v === null) && <span className="font-normal text-zinc-500">No measured values at this time</span>}
             </p>
-            {facts.z2.pac && <PacPhone pac={facts.z2.pac} record={api.record} caseMedications={facts.z2.pac.kind === "generated" ? facts.z2.medications : []} />}
+            {facts.z2.pac && <PacPhone pac={facts.z2.pac} record={api.record} caseMedications={facts.z2.pac.items.medications ? [] : facts.z2.medications} />}
             <RecordPhonePanel ctx={recCtx} />
             <section data-rec-totals className="border border-zinc-300 bg-white px-2 py-1 text-[12px]">
               <p className="mb-0.5 font-mono text-[9px] font-bold uppercase tracking-[0.12em] text-zinc-500">Running totals</p>
@@ -577,7 +577,7 @@ const Row = ({ label, children, id }: { label: string; children: ReactNode; id?:
 /** Before surgery, from the PAC, in two columns. The airway is in the airway column, once. */
 function Before({ facts, record, maxH }: { facts: HandoverFacts; record: AnaesRecord | null; maxH?: number }) {
   const { z2 } = facts;
-  if (z2.pac) return <PacBlock pac={z2.pac} record={record} caseMedications={z2.pac.kind === "generated" ? z2.medications : []} maxH={maxH} />;
+  if (z2.pac) return <PacBlock pac={z2.pac} record={record} caseMedications={z2.pac.items.medications ? [] : z2.medications} maxH={maxH} />;
   const held = [z2.asa, z2.diagnosis, z2.plannedOperation, z2.history, z2.plan, z2.baseline, z2.fasting].some(Boolean) || z2.comorbidities.length + z2.medications.length + z2.allergies.length > 0;
   if (!held) return null;
   return (

@@ -94,13 +94,8 @@ function Rows({ pac, record, caseMedications }: { pac: Pac; record: AnaesRecord 
         const change = row.id === "mallampati" ? undefined : changes[row.id];
         const extra = row.id === "airway" ? changes.mallampati : undefined;
         if (!row.always && !item && !change) return null;
-        // The pack's own case medication stays the Medication row; the PAC's current medication is a row of its own beside it.
-        if (row.id === "medications" && caseMedications.length) return (
-          <Fragment key={row.id}>
-            <Value id="Medication" label="Medication" pac={caseMedications.join(", ")} />
-            <Value id="pac-medication" label="PAC medication" pac={item ? item.text : null} />
-          </Fragment>
-        );
+        // A PAC with no medicines falls back to the pack's own case medication, as before (only passed when the PAC holds none).
+        if (row.id === "medications" && caseMedications.length) return <Value key={row.id} id="Medication" label="Medication" pac={caseMedications.join(", ")} />;
         return <Value key={row.id} id={row.id === "plan" ? "plan" : row.id === "history" ? "history" : row.label} label={row.label} pac={item ? item.text : null} change={change} extra={extra} />;
       })}
     </>
