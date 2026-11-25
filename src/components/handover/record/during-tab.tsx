@@ -5,16 +5,15 @@ import { heardIds } from "@/lib/anaes-record/close";
 import { activeEntries, airwayTypeOf, isoAt, techniquesOf, type RecEntry } from "@/lib/anaes-record/model";
 import { lineOf } from "@/lib/handover/interventions";
 import { toIntervention } from "@/lib/anaes-record/model";
-import { DRUG_PRESETS, DRUG_UNITS, FLUID_PRESETS, FLUID_QUICK, INFUSION_RATES, MORE_LINES, MORE_SURGICAL, nameCap, nameWords, OFFSETS_MIN, POSITIONS, PROBLEMS, TRAY_PRESETS, trayLine, unitLabel, drugClass, type TrayItem, saneTray } from "@/lib/anaes-record/vocab";
+import { DRUG_UNITS, DRUGS, FLUID_PRESETS, FLUID_QUICK, GASES, genericOf, drugSearch, INFUSION_RATES, INFUSIONS, MORE_LINES, MORE_SURGICAL, nameCap, nameWords, OFFSETS_MIN, POSITIONS, PROBLEMS, TRAY_PRESETS, trayKeyOf, trayLine, unitLabel, drugClass, type Infusion, type TrayItem, saneTray } from "@/lib/anaes-record/vocab";
 import { Btn, Field, fieldStyle, inputClass, selectStyle, Row, Say, type RecCtx } from "./ui";
 
 /** The tray of this case: the confirmed card, else the preset of the technique (shown as presets), then the drugs added with "+ Drug". */
 export function trayOf(ctx: Pick<RecCtx, "record">): { items: TrayItem[]; confirmed: boolean } {
   const card = ctx.record.setup.tray;
   const techniques = techniquesOf(ctx.record);
-  const regional = techniques.length > 0 && !techniques.includes("general");
   // A stored item that is not a drug with a name, a dose and a unit is left out, so a damaged card can never stop the page.
-  const base = card && Array.isArray(card.data.items) ? saneTray(card.data.items) : TRAY_PRESETS[regional ? "regional" : "general"];
+  const base = card && Array.isArray(card.data.items) ? saneTray(card.data.items) : TRAY_PRESETS[trayKeyOf(techniques)];
   const extra = saneTray(ctx.record.extra_tray).filter((item) => !base.some((held) => held.name === item.name && held.unit === item.unit));
   return { items: [...base, ...extra], confirmed: Boolean(card) };
 }
@@ -34,7 +33,7 @@ type Form =
   | null
   | { kind: "airway"; dir: "in" | "out" }
   | { kind: "dose"; item: TrayItem; dose: string }
-  | { kind: "infusion"; item: TrayItem; mode: "infusion_start" | "rate_change"; rate: string }
+  | { kind: "infusion"; item: TrayItem; mode: "infusion_start" | "rate_change"; rate: string; gas?: boolean }
   | { kind: "drug"; name: string; dose: string; unit: string }
   | { kind: "fluid"; name: string; volume: string; status: "started" | "completed"; entry: string }
   | { kind: "blood"; entry: string; units: string }
@@ -124,22 +123,27 @@ export function DuringTab({ ctx, offset, setOffset }: { ctx: RecCtx; offset: num
     </>);
   } else if (form?.kind === "infusion") {
     const f = form;
-    formNode = formBox(`${f.mode === "infusion_start" ? "Start" : "Rate change"}, ${nameWords(f.item.name)}`, <>
+    formNode = formBox(f.gas ? `${f.mode === "infusion_start" ? "On" : "Concentration change"}, ${nameWords(f.item.name)}` : `${f.mode === "infusion_start" ? "Start" : "Rate change"}, ${nameWords(f.item.name)}`, <>
       {(INFUSION_RATES[f.item.name] ?? []).map((rate) => <Btn key={rate} touch={touch} active={f.rate === String(rate)} onClick={() => setForm({ ...f, rate: String(rate) })}>{rate}</Btn>)}
-      {input(f.rate, (v) => setForm({ ...f, rate: v }), { label: `Rate, ${unitLabel(f.item.unit)}` })}
-      <Btn touch={touch} tone="go" id="infusion-save" onClick={() => { const n = numberOf(f.rate); if (n === null || n <= 0) { setSay("Type the rate as a number."); return; } void save(drugEntry(f.item, f.mode, n), null, true); }}>Save</Btn>
+      {input(f.rate, (v) => setForm({ ...f, rate: v }), { label: `${f.gas ? "Concentration" : "Rate"}, ${unitLabel(f.item.unit)}` })}
+      <Btn touch={touch} tone="go" id="infusion-save" onClick={() => { const n = numberOf(f.rate); if (n === null || n <= 0) { setSay(f.gas ? "Type the concentration as a number." : "Type the rate as a number."); return; } void save(drugEntry(f.item, f.mode, n), null, true); }}>Save</Btn>
     </>);
   } else if (form?.kind === "drug") {
     const f = form;
-    const known = Object.values(DRUG_PRESETS).flat();
+    const found = drugSearch(f.name, 6).filter((hit) => nameWords(hit.drug.name) !== f.name.trim().toLowerCase());
     formNode = formBox("Drug", <>
-      <datalist id="rec-drugs">{known.map((name) => <option key={name} value={nameWords(name)} />)}</datalist>
-      {input(f.name, (v) => setForm({ ...f, name: v }), { label: "Name", w: "w-40", mode: "text", list: "rec-drugs" })}
+      {input(f.name, (v) => setForm({ ...f, name: v }), { label: "Name or brand", w: "w-40", mode: "text" })}
       {input(f.dose, (v) => setForm({ ...f, dose: v }), { label: "Dose" })}
       <Field label="Unit"><select aria-label="Unit" value={f.unit} onChange={(event) => setForm({ ...f, unit: event.target.value })} style={selectStyle(touch)} className={`${inputClass(touch)} w-24`}>{[...DRUG_UNITS, "g"].map((unit) => <option key={unit} value={unit}>{unitLabel(unit)}</option>)}</select></Field>
+      {found.length > 0 && (
+        <span data-rec-drug-hits className="flex w-full flex-wrap items-center gap-1">
+          {found.map(({ drug, via }) => <Btn key={drug.name} touch={touch} id={`drug-hit-${drug.name}`} title={`${nameCap(drug.name)}, usual ${drug.dose} ${unitLabel(drug.unit)} ${drug.route}`} onClick={() => setForm({ ...f, name: nameWords(drug.name), dose: String(drug.dose), unit: [...DRUG_UNITS, "g"].includes(drug.unit) ? drug.unit : f.unit })}>{nameCap(drug.name)}{via ? ` (${via})` : ""}</Btn>)}
+        </span>
+      )}
       <Btn touch={touch} tone="go" id="drug-save" onClick={() => {
         const n = numberOf(f.dose);
-        const name = f.name.trim().toLowerCase();
+        const typed = f.name.trim().toLowerCase();
+        const name = genericOf(typed)?.name ?? typed;
         if (!name) { setSay("Type the name of the drug."); return; }
         if (n === null || n <= 0) { setSay("Type the dose as a number."); return; }
         const item: TrayItem = { name, dose: n, unit: f.unit, entry: drugClass(name) };
@@ -197,11 +201,11 @@ export function DuringTab({ ctx, offset, setOffset }: { ctx: RecCtx; offset: num
     </>);
   }
 
-  const chip = (item: TrayItem, i: number) => (
+  const chip = (item: TrayItem, i: number, prefix = "tray") => (
     <span key={`${item.name}-${i}`} data-rec-chip={item.name} className="inline-flex items-stretch">
       {item.infusion ? (
         <>
-          <Btn touch={touch} id={`tray-${item.name}`} onClick={() => openForm({ kind: "infusion", item, mode: "infusion_start", rate: String(item.dose) })}>{trayLine(item)} Start</Btn>
+          <Btn touch={touch} id={`${prefix}-${item.name}`} onClick={() => openForm({ kind: "infusion", item, mode: "infusion_start", rate: String(item.dose) })}>{trayLine(item)} Start</Btn>
           <Btn touch={touch} onClick={() => openForm({ kind: "infusion", item, mode: "rate_change", rate: String(item.dose) })}>Rate</Btn>
           <Btn touch={touch} onClick={() => void save(drugEntry(item, "stop"))}>Stop</Btn>
         </>
@@ -213,6 +217,20 @@ export function DuringTab({ ctx, offset, setOffset }: { ctx: RecCtx; offset: num
       )}
     </span>
   );
+
+  // The infusions of the vocabulary that the tray does not hold already (the tray's own dexmedetomidine stays in the Drugs row).
+  const infusionItems = INFUSIONS.filter((inf) => !tray.items.some((item) => item.infusion && item.name === inf.name)).map((inf): TrayItem => ({ name: inf.name, dose: inf.start, unit: inf.unit, entry: inf.entry, infusion: true }));
+  // A volatile agent: on, concentration change, off. It is stored like an infusion (group drug, class volatile, unit percent).
+  const gasChip = (gas: Infusion) => {
+    const item: TrayItem = { name: gas.name, dose: gas.start, unit: gas.unit, entry: gas.entry, infusion: true };
+    return (
+      <span key={gas.name} data-rec-gas={gas.name} className="inline-flex items-stretch">
+        <Btn touch={touch} id={`gas-${gas.name}`} onClick={() => openForm({ kind: "infusion", item, mode: "infusion_start", rate: String(gas.start), gas: true })}>{nameCap(gas.name)} on</Btn>
+        <Btn touch={touch} onClick={() => openForm({ kind: "infusion", item, mode: "rate_change", rate: String(gas.start), gas: true })}>%</Btn>
+        <Btn touch={touch} onClick={() => void save(drugEntry(item, "stop"))}>Off</Btn>
+      </span>
+    );
+  };
 
   return (
     <div data-rec-during className="flex min-w-0 flex-col gap-1.5">
@@ -235,10 +253,12 @@ export function DuringTab({ ctx, offset, setOffset }: { ctx: RecCtx; offset: num
       </Row>
       <Row label="Position">{POSITIONS.map((entry) => <Btn key={entry} touch={touch} id={`pos-${entry}`} onClick={() => void event(entry, "position")}>{nameWords(entry)}</Btn>)}</Row>
       <Row label="Drugs">
-        {tray.items.map(chip)}
+        {tray.items.map((item, i) => chip(item, i))}
         <Btn touch={touch} id="drug-add" onClick={() => openForm({ kind: "drug", name: "", dose: "", unit: "mg" })}>+ Drug</Btn>
         {!tray.confirmed && <span data-rec-tray-note className="text-[11px] font-semibold text-amber-800">Presets. Check each dose.</span>}
       </Row>
+      {infusionItems.length > 0 && <Row label="Infusions">{infusionItems.map((item, i) => chip(item, i, "inf"))}</Row>}
+      <Row label="Gases">{GASES.map(gasChip)}</Row>
       <Row label="In and out">
         <Btn touch={touch} id="io-fluid" onClick={() => openForm({ kind: "fluid", entry: "crystalloid", name: "ringer_lactate", volume: "500", status: "completed" })}>Fluid</Btn>
         {FLUID_QUICK.map((q, i) => <Btn key={i} touch={touch} onClick={() => void save({ group: "fluid", entry: q.entry, name: nameWords(q.name), volume_ml: q.volume_ml, status: q.status })}>{nameCap(q.name)} {q.volume_ml} mL {q.status}</Btn>)}
@@ -296,7 +316,7 @@ function formFor(item: RecCtx["heard"][number]): Form {
     return { kind: "loss", entry: "estimated_blood_loss", volume: n !== null ? String(n) : "" };
   }
   const lower = text.toLowerCase();
-  const drug = Object.values(DRUG_PRESETS).flat().find((name) => lower.includes(nameWords(name)));
+  const drug = [...DRUGS].sort((a, b) => b.name.length - a.name.length).find((item) => lower.includes(nameWords(item.name)))?.name;
   if (drug) {
     const unit = amount && /^(mg|mcg|g)$/i.test(amount[2]) ? amount[2].toLowerCase() : amount && /^gram/i.test(amount[2]) ? "g" : "mg";
     return { kind: "drug", name: nameWords(drug), dose: amount && !/^(ml|l)/i.test(amount[2]) ? amount[1] : "", unit };

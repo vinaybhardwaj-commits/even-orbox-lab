@@ -73,6 +73,7 @@ export function givenAt(pack: CasePack, facts: HandoverFacts, now: number, conte
   add("platelets", "Platelets given", totals.platelets_units !== null ? units(totals.platelets_units) : null);
   add("crystalloid", "Crystalloid", totals.crystalloid_ml !== null ? `${totals.crystalloid_ml} mL` : null);
   add("colloid", "Colloid", totals.colloid_ml !== null ? `${totals.colloid_ml} mL` : null);
+  add("irrigation", "Irrigation", totals.irrigation_ml !== null ? `${totals.irrigation_ml} mL` : null);
   // A total that adds entries of the anaesthesia log to the case's own items names both sources: "2000 mL (Anaesthesia log, Hospital record)". The case's own items of the OT3 log read "Theatre log", so the two never read alike.
   for (const [id, group, kind] of [["crystalloid", "fluid", "crystalloid"], ["colloid", "fluid", "colloid"], ["plasma", "blood", "plasma"], ["platelets", "blood", "platelets"]] as const) {
     const row = rows.find((item) => item.id === id);

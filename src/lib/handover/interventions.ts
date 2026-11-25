@@ -74,6 +74,8 @@ export function parseInterventions(value: string | null, t0: string): Interventi
 
 export type Totals = {
   crystalloid_ml: number | null;
+  /** Irrigation fluid (glycine of a resection): its own figure, never part of the crystalloid. */
+  irrigation_ml: number | null;
   colloid_ml: number | null;
   red_cells_units: number | null;
   plasma_units: number | null;
@@ -110,6 +112,7 @@ export function totalsAt(items: Intervention[], t: number): Totals {
   return {
     crystalloid_ml: fluid("crystalloid"),
     colloid_ml: fluid("colloid"),
+    irrigation_ml: fluid("irrigation"),
     red_cells_units: blood("red cells"),
     plasma_units: blood("plasma"),
     platelets_units: blood("platelets"),
@@ -140,7 +143,7 @@ export const words = (entry: string) => ENTRY_WORDS[entryKey(entry).replace(/ /g
 const SOURCE_WORDS: Record<InterventionSource, string> = { log: "Anaesthesia log", chart: "Chart", record: "Hospital record", heard: "Heard in the room" };
 export const sourceWord = (source: InterventionSource) => SOURCE_WORDS[source];
 
-const UNIT_WORDS: Record<string, string> = { mcg_kg_min: "mcg/kg/min", mcg_kg_h: "mcg/kg/h", mg_h: "mg/h", ml_h: "mL/h", ml: "mL" };
+const UNIT_WORDS: Record<string, string> = { mcg_kg_min: "mcg/kg/min", mcg_kg_h: "mcg/kg/h", mg_h: "mg/h", ml_h: "mL/h", ml: "mL", mcg_min: "mcg/min", percent: "%" };
 const unitWord = (unit: string) => UNIT_WORDS[unit] ?? unit;
 
 /** The whole line of one item: "Vasopressor, phenylephrine 100 mcg", "Red cells 2 units", "Estimated blood loss 600 mL". */

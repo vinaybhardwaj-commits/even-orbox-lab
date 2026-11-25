@@ -209,7 +209,8 @@ export function SetupTab({ ctx, drafts, setDrafts }: { ctx: RecCtx; drafts: Part
         </div>
         <div className="flex flex-wrap gap-1">
           <Btn touch={touch} onClick={() => put(card, { items: TRAY_PRESETS.general })}>General presets</Btn>
-          <Btn touch={touch} onClick={() => put(card, { items: TRAY_PRESETS.regional })}>Spinal, block or sedation presets</Btn>
+          <Btn touch={touch} onClick={() => put(card, { items: TRAY_PRESETS.spinal })}>Spinal presets</Btn>
+          <Btn touch={touch} onClick={() => put(card, { items: TRAY_PRESETS.block })}>Block or local presets</Btn>
           <Btn touch={touch} id="tray-add" onClick={() => put(card, { items: [...items, { name: "", dose: 1, unit: "mg", entry: "other" }] })}>+ Drug</Btn>
           {techniques.length > 0 && <span className="self-center text-[11px] text-zinc-500">Technique: {techniques.join(", ")}</span>}
         </div>
