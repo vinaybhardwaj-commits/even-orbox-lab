@@ -6,7 +6,7 @@ import { recordOfMeta } from "./record-v2";
 import { pacOf } from "./pac";
 import { cleanRows } from "./vitals";
 import { alarmCounts, hasVentilator, maxOf, minOf, modeRuns } from "./vent";
-import { afterLine, eblWords, headerAsa, medianWords, recordDrain, recordEbl, riskAnswer, riskFor, SOURCE_NAME, type RiskContext } from "./risk";
+import { afterLine, eblRangeStatement, eblRangeWords, eblWords, headerAsa, medianWords, recordDrain, recordEbl, riskAnswer, riskFor, SOURCE_NAME, type RiskContext } from "./risk";
 import { wandererFor } from "./wanderer";
 
 /** Shown in the Case history chat when a pack carries no quick_questions of its own. */
@@ -627,7 +627,10 @@ function nightInputAnswer(pack: CasePack, q: string): Found | null {
   if (BLOOD_Q.test(q) && !redCells) {
     const fromPack = bloodDrainAnswer(pack, q);
     if (fromPack) return fromPack;
-    const ebl = riskFor(pack, riskContext).inputs.ebl;
+    const inputs = riskFor(pack, riskContext).inputs;
+    const ebl = inputs.ebl;
+    // Two or more different figures from the four sources: the range and the sources behind it.
+    if (eblRangeStatement(inputs)) return { answer: `${eblRangeWords(inputs)}.`, ids: [] };
     return ebl ? { answer: `${eblWords(ebl.ml)}${SOURCE_NAME[ebl.source] ? ` (${SOURCE_NAME[ebl.source]})` : ""}.`, ids: [] } : miss;
   }
   const keys: string[] = [];

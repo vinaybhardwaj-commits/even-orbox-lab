@@ -1,6 +1,7 @@
 import type { CasePack, CaseRecord, NoteSeedSource } from "./case-types";
 import { patientWindowMs, roomClock } from "./milestones";
 import { cleanRows } from "./vitals";
+import { bloodLossOf, bloodRangeOf, rangeWords, detailLines, type BloodEntry, type BloodRange } from "./blood-loss";
 
 // Post-operative risk from the pack. Every number is computed here by rule; no model is called. Formulas and citations: docs/RISK-SCORES.md.
 
@@ -280,6 +281,9 @@ export type RiskInputs = {
   ebl: { ml: number; text: string; source: RiskSource } | null;
   /** The surgeon's words on blood loss when the line holds no figure ("Blood loss minimal."), with their origin. Shown on the screens; the score uses `ebl`, the next source with a figure. */
   eblSaid?: { text: string; source: RiskSource } | null;
+  /** The four sources of blood loss, kept apart (surgeon, anaesthetist, heard, case notes), and the range of their figures. The scores are worked out at both ends. */
+  eblEntries?: BloodEntry[];
+  eblRange?: BloodRange | null;
   map: Reading | null;
   hr: Reading | null;
   /** Time on the table, minutes (patient window). */
@@ -300,7 +304,12 @@ export type Risk = {
   msas: number | null;
   durationPoints: number | null;
   band: Band | null;
+  /** The scores at the low and at the high end of the blood-loss range, when the range holds two different figures. Null otherwise (the fields above are then the whole answer). */
+  ends: { low: EndScores; high: EndScores; lowMl: number; highMl: number } | null;
 };
+
+/** The scores of one blood-loss figure. */
+export type EndScores = { sas: SasParts & { eblText: string }; sasa: number | null; msas: number | null; band: Band };
 
 const median = (values: number[]) => {
   const sorted = [...values].sort((a, b) => a - b);
@@ -437,9 +446,18 @@ export function resolveInputs(pack: CasePack, context: RiskContext = {}): RiskIn
   const asaRecord = held(pack.meta.asa) ? parseAsa(pack.meta.asa) : null;
   const asaFill = parseAsa(pack.meta.fill?.asa ?? null);
   const asaFromRecord = recordAsa(pack);
+  const eblEntries = bloodLossOf(pack, context);
+  const eblRange = bloodRangeOf(eblEntries);
+  // A figure the four sources hold that the single pick missed (the anaesthesia record's running total) stands in for a missing or fill figure.
+  if (eblRange && (ebl === null || ebl.source === "fill" || !eblRange.entries.some((entry) => entry.ml === ebl!.ml))) {
+    const first = eblRange.entries[0];
+    ebl = { ml: first.ml as number, text: eblWords(first.ml as number), source: first.source === "anaesthetist" ? "anaesthesia" : first.source === "heard" ? "heard" : first.source === "notes" ? "pac" : "ot_note" };
+  }
   return {
     ebl,
     ...(eblSaid ? { eblSaid } : {}),
+    eblEntries,
+    eblRange,
     map,
     hr: hrLow ? { ...hrLow } : null,
     minutes: window === null ? null : Math.round(window / 60000),
@@ -452,6 +470,15 @@ export function riskFor(pack: CasePack, context: RiskContext = {}): Risk {
   const inputs = resolveInputs(pack, context);
   const child = childAge(pack);
   const parts = child === null && inputs.ebl && inputs.map && inputs.hr ? { ...sas(inputs.ebl.ml, inputs.map.value, inputs.hr.value), eblText: inputs.ebl.text } : null;
+  // The range of blood loss (V's ruling, 25 Nov): each score is worked out at the low and at the high figure; the other inputs are unchanged.
+  const range = inputs.eblRange;
+  const at = (ml: number): EndScores | null => {
+    if (child !== null || !inputs.map || !inputs.hr) return null;
+    const own = sas(ml, inputs.map.value, inputs.hr.value);
+    return { sas: { ...own, eblText: eblWords(ml) }, sasa: sasa(own.total, inputs.asa?.value ?? null), msas: inputs.minutes !== null ? msas(own.total, inputs.minutes) : null, band: band(own.total) };
+  };
+  const low = range && range.low !== range.high ? at(range.low) : null;
+  const high = range && range.low !== range.high ? at(range.high) : null;
   return {
     inputs,
     childAge: child,
@@ -462,8 +489,27 @@ export function riskFor(pack: CasePack, context: RiskContext = {}): Risk {
     msas: parts && inputs.minutes !== null ? msas(parts.total, inputs.minutes) : null,
     durationPoints: child === null && inputs.minutes !== null ? durationPoints(inputs.minutes) : null,
     band: parts ? band(parts.total) : null,
+    ends: range && low && high ? { low, high, lowMl: range.low, highMl: range.high } : null,
   };
 }
+
+/** The range as the Handover and Case history say it ("150–400 mL"): only when the four sources hold two different figures, else null (the single figure reads as it did). */
+export function eblRangeStatement(inputs: Pick<RiskInputs, "eblRange">): string | null {
+  return inputs.eblRange && inputs.eblRange.low !== inputs.eblRange.high ? rangeWords(inputs.eblRange.low, inputs.eblRange.high) : null;
+}
+
+/** Two figures of a range, low-risk end first: "5–4", or one value when both ends agree. `lowEnd` is the figure at the low blood loss, `highEnd` the figure at the high blood loss. */
+export const pairWords = (lowEnd: string | number, highEnd: string | number): string => (String(lowEnd) === String(highEnd) ? String(lowEnd) : `${lowEnd}–${highEnd}`);
+
+/** The blood-loss input of the scores in words: the range and the sources behind it ("150–400 mL (Surgeon 400 mL, Heard in the room 150 mL)"). Null with no range. */
+export function eblRangeWords(inputs: Pick<RiskInputs, "eblRange">): string | null {
+  const range = inputs.eblRange;
+  if (!range) return null;
+  const named = range.entries.map((entry) => `${entry.source === "surgeon" ? "Surgeon" : entry.source === "anaesthetist" ? "Anaesthetist" : entry.source === "heard" ? "Heard in the room" : "Case notes"} ${eblWords(entry.ml as number)}`);
+  return `${rangeWords(range.low, range.high)}${range.low !== range.high ? ` (${named.join(", ")})` : ""}`;
+}
+
+export { detailLines };
 
 // ---- Words -------------------------------------------------------------------------------------------------------
 
@@ -479,6 +525,15 @@ export function bandWords(value: Band): string {
   return value.complication ? `Surgical Apgar Score ${value.range}: major complication or death within 30 days ${value.complication.percent} %` : "";
 }
 
+/** The band line of a risk: one line, or the line of each end of the blood-loss range when the two bands differ. */
+export function bandAnswer(risk: Risk): string {
+  if (!risk.band) return "";
+  if (!risk.ends) return bandWords(risk.band);
+  const low = bandWords(risk.ends.low.band);
+  const high = bandWords(risk.ends.high.band);
+  return low === high ? low : [low && `${low} at ${eblWords(risk.ends.lowMl)}`, high && `${high} at ${eblWords(risk.ends.highMl)}`].filter(Boolean).join("; ");
+}
+
 /** Under 16: the inputs the pack holds, in words, and the line that says no adult score is applied. */
 export function childWords(pack: Pick<CasePack, "manifest">, risk: Risk): string {
   const { inputs } = risk;
@@ -486,7 +541,8 @@ export function childWords(pack: Pick<CasePack, "manifest">, risk: Risk): string
   if (inputs.map) held.push(`lowest MAP (5-minute median) ${medianWords(inputs.map.value)} mmHg at ${at(pack, inputs.map.t)}`);
   if (inputs.hr) held.push(`lowest heart rate (5-minute median) ${medianWords(inputs.hr.value)} per minute at ${at(pack, inputs.hr.t)}`);
   if (inputs.minutes !== null) held.push(`${inputs.minutes} minutes on the table`);
-  if (inputs.ebl) held.push(`blood loss ${eblWords(inputs.ebl.ml)}${SOURCE_NAME[inputs.ebl.source] ? ` (${SOURCE_NAME[inputs.ebl.source]})` : ""}`);
+  if (inputs.eblRange && inputs.eblRange.low !== inputs.eblRange.high) held.push(`blood loss ${eblRangeWords(inputs)}`);
+  else if (inputs.ebl) held.push(`blood loss ${eblWords(inputs.ebl.ml)}${SOURCE_NAME[inputs.ebl.source] ? ` (${SOURCE_NAME[inputs.ebl.source]})` : ""}`);
   const line = `Patient aged ${risk.childAge}. Adult scores not applied.`;
   return held.length ? `${line} ${held[0][0].toUpperCase()}${held[0].slice(1)}${held.length > 1 ? `, ${held.slice(1).join(", ")}` : ""}.` : line;
 }
@@ -498,10 +554,13 @@ export function riskAnswer(pack: CasePack, risk: Risk, kind: "all" | "reoperatio
   if (!risk.sas) return planned.length || between ? [...planned, between].filter(Boolean).join(" ") : null;
   const { inputs } = risk;
   const source = inputs.ebl && SOURCE_NAME[inputs.ebl.source] ? ` (${SOURCE_NAME[inputs.ebl.source]})` : "";
-  const sasText = `Surgical Apgar Score ${risk.sas.total} of 10: blood loss ${eblWords(inputs.ebl!.ml)}${source} ${risk.sas.ebl}, lowest MAP (5-minute median) ${medianWords(inputs.map!.value)} mmHg at ${at(pack, inputs.map!.t)} ${risk.sas.map}, lowest heart rate (5-minute median) ${medianWords(inputs.hr!.value)} per minute at ${at(pack, inputs.hr!.t)} ${risk.sas.hr}.`;
-  const sasaText = risk.sasa !== null ? `Surgical Apgar Score with ASA ${risk.sasa} of 20 (ASA ${inputs.asa!.value}).` : "Surgical Apgar Score with ASA: not in the record.";
-  const timeText = risk.msas !== null ? `Surgical Apgar Score, time-adjusted, ${risk.msas} of 10 over ${inputs.minutes} minutes on the table.` : "Surgical Apgar Score, time-adjusted: not in the record.";
+  const ends = risk.ends;
+  const lossWords = ends ? eblRangeWords(inputs) : `${eblWords(inputs.ebl!.ml)}${source}`;
+  const lossPoints = ends ? pairWords(ends.low.sas.ebl, ends.high.sas.ebl) : String(risk.sas.ebl);
+  const sasText = `Surgical Apgar Score ${ends ? pairWords(ends.low.sas.total, ends.high.sas.total) : risk.sas.total} of 10: blood loss ${lossWords} ${lossPoints}, lowest MAP (5-minute median) ${medianWords(inputs.map!.value)} mmHg at ${at(pack, inputs.map!.t)} ${risk.sas.map}, lowest heart rate (5-minute median) ${medianWords(inputs.hr!.value)} per minute at ${at(pack, inputs.hr!.t)} ${risk.sas.hr}.`;
+  const sasaText = risk.sasa !== null ? `Surgical Apgar Score with ASA ${ends && ends.low.sasa !== null && ends.high.sasa !== null ? pairWords(ends.low.sasa, ends.high.sasa) : risk.sasa} of 20 (ASA ${inputs.asa!.value}).` : "Surgical Apgar Score with ASA: not in the record.";
+  const timeText = risk.msas !== null ? `Surgical Apgar Score, time-adjusted, ${ends && ends.low.msas !== null && ends.high.msas !== null ? pairWords(ends.low.msas, ends.high.msas) : risk.msas} of 10 over ${inputs.minutes} minutes on the table.` : "Surgical Apgar Score, time-adjusted: not in the record.";
   if (kind === "reoperation") return `${timeText} Reoperation: AUC 0.68 for this score in one 308-patient study (Yakar 2023).`;
   if (kind === "icu" && planned.length) return [...planned, between, sasText, sasaText].filter(Boolean).join(" ");
-  return [...planned, between, sasText, sasaText, timeText, bandWords(risk.band!) ? `${bandWords(risk.band!)}.` : ""].filter(Boolean).join(" ");
+  return [...planned, between, sasText, sasaText, timeText, bandAnswer(risk) ? `${bandAnswer(risk)}.` : ""].filter(Boolean).join(" ");
 }

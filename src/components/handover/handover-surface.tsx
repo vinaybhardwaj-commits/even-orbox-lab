@@ -67,7 +67,10 @@ export function HandoverSurface(props: SurfaceProps) {
   const recordOn = chosen ?? fromAddress;
   const pack = useMemo(() => {
     const items = joinEntries(base.interventions, api.record, base.manifest.clock.t0);
-    return items === base.interventions ? base : { ...base, interventions: items };
+    // The close-out total of blood loss is the anaesthetist's own figure: one of the four sources of the range, never written over another.
+    const total = api.record.closeout.totals?.loss;
+    const anaesthesiaRecord = total && typeof total.value === "number" ? { lossMl: total.value, at: total.confirmed_at } : null;
+    return items === base.interventions && !anaesthesiaRecord ? base : { ...base, interventions: items, ...(anaesthesiaRecord ? { anaesthesiaRecord } : {}) };
   }, [base, api.record]);
   return <HandoverInner {...props} pack={pack} basePack={base} api={api} recordOn={recordOn} onRecord={setRecordOn} wide={useWide()} />;
 }
@@ -240,7 +243,7 @@ function HandoverInner({ pack, basePack, api, recordOn, onRecord, wide, now, onS
   const givenThin = givenCount <= 1 && given.last.length === 0;
   const showGiven = (holdsGiven(pack) || givenCount > 0) && !givenThin && givenCount > 0;
   const notes = [
-    givenThin && givenCount === 1 ? (given.lines.length ? `Lines in place ${given.lines.join(", ")}` : given.position ? `Position ${given.position}` : given.rows.length ? `${given.rows[0].label} ${given.rows[0].value}${given.rows[0].source ? ` (${given.rows[0].source})` : ""}` : "") : "",
+    givenThin && givenCount === 1 ? (given.lines.length ? `Lines in place ${given.lines.join(", ")}` : given.position ? `Position ${given.position}` : given.rows.length ? `${given.rows[0].label} ${given.rows[0].range ?? given.rows[0].value}${given.rows[0].source ? ` (${given.rows[0].source})` : ""}` : "") : "",
     !showAirway && facts.z2.airway ? `Airway before surgery ${facts.z2.airway}` : "",
   ].filter(Boolean);
   const showFilm = holdsFilm && !after; // after theatre the panel is not drawn
@@ -341,7 +344,7 @@ function HandoverInner({ pack, basePack, api, recordOn, onRecord, wide, now, onS
             <RecordPhonePanel ctx={recCtx} />
             <section data-rec-totals className="border border-zinc-300 bg-white px-2 py-1 text-[12px]">
               <p className="mb-0.5 font-mono text-[9px] font-bold uppercase tracking-[0.12em] text-zinc-500">Running totals</p>
-              {given.rows.length ? given.rows.map((row, i) => <p key={`${row.id}-${i}`} className="flex justify-between gap-2 border-b border-zinc-100 py-0.5"><span className="text-zinc-600">{row.label}</span><span className="text-right font-semibold">{row.value}{row.source ? <span className="font-normal text-zinc-500"> ({row.source})</span> : null}</span></p>) : <p className="text-zinc-500">Nothing given or lost yet.</p>}
+              {given.rows.length ? given.rows.map((row, i) => <p key={`${row.id}-${i}`} className="flex justify-between gap-2 border-b border-zinc-100 py-0.5"><span className="text-zinc-600">{row.label}</span><span className="text-right font-semibold">{row.range ?? row.value}{row.source ? <span className="font-normal text-zinc-500"> ({row.source})</span> : null}</span></p>) : <p className="text-zinc-500">Nothing given or lost yet.</p>}
             </section>
           </div>
         </div>
@@ -508,7 +511,7 @@ function modelFacts(facts: HandoverFacts, given: GivenView, clock: (t: number) =
     },
     circulation_blood_loss_and_given: {
       map_now: after ? undefined : mapNow, lowest_map_5_minute_median: z4?.lowestMap, lowest_heart_rate_5_minute_median: z4?.lowestHr, minutes_map_under_65: z4?.minutesUnder65,
-      blood_loss: row("blood-loss"), red_cells_given: row("blood"), plasma_given: row("plasma"), platelets_given: row("platelets"), crystalloid: row("crystalloid"), colloid: row("colloid"), urine: row("urine"), vasopressor_boluses: row("vasopressor"),
+      blood_loss: given.rows.find((item) => item.id === "blood-loss")?.range ?? row("blood-loss"), red_cells_given: row("blood"), plasma_given: row("plasma"), platelets_given: row("platelets"), crystalloid: row("crystalloid"), colloid: row("colloid"), urine: row("urine"), vasopressor_boluses: row("vasopressor"),
     },
     watch_and_plan: { warning_lines: z7.lines.map((item) => item.line), scores: z7.scores, destination: z8.destination, where_now: z1.where, where_since: z1.whereSince, pending: z8.pending },
   }, clock);

@@ -3,7 +3,7 @@ import { hasVentilator, modeAt, modeRuns, type ModeRun } from "@/lib/vent";
 import { latestVital } from "@/lib/physio";
 import { isMilestoneEcho, roomClock } from "@/lib/milestones";
 import { cleanRows } from "@/lib/vitals";
-import { afterLine, bandWords, eblStatement, eblWords, headerAsa, icuPlanned, medianWords, packAge, riskFor, SOURCE_NAME, type Risk, type RiskContext } from "@/lib/risk";
+import { afterLine, bandAnswer, eblRangeStatement, eblRangeWords, eblStatement, eblWords, headerAsa, icuPlanned, medianWords, packAge, pairWords, riskFor, SOURCE_NAME, type Risk, type RiskContext } from "@/lib/risk";
 import { centralLineStated, givenDrug, rankedBlood, labsSent, statementUnits, wandererFor, type Wanderer } from "@/lib/wanderer";
 import { recordV2, type RecordCourseEntry } from "../record-v2";
 import { pacOf, type Pac } from "../pac";
@@ -35,7 +35,7 @@ export type HandoverFacts = {
     minutesUnder65: number | null;
     lines: string[];
   } | null;
-  z5: { drugs: { text: string; t: number | null }[]; fluids: string[]; blood: string | null; bloodLoss: string | null; urine: string | null; labs: { t: number | null } | null };
+  z5: { drugs: { text: string; t: number | null }[]; fluids: string[]; blood: string | null; bloodLoss: string | null; /** The range of the four sources ("150–400 mL"), only when they hold two different figures. `bloodLoss` stays the single figure the Surgeon note reads. */ bloodRange: string | null; urine: string | null; labs: { t: number | null } | null };
   z6: { t: number; text: string }[];
   z7: { ended: boolean; parts: { label: string; value: string; t?: number }[]; scores: Z7Scores | null; lines: { id: string; line: string; basis: string }[] };
   z8: { destination: string | null; destinationLabel: string; pending: string[]; /** Every post-operative order set of the record, newest first, each under the time it was written. */ orders: { at: number | null; written: string | null; source: string; lines: string[] }[] };
@@ -339,6 +339,7 @@ export function handoverFacts(pack: CasePack, now: number, context: FactsContext
     fluids: extras?.fluids?.filter((item) => item.t <= now).map((item) => `${item.text}`) ?? [],
     blood: bloodUnits !== null ? `${bloodUnits} ${bloodUnits === 1 ? "unit" : "units"}` : null,
     bloodLoss: eblStatement(inputs),
+    bloodRange: eblRangeStatement(inputs),
     urine: extras?.urine_ml != null ? `${extras.urine_ml} mL` : null,
     labs: labs ? { t: labs.t } : null,
   };
@@ -354,7 +355,8 @@ export function handoverFacts(pack: CasePack, now: number, context: FactsContext
   const parts: HandoverFacts["z7"]["parts"] = [];
   if (inputs.map) parts.push({ label: LOWEST_MAP, value: `${medianWords(inputs.map.value)} mmHg`, t: inputs.map.t });
   if (inputs.hr) parts.push({ label: LOWEST_HR, value: `${medianWords(inputs.hr.value)} per minute`, t: inputs.hr.t });
-  if (inputs.ebl) parts.push({ label: "Blood loss", value: `${eblWords(inputs.ebl.ml)}${inputs.eblSaid ? ` (${SOURCE_NAME[inputs.ebl.source] || "the case record"})` : ""}` });
+  if (eblRangeStatement(inputs)) parts.push({ label: "Blood loss", value: eblRangeStatement(inputs) as string });
+  else if (inputs.ebl) parts.push({ label: "Blood loss", value: `${eblWords(inputs.ebl.ml)}${inputs.eblSaid ? ` (${SOURCE_NAME[inputs.ebl.source] || "the case record"})` : ""}` });
   if (minutes !== null) parts.push({ label: "Minutes on the table", value: `${minutes} min` });
   let scores: Z7Scores | null = null;
   if (moment.ended) {
@@ -362,16 +364,17 @@ export function handoverFacts(pack: CasePack, now: number, context: FactsContext
     const risk: Risk = riskFor(pack, fullContext);
     const icu: Wanderer | null = wandererFor(pack, fullContext);
     scores = {
-      sas: risk.sas ? `${risk.sas.total} / 10` : null,
-      sasa: risk.sasa !== null ? `${risk.sasa} / 20` : null,
-      msas: risk.msas !== null ? `${risk.msas} / 10` : null,
-      band: risk.band ? bandWords(risk.band) : null,
+      // Blood loss as a range: each score at the low and the high figure, the low-risk end first; one value when both ends agree.
+      sas: risk.sas ? `${risk.ends ? pairWords(risk.ends.low.sas.total, risk.ends.high.sas.total) : risk.sas.total} / 10` : null,
+      sasa: risk.sasa !== null ? `${risk.ends && risk.ends.low.sasa !== null && risk.ends.high.sasa !== null ? pairWords(risk.ends.low.sasa, risk.ends.high.sasa) : risk.sasa} / 20` : null,
+      msas: risk.msas !== null ? `${risk.ends && risk.ends.low.msas !== null && risk.ends.high.msas !== null ? pairWords(risk.ends.low.msas, risk.ends.high.msas) : risk.msas} / 10` : null,
+      band: risk.band ? bandAnswer(risk) : null,
       icu: icu ? icu.percent : null,
       planned: risk.icuPlanned && risk.childAge === null,
       // The record's own transfers say where the patient is (Z1 and Z8); the flat key states only the first move.
       after: courseOf(pack).some((entry) => entry.kind === "transfer") ? null : movedLine(pack, now),
       aged: risk.childAge !== null ? `Patient aged ${risk.childAge}. Adult scores not applied.` : null,
-      eblUsed: risk.sas && risk.inputs.eblSaid && risk.inputs.ebl ? `Blood loss for the score: ${eblWords(risk.inputs.ebl.ml)} (${SOURCE_NAME[risk.inputs.ebl.source] || "the case record"})` : null,
+      eblUsed: risk.sas && risk.ends ? `Blood loss for the scores: ${eblRangeWords(risk.inputs)}` : risk.sas && risk.inputs.eblSaid && risk.inputs.ebl ? `Blood loss for the score: ${eblWords(risk.inputs.ebl.ml)} (${SOURCE_NAME[risk.inputs.ebl.source] || "the case record"})` : null,
     };
   }
   const lines = firedTriggers(pack, now, { saved: moment.ended ? context.saved : null, cvp: context.cvp }, context.draft === true);

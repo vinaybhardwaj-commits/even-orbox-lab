@@ -70,7 +70,7 @@ export function ruleSummary(facts: HandoverFacts, clock: (t: number) => string, 
   } else if (z2.airway) out.push(fit([`Airway before surgery ${plain(z2.airway)}`]));
 
   // 3. Circulation, blood loss and what was given.
-  const loss = row("blood-loss");
+  const loss = given?.rows.find((item) => item.id === "blood-loss")?.range ?? row("blood-loss");
   const cells = row("blood");
   const circulation = [
     !after && context.mapNow != null ? `MAP ${context.mapNow} now` : "",

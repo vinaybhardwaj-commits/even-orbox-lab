@@ -4,7 +4,8 @@ import { entryKey, lineOf, sourceWord, totalsAt, words } from "./interventions";
 import { packAsOf } from "./asof";
 import type { GivenMark } from "./timeline";
 import { inputsAt, momentOf, riskContextAt } from "./asof";
-import { eblStatement, SOURCE_NAME, type SavedNote } from "@/lib/risk";
+import { stampOf } from "./facts";
+import { detailLines, eblStatement, SOURCE_NAME, type SavedNote } from "@/lib/risk";
 import { rankedBlood, statementUnits } from "@/lib/wanderer";
 import { roomClock } from "@/lib/milestones";
 import { isLogged } from "@/lib/anaes-record/model";
@@ -12,7 +13,7 @@ import { isLogged } from "@/lib/anaes-record/model";
 /** What the column "Given and lost so far" shows at the cursor, and what the summary says of it. One source for both. */
 export type GivenView = {
   /** `source`: where the row's figure comes from, said beside it (the Blood loss row). */
-  rows: { id: string; label: string; value: string; source?: string }[];
+  rows: { id: string; label: string; value: string; source?: string; /** The four sources of blood loss, one line each (the Blood loss row only). */ details?: string[]; /** The range of the four sources, shown in place of `value` (which stays the single figure other readers take). */ range?: string }[];
   /** The last three items, newest last, each with its whole line and its source. */
   last: { id: string; t: number; line: string; source: string }[];
   /** Lines in place (arterial, central, venous) and the position. Null parts are left out. */
@@ -40,19 +41,26 @@ export function givenAt(pack: CasePack, facts: HandoverFacts, now: number, conte
   add("blood-loss", "Blood loss", facts.z5.bloodLoss);
   // The row names where its figure comes from, as the other rows of the Handover do: `inputs.ebl.source` of the same inputs the figure came from (Surgeon note, Surgeon draft not signed, Hospital OT note, Anaesthesia note, Heard in the room).
   const bloodRow = rows.find((row) => row.id === "blood-loss");
-  if (bloodRow && !/\([^)]+\)\s*$/.test(bloodRow.value)) {
-    const own = inputsAt(pack, now, known).inputs.ebl;
-    const named = own ? SOURCE_NAME[own.source] : "";
+  const bloodInputs = bloodRow ? inputsAt(pack, now, known).inputs : null;
+  const spread = Boolean(bloodInputs?.eblRange && bloodInputs.eblRange.low !== bloodInputs.eblRange.high);
+  if (bloodRow && bloodInputs && !/\([^)]+\)\s*$/.test(bloodRow.value)) {
+    // A range names no one source beside it: the four sources are in its details.
+    const own = bloodInputs.ebl;
+    const log = bloodInputs.eblEntries?.find((entry) => entry.source === "anaesthetist")?.from;
+    // The anaesthesia record's own figure is named as the record, not as the pack's anaesthesia note.
+    const named = own && !spread ? (own.source === "anaesthesia" && log?.startsWith("Anaesthesia record") ? log : SOURCE_NAME[own.source]) : "";
     if (named) bloodRow.source = named;
   }
+  if (bloodRow && spread && facts.z5.bloodRange) bloodRow.range = facts.z5.bloodRange;
+  if (bloodRow && spread && bloodInputs?.eblEntries) bloodRow.details = detailLines(bloodInputs.eblEntries, (ms) => stampOf(pack, ms - Date.parse(pack.manifest.clock.t0)));
   // A figure of the anaesthesia log (cumulative blood loss, red cells) never replaces the figure of the record, the chart or the room: with none, the log figure is the row;
   // with another figure beside it, it stands in a row of its own that names its source.
   const logged = items.filter(isLogged);
   const loggedLoss = [...logged].reverse().find((item) => item.group === "loss" && entryKey(item.entry) === "estimated blood loss" && item.volume_ml !== undefined)?.volume_ml;
   if (loggedLoss !== undefined) {
     const mine = `${loggedLoss} mL`;
+    // The anaesthetist's running total is one of the four sources of the range: it stands in the Blood loss row and its details, not in a row of its own.
     if (!bloodRow) rows.push({ id: "blood-loss", label: "Blood loss", value: mine, source: sourceWord("log") });
-    else if (bloodRow.value !== mine) rows.push({ id: "blood-loss-log", label: "Blood loss, anaesthesia log", value: mine });
   }
   add("blood", "Red cells given", facts.z5.blood);
   const loggedCells = logged.filter((item) => item.group === "blood" && entryKey(item.entry) === "red cells" && item.units !== undefined).reduce((sum, item) => sum + (item.units as number), 0);

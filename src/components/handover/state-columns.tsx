@@ -182,6 +182,17 @@ export function AirwayColumn({ facts, maxH = 322, compact = false, recordLine = 
   );
 }
 
+/** The four sources of blood loss, one line each, opened by a control under the range. */
+function BloodDetails({ lines }: { lines: string[] }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <div data-blood-details>
+      <button type="button" data-blood-toggle aria-expanded={open} onClick={() => setOpen((value) => !value)} className="text-[10px] text-zinc-400 underline hover:text-zinc-200">{open ? "Hide the four sources" : "The four sources"}</button>
+      {open && <ul data-blood-sources className="mt-0.5 space-y-px text-[10px] leading-snug text-zinc-300">{lines.map((line) => <li key={line} className="break-words">{line}</li>)}</ul>}
+    </div>
+  );
+}
+
 /** Column C: what was given and lost up to the cursor, in totals; then the last three items, each with its source. */
 export function GivenColumn({ given, clock, maxH = 322 }: { given: GivenView; clock: (t: number) => string; maxH?: number }) {
   const held = given.rows.length > 0 || given.last.length > 0 || given.lines.length > 0 || given.position !== null || given.labs !== null;
@@ -190,7 +201,10 @@ export function GivenColumn({ given, clock, maxH = 322 }: { given: GivenView; cl
       <Head>Given and lost so far</Head>
       <div className="min-h-0 flex-1 overflow-y-auto overflow-x-hidden pr-1 text-[11px] leading-snug" data-scroll>
         {given.rows.map((row, i) => (
-          <p key={`${row.id}-${i}`} data-row={row.id} className="flex items-baseline justify-between gap-2 border-b border-zinc-800/70 py-0.5"><span className="text-zinc-400">{row.label}</span><span className="text-right"><span className="font-mono text-[13px] font-bold text-zinc-50">{row.value}</span>{row.source ? <span data-row-source className="ml-1 text-[10px] font-normal text-zinc-400">({row.source})</span> : null}</span></p>
+          <div key={`${row.id}-${i}`} data-row={row.id} className="border-b border-zinc-800/70 py-0.5">
+            <p className="flex items-baseline justify-between gap-2"><span className="text-zinc-400">{row.label}</span><span className="text-right"><span className="font-mono text-[13px] font-bold text-zinc-50" {...(row.range ? { "data-blood-range": "" } : {})}>{row.range ?? row.value}</span>{row.source ? <span data-row-source className="ml-1 text-[10px] font-normal text-zinc-400">({row.source})</span> : null}</span></p>
+            {row.details && <BloodDetails lines={row.details} />}
+          </div>
         ))}
         {given.lines.length > 0 && <p data-row="lines" className="flex items-baseline justify-between gap-2 border-b border-zinc-800/70 py-0.5"><span className="text-zinc-400">Lines in place</span><span className="text-right font-semibold text-zinc-100">{given.lines.join(", ")}</span></p>}
         {given.position && <p data-row="position" className="flex items-baseline justify-between gap-2 border-b border-zinc-800/70 py-0.5"><span className="text-zinc-400">Position</span><span className="font-semibold text-zinc-100">{given.position}</span></p>}

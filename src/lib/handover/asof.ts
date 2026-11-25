@@ -53,6 +53,8 @@ export function packAsOf(pack: CasePack, now: number): CasePack {
   return {
     ...pack,
     meta: { ...pack.meta, ebl: null, drain: null, anaesthesia: null, fill, record },
+    // The close-out total is written after the case: it is not known before it ends.
+    anaesthesiaRecord: null,
     physio: pack.physio.filter((row) => row.t <= now),
     transcript: pack.transcript ? pack.transcript.filter((line) => line.t_rel_ms <= now) : pack.transcript,
     // A seed line from the OT note is written after surgery: it never reaches a view before the case ends.

@@ -379,6 +379,8 @@ export type CasePack = {
   noteSeed: NoteSeed | null;
   /** derived/interventions.json (what was given and lost, sorted by time). Absent or empty when the pack has no file. */
   interventions?: Intervention[];
+  /** What the anaesthesia record of the Handover holds that the risk readers need: the close-out total of blood loss (mL) and when it was confirmed. Set by the page; not in any pack file. */
+  anaesthesiaRecord?: { lossMl: number | null; at: string | null } | null;
   /** The pack holds tracks/waves/index.json. A screen that reads the waves asks only when this is true (a missing index is a 404 in the console). */
   hasWaves?: boolean;
   familySummary: string;

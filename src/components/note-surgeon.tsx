@@ -4,6 +4,8 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { Keyboard, Mic } from "lucide-react";
 import type { CasePack } from "@/lib/case-types";
 import { resolveSurgeonSheet } from "@/lib/note-agent/surgeon";
+import { inputsAt, momentOf } from "@/lib/handover/asof";
+import { eblRangeStatement, eblRangeWords } from "@/lib/risk";
 import NoteAgent, { type FormSwitch, type SurgeonMode } from "@/components/note-agent";
 
 export type SurgeonNoteProps = {
@@ -30,6 +32,11 @@ export function SurgeonNote({ pack, mode = "voice", onModeChange, overlay, onSig
   const [form, setForm] = useState(false);
   const [carried, setCarried] = useState<FormSwitch | null>(null);
   const caseId = pack.manifest.case_id;
+  // A reference line, never part of the note: blood loss as the four sources give it, when they hold two different figures.
+  const reference = useMemo(() => {
+    const { inputs } = inputsAt(pack, momentOf(pack, 0).left, { saved: null });
+    return eblRangeStatement(inputs) ? eblRangeWords(inputs) : null;
+  }, [pack]);
   useEffect(() => {
     let live = true;
     // A case with no note sheet shows nothing, so there is nothing to ask the server.
@@ -66,6 +73,7 @@ export function SurgeonNote({ pack, mode = "voice", onModeChange, overlay, onSig
   return (
     <div data-surgeon-note data-mode={form ? "form" : current}>
       <NoteAgent pack={pack} onSigned={onSigned} onSeek={onSeek} onForm={toForm} form={form} carried={carried} modeSwitch={modeSwitch} surgeon={{ mode: current, ...(overlay ? { overlay: true } : {}) }} />
+      {reference && <p data-blood-reference className="mt-2 px-1 text-[11px] text-zinc-600">Reference, not in the note: blood loss across the four sources {reference}.</p>}
     </div>
   );
 }
