@@ -1,5 +1,15 @@
 // The navigation of the OR Box Knob, as pure code with no I/O. The firmware follows this file rule for rule; golden.json (written by nav.test.mjs) holds the sequences it is checked against.
 // initial(menu) -> State; step(state, input, now_ms) -> { state, effect? }; screen(state) -> what the round screen draws.
+//
+// FIRMWARE RULES for the host (the gateway link) around this file:
+//  1. Fetch the menu again after every store ack and every undo ack, and every 30 s while the device is idle (not "loading"). Feed it in as { type: "menu" }.
+//     A menu for the same case replaces state.menu and changes nothing else: the mode, the Result and its undo window (until_ms, arm) stay, and a cursor on Home,
+//     in a list or on a Confirm stays on the same item id when that item is still there (else it is clamped, or the screen falls back to Home). A menu for another
+//     case, or one that arrives while "loading", is a case switch: Home 0. The totals and the tourniquet word are read at request time, which is why the menu is fetched again.
+//  2. Every input but a tick on a Result that has passed its 10 s (now_ms >= until_ms) only leaves the Result: the undo window is checked at the moment of the input,
+//     never only on a tick, so a coarse tick cannot undo late.
+//  3. Answer an undo with { type: "undo_ack", seq, ok, error? }. A refusal (for example a signed record) puts the entry back in Last and shows a red "Not undone" Result
+//     with the server's plain line; the entry stands.
 
 import type { AdjustNode, CaseItem, EntryNode, KnobBody, ListNode, Menu, Node } from "./types";
 
@@ -20,6 +30,7 @@ export type Input =
   | { type: "tick" }
   // Host events (not the person's hands): the transport's answer for an entry, a new menu, a new list of cases.
   | { type: "ack"; seq: number; ok: boolean; ids?: string[]; error?: string }
+  | { type: "undo_ack"; seq: number; ok: boolean; error?: string }
   | { type: "menu"; menu: Menu }
   | { type: "cases"; cases: CaseItem[] };
 
@@ -35,7 +46,7 @@ export type Mode =
   | { kind: "list"; path: string[]; i: number }
   | { kind: "confirm"; path: string[]; id: string; option: number; offsetMin: number }
   | { kind: "offset"; pending: Pending; i: number; back: Mode }
-  | { kind: "result"; result: "saved" | "queued" | "refused"; line: string; clock: string; ids?: string[]; entrySeq: number; until_ms: number; /** The Undo button was tapped once: a second tap before this time undoes. */ arm?: number | null }
+  | { kind: "result"; result: "saved" | "queued" | "refused"; line: string; clock: string; ids?: string[]; entrySeq: number; until_ms: number; /** The refusal of an undo (red ring, "Not undone"). */ undo?: true; /** The Undo button was tapped once: a second tap before this time undoes. */ arm?: number | null }
   | { kind: "last"; i: number }
   | { kind: "cancel"; seq: number }
   | { kind: "case"; i: number; confirm: number | null }
@@ -142,6 +153,45 @@ function ack(state: State, input: Extract<Input, { type: "ack" }>): Out {
   return to({ ...state, done }, mode);
 }
 
+/** The server refused an undo: the entry stands again (it is back in Last) and the person sees the server's plain line on a red Result. */
+function undoAck(state: State, input: Extract<Input, { type: "undo_ack" }>, now: number): Out {
+  if (input.ok) return out(state);
+  const done = state.done.map((d) => (d.seq === input.seq ? { ...d, undone: false } : d));
+  return to({ ...state, done }, { kind: "result", result: "refused", line: input.error ?? "The entry was not undone.", clock: "", entrySeq: input.seq, until_ms: now + RESULT_MS, undo: true });
+}
+
+const keyOf = (node: Node): string => (node.kind === "last" || node.kind === "case" ? node.kind : node.id);
+/** A new menu (firmware rule 1): replaces the menu, keeps the mode and the cursor's item. */
+function refresh(state: State, menu: Menu): Out {
+  const old = state.menu;
+  const next: State = { ...state, menu };
+  const m = state.mode;
+  if (m.kind === "loading" || menu.caseId !== old.caseId) return home(next);
+  if (m.kind === "home") {
+    const key = old.home[m.i] ? keyOf(old.home[m.i]) : null;
+    const at = key === null ? -1 : menu.home.findIndex((n) => keyOf(n) === key);
+    return home(next, at >= 0 ? at : Math.max(0, Math.min(m.i, menu.home.length - 1)));
+  }
+  if (m.kind === "list") {
+    const before = listAt(old, m.path), after = listAt(menu, m.path);
+    if (!after.length && before.length) return home(next);
+    const key = m.i > 0 && before[m.i - 1] ? keyOf(before[m.i - 1]) : null;
+    const at = key === null ? -1 : after.findIndex((n) => keyOf(n) === key);
+    return to(next, { ...m, i: m.i === 0 ? 0 : at >= 0 ? at + 1 : Math.max(0, Math.min(m.i, after.length)) });
+  }
+  if (m.kind === "confirm") {
+    const was = confirmNode(old, m.path, m.id), node = confirmNode(menu, m.path, m.id);
+    if (!node) return home(next);
+    if (node.kind !== "adjust") return to(next, m);
+    // The same value stays chosen when the list moved (a loss total starts from the new last total).
+    const value = was?.kind === "adjust" ? was.options[m.option] : node.options[m.option];
+    let best = 0;
+    node.options.forEach((v, k) => { if (Math.abs(v - value) < Math.abs(node.options[best] - value)) best = k; });
+    return to(next, { ...m, option: best });
+  }
+  return to(next, m);
+}
+
 const undoSeq = (state: State, seq: number): Out => to({ ...state, done: state.done.map((d) => (d.seq === seq ? { ...d, undone: true } : d)) }, { kind: "home", i: 0 }, { undo: seq });
 
 /** The node a Confirm shows: an adjust node (amount) or an entry node (tapped). */
@@ -211,9 +261,12 @@ function button(state: State, id: Extract<Input, { type: "button" }>["id"], now:
 export function step(state: State, input: Input, now_ms: number): Out {
   if (input.type === "ack") return ack(state, input);
   if (input.type === "cases") return out({ ...state, cases: input.cases });
-  if (input.type === "menu") return home({ ...state, menu: input.menu });
+  if (input.type === "undo_ack") return undoAck(state, input, now_ms);
+  if (input.type === "menu") return refresh(state, input.menu);
   const m = state.mode;
   if (m.kind === "loading") return out(state);
+  // The undo window is checked now, not only on a tick: after 10 s any input just leaves the Result (a hold does not undo).
+  if (m.kind === "result" && input.type !== "tick" && now_ms >= m.until_ms) return home(state);
   if (input.type === "tick") {
     if (m.kind !== "result") return out(state);
     if (now_ms >= m.until_ms) return home(state);
@@ -329,7 +382,7 @@ export function screen(state: State): Screen {
       return { ...base, title: "Confirm", hint: "press: store · hold: time", value, buttons: [...(node?.kind === "adjust" && isTotal(node) ? STEPS : []), { id: "save", label: "Save" }, { id: "cancel", label: "Cancel entry" }] };
     }
     case "offset": return { ...base, title: "When?", items: windowOf(itemsOf(state) ?? [], m.i), selected: m.i, hint: "press: store · hold: back", value: m.pending.line, buttons: [{ id: "save", label: "Save" }] };
-    case "result": return { ...base, title: m.result === "saved" ? "Saved" : m.result === "queued" ? "Queued" : "Not saved", hint: m.result === "refused" ? "press: leave" : "hold: undo", value: m.result === "refused" ? m.line : `${m.line} at ${m.clock}`, buttons: m.result === "refused" ? [] : [{ id: "undo", label: m.arm ? "Undo — sure?" : "Undo" }], ring: m.result === "saved" ? "green" : m.result === "queued" ? "amber" : "red" };
+    case "result": return { ...base, title: m.undo ? "Not undone" : m.result === "saved" ? "Saved" : m.result === "queued" ? "Queued" : "Not saved", hint: m.result === "refused" ? "press: leave" : "hold: undo", value: m.result === "refused" ? m.line : `${m.line} at ${m.clock}`, buttons: m.result === "refused" ? [] : [{ id: "undo", label: m.arm ? "Undo — sure?" : "Undo" }], ring: m.result === "saved" ? "green" : m.result === "queued" ? "amber" : "red" };
     case "last": { const all = itemsOf(state) ?? []; return { ...base, title: "Last entries", items: all.length ? windowOf(all, m.i) : [{ index: 0, text: "None yet", selected: true }], selected: m.i, hint: "press: choose · hold: leave" }; }
     case "cancel": { const d = state.done.find((x) => x.seq === m.seq); return { ...base, title: "Cancel this entry?", hint: "press: cancel entry", value: d ? `${d.clock} ${d.line}` : "", buttons: [{ id: "cancel", label: "Cancel entry" }, { id: "keep", label: "Keep" }] }; }
     case "case": return { ...base, title: "Case", items: windowOf(itemsOf(state) ?? [], m.i), selected: m.i, hint: m.confirm === null ? "press: choose" : "press again: switch", buttons: m.confirm === null ? [] : [{ id: "switch", label: "Switch" }] };

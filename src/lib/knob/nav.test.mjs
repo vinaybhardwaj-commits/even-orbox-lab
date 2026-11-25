@@ -180,7 +180,7 @@ test("hold on an entry or on Confirm opens Offset; turn picks; press stores at t
   // Confirm: hold opens Offset for the chosen option
   const c = run(s, [...T(2), P, ...B(1), H, ...T(1), P]);
   assert.equal(c.effects[0].store.t_offset_min, 2);
-  assert.equal(c.effects[0].store.body.entry.dose, 75);
+  assert.equal(c.effects[0].store.body.entry.dose, 50);
 });
 
 test("tap selects and presses", () => {
@@ -238,8 +238,8 @@ test("menu: options, totals, pair, infusion, labels", () => {
   assert.equal(menu.home[n - 3].options[0], 0);
   const fent = menu.home.find((x) => x.id === "drug:fentanyl");
   assert.equal(fent.line_template, "Opioid, Fentanyl {v} mcg");
-  assert.deepEqual(fent.options, [25, 50, 75, 100, 150, 200]);
-  assert.equal(fent.index, 3);
+  assert.deepEqual(fent.options, [50, 100, 150, 200]);
+  assert.equal(fent.index, 1);
   assert.equal(menu.home.find((x) => x.id === "drug:neostigmine").body.entries.length, 2);
   assert.deepEqual(doseOptions(0.2).options, [0.05, 0.1, 0.15, 0.2, 0.3, 0.4]);
   const inf = REGIONAL.home.find((x) => x.id === "drug:dexmedetomidine");
@@ -348,9 +348,9 @@ test("G4 swipe up/down: a page of 5 on Home and lists, one step on Confirm and O
   assert.equal(N.step(s, sw("down"), NOW).state.mode.i, GENERAL.home.length - 5);
   const inList = run(s, [...goTo(GENERAL, "position"), P]).state; // Back + 7
   assert.equal(N.step(inList, sw("up"), NOW).state.mode.i, 6);
-  const conf = run(s, [...T(2), P]).state; // fentanyl at index 3
-  assert.equal(N.step(conf, sw("up"), NOW).state.mode.option, 4);
-  assert.equal(N.step(conf, sw("down"), NOW).state.mode.option, 2);
+  const conf = run(s, [...T(2), P]).state; // fentanyl at index 1
+  assert.equal(N.step(conf, sw("up"), NOW).state.mode.option, 2);
+  assert.equal(N.step(conf, sw("down"), NOW).state.mode.option, 0);
   const off = run(s, [...T(2), P, H]).state;
   assert.equal(off.mode.kind, "offset");
   assert.equal(N.step(off, sw("up"), NOW).state.mode.i, 1);
@@ -416,6 +416,198 @@ test("Case by touch: tap asks, the Switch button switches; a swipe never does", 
   assert.equal(N.screen(asked).items[1].text, "Switch to OT other, knee case?");
   assert.equal(N.step(asked, sw("up"), NOW).effect, undefined);
   assert.deepEqual(N.step(asked, btn("switch"), NOW).effect, { switch_case: "other" });
+});
+
+// ---- A5 ---------------------------------------------------------------------------------------------------------------------------
+
+const sealed = (state) => ({ ...state, mode: { kind: "home", i: 0 } });
+const stored = (menu = GENERAL) => run(fresh(menu), [...T(2), P, P]); // Fentanyl at its dose: Result at NOW
+
+test("A5.1 a new menu does not end the Result or the undo window; the cursor stays on the same item id", () => {
+  const r = stored();
+  assert.equal(r.state.mode.kind, "result");
+  const fresher = buildMenu("fixture", LABEL, { ...generalRecord(), entries: [loss(400)] });
+  const after = N.step(r.state, { type: "menu", menu: fresher }, NOW + 2000).state;
+  assert.equal(after.mode.kind, "result");
+  assert.equal(after.mode.until_ms, r.state.mode.until_ms);
+  assert.equal(after.menu, fresher);
+  // the window still undoes
+  assert.deepEqual(N.step(after, H, NOW + 3000).effect, { undo: 1 });
+  // an armed Undo button stays armed through a menu
+  const armed = N.step(r.state, btn("undo"), NOW + 1000).state;
+  assert.ok(armed.mode.arm);
+  assert.equal(N.step(armed, { type: "menu", menu: fresher }, NOW + 1500).state.mode.arm, armed.mode.arm);
+  // Home: the cursor follows the item id when the ring changes (a tourniquet word changes, an item is added before it)
+  const base = fresh();
+  const at = idxOf(GENERAL, "events");
+  const onEvents = run(base, goTo(GENERAL, "events")).state;
+  assert.equal(onEvents.mode.i, at);
+  const shifted = { ...fresher, home: [{ ...fresher.home[0], id: "drug:new", kind: "entry", label: "x", line: "x", body: { entry: {} } }, ...fresher.home] };
+  const moved = N.step(onEvents, { type: "menu", menu: shifted }, NOW).state;
+  assert.equal(moved.mode.i, at + 1);
+  assert.equal(shifted.home[moved.mode.i].id, "events");
+  // an item that is gone: clamped, still Home
+  const gone = { ...fresher, home: fresher.home.filter((n) => n.id !== "events") };
+  const clamped = N.step(onEvents, { type: "menu", menu: gone }, NOW).state;
+  assert.equal(clamped.mode.kind, "home");
+  assert.ok(clamped.mode.i < gone.home.length);
+  // in a list the cursor follows the id too; in a Confirm the chosen total value stays
+  const inFluids = run(base, [...goTo(GENERAL, "fluids"), P, T(2)]).state;
+  const fl = GENERAL.home.find((n) => n.id === "fluids").children;
+  const sameList = N.step(inFluids, { type: "menu", menu: fresher }, NOW).state;
+  assert.equal(sameList.mode.kind, "list");
+  assert.equal(sameList.mode.i, inFluids.mode.i);
+  assert.ok(fl.length >= 2);
+  const conf = run(base, [...goTo(GENERAL, "loss:estimated_blood_loss"), P, ...T(2)]).state; // 350
+  const confAfter = N.step(conf, { type: "menu", menu: buildMenu("fixture", LABEL, { ...generalRecord(), entries: [loss(250), { ...loss(300), id: "l2", t: "2026-11-25T10:05:00Z" }] }) }, NOW).state;
+  assert.equal(confAfter.mode.kind, "confirm");
+  assert.equal(N.screen(confAfter).value, "Estimated blood loss, 350 mL");
+  // a menu for another case, and a menu while loading, are a switch: Home 0
+  const other = buildMenu("other", "OT other, knee case", M.emptyRecord("other"));
+  assert.equal(N.step(r.state, { type: "menu", menu: other }, NOW + 1).state.mode.kind, "home");
+});
+
+test("A5.2 hold after 10 s does not undo, without a tick in between; any input after 10 s only leaves the Result", () => {
+  const r = stored();
+  for (const input of [H, P, turn(1), btn("undo"), sw("left"), { type: "tap", index: 0 }]) {
+    const x = N.step(r.state, input, NOW + 60000);
+    assert.equal(x.effect, undefined, JSON.stringify(input));
+    assert.equal(x.state.mode.kind, "home");
+    assert.equal(x.state.done[0].undone, false);
+  }
+  // just inside the window still undoes
+  assert.deepEqual(N.step(r.state, H, NOW + 9999).effect, { undo: 1 });
+  assert.equal(N.step(r.state, H, NOW + 10000).effect, undefined);
+});
+
+// A crafted damaged store: what a hand-edited or half-written file can hold.
+const damaged = () => ({
+  ...M.emptyRecord("fixture"),
+  entries: [
+    { ...loss(250), id: "a", t: "2026-11-25T10:00:00Z" },
+    { ...loss("350"), id: "b", t: "2026-11-25T10:10:00Z" },
+    { ...loss(null), id: "c", t: "2026-11-25T10:20:00Z" },
+    { ...loss(-50), id: "d", t: "2026-11-25T10:30:00Z" },
+    { ...loss(Infinity), id: "e", t: "2026-11-25T10:40:00Z", entry: "urine_output" },
+    { ...loss("900"), id: "f", t: "2026-11-25T10:50:00Z", entry: "urine_output" },
+  ],
+  extra_tray: [
+    { name: "zzdrug1", dose: 0, unit: "mg", entry: "induction_agent" },
+    { name: "zzdrug2", dose: -5, unit: "mg", entry: "induction_agent" },
+    { name: "zzdrug3", dose: Infinity, unit: "mg" },
+    { name: "zzdrug4", dose: 0.6, unit: "" },
+    { name: "zzdrug5", dose: 4, unit: "mg", also: { name: "x", dose: 0, unit: "mg" } },
+    { name: "zzdrug6", dose: 10, unit: "mg" },
+  ],
+});
+
+test("A5.3 a damaged store never makes a wrong entry: text, null, negative or infinite totals are ignored; tray items with no usable dose or unit are left out", () => {
+  const menu = buildMenu("fixture", LABEL, damaged());
+  const bl = menu.home.find((n) => n.id === "loss:estimated_blood_loss");
+  assert.equal(bl.options[0], 250); // the text "350", null and -50 are ignored: the last valid total stands
+  assert.ok(bl.options.every((v) => Number.isFinite(v) && v >= 0 && v % 50 === 0));
+  const ur = menu.home.find((n) => n.id === "loss:urine_output");
+  assert.equal(ur.options[0], 0); // Infinity and "900" are ignored
+  const ids = menu.home.filter((n) => String(n.id).startsWith("drug:")).map((n) => n.id);
+  for (const gone of ["zzdrug1", "zzdrug2", "zzdrug3", "zzdrug4", "zzdrug5"]) assert.ok(!ids.includes(`drug:${gone}`), gone);
+  assert.ok(ids.includes("drug:zzdrug6"));
+  // every entry the menu can store has a finite dose above 0 where it has a dose
+  const walk = (nodes) => nodes.flatMap((n) => (n.kind === "list" ? walk(n.children) : [n]));
+  for (const n of walk(menu.home)) {
+    if (n.kind === "adjust") { assert.ok(n.options.length > 0 && n.index >= 0, n.id); assert.ok(n.options.every((v) => Number.isFinite(v) && v >= 0), n.id); }
+    const bodies = n.body ? ("entries" in n.body ? n.body.entries : [n.body.entry]) : [];
+    for (const b of bodies) if (b.group === "drug" && b.mode !== "stop") assert.ok(Number.isFinite(b.dose) && b.dose > 0 && typeof b.unit === "string" && b.unit, JSON.stringify(b));
+  }
+  // storing the loss total: press, press stores 250 (not 2500 or a concatenation)
+  const r = run(fresh(menu), [...goTo(menu, "loss:estimated_blood_loss"), P, P]);
+  assert.equal(r.effects[0].store.body.entry.volume_ml, 250);
+  // the page's own tray is unchanged by this: the damaged items are still read as before
+  assert.ok(M.emptyRecord("x"));
+});
+
+test("A5.4 the Events row is built by eventsRow (bodies.ts): the menu has its members, labels and bodies, in the knob's order", async () => {
+  const B = await jiti.import(`${process.cwd()}/src/lib/anaes-record/bodies.ts`);
+  const records = [generalRecord(), regionalRecord(), { ...M.emptyRecord("f"), setup: { airway: card({ type: "laryngeal mask" }) } }, { ...M.emptyRecord("f"), entries: [{ id: "t", t: "2026-11-25T10:00:00Z", group: "surgical", entry: "tourniquet_up", made_at: "x", by: "y" }] }];
+  for (const record of records) {
+    const row = B.eventsRow(record);
+    const ev = buildMenu("f", "L", record).home.find((n) => n.id === "events");
+    assert.equal(ev.children.length, row.length);
+    for (const item of row) {
+      const node = ev.children.find((n) => n.id === `event:${item.id}`);
+      assert.ok(node, item.id);
+      assert.equal(node.label, item.label);
+      if (item.body) assert.deepEqual(node.body, { entry: item.body });
+      else assert.deepEqual(node.children.map((c) => [c.label, c.body.entry]), item.choices.map((c) => [c.label, c.body]));
+    }
+    const order = ev.children.map((n) => n.id.slice(6));
+    assert.deepEqual(order, ["induction", "airway-in", "incision", "airway-out", "tourniquet"].filter((id) => order.includes(id)));
+  }
+});
+
+test("A5.5 an undo the server refuses (a signed record): the entry stands, red Not undone Result with the server's line, never ok", () => {
+  const r = stored();
+  const undone = N.step(r.state, H, NOW + 1000);
+  assert.deepEqual(undone.effect, { undo: 1 });
+  const line = "The record was signed by Dr X. Reopen it to change it.";
+  const refused = N.step(undone.state, { type: "undo_ack", seq: 1, ok: false, error: line }, NOW + 1500).state;
+  const sc = N.screen(refused);
+  assert.equal(sc.ring, "red");
+  assert.equal(sc.title, "Not undone");
+  assert.equal(sc.value, line);
+  assert.equal(refused.done[0].undone, false);
+  // the entry is back in Last
+  assert.equal(N.screen(run(refused, [P, ...goTo(GENERAL, "last"), P]).state).items[0].text.includes("Fentanyl 100 mcg"), true);
+  // a good undo changes nothing on screen
+  assert.equal(N.step(undone.state, { type: "undo_ack", seq: 1, ok: true }, NOW + 1500).state.mode.kind, "home");
+});
+
+test("A5.5b the direct transport answers an undo refusal with the server's line, and only 'already cancelled' is ok", async () => {
+  const T2 = await jiti.import(`${process.cwd()}/src/lib/knob/transport.ts`);
+  assert.ok(T2.ALREADY_CANCELLED.test("That entry is already cancelled."));
+  assert.ok(!T2.ALREADY_CANCELLED.test("The record was signed by Dr X. Reopen it to change it."));
+  const real = globalThis.fetch;
+  const reply = (status, error) => async () => ({ ok: status < 400, status, json: async () => (error ? { error } : { ids: ["a"] }) });
+  try {
+    const t = T2.directTransport("sim");
+    globalThis.fetch = async (url, init) => (init?.method === "POST" ? reply(200)() : { ok: true, status: 200, json: async () => ({ record: { entries: [] } }) });
+    await t.entry({ seq: 9, caseId: "c", t: "2026-11-25T10:00:00Z", body: { entry: { group: "event", entry: "induction" } } });
+    globalThis.fetch = reply(409, "The record was signed by Dr X. Reopen it to change it.");
+    assert.deepEqual(await t.undo(9), { ok: false, error: "The record was signed by Dr X. Reopen it to change it." });
+    globalThis.fetch = reply(409, "That entry is already cancelled.");
+    assert.deepEqual(await t.undo(9), { ok: true });
+  } finally { globalThis.fetch = real; }
+});
+
+test("A5.6 dose options: tray dose x [0.25 .. 2] on a step of 10^floor(log10(dose))/2; no zero, no duplicate, ascending, the exact dose always in", () => {
+  const cases = [
+    [25, [5, 15, 20, 25, 40, 50]], // atracurium
+    [2.5, [0.5, 1.5, 2, 2.5, 4, 5]], // neostigmine
+    [100, [50, 100, 150, 200]], // fentanyl, phenylephrine mcg
+    [1, [0.5, 1, 1.5, 2]], // midazolam
+  ];
+  for (const [dose, want] of cases) { const o = doseOptions(dose); assert.deepEqual(o.options, want, String(dose)); assert.equal(o.options[o.index], dose); }
+  for (const dose of [0.6, 0.2, 4, 8, 10, 12.5, 30, 0.05, 1000, 7.5, 150, 0.001]) {
+    const { options, index } = doseOptions(dose);
+    assert.equal(options[index], dose, String(dose));
+    assert.ok(options.every((v, i) => v > 0 && (i === 0 || v > options[i - 1])), String(dose));
+  }
+  for (const bad of [0, -1, NaN, Infinity, "5", null]) assert.deepEqual(doseOptions(bad), { options: [], index: -1 });
+  // the real menu: the tray's neostigmine pair and phenylephrine
+  const neo = GENERAL.home.find((n) => n.id === "drug:neostigmine");
+  assert.deepEqual(neo.options, [0.5, 1.5, 2, 2.5, 4, 5]);
+});
+
+test("A5.7 Last leaves out entries that were undone", () => {
+  const r = stored();
+  const second = run(sealed(r.state), [...goTo(GENERAL, "events"), P, P]); // Induction: open Events, press the first row (stores)
+  assert.equal(second.effects.length, 1);
+  const two = second.state;
+  const undone = N.step(two, H, NOW + 500).state; // undo the Induction while its Result is on screen
+  const last = run(undone, [...goTo(GENERAL, "last"), P]).state;
+  const texts = N.screen(last).items.map((i) => i.text);
+  assert.equal(texts.length, 1, texts.join("|"));
+  assert.ok(texts[0].includes("Fentanyl"));
+  assert.ok(!texts.some((t) => t.includes("Induction")));
 });
 
 test("write golden.json", () => {

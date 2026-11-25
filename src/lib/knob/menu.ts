@@ -2,7 +2,7 @@
 // No vocabulary word is written here: names, units, rates, presets and chips are read from vocab.ts.
 
 import type { AnaesRecord } from "@/lib/anaes-record/model";
-import { airwayButtons, airwayChoices, bloodBody, entryLine, eventBody, fluidBody, lastStanding, lineBody, lossBody, problemBody, tourniquetIsUp, trayBodies, trayOf, drugEntry, type Body } from "@/lib/anaes-record/bodies";
+import { bloodBody, entryLine, eventBody, eventsRow, fluidBody, lastStanding, lineBody, lossBody, problemBody, trayBodies, trayOf, drugEntry, type Body } from "@/lib/anaes-record/bodies";
 import { ENTRIES, FLUID_QUICK, INFUSION_RATES, MORE_LINES, MORE_SURGICAL, nameCap, nameWords, OFFSETS_MIN, POSITIONS, PROBLEMS, trayLine, unitLabel, VOCAB_VERSION, type TrayItem } from "@/lib/anaes-record/vocab";
 import type { AdjustNode, EntryNode, KnobBody, ListNode, Menu, Node } from "./types";
 
@@ -12,14 +12,25 @@ const bodyOf = (list: Body[]): KnobBody => (list.length === 1 ? { entry: list[0]
 const listOf = (body: KnobBody): Body[] => ("entries" in body ? body.entries : [body.entry]);
 /** The stored line of a body, as the page words it ("Fentanyl 50 mcg"); a pair reads "A + B". */
 export const lineOfBody = (body: KnobBody): string => listOf(body).map((entry) => entryLine({ id: "k", t: T0, made_at: T0, by: "knob", ...(entry as object) } as never, T0)).join(" + ");
+/** A tray item the knob may offer: a dose that is a finite number above 0 and a unit that is text, for the drug and for the second drug of a pair.
+ *  The page keeps such an item as it is; the knob leaves it out, because it would store an entry with no dose or a wrong one. */
+const usable = (item: TrayItem): boolean => {
+  const good = (d: { dose: number; unit: string }) => typeof d.dose === "number" && Number.isFinite(d.dose) && d.dose > 0 && typeof d.unit === "string" && d.unit.trim() !== "";
+  return good(item) && (!item.also || good(item.also));
+};
 const cap = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
 const entryNode = (id: string, label: string, body: Body | Body[]): EntryNode => { const b = bodyOf(Array.isArray(body) ? body : [body]); return { kind: "entry", id, label, line: lineOfBody(b), body: b }; };
 
-/** 0.25x, 0.5x, 0.75x, 1x, 1.5x and 2x of the tray dose, two significant figures, unique, ascending. */
+/** The tray dose times 0.25, 0.5, 0.75, 1, 1.5 and 2, each rounded to a step of 10^floor(log10(dose)) / 2 (25 mg: 5; 2.5 mg: 0.5; 100 mcg: 50; 1 mg: 0.5).
+ *  Values of 0 or less and duplicates are dropped, the list is ascending, and the exact tray dose is always in it. A dose that is not a number above 0 gives no options. */
 export function doseOptions(dose: number): { options: number[]; index: number } {
-  const round = (value: number) => Number(value.toPrecision(2));
-  const options = [...new Set([0.25, 0.5, 0.75, 1, 1.5, 2].map((k) => (k === 1 ? dose : round(dose * k))).filter((v) => v > 0))].sort((a, b) => a - b);
+  if (typeof dose !== "number" || !Number.isFinite(dose) || dose <= 0) return { options: [], index: -1 };
+  let power = Math.floor(Math.log10(dose));
+  if (10 ** (power + 1) <= dose) power += 1; // log10 of an exact power of ten can fall just below it
+  const step = 10 ** power / 2;
+  const round = (value: number) => Number((Math.round(value / step + 1e-9) * step).toPrecision(12));
+  const options = [...new Set([...[0.25, 0.5, 0.75, 1.5, 2].map((k) => round(dose * k)), dose])].filter((v) => v > 0).sort((a, b) => a - b);
   return { options, index: options.indexOf(dose) };
 }
 
@@ -47,7 +58,12 @@ function drugNode(item: TrayItem): Node {
 }
 
 /** The running total of a loss entry: the last one that stands (0 when none). */
-const lastTotal = (record: AnaesRecord, entry: string) => lastStanding(record, (e) => e.entry === entry)?.volume_ml ?? 0;
+const validTotal = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v) && v >= 0;
+/** A total that is not a finite number of 0 or more (a damaged file: text, null, a negative) is ignored, never multiplied or added to. */
+const lastTotal = (record: AnaesRecord, entry: string) => {
+  const found = lastStanding(record, (e) => e.entry === entry && validTotal(e.volume_ml));
+  return found && validTotal(found.volume_ml) ? found.volume_ml : 0;
+};
 
 function totalNode(record: AnaesRecord, entry: "estimated_blood_loss" | "urine_output", label: string): AdjustNode {
   const from = lastTotal(record, entry);
@@ -58,26 +74,19 @@ function totalNode(record: AnaesRecord, entry: "estimated_blood_loss" | "urine_o
 const list = (id: string, label: string, children: Node[]): ListNode => ({ kind: "list", id, label, children });
 
 export function buildMenu(caseId: string, caseLabel: string, record: AnaesRecord): Menu {
-  const airway = airwayButtons(record);
-  const airwayNode = (dir: "in" | "out", button: { label: string; entry: string | null }): Node =>
-    button.entry
-      ? entryNode(`event:airway-${dir}`, button.label, eventBody(button.entry, "airway"))
-      : list(`event:airway-${dir}`, button.label, airwayChoices(dir).map(([entry, label]) => entryNode(`event:${entry}`, label, eventBody(entry, "airway"))));
-  const up = tourniquetIsUp(record);
-  // Events, most common first: Induction, Airway in, Incision, Airway out (Extubation), then the rest in the page's order (Tourniquet).
-  const events: Node[] = [
-    entryNode("event:induction", "Induction", eventBody("induction")),
-    ...(airway.in ? [airwayNode("in", airway.in)] : []),
-    entryNode("event:incision", "Incision", eventBody("incision", "surgical")),
-    ...(airway.out ? [airwayNode("out", airway.out)] : []),
-    entryNode("event:tourniquet", up ? "Tourniquet down" : "Tourniquet up", eventBody(up ? "tourniquet_down" : "tourniquet_up", "surgical")),
-  ];
+  // Events, most common first: Induction, Airway in, Incision, Airway out (Extubation), then the rest (Tourniquet). The members, groups and labels come from eventsRow (bodies.ts), as on the page.
+  const KNOB_ORDER = ["induction", "airway-in", "incision", "airway-out", "tourniquet"];
+  const events: Node[] = eventsRow(record)
+    .sort((a, b) => KNOB_ORDER.indexOf(a.id) - KNOB_ORDER.indexOf(b.id))
+    .map((item): Node => item.body
+      ? entryNode(`event:${item.id}`, item.label, item.body)
+      : list(`event:${item.id}`, item.label, (item.choices ?? []).map((c) => entryNode(`event:${String(c.body.entry)}`, c.label, c.body))));
   // HOME ORDER (the ring wraps; index 0 is the start, and the cursor returns to it after a store, an undo or the Result timing out).
   // Going right from 0: the tray drugs in tray order. Going left from 0: Events (-1), Blood loss total (-2), Urine total (-3), Fluids (-4),
   // Position (-5), Problem (-6), Blood (-7), More (-8), Last 5 (-9), Case (-10). The array below is that ring read from index 0 to the right.
   // This is the only place the order is set; nav.ts shows the menu as it comes.
   const home: Node[] = [
-    ...trayOf({ record }).items.map(drugNode),
+    ...trayOf({ record }).items.filter(usable).map(drugNode),
     { kind: "case" },
     { kind: "last" },
     list("more", "More", [

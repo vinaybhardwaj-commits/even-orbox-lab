@@ -68,3 +68,23 @@ export const lossBody = (entry: "urine_output" | "estimated_blood_loss", volume_
 export const noteBody = (text: string): Body => ({ group: "note", entry: "note", text });
 export const problemBody = (pick: string, text = ""): Body => ({ group: "event", entry: "problem", name: pick, ...(text.trim() ? { text: text.trim() } : {}) });
 export const lineBody = (entry: string, site = ""): Body => eventBody(entry, "line", site.trim() ? { site: site.trim() } : {});
+
+/** One button of the Events row (Induction, Airway in, Incision, Tourniquet, Airway out), in the page's order. `body` is what one tap writes; null for an airway
+ *  button with no airway card, which asks what goes in or comes out (`choices`). The page and the knob both render the row from this, so the members, groups and labels have one copy. */
+export type EventsItem = { id: "induction" | "airway-in" | "incision" | "tourniquet" | "airway-out"; label: string; active?: boolean; body: Body | null; choices?: { label: string; body: Body }[] };
+export function eventsRow(record: AnaesRecord): EventsItem[] {
+  const airway = airwayButtons(record);
+  const up = tourniquetIsUp(record);
+  const airwayItem = (dir: "in" | "out", button: AirwayButton): EventsItem => ({
+    id: dir === "in" ? "airway-in" : "airway-out", label: button.label,
+    body: button.entry ? eventBody(button.entry, "airway") : null,
+    ...(button.entry ? {} : { choices: airwayChoices(dir).map(([entry, label]) => ({ label, body: eventBody(entry, "airway") })) }),
+  });
+  return [
+    { id: "induction", label: "Induction", body: eventBody("induction") },
+    ...(airway.in ? [airwayItem("in", airway.in)] : []),
+    { id: "incision", label: "Incision", body: eventBody("incision", "surgical") },
+    { id: "tourniquet", label: up ? "Tourniquet down" : "Tourniquet up", active: up, body: eventBody(up ? "tourniquet_down" : "tourniquet_up", "surgical") },
+    ...(airway.out ? [airwayItem("out", airway.out)] : []),
+  ];
+}

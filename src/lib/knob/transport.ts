@@ -16,6 +16,8 @@ export interface KnobTransport {
 }
 
 const ROUTE = "/api/anaes-record";
+/** The words of apply.ts for a void of an entry that is already cancelled. */
+export const ALREADY_CANCELLED = /already cancelled/i;
 const plain = async (res: Response): Promise<{ error?: string } & Record<string, unknown>> => { try { return (await res.json()) as never; } catch { return {}; } };
 
 /** The device name is at most 16 characters of [a-z0-9-]; `from` is at most 60 characters. */
@@ -70,8 +72,8 @@ export function directTransport(device = "sim"): KnobTransport {
       try {
         const res = await fetch(ROUTE, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ caseId: mine.caseId, action: "void", ids: mine.ids, by: `Knob ${name}` }) });
         const data = await plain(res);
-        // Already cancelled means ok.
-        if (!res.ok && res.status !== 409) return { ok: false, error: data.error ?? "The entry was not undone." };
+        // "Already cancelled" is ok. Any other refusal (a signed record also answers 409) is not: the server's plain line goes back to the device.
+        if (!res.ok && !(res.status === 409 && ALREADY_CANCELLED.test(data.error ?? ""))) return { ok: false, error: data.error ?? "The entry was not undone." };
         return { ok: true };
       } catch { return { ok: false, error: "The app could not be reached." }; }
     },

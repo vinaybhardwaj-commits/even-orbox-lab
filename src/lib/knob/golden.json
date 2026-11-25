@@ -35,11 +35,10 @@
       0.05,
       0.1,
       0.15,
-      0.2,
       0.3,
       0.4
      ],
-     "index": 3,
+     "index": -1,
      "unit_label": "mg",
      "line_template": "Anticholinergic, Glycopyrrolate {v} mg"
     },
@@ -59,14 +58,12 @@
      },
      "field": "dose",
      "options": [
-      0.25,
       0.5,
-      0.75,
       1,
       1.5,
       2
      ],
-     "index": 3,
+     "index": 1,
      "unit_label": "mg",
      "line_template": "Midazolam {v} mg"
     },
@@ -86,14 +83,12 @@
      },
      "field": "dose",
      "options": [
-      25,
       50,
-      75,
       100,
       150,
       200
      ],
-     "index": 3,
+     "index": 1,
      "unit_label": "mcg",
      "line_template": "Opioid, Fentanyl {v} mcg"
     },
@@ -113,14 +108,12 @@
      },
      "field": "dose",
      "options": [
-      25,
       50,
-      75,
       100,
       150,
       200
      ],
-     "index": 3,
+     "index": 1,
      "unit_label": "mg",
      "line_template": "Induction agent, Propofol {v} mg"
     },
@@ -140,14 +133,13 @@
      },
      "field": "dose",
      "options": [
-      6.3,
-      13,
-      19,
-      25,
-      38,
+      5,
+      15,
+      20,
+      40,
       50
      ],
-     "index": 3,
+     "index": -1,
      "unit_label": "mg",
      "line_template": "Relaxant, Atracurium {v} mg"
     },
@@ -167,14 +159,13 @@
      },
      "field": "dose",
      "options": [
-      13,
+      15,
       25,
-      38,
-      50,
+      40,
       75,
       100
      ],
-     "index": 3,
+     "index": -1,
      "unit_label": "mg",
      "line_template": "Relaxant, Rocuronium {v} mg"
     },
@@ -194,14 +185,12 @@
      },
      "field": "dose",
      "options": [
-      0.25,
       0.5,
-      0.75,
       1,
       1.5,
       2
      ],
-     "index": 3,
+     "index": 1,
      "unit_label": "g",
      "line_template": "Paracetamol {v} g"
     },
@@ -224,11 +213,10 @@
       1,
       2,
       3,
-      4,
       6,
       8
      ],
-     "index": 3,
+     "index": -1,
      "unit_label": "mg",
      "line_template": "Antiemetic, Ondansetron {v} mg"
     },
@@ -258,14 +246,13 @@
      },
      "field": "dose",
      "options": [
-      0.63,
-      1.3,
-      1.9,
-      2.5,
-      3.8,
+      0.5,
+      1.5,
+      2,
+      4,
       5
      ],
-     "index": 3,
+     "index": -1,
      "unit_label": "mg",
      "line_template": "Reversal, Neostigmine {v} mg + Anticholinergic, Glycopyrrolate 0.5 mg"
     },
@@ -288,11 +275,10 @@
       1.5,
       3,
       4.5,
-      6,
       9,
       12
      ],
-     "index": 3,
+     "index": -1,
      "unit_label": "mg",
      "line_template": "Vasopressor, Ephedrine {v} mg"
     },
@@ -312,14 +298,12 @@
      },
      "field": "dose",
      "options": [
-      25,
       50,
-      75,
       100,
       150,
       200
      ],
-     "index": 3,
+     "index": 1,
      "unit_label": "mcg",
      "line_template": "Vasopressor, Phenylephrine {v} mcg"
     },
@@ -1088,14 +1072,12 @@
      },
      "field": "dose",
      "options": [
-      0.25,
       0.5,
-      0.75,
       1,
       1.5,
       2
      ],
-     "index": 3,
+     "index": 1,
      "unit_label": "mg",
      "line_template": "Midazolam {v} mg"
     },
@@ -1115,14 +1097,13 @@
      },
      "field": "dose",
      "options": [
-      13,
+      15,
       25,
-      38,
-      50,
+      40,
       75,
       100
      ],
-     "index": 3,
+     "index": -1,
      "unit_label": "mcg",
      "line_template": "Opioid, Fentanyl {v} mcg"
     },
@@ -1145,11 +1126,10 @@
       1.5,
       3,
       4.5,
-      6,
       9,
       12
      ],
-     "index": 3,
+     "index": -1,
      "unit_label": "mg",
      "line_template": "Vasopressor, Ephedrine {v} mg"
     },
@@ -1169,14 +1149,12 @@
      },
      "field": "dose",
      "options": [
-      25,
       50,
-      75,
       100,
       150,
       200
      ],
-     "index": 3,
+     "index": 1,
      "unit_label": "mcg",
      "line_template": "Vasopressor, Phenylephrine {v} mcg"
     },
@@ -1199,11 +1177,10 @@
       0.15,
       0.3,
       0.45,
-      0.6,
       0.9,
       1.2
      ],
-     "index": 3,
+     "index": -1,
      "unit_label": "mg",
      "line_template": "Anticholinergic, Atropine {v} mg"
     },
@@ -1226,11 +1203,10 @@
       1,
       2,
       3,
-      4,
       6,
       8
      ],
-     "index": 3,
+     "index": -1,
      "unit_label": "mg",
      "line_template": "Antiemetic, Ondansetron {v} mg"
     },
@@ -1250,14 +1226,12 @@
      },
      "field": "dose",
      "options": [
-      0.25,
       0.5,
-      0.75,
       1,
       1.5,
       2
      ],
-     "index": 3,
+     "index": 1,
      "unit_label": "g",
      "line_template": "Paracetamol {v} g"
     },

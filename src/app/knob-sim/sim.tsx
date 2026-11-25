@@ -26,6 +26,8 @@ export default function KnobSim({ caseId, transport, now }: { caseId: string; tr
   const note = useCallback((text: string) => setLog((held) => [{ at: new Date().toLocaleTimeString("en-GB"), text }, ...held].slice(0, 12)), []);
 
   const dispatchRef = useRef<(input: Input) => void>(() => undefined);
+  // Firmware rule 1 (nav.ts): the menu is fetched again after every store ack and undo ack, and every 30 s while idle. The reply is used only for the case on screen.
+  const refreshRef = useRef<() => void>(() => undefined);
   const run = useCallback((effect: Effect) => {
     if (!tp) return;
     if ("store" in effect) {
@@ -36,9 +38,14 @@ export default function KnobSim({ caseId, transport, now }: { caseId: string; tr
       void tp.entry({ seq: s.seq, caseId: s.caseId, t, body: s.body }).then((ack) => {
         note(ack.ok ? `ack #${s.seq} ok${ack.dup ? " (duplicate)" : ""} ${ack.ids.length} id` : `ack #${s.seq} refused: ${ack.error}`);
         dispatchRef.current(ack.ok ? { type: "ack", seq: s.seq, ok: true, ids: ack.ids } : { type: "ack", seq: s.seq, ok: false, error: ack.error });
+        refreshRef.current();
       });
     } else if ("undo" in effect) {
-      void tp.undo(effect.undo).then((ack) => note(`undo #${effect.undo} ${ack.ok ? "ok" : `refused: ${ack.error}`}`));
+      void tp.undo(effect.undo).then((ack) => {
+        note(`undo #${effect.undo} ${ack.ok ? "ok" : `refused: ${ack.error}`}`);
+        dispatchRef.current({ type: "undo_ack", seq: effect.undo, ok: ack.ok, ...(ack.error ? { error: ack.error } : {}) });
+        refreshRef.current();
+      });
     } else {
       note(`switch to ${effect.switch_case}`);
       void tp.menu(effect.switch_case).then((menu) => { dispatchRef.current({ type: "menu", menu }); const url = new URL(window.location.href); url.searchParams.set("caseId", effect.switch_case); window.history.replaceState(null, "", url); }).catch((e: Error) => setError(e.message));
@@ -54,6 +61,15 @@ export default function KnobSim({ caseId, transport, now }: { caseId: string; tr
     if (out.effect) run(out.effect);
   }, [clock, run]);
   useEffect(() => { dispatchRef.current = dispatch; }, [dispatch]);
+  useEffect(() => {
+    refreshRef.current = () => {
+      const held = stateRef.current;
+      if (!tp || !held || held.mode.kind === "loading") return;
+      const id = held.menu.caseId;
+      void tp.menu(id).then((menu) => { if (stateRef.current?.menu.caseId === id && stateRef.current.mode.kind !== "loading") dispatchRef.current({ type: "menu", menu }); }).catch(() => undefined);
+    };
+  }, [tp]);
+  useEffect(() => { const id = window.setInterval(() => refreshRef.current(), 30000); return () => window.clearInterval(id); }, []);
 
   // Load the cases and the menu of the case.
   useEffect(() => {

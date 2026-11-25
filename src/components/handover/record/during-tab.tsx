@@ -4,7 +4,7 @@ import { useMemo, useState } from "react";
 import { heardIds } from "@/lib/anaes-record/close";
 import { activeEntries, isoAt, type RecEntry } from "@/lib/anaes-record/model";
 import { DRUG_PRESETS, DRUG_UNITS, FLUID_PRESETS, FLUID_QUICK, INFUSION_RATES, MORE_LINES, MORE_SURGICAL, nameCap, nameWords, OFFSETS_MIN, POSITIONS, PROBLEMS, trayLine, unitLabel, drugClass, type TrayItem } from "@/lib/anaes-record/vocab";
-import { airwayButtons, airwayChoices, airwayStanding, bloodBody, drugEntry, entryLine, eventBody, fluidBody, lineBody, lossBody, noteBody, problemBody, tourniquetIsUp, trayBodies, trayOf } from "@/lib/anaes-record/bodies";
+import { airwayChoices, airwayStanding, bloodBody, drugEntry, entryLine, eventBody, eventsRow, fluidBody, lineBody, lossBody, noteBody, problemBody, trayBodies, trayOf } from "@/lib/anaes-record/bodies";
 import { Btn, Field, fieldStyle, inputClass, selectStyle, Row, Say, type RecCtx } from "./ui";
 
 // The tray, the airway helpers and the entry bodies live in lib/anaes-record/bodies.ts (the knob builds the same bodies); re-exported here for the other tabs.
@@ -37,10 +37,8 @@ export function DuringTab({ ctx, offset, setOffset }: { ctx: RecCtx; offset: num
   const [heardFrom, setHeardFrom] = useState<string | null>(null);
   const entries = useMemo(() => activeEntries(record), [record]);
   const tray = trayOf(ctx);
-  const airway = airwayButtons(record);
   const at = ctx.cursor - offset * 60000;
   const atClock = ctx.clock(at);
-  const tourniquetUp = tourniquetIsUp(record);
 
   // One tap is one undo unit: `raw` is one entry or the entries of one tap (a pair of drugs), written together; the Saved line names them all and Undo cancels them all.
   // The ids come from the server's reply, never from a comparison with the copy held here. `fromForm`: the entry is saved from the form a heard line opened.
@@ -196,11 +194,9 @@ export function DuringTab({ ctx, offset, setOffset }: { ctx: RecCtx; offset: num
         <span className="text-[11px] text-zinc-600">the time of the cursor</span>
       </Row>
       <Row label="Events">
-        <Btn touch={touch} id="ev-induction" onClick={() => void event("induction")}>Induction</Btn>
-        {airway.in && <Btn touch={touch} id="ev-airway-in" onClick={() => (airway.in?.entry ? void event(airway.in.entry, "airway") : openForm({ kind: "airway", dir: "in" }))}>{airway.in.label}</Btn>}
-        <Btn touch={touch} id="ev-incision" onClick={() => void event("incision", "surgical")}>Incision</Btn>
-        <Btn touch={touch} id="ev-tourniquet" active={tourniquetUp} onClick={() => void event(tourniquetUp ? "tourniquet_down" : "tourniquet_up", "surgical")}>{tourniquetUp ? "Tourniquet down" : "Tourniquet up"}</Btn>
-        {airway.out && <Btn touch={touch} id="ev-airway-out" onClick={() => (airway.out?.entry ? void event(airway.out.entry, "airway") : openForm({ kind: "airway", dir: "out" }))}>{airway.out.label}</Btn>}
+        {eventsRow(record).map((item) => (
+          <Btn key={item.id} touch={touch} id={`ev-${item.id}`} {...(item.active !== undefined ? { active: item.active } : {})} onClick={() => (item.body ? void save(item.body) : openForm({ kind: "airway", dir: item.id === "airway-in" ? "in" : "out" }))}>{item.label}</Btn>
+        ))}
         <Btn touch={touch} id="ev-problem" onClick={() => openForm({ kind: "problem", pick: "", text: "" })}>Problem</Btn>
         <Btn touch={touch} id="ev-more" onClick={() => openForm({ kind: "more", site: "" })}>More</Btn>
       </Row>

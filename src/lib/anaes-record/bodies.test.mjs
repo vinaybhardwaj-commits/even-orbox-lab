@@ -98,3 +98,28 @@ test("fluids, blood, losses, notes, problems", () => {
   same(B.noteBody("hello"), { group: "note", entry: "note", text: "hello" });
   for (const pick of PROBLEMS) { same(B.problemBody(pick, ""), { group: "event", entry: "problem", name: pick }); same(B.problemBody(pick, " words "), { group: "event", entry: "problem", name: pick, text: "words" }); }
 });
+
+// The Events row of the During tab as it stood at d665a4d (the JSX of the five buttons, copied in behaviour): id, label, active flag and what a tap does.
+const oldEventsRow = (record) => {
+  const airway = oldAirway(record);
+  const up = oldTourniquet(record);
+  const ev = (entry, group, extra) => oldEvent(entry, group, extra);
+  const row = [{ id: "induction", label: "Induction", body: ev("induction") }];
+  if (airway.in) row.push({ id: "airway-in", label: airway.in.label, body: airway.in.entry ? ev(airway.in.entry, "airway") : null });
+  row.push({ id: "incision", label: "Incision", body: ev("incision", "surgical") });
+  row.push({ id: "tourniquet", label: up ? "Tourniquet down" : "Tourniquet up", active: up, body: ev(up ? "tourniquet_down" : "tourniquet_up", "surgical") });
+  if (airway.out) row.push({ id: "airway-out", label: airway.out.label, body: airway.out.entry ? ev(airway.out.entry, "airway") : null });
+  return row;
+};
+
+test("the Events row: same members, order, labels, active flags and bodies as the page had (every record)", () => {
+  for (const [name, record] of Object.entries(records)) {
+    const now = B.eventsRow(record).map(({ choices, ...rest }) => { void choices; return rest; });
+    same(now, oldEventsRow(record));
+    // a button with no body asks what goes in or out, and offers the page's two choices
+    for (const item of B.eventsRow(record)) {
+      if (item.body === null) same(item.choices.map((c) => [c.body.entry, c.label]), B.airwayChoices(item.id === "airway-in" ? "in" : "out").map(([entry, label]) => [entry, label]));
+      else assert.equal(item.choices, undefined, `${name} ${item.id}`);
+    }
+  }
+});
