@@ -394,7 +394,7 @@ static Effect step(State &s, const Input &in, int64_t now) {
 
   if (m.kind == Mode::CONFIRM) {
     const Node *node = heldNode(s, m);
-    if (!node || m.gone) return NOEFF;
+    if (m.gone || !node) return (in.type == Input::PRESS || in.type == Input::HOLD) ? backFromConfirm(s, Mode(m)) : NOEFF;  // knob press/hold go Back; turn and touchHold do nothing
     if (in.type == Input::TURN) {
       if (node->kind == Node::ADJUST) m.option = min((int)node->options.size() - 1, max(0, m.option + in.dir));
       return NOEFF;

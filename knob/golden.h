@@ -233,18 +233,20 @@ static void extras(const Menu &gen, Counts &c) {
     bool taken = st.menu == &oth && st.mode.kind == Mode::HOME;
     report(c, ignored1 && loading && staleDropped && wrongDropped && taken, "ext: other-case menu only while its switch loads; stale req dropped", String(ignored1) + String(loading) + String(staleDropped) + String(wrongDropped) + String(taken));
   }
-  {  // amendment (3): an open Confirm keeps its node even if the refreshed menu no longer has it
+  {  // amendment (3): an open Confirm keeps its node; if the item vanished: press/hold/swipe right go Back, turn/touchHold/Save do nothing
     Menu bare = gen; bare.home.clear();
-    State st = initial(&gen, fixtureCases());
-    step(st, W("swipe:left"), NOW); step(st, W("tap:20"), NOW); step(st, W("tap:1"), NOW);
-    String before = screen(st).value;
-    Input m; m.type = Input::MENU; m.menu = &bare; step(st, m, NOW + 50);
-    Screen gs = screen(st);
-    Effect e = step(st, W("button:save"), NOW + 100);
-    Effect p = step(st, W("press"), NOW + 120);
-    bool kept = st.mode.kind == Mode::CONFIRM && e.kind == Effect::NONE && p.kind == Effect::NONE && gs.value == "This item changed, go back" && gs.buttons.size() == 1 && gs.buttons[0].id == "back";
-    step(st, W("button:back"), NOW + 130);
-    report(c, kept && st.mode.kind != Mode::CONFIRM, "ext: Confirm whose item is gone says so, cannot save, Back leaves", gs.value + " / was: " + before + " kept=" + String(kept) + " mode=" + String((int)st.mode.kind) + " e=" + String((int)e.kind) + " p=" + String((int)p.kind) + " nb=" + String((int)gs.buttons.size()));
+    auto gone = [&]() { State st = initial(&gen, fixtureCases());
+      step(st, W("swipe:left"), NOW); step(st, W("tap:20"), NOW); step(st, W("tap:1"), NOW);
+      Input m; m.type = Input::MENU; m.menu = &bare; step(st, m, NOW + 50); return st; };
+    State a = gone(); Screen gs = screen(a);
+    bool shown = a.mode.kind == Mode::CONFIRM && gs.value == "This item changed, go back" && gs.buttons.size() == 1 && gs.buttons[0].id == "back";
+    Effect e1 = step(a, W("turn+"), NOW + 60), e2 = step(a, W("touchhold"), NOW + 70), e3 = step(a, W("button:save"), NOW + 80), e4 = step(a, W("swipe:up"), NOW + 90);
+    bool inert = a.mode.kind == Mode::CONFIRM && !e1.kind && !e2.kind && !e3.kind && !e4.kind;
+    State b = gone(); Effect p = step(b, W("press"), NOW + 100); bool pressBack = b.mode.kind != Mode::CONFIRM && p.kind == Effect::NONE;
+    State h = gone(); Effect hh = step(h, W("hold"), NOW + 100); bool holdBack = h.mode.kind != Mode::CONFIRM && hh.kind == Effect::NONE;
+    State r = gone(); step(r, W("swipe:right"), NOW + 100); bool swBack = r.mode.kind != Mode::CONFIRM;
+    State k = gone(); step(k, W("button:back"), NOW + 100); bool btnBack = k.mode.kind != Mode::CONFIRM;
+    report(c, shown && inert && pressBack && holdBack && swBack && btnBack, "ext: vanished Confirm: press/hold/swipe right/Back go back; turn, touchHold, Save, swipe up do nothing", String(shown) + String(inert) + String(pressBack) + String(holdBack) + String(swBack) + String(btnBack));
   }
   {  // amendment (4): leaving Confirm is labelled Back; Cancel entry only voids
     State st = initial(&gen, fixtureCases());

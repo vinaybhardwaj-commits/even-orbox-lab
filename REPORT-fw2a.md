@@ -1,6 +1,6 @@
 # REPORT FW2a (Sonnet 5.5)
 
-Reference: demo/knob @ d437daf (t4), copied read-only to ref/ (nav.ts, golden.json, types.ts, SOURCE.txt). Firmware: knob-fw2a 0.1, Yoga only, no network code.
+Reference: demo/knob @ 0097c67 (golden.json same as d437daf) (t4), copied read-only to ref/ (nav.ts, golden.json, types.ts, SOURCE.txt). Firmware: knob-fw2a 0.1, Yoga only, no network code.
 
 ## Result (on the device, serial `golden`)
 - knob sequences 11/11 PASS, touch sequences 13/13 PASS (includes the 2 touchHold sequences and the undo-by-touch one).

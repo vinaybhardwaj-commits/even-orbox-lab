@@ -1,1 +1,1 @@
-demo/knob @ d437daf, read-only copy 2026-11-25
+demo/knob @ 0097c67, read-only copy 2026-11-25
