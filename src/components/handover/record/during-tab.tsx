@@ -130,10 +130,10 @@ export function DuringTab({ ctx, offset, setOffset }: { ctx: RecCtx; offset: num
     </>);
   } else if (form?.kind === "drug") {
     const f = form;
-    // A drug that runs (an infusion or a gas) opens its start form, never a bolus.
+    // A gas, and dexmedetomidine, are given only as a running drug: their hit opens the start form. Other infusion drugs (propofol, pressors) are offered as a bolus here; their infusion is in the Infusions row.
     const hit = (drug: Drug) => {
       const run = runningOf(drug.name);
-      if (run) setForm({ kind: "infusion", item: { name: run.item.name, dose: run.item.start, unit: run.item.unit, entry: run.item.entry, infusion: true }, mode: "infusion_start", rate: String(run.item.start), gas: run.gas });
+      if (run && (run.gas || run.item.name === "dexmedetomidine")) setForm({ kind: "infusion", item: { name: run.item.name, dose: run.item.start, unit: run.item.unit, entry: run.item.entry, infusion: true }, mode: "infusion_start", rate: String(run.item.start), gas: run.gas });
       else setForm({ ...f, name: nameWords(drug.name), dose: String(drug.dose), unit: [...DRUG_UNITS, "g"].includes(drug.unit) ? drug.unit : f.unit });
     };
     const found = drugSearch(f.name, 6).filter((hit) => nameWords(hit.drug.name) !== f.name.trim().toLowerCase());

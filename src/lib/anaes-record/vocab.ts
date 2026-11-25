@@ -76,6 +76,7 @@ export const DRUGS: Drug[] = [
   D("lignocaine", "local_anaesthetic", 100, "mg", "infiltration", 70, ["lox", "loxicard", "xylocaine"]),
   D("lignocaine_with_adrenaline", "local_anaesthetic", 100, "mg", "infiltration", 39, ["lox with adrenaline", "lignox", "lignospan", "xylocaine with adrenaline"]),
   D("ropivacaine", "local_anaesthetic", 150, "mg", "perineural", 52, ["ropin", "naropin"]),
+  D("ropivacaine_heavy", "local_anaesthetic", 15, "mg", "intrathecal", 5, ["ropin heavy"]),
   D("ondansetron", "antiemetic", 4, "mg", "iv", 105, ["emeset", "ondem", "zofran"]),
   D("dexamethasone", "antiemetic", 8, "mg", "iv", 92, ["dexona", "decadron"]),
   D("metoclopramide", "antiemetic", 10, "mg", "iv", 2, ["perinorm"]),
@@ -149,15 +150,26 @@ export const drugOf = (name: string): Drug | undefined => DRUGS.find((drug) => d
 
 /** The generic a typed name stands for: a generic name or an exact brand name. Null for any other text. */
 export function genericOf(text: string): Drug | null {
+  const find = (words: string) => DRUGS.find((drug) => nameWords(drug.name) === words) ?? DRUGS.find((drug) => drug.aliases.includes(words)) ?? null;
   const words = text.trim().toLowerCase().replace(/\s+/g, " ");
   if (!words) return null;
-  return DRUGS.find((drug) => nameWords(drug.name) === words) ?? DRUGS.find((drug) => drug.aliases.includes(words)) ?? null;
+  return find(words) ?? (bareName(words) ? find(bareName(words)) : null);
 }
 
 /** "+ Drug": the drugs whose generic name or brand name holds what was typed. Order: an exact generic or brand name, then a name that starts with it (or has a word that does), then a name that holds it; then the most used. */
+/** A typed name without strength and pack words ("Lox 2%" is "lox", "Dynapar AQ" is "dynapar", "Pandiff IV 40mg" is "pandiff"). */
+export const bareName = (text: string) => text.trim().toLowerCase().replace(/\b\d+(\.\d+)?\s*(%|mg|mcg|ml|g|iu|w\/v)?(?=\s|$)/g, " ").replace(/%/g, " ").replace(/\b(inj|injection|iv|im|aq|vial|amp|ampoule|bag|bottle|infusion|tab|syrup|1's)\b/g, " ").replace(/\s+/g, " ").trim();
+
 export function drugSearch(text: string, limit = 8): { drug: Drug; via: string | null }[] {
-  const q = text.trim().toLowerCase().replace(/\s+/g, " ");
-  if (!q) return [];
+  const raw = text.trim().toLowerCase().replace(/\s+/g, " ");
+  if (!raw) return [];
+  const exact = searchOnce(raw, limit);
+  if (exact.length) return exact;
+  const bare = bareName(raw);
+  return bare && bare !== raw ? searchOnce(bare, limit) : [];
+}
+
+function searchOnce(q: string, limit: number): { drug: Drug; via: string | null }[] {
   const hits: { drug: Drug; via: string | null; rank: number }[] = [];
   for (const drug of DRUGS) {
     const generic = nameWords(drug.name);
