@@ -35,10 +35,11 @@
       0.05,
       0.1,
       0.15,
+      0.2,
       0.3,
       0.4
      ],
-     "index": -1,
+     "index": 3,
      "unit_label": "mg",
      "line_template": "Anticholinergic, Glycopyrrolate {v} mg"
     },
@@ -136,10 +137,11 @@
       5,
       15,
       20,
+      25,
       40,
       50
      ],
-     "index": -1,
+     "index": 3,
      "unit_label": "mg",
      "line_template": "Relaxant, Atracurium {v} mg"
     },
@@ -162,10 +164,11 @@
       15,
       25,
       40,
+      50,
       75,
       100
      ],
-     "index": -1,
+     "index": 3,
      "unit_label": "mg",
      "line_template": "Relaxant, Rocuronium {v} mg"
     },
@@ -213,10 +216,11 @@
       1,
       2,
       3,
+      4,
       6,
       8
      ],
-     "index": -1,
+     "index": 3,
      "unit_label": "mg",
      "line_template": "Antiemetic, Ondansetron {v} mg"
     },
@@ -249,10 +253,11 @@
       0.5,
       1.5,
       2,
+      2.5,
       4,
       5
      ],
-     "index": -1,
+     "index": 3,
      "unit_label": "mg",
      "line_template": "Reversal, Neostigmine {v} mg + Anticholinergic, Glycopyrrolate 0.5 mg"
     },
@@ -275,10 +280,11 @@
       1.5,
       3,
       4.5,
+      6,
       9,
       12
      ],
-     "index": -1,
+     "index": 3,
      "unit_label": "mg",
      "line_template": "Vasopressor, Ephedrine {v} mg"
     },
@@ -1100,10 +1106,11 @@
       15,
       25,
       40,
+      50,
       75,
       100
      ],
-     "index": -1,
+     "index": 3,
      "unit_label": "mcg",
      "line_template": "Opioid, Fentanyl {v} mcg"
     },
@@ -1126,10 +1133,11 @@
       1.5,
       3,
       4.5,
+      6,
       9,
       12
      ],
-     "index": -1,
+     "index": 3,
      "unit_label": "mg",
      "line_template": "Vasopressor, Ephedrine {v} mg"
     },
@@ -1177,10 +1185,11 @@
       0.15,
       0.3,
       0.45,
+      0.6,
       0.9,
       1.2
      ],
-     "index": -1,
+     "index": 3,
      "unit_label": "mg",
      "line_template": "Anticholinergic, Atropine {v} mg"
     },
@@ -1203,10 +1212,11 @@
       1,
       2,
       3,
+      4,
       6,
       8
      ],
-     "index": -1,
+     "index": 3,
      "unit_label": "mg",
      "line_template": "Antiemetic, Ondansetron {v} mg"
     },
