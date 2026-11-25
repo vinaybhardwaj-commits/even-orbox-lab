@@ -56,3 +56,8 @@ next-env.d.ts
 /.bc/*.mjs
 /.bc/*.py
 /.bc/SPEC.md
+
+# knob gateway (its own package)
+/knob-gateway/node_modules/
+/knob-gateway/dist/
+/knob-gateway/.test-certs/
