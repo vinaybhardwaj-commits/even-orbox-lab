@@ -283,7 +283,8 @@ export function step(state: State, input: Input, now_ms: number): Out {
 
   if (m.kind === "confirm") {
     const node = m.node;
-    if (m.gone) return out(state);
+    // The item vanished: the knob's press and hold go Back (touch is never the only way out); a turn or a touch hold does nothing.
+    if (m.gone) return input.type === "press" || input.type === "hold" ? backFromConfirm(state, m) : out(state);
     if (input.type === "turn") return node.kind === "adjust" ? to(state, { ...m, option: Math.min(node.options.length - 1, Math.max(0, m.option + input.dir)) }) : out(state);
     if (input.type === "press") return store(state, pendingOf(node, m.option), m.offsetMin, now_ms);
     if (input.type === "hold" || input.type === "touchHold") return to(state, { kind: "offset", pending: pendingOf(node, m.option), i: 0, back: m });

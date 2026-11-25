@@ -745,6 +745,9 @@ test("F1 an open Confirm keeps the node it was opened with; a vanished item says
   assert.equal(sc.value, "This item changed, go back");
   assert.deepEqual(sc.buttons.map((b) => b.id), ["back"]);
   for (const input of [SAVE, P, H, TH, btn("step:100")]) assert.equal(run(lost, [input]).effects.length, 0);
+  // the knob's press and hold go Back (to the list, row selected); a turn and a touch hold do nothing
+  for (const input of [P, H]) { const x = run(lost, [input]).state; assert.equal(x.mode.kind, "list"); assert.equal(x.mode.path.join("/"), "events"); }
+  for (const input of [turn(1), turn(-1), TH]) assert.equal(run(lost, [input]).state.mode.kind, "confirm");
   assert.equal(run(lost, [turn(1)]).state.mode.kind, "confirm");
   assert.equal(run(lost, [btn("back")]).state.mode.kind, "list");
 });
