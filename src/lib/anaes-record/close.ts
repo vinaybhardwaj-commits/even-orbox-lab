@@ -106,14 +106,24 @@ export function ordersLines(orders: Record<string, unknown> | undefined): string
 }
 
 /** What "Plan and open items" gains from the record: the recovery orders set and the score line. Null parts are left out. */
-export function recordPlan(record: AnaesRecord): { orders: { title: string; lines: string[] } | null; score: string | null } {
+export function recordPlan(record: AnaesRecord): { orders: { title: string; lines: string[] } | null; score: string | null; block: string | null } {
   const lines = ordersLines(record.closeout.orders);
   const total = scoreTotal(record.closeout.score);
   const state = record.signed ? "signed" : "not signed";
   return {
     orders: lines.length ? { title: `Recovery orders (Anaesthesia record, ${state})`, lines } : null,
     score: total !== null ? `Recovery score ${total} of 12 (Anaesthesia record, ${state}). ${DISCHARGE_RULE}.` : null,
+    block: blockAtHandover(record, state),
   };
+}
+
+/** The block at handover as one line: "Block at handover: block to T8, Bromage 3, last sensory check 19:10, urine passed (Anaesthesia record, not signed)". Null when none is set. */
+function blockAtHandover(record: AnaesRecord, state: string): string | null {
+  const b = record.closeout.block;
+  if (!b) return null;
+  const level = b.left && b.right ? (b.left === b.right ? `block to ${b.left}` : `block to left ${b.left}, right ${b.right}`) : "";
+  const bits = [level, b.method && level ? b.method : "", b.bromage !== undefined ? `Bromage ${b.bromage}` : "", b.sensory_t ? `last sensory check ${b.sensory_t.slice(11, 16)}` : "", b.urine ? `urine ${b.urine}` : ""].filter(Boolean);
+  return bits.length ? `Block at handover: ${bits.join(", ")} (Anaesthesia record, ${state}).` : null;
 }
 
 /** Entries of the log that name a heard line: "heard:<id>". */

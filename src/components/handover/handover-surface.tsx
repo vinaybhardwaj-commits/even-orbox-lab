@@ -26,6 +26,9 @@ import { PacBlock, PacPhone } from "./pac-block";
 import { clampPct, DOCK_DEFAULT, RecordDock, RecordPhonePanel } from "./record/record-layer";
 import type { RecCtx } from "./record/ui";
 import { proposeTimes, proposeTotals, recordPlan } from "@/lib/anaes-record/close";
+import { blockView, techniqueOf } from "@/lib/anaes-record/technique";
+import { drugOf, nameWords, unitLabel } from "@/lib/anaes-record/vocab";
+import { BlockColumn, BlockPhone, BreathingColumn } from "./technique-panels";
 
 type RecordPlanView = ReturnType<typeof recordPlan>;
 
@@ -222,6 +225,12 @@ function HandoverInner({ pack, basePack, api, recordOn, onRecord, wide, now, onS
   const maxH = avail ?? 400;
   const closed = facts.z1.discharge !== null;
   const ended = facts.moment.ended;
+  // The technique of the case (Set-up card, the pack's technique items, the booking, the machine in Standby) and what the Block panel and the summary read from it.
+  const tech = useMemo(() => techniqueOf(basePack, api.record), [basePack, api.record]);
+  const blockHeld = tech.neuraxial || tech.block;
+  const blockV = useMemo(() => blockView({ tech, record: api.record, items: pack.interventions ?? [], t0: pack.manifest.clock.t0, cursor: at, ended, clock, route: (name) => drugOf(name)?.route, nameWords, unitLabel }), [tech, api.record, pack.interventions, pack.manifest.clock.t0, at, ended, clock]);
+  // A case that is not general says its technique and block in the second sentence of the summary, in the place of the ventilator.
+  const techSentence = !tech.general ? blockV.sentence : null;
   const [lines, setLines] = useState<string[]>([]);
   const [draftLine, setDraftLine] = useState("");
   const warning = facts.z7.lines;
@@ -230,7 +239,9 @@ function HandoverInner({ pack, basePack, api, recordOn, onRecord, wide, now, onS
   const showWard = after && Boolean(facts.z1.where || facts.course.length || facts.z8.orders.length);
   const ventHeld = Boolean(facts.z3) && (!after || Boolean(facts.z3?.off));
   const recordAirway = airwayLine(api.record);
-  const showAirway = ventHeld || recordAirway !== null;
+  const showBreathing = tech.breathing;
+  const showBlock = blockHeld && blockV.rows.length > 0;
+  const showAirway = !showBreathing && (ventHeld || recordAirway !== null);
   const aroundHeld = around.speech.length + around.events.length + around.alarms.length > 0;
   const showAround = aroundHeld;
   // A column with one line joins its neighbour: the line goes under the numbers of the monitor (or, with no monitor, under the ward).
@@ -239,10 +250,10 @@ function HandoverInner({ pack, basePack, api, recordOn, onRecord, wide, now, onS
   const showGiven = (holdsGiven(pack) || givenCount > 0) && !givenThin && givenCount > 0;
   const notes = [
     givenThin && givenCount === 1 ? (given.lines.length ? `Lines in place ${given.lines.join(", ")}` : given.position ? `Position ${given.position}` : given.rows.length ? `${given.rows[0].label} ${given.rows[0].range ?? given.rows[0].value}${given.rows[0].source ? ` (${given.rows[0].source})` : ""}` : "") : "",
-    !showAirway && facts.z2.airway ? `Airway before surgery ${facts.z2.airway}` : "",
+    !showAirway && !showBreathing && facts.z2.airway ? `Airway before surgery ${facts.z2.airway}` : "",
   ].filter(Boolean);
   const showFilm = holdsFilm && !after; // after theatre the panel is not drawn
-  const columns = [showMonitor, showWard, showAirway, showGiven, showAround].filter(Boolean).length;
+  const columns = [showMonitor, showWard, showAirway, showBreathing, showBlock, showGiven, showAround].filter(Boolean).length;
   const t3 = warning.some((item) => item.id === "T3");
   // The 65 mmHg limit is an adult limit: under 16 years no line, shading, mark or row of it.
   const child = facts.z1.age !== null && facts.z1.age < 16;
@@ -279,17 +290,17 @@ function HandoverInner({ pack, basePack, api, recordOn, onRecord, wide, now, onS
   const cueH = more || notice ? 22 : 0;
   const colH = Math.max(170, flowH - cueH - 12);
   // An entry that changes a column that is off screen says so for 3 s.
-  const watched = useRef<{ rev: number; given: string; airway: string | null; plan: string } | null>(null);
+  const watched = useRef<{ rev: number; given: string; airway: string | null; plan: string; block: string } | null>(null);
   const noticeTimer = useRef(0);
   useEffect(() => {
     if (!api.ready) return;
-    const now = { rev: api.record.rev, given: JSON.stringify([given.rows, given.last, given.lines, given.position]), airway: recordAirway, plan: JSON.stringify(recordPlan(api.record)) };
+    const now = { rev: api.record.rev, given: JSON.stringify([given.rows, given.last, given.lines, given.position]), airway: recordAirway, plan: JSON.stringify(recordPlan(api.record)), block: JSON.stringify(blockV.rows) };
     const before = watched.current;
     watched.current = now;
     const flow = flowRef.current;
     if (!before || before.rev === now.rev || !flowMode || !flow) return;
     const out = (name: string) => { const column = flow.querySelector<HTMLElement>(`[data-col="${name}"]`); return Boolean(column) && column!.getBoundingClientRect().left >= flow.getBoundingClientRect().right - 8; };
-    const named = [before.given !== now.given && out("given") ? "Given and lost" : "", before.airway !== now.airway && out("airway") ? "Airway and ventilator" : "", before.plan !== now.plan && out("plan") ? "Plan and open items" : ""].filter(Boolean);
+    const named = [before.given !== now.given && out("given") ? "Given and lost" : "", before.airway !== now.airway && out("airway") ? "Airway and ventilator" : "", before.plan !== now.plan && out("plan") ? "Plan and open items" : "", before.block !== now.block && out("block") ? "Block" : ""].filter(Boolean);
     if (!named.length) return;
     window.clearTimeout(noticeTimer.current);
     window.setTimeout(() => setNotice(`${named.join(", ")} updated`), 0);
@@ -308,7 +319,7 @@ function HandoverInner({ pack, basePack, api, recordOn, onRecord, wide, now, onS
   const proposals = useMemo(() => (closeView ? { times: closeView.times, totals: proposeTotals(closeView.given) } : { times: { anaes_start: null, anaes_end: null, surgery_start: null, surgery_end: null }, totals: { crystalloid: { value: null, text: "", source: "" }, red_cells: { value: null, text: "", source: "" }, plasma: { value: null, text: "", source: "" }, platelets: { value: null, text: "", source: "" }, urine: { value: null, text: "", source: "" }, loss: { value: null, text: "", source: "" } } }), [closeView]);
   const heard = useMemo(() => basePack.events.filter((event) => event.kind === "drugs/fluids" || event.kind === "haemostasis/blood loss").map((event) => ({ id: event.id, t: event.t_start, kind: event.kind as "drugs/fluids" | "haemostasis/blood loss", text: event.label })), [basePack.events]);
   const plan = useMemo(() => recordPlan(api.record), [api.record]);
-  const recCtx: RecCtx = { caseId, t0: pack.manifest.clock.t0, cursor, clock, api, record: api.record, facts, given, detected: monitorsHeld.names, etco2Detected: monitorsHeld.etco2, planned, before, touch: !wide, domain: { from: domain.from, to: domain.to, left: domain.left }, proposals, heard };
+  const recCtx: RecCtx = { caseId, t0: pack.manifest.clock.t0, cursor, clock, api, record: api.record, facts, given, detected: monitorsHeld.names, etco2Detected: monitorsHeld.etco2, planned, before, touch: !wide, domain: { from: domain.from, to: domain.to, left: domain.left }, proposals, heard, tech };
   if (recordOn && !wide) {
     const value = (key: "hr" | "spo2" | "etco2") => {
       const fresh = monitor[key];
@@ -338,6 +349,7 @@ function HandoverInner({ pack, basePack, api, recordOn, onRecord, wide, now, onS
               {measured.every(([, v]) => v === null) && <span className="font-normal text-zinc-500">No measured values at this time</span>}
             </p>
             {facts.z2.pac && <PacPhone pac={facts.z2.pac} record={api.record} caseMedications={facts.z2.pac.items.medications ? [] : facts.z2.medications} />}
+            {showBlock && <BlockPhone rows={blockV.rows} />}
             <RecordPhonePanel ctx={recCtx} />
             <section data-rec-totals className="border border-zinc-300 bg-white px-2 py-1 text-[12px]">
               <p className="mb-0.5 font-mono text-[9px] font-bold uppercase tracking-[0.12em] text-zinc-500">Running totals</p>
@@ -350,7 +362,7 @@ function HandoverInner({ pack, basePack, api, recordOn, onRecord, wide, now, onS
   }
 
   const timelineEl = (fill: boolean) => {
-    const timeline = <TimelineView adult={!child} etco2Off={Boolean(facts.z3?.off)} pack={pack} bloodMarks={bloodMarkList} samples={samples} domain={domain} jumps={jumps} cursor={cursor} scale={scale} onScale={changeScale} onCursor={(t) => { setPlaying(false); setCursor(t); }} onJump={jump} playing={playing} onPlay={togglePlay} onFilmBar={(t) => { setPlaying(false); setCursor(t); }} recordSwitch={{ on: recordOn, onToggle: () => onRecord(!recordOn) }} fill={fill} />;
+    const timeline = <TimelineView adult={!child} etco2Off={Boolean(facts.z3?.off)} noVentLane={tech.noVentLane} pack={pack} bloodMarks={bloodMarkList} samples={samples} domain={domain} jumps={jumps} cursor={cursor} scale={scale} onScale={changeScale} onCursor={(t) => { setPlaying(false); setCursor(t); }} onJump={jump} playing={playing} onPlay={togglePlay} onFilmBar={(t) => { setPlaying(false); setCursor(t); }} recordSwitch={{ on: recordOn, onToggle: () => onRecord(!recordOn) }} fill={fill} />;
     // A pack that holds film: the timeline row is split, the timeline left and the film panel right (30 %). A pack with no film has the timeline alone.
     return holdsFilm ? (
       <div data-timeline-row className="flex min-h-0 flex-1 basis-0 gap-1">
@@ -364,11 +376,13 @@ function HandoverInner({ pack, basePack, api, recordOn, onRecord, wide, now, onS
       {showMonitor && <MonitorColumn pack={pack} monitor={facts.z3?.off ? { ...monitor, etco2: null } : monitor} old={facts.z3?.off ? { ...oldNumbers, etco2: undefined } : oldNumbers} channels={channels} cursor={cursor} playing={playing} waves={waves} waveChannels={waveChannels} facts={facts} showUnder65={!t3 && !child} notes={notes} maxH={h} />}
       {showWard && <WardColumn facts={facts} notes={notes} maxH={h} />}
       {showAirway && <AirwayColumn facts={facts} maxH={h} compact={h < 300} recordLine={recordAirway} />}
+      {showBreathing && <BreathingColumn tech={tech} record={api.record} monitor={monitor} old={oldNumbers} t0={pack.manifest.clock.t0} cursor={cursor} clock={clock} airwayBefore={facts.z2.airway ?? null} recordLine={recordAirway} maxH={h} />}
+      {showBlock && <BlockColumn rows={blockV.rows} maxH={h} />}
       {showGiven && <GivenColumn given={given} clock={clock} maxH={h} />}
       {showAround && <AroundColumn around={around} clock={clock} maxH={h} />}
     </>
   );
-  const summaryEl = <Summary facts={facts} given={given} clock={clock} mapNow={(() => { const m = monitorAt(samples, at); return m.map ?? m.cuff?.map ?? null; })()} date={opDate} />;
+  const summaryEl = <Summary technique={techSentence} facts={facts} given={given} clock={clock} mapNow={(() => { const m = monitorAt(samples, at); return m.map ?? m.cuff?.map ?? null; })()} date={opDate} />;
   const planEl = (part: "both" | "plan" | "scores") => <Plan part={part} facts={facts} ordersInWard={showWard} lines={lines} closed={closed} draftLine={draftLine} onDraft={setDraftLine} onAdd={(value) => { setLines((held) => [...held, value]); setDraftLine(""); }} ended={ended} recordPlan={plan} />;
 
   if (flowMode) {
@@ -388,6 +402,8 @@ function HandoverInner({ pack, basePack, api, recordOn, onRecord, wide, now, onS
             {showMonitor && col("monitor", waves ? 560 : 440, <MonitorColumn pack={pack} monitor={facts.z3?.off ? { ...monitor, etco2: null } : monitor} old={facts.z3?.off ? { ...oldNumbers, etco2: undefined } : oldNumbers} channels={channels} cursor={cursor} playing={playing} waves={waves} waveChannels={waveChannels} facts={facts} showUnder65={!t3 && !child} notes={notes} maxH={colH} />)}
             {showWard && col("ward", 440, <WardColumn facts={facts} notes={notes} maxH={colH} />)}
             {showAirway && col("airway", 420, <AirwayColumn facts={facts} maxH={colH} compact={colH < 300} recordLine={recordAirway} />)}
+            {showBreathing && col("airway", 420, <BreathingColumn tech={tech} record={api.record} monitor={monitor} old={oldNumbers} t0={pack.manifest.clock.t0} cursor={cursor} clock={clock} airwayBefore={facts.z2.airway ?? null} recordLine={recordAirway} maxH={colH} />)}
+            {showBlock && col("block", 420, <BlockColumn rows={blockV.rows} maxH={colH} />)}
             {showGiven && col("given", 420, <GivenColumn given={given} clock={clock} maxH={colH} />)}
             {showAround && col("around", 420, <AroundColumn around={around} clock={clock} maxH={colH} />)}
             {col("summary", 420, summaryEl)}
@@ -416,7 +432,7 @@ function HandoverInner({ pack, basePack, api, recordOn, onRecord, wide, now, onS
           {warning.length > 0 && <WatchStrip lines={warning} />}
           {timelineEl(false)}
           {columns > 0 && (
-            <div data-state-row className="grid shrink-0 gap-1" style={{ gridTemplateColumns: [showMonitor ? `minmax(0, ${waves ? 1.7 : 1.1}fr)` : "", showWard ? "minmax(0, 1.3fr)" : "", showAirway ? `minmax(0, ${maxH < 300 ? 1.3 : 1}fr)` : "", showGiven ? "minmax(0, 1.05fr)" : "", showAround ? "minmax(0, 1fr)" : ""].filter(Boolean).join(" "), alignItems: "start" }}>
+            <div data-state-row className="grid shrink-0 gap-1" style={{ gridTemplateColumns: [showMonitor ? `minmax(0, ${waves ? 1.7 : 1.1}fr)` : "", showWard ? "minmax(0, 1.3fr)" : "", showAirway ? `minmax(0, ${maxH < 300 ? 1.3 : 1}fr)` : "", showBreathing ? "minmax(0, 1fr)" : "", showBlock ? "minmax(0, 1fr)" : "", showGiven ? "minmax(0, 1.05fr)" : "", showAround ? "minmax(0, 1fr)" : ""].filter(Boolean).join(" "), alignItems: "start" }}>
               {stateColumns(maxH)}
             </div>
           )}
@@ -493,14 +509,14 @@ function withClock<T>(value: T, clock: (t: number) => string): T {
 }
 
 /** The facts the model reads, in the four parts of the spoken handover: no name, no series, no text written in the record, times as clock text. */
-function modelFacts(facts: HandoverFacts, given: GivenView, clock: (t: number) => string, mapNow: number | null, date: string | null) {
+function modelFacts(facts: HandoverFacts, given: GivenView, clock: (t: number) => string, mapNow: number | null, date: string | null, technique: string | null) {
   const { z1, z2, z3, z4, z7, z8 } = facts;
   const after = facts.course.length > 0;
   const row = (id: string) => given.rows.find((item) => item.id === id)?.value ?? null;
   return withClock({
     order_of_sentences: SUMMARY_ORDER,
     patient_and_operation: { operation: z1.operation, age_years: z1.age, sex: z1.sex, operation_day: date, stage: z1.stage, now_at: z1.nowAt, minutes_on_table: z1.minutes },
-    airway_and_breathing: {
+    airway_and_breathing: technique !== null ? { technique_and_block: technique, airway_before_surgery: z2.airway } : {
       airway_before_surgery: z2.airway,
       off_the_ventilator_since: z3?.off?.sinceClock,
       // After theatre no ventilator value is stated.
@@ -524,10 +540,10 @@ function useSettled<T>(value: T, ms: number): T {
   return settled;
 }
 
-function Summary({ facts, given, clock, mapNow, date }: { facts: HandoverFacts; given: GivenView; clock: (t: number) => string; mapNow: number | null; date: string | null }) {
+function Summary({ facts, given, clock, mapNow, date, technique }: { facts: HandoverFacts; given: GivenView; clock: (t: number) => string; mapNow: number | null; date: string | null; technique: string | null }) {
   const [reader, setReader] = useState<"anaesthetist" | "intensivist">("anaesthetist");
   const [got, setGot] = useState<{ key: string; sentences: string[] } | null>(null);
-  const hold = useMemo(() => JSON.stringify(modelFacts(facts, given, clock, mapNow, date)), [facts, given, clock, mapNow, date]);
+  const hold = useMemo(() => JSON.stringify(modelFacts(facts, given, clock, mapNow, date, technique)), [facts, given, clock, mapNow, date, technique]);
   const key = `${facts.caseId}.${reader}.${hold}`;
   // The model is asked once the cursor has stood still for a moment: scrubbing never sends a request for each step.
   const request = useMemo(() => ({ key, hold, reader }), [key]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -545,7 +561,7 @@ function Summary({ facts, given, clock, mapNow, date }: { facts: HandoverFacts; 
   }, [asked, facts.caseId, askable]);
   const held = askable && got?.key === key ? got.sentences : [];
   // The spoken handover: the model text for exactly these facts; until it comes, or with no model, the same four parts built by rule.
-  const byRule = useMemo(() => ruleSummary(facts, clock, given, { mapNow, date }), [facts, clock, given, mapNow, date]);
+  const byRule = useMemo(() => ruleSummary(facts, clock, given, { mapNow, date, technique }), [facts, clock, given, mapNow, date, technique]);
   const fired = facts.z7.lines.map((item) => item.line);
   const sentences = isSummaryText(held) && refusal(held, fired) === null ? held : isSummaryText(byRule) ? byRule : [];
   if (!sentences.length) return null;
@@ -622,6 +638,7 @@ function Plan({ facts, ordersInWard, lines, closed, draftLine, onDraft, onAdd, e
             </div>
           )}
           {recordPlan.score && <p data-item data-row="recovery-score" className="mt-0.5 break-words font-medium">{recordPlan.score}</p>}
+          {recordPlan.block && <p data-item data-row="block-at-handover" className="mt-0.5 break-words font-medium">{recordPlan.block}</p>}
           {lines.map((line, i) => <p key={`${line}-${i}`} data-item data-own-line className="break-words font-medium">{line}</p>)}
           {!closed && (
             <form data-item className="mt-1 flex gap-1" onSubmit={(event) => { event.preventDefault(); const value = draftLine.trim(); if (value) onAdd(value); }}>

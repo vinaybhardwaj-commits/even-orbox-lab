@@ -86,6 +86,8 @@ export type CaseRecord = {
   drain?: string | null;
   drain_source?: string | null;
   service?: string | null;
+  /** The booking's anaesthesia type (surgery_cases ot__anaesthesia_type): GA, SA, CSEA, CAEA, BLOCK or LA. */
+  anaesthesia_type?: string | null;
   /** The ICU stay was planned before surgery: the Wanderer 2013 model (unplanned admissions) does not apply. */
   icu_planned?: boolean | null;
   after?: { icu_transfer_at?: string | null; ward?: string | null; bed?: string | null; reason?: string | null } | null;

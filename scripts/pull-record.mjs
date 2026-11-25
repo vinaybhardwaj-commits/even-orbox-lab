@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Turns hospital export rows (Metabase JSON) into record contract v2 facts, for scripts/apply-record.mjs.
 // Usage: node scripts/pull-record.mjs <metabase-dir> [--out facts.json] [--case <id>]
-//   <metabase-dir>/<case id>/{pac,ot_note,progress,transfers,labs}.json, each a list of row objects (a missing file is skipped).
+//   <metabase-dir>/<case id>/{pac,ot_note,progress,transfers,labs,booking}.json, each a list of row objects (a missing file is skipped).
 //   KX template rows hold their fields in a component_json string; it is parsed and its fields read by code.
 //   pac.json may hold the PAC rows of SEVERAL encounters of the patient (a PAC is made before admission, often on an OP encounter, not the IP encounter of the
 //   surgery). The row used is the latest finalised PAC made before the operation (the OT note's start time; with no OT note, the latest PAC). A PAC made
@@ -11,7 +11,7 @@
 import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 
-const FORMS = ["pac", "ot_note", "progress", "transfers", "labs"];
+const FORMS = ["pac", "ot_note", "progress", "transfers", "labs", "booking"];
 
 // ---- field readers ----------------------------------------------------------------------------------------------------------
 const present = (v) => v !== null && v !== undefined && !(typeof v === "string" && v.trim() === "") && !(Array.isArray(v) && v.length === 0);
@@ -238,6 +238,17 @@ function entriesOf(rows, kind, raw, form) {
   return { out, dropped };
 }
 
+// ---- the booking ----------------------------------------------------------------------------------------------------------
+const BOOKING_TYPES = { GA: "GA", SA: "SA", CSEA: "CSEA", CAEA: "CAEA", BLOCK: "BLOCK", LA: "LA", GENERAL: "GA", SPINAL: "SA", "COMBINED SPINAL EPIDURAL": "CSEA", "CAUDAL/EPIDURAL": "CAEA", EPIDURAL: "CAEA", LOCAL: "LA" };
+/** The booking's anaesthesia type (surgery_cases ot__anaesthesia_type: GA, SA, CSEA, CAEA, BLOCK, LA) as record.anaesthesia_type. A value that is not one of them is left out. */
+function mapBooking(rows, rec) {
+  for (const r of rows ?? []) {
+    const value = text(pick(fieldsOf(r), "ot__anaesthesia_type", "anaesthesia_type")?.value);
+    const type = value ? BOOKING_TYPES[value.trim().toUpperCase()] : null;
+    if (type) { rec.anaesthesia_type = type; return; }
+  }
+}
+
 // ---- main -------------------------------------------------------------------------------------------------------------------
 export function pullCase(folder) {
   const rec = {};
@@ -245,6 +256,7 @@ export function pullCase(folder) {
   const rows = Object.fromEntries(FORMS.map((n) => [n, loadRows(join(folder, `${n}.json`))]));
   mapPac(rows.pac, rec, raw, operationStart(rows.ot_note));
   mapOtNote(rows.ot_note, rec, raw);
+  mapBooking(rows.booking, rec);
   const parts = [entriesOf(rows.progress, "progress_note", raw, "progress"), entriesOf(rows.transfers, "transfer", raw, "transfers"), entriesOf(rows.labs, "lab", raw, "labs")];
   const course = parts.flatMap((p) => p.out).sort((a, b) => new Date(a.at) - new Date(b.at));
   if (course.length) rec.course = course;

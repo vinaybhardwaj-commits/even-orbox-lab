@@ -2,6 +2,7 @@
 
 import { activeEntries, cleanEntry, emptyRecord, missingForSign, RecordError, SCORE_KEYS, TIME_KEYS, TOTAL_KEYS, CARDS, type AnaesRecord, type CardKey, type Closeout, type RecEntry } from "./model";
 import { saneTray, type TrayItem } from "./vocab";
+import { DERMATOMES, HEIGHT_METHODS, isDermatome } from "./technique";
 
 export type Action =
   | { action: "add"; entry?: unknown; entries?: unknown; by?: string }
@@ -48,6 +49,44 @@ function checkBefore(data: Record<string, unknown>): void {
       if (typeof value !== "string" || value.length >= 200) throw new RecordError("Text on the Before card must be under 200 characters.");
     } else if (typeof value === "object") throw new RecordError("That card holds a value that is not allowed.");
   }
+}
+
+/** The airway card: the oxygen flow, when given, is a number from 0 to 60 L/min. */
+function checkAirway(data: Record<string, unknown>): void {
+  const flow = data.flow;
+  if (flow === undefined || flow === null || flow === "") return;
+  const n = typeof flow === "number" ? flow : typeof flow === "string" && flow.trim() ? Number(flow) : NaN;
+  if (!Number.isFinite(n) || n < 0 || n > 60) throw new RecordError("The oxygen flow must be 0 to 60 L/min.");
+}
+
+/** The block at handover: each value is optional, and checked when it is given. A bad value is a plain 400. */
+function cleanCloseBlock(data: Record<string, unknown>): NonNullable<Closeout["block"]> {
+  const out: NonNullable<Closeout["block"]> = {};
+  const given = (key: string) => data[key] !== undefined && data[key] !== null && data[key] !== "";
+  for (const side of ["left", "right"] as const) {
+    if (!given(side)) continue;
+    const level = typeof data[side] === "string" ? (data[side] as string).trim().toUpperCase() : "";
+    if (!isDermatome(level)) throw new RecordError(`The ${side} level must be a dermatome from ${DERMATOMES[0]} to ${DERMATOMES[DERMATOMES.length - 1]}.`);
+    out[side] = level;
+  }
+  if (given("method")) {
+    const method = typeof data.method === "string" ? data.method.trim().toLowerCase() : "";
+    if (!(HEIGHT_METHODS as readonly string[]).includes(method)) throw new RecordError("The method of the block height is cold or pinprick.");
+    out.method = method;
+  }
+  if (given("bromage")) {
+    if (typeof data.bromage !== "number" || !Number.isInteger(data.bromage) || data.bromage < 0 || data.bromage > 3) throw new RecordError("The Bromage score is 0, 1, 2 or 3.");
+    out.bromage = data.bromage;
+  }
+  if (given("sensory_t")) {
+    if (typeof data.sensory_t !== "string" || data.sensory_t.length > 40 || !Number.isFinite(Date.parse(data.sensory_t))) throw new RecordError("The time of the last sensory check needs a clock time.");
+    out.sensory_t = data.sensory_t;
+  }
+  if (given("urine")) {
+    if (data.urine !== "passed" && data.urine !== "catheter") throw new RecordError("Urine is passed or catheter.");
+    out.urine = data.urine;
+  }
+  return out;
 }
 
 function cleanTray(raw: unknown): TrayItem {
@@ -137,6 +176,7 @@ export function apply(record: AnaesRecord, input: Action, now: Date, newId: () =
       const card = input.card as CardKey;
       const data = plain(input.data);
       if (card === "before") checkBefore(data);
+      if (card === "airway") checkAirway(data);
       if (card === "tray") {
         if (!Array.isArray(data.items) || data.items.length > 60) throw new RecordError("The tray must be a list of drugs.");
         data.items = data.items.map(cleanTrayCardItem);
@@ -217,6 +257,9 @@ export function apply(record: AnaesRecord, input: Action, now: Date, newId: () =
         const bad = (value: unknown): boolean => value === null || (Array.isArray(value) ? value.some((item) => typeof item !== "string" && !(typeof item === "number" && Number.isFinite(item))) : typeof value === "object" ? Object.values(value as object).some(bad) : !["string", "number", "boolean"].includes(typeof value));
         if (Object.values(data).some(bad)) throw new RecordError("The orders must hold text and numbers only.");
         closeout.orders = data;
+      }
+      else if (input.part === "block") {
+        closeout.block = cleanCloseBlock(data);
       }
       else if (input.part === "transfer") {
         const to = data.to === "ICU" ? "ICU" : data.to === "Recovery" ? "Recovery" : null;

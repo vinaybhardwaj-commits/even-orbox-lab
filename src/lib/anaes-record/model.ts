@@ -5,6 +5,7 @@ import type { CasePack } from "@/lib/case-types";
 import type { Intervention, InterventionGroup } from "@/lib/handover/interventions";
 import { entryKey, LOG_PREFIX } from "@/lib/handover/interventions";
 import { ENTRIES, ENTRY_GROUPS, DRUG_UNITS, saneTray, unitLabel, type TrayItem } from "./vocab";
+import { blockWords, DERMATOMES, HEIGHT_METHODS, isBlockEntry, isDermatome } from "./technique";
 
 /** The prefix of the id of an item that comes from the record: the page tells a logged item by it. */
 export { LOG_PREFIX };
@@ -25,6 +26,11 @@ export type RecEntry = {
   text?: string;
   mode?: string;
   status?: "started" | "completed";
+  /** A block height: the dermatome of each side (T2 to L1) and the method. A Bromage score: `score`. */
+  left?: string;
+  right?: string;
+  method?: string;
+  score?: number;
   /** Where the entry came from: "setup:antibiotic:0" for an antibiotic of the set-up card, "heard:<id>" for a suggestion that was added. */
   from?: string;
   /** Server time of the write. */
@@ -45,12 +51,16 @@ export const TIME_KEYS = ["anaes_start", "anaes_end", "surgery_start", "surgery_
 export const TOTAL_KEYS = ["crystalloid", "red_cells", "plasma", "platelets", "urine", "loss"] as const;
 export const SCORE_KEYS = ["activity", "respiration", "circulation", "consciousness", "saturation", "pain"] as const;
 
+/** The block at handover (a neuraxial case): the height of each side, the Bromage score, the time of the last sensory check, urine. Values only; the page sets no pass or fail rule. */
+export type CloseBlock = { left?: string; right?: string; method?: string; bromage?: number; sensory_t?: string; urine?: "passed" | "catheter" };
+
 export type Closeout = {
   times?: Partial<Record<(typeof TIME_KEYS)[number], TimeAnswer>>;
   totals?: Partial<Record<(typeof TOTAL_KEYS)[number], TotalAnswer>>;
   score?: Partial<Record<(typeof SCORE_KEYS)[number], 0 | 1 | 2>>;
   orders?: Record<string, unknown>;
   transfer?: { to: "Recovery" | "ICU"; t: string; confirmed_at: string };
+  block?: CloseBlock;
 };
 
 export type AnaesRecord = {
@@ -139,7 +149,33 @@ export function cleanEntry(raw: unknown): Omit<RecEntry, "id" | "made_at" | "by"
   }
   const from = str(body.from, 60);
   if (from) out.from = from;
+  if (group === "event" && isBlockEntry(entry)) cleanBlockEntry(body, entry, out);
   return out;
+}
+
+/** The whole number of a body value between `low` and `high`, or undefined. */
+const whole = (value: unknown, low: number, high: number): number | undefined => (typeof value === "number" && Number.isInteger(value) && value >= low && value <= high ? value : undefined);
+
+/** The fields of the block entries, checked on the server. A bad value is a plain 400. The words of the entry are written by the page's own code, never taken from the body. */
+function cleanBlockEntry(body: Record<string, unknown>, entry: string, out: Omit<RecEntry, "id" | "made_at" | "by">): void {
+  delete out.text; delete out.name; delete out.dose; delete out.unit; delete out.volume_ml; delete out.units; delete out.site; delete out.mode; delete out.status;
+  const dermatome = (value: unknown, side: string) => {
+    const level = typeof value === "string" ? value.trim().toUpperCase() : "";
+    if (!isDermatome(level)) throw new RecordError(`The ${side} level must be a dermatome from ${DERMATOMES[0]} to ${DERMATOMES[DERMATOMES.length - 1]}.`);
+    return level;
+  };
+  if (entry === "block_height") {
+    out.left = dermatome(body.left, "left"); out.right = dermatome(body.right, "right");
+    const method = typeof body.method === "string" ? body.method.trim().toLowerCase() : "";
+    if (!(HEIGHT_METHODS as readonly string[]).includes(method)) throw new RecordError("The method of the block height is cold or pinprick.");
+    out.method = method;
+  } else if (entry === "bromage") {
+    const score = whole(body.score, 0, 3);
+    if (score === undefined) throw new RecordError("The Bromage score is 0, 1, 2 or 3.");
+    out.score = score;
+  }
+  const words = blockWords({ ...out, entry });
+  if (words) out.text = words;
 }
 
 // ---- the page reads the record through these --------------------------------------------------------------------------
@@ -151,7 +187,7 @@ export function toIntervention(entry: RecEntry, t0: string): Intervention | null
   if (!Number.isFinite(start) || !Number.isFinite(at)) return null;
   return {
     id: `${LOG_PREFIX}${entry.id}`, t: entry.t, t_rel_ms: at - start, group: entry.group, entry: entry.entry,
-    name: entry.name, dose: entry.dose, unit: entry.unit, volume_ml: entry.volume_ml, units: entry.units, site: entry.site, text: entry.text,
+    name: entry.name, dose: entry.dose, unit: entry.unit, volume_ml: entry.volume_ml, units: entry.units, site: entry.site, text: entry.group === "event" && isBlockEntry(entry.entry) ? blockWords(entry) || entry.text : entry.text,
     source: "log", status: entry.status, mode: entry.mode,
   };
 }
@@ -241,7 +277,7 @@ export function summaryOf(card: CardKey, data: Record<string, unknown>): string 
       const type = text(data.type);
       if (type === "laryngeal mask") bits.push(`Laryngeal mask${text(data.size) ? ` size ${text(data.size)}` : ""}`);
       else if (type === "tracheal tube") bits.push(["Tracheal tube", text(data.route), text(data.size) ? `size ${text(data.size)}` : "", text(data.taped) ? `taped at ${text(data.taped)} cm` : "", text(data.attempts) ? `${text(data.attempts)} attempt${text(data.attempts) === "1" ? "" : "s"}` : "", text(data.scope), text(data.grade) ? `Cormack ${text(data.grade)}` : "", yes(data.difficult) ? "difficult" : "", yes(data.breath) ? "breath sounds" : ""].filter(Boolean).join(", "));
-      else if (type) bits.push(type.charAt(0).toUpperCase() + type.slice(1));
+      else if (type) bits.push(`${type.charAt(0).toUpperCase() + type.slice(1)}${text(data.flow) ? ` ${text(data.flow)} L/min` : ""}`);
       if (type && type !== "none") { add("", get(data, "vent")); }
       if (text(data.throat)) bits.push(`Throat pack ${text(data.throat)}`);
       break;

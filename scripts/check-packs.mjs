@@ -1101,9 +1101,12 @@ check("V2 device rows: priority and code on alarms; a numeric code is not in the
   assert.deepEqual(old.map((a) => [a.label, a.priority, a.code]), [["NIBP LOW alarm", undefined, undefined]]);
 });
 const ventPacks = Object.entries(all).filter(([, pack]) => hasVentilator(pack.physio));
+// A pack whose anaesthesia machine stood by (Standby) in every frame is not a ventilated case (a spinal case): V3 and V7 pass it with a note, they do not read ventilation from it.
+const standbyAll = (pack) => { const runs = modeRuns(pack.physio); return runs.length > 0 && runs.every((run) => run.mode === "Standby"); };
 check("V3 packs with ventilator columns: at least one found; modeRuns agree with the pack's own mode events; Standby runs bracket the case", () => {
-  assert.ok(ventPacks.length >= 1, "no pack with ventilator values");
+  assert.ok(ventPacks.some(([, pack]) => !standbyAll(pack)), "no pack with ventilator values");
   for (const [id, pack] of ventPacks) {
+    if (standbyAll(pack)) { console.log(`  ${id}: machine in Standby in every frame, not a ventilated case (allowed)`); continue; }
     const runs = modeRuns(pack.physio);
     const running = runs.filter((run) => run.mode !== "Standby");
     assert.ok(running.length >= 1, id);
@@ -1183,8 +1186,9 @@ check("V6 packs with device rows: alarm count equals the onset rows; technical n
   assert.ok(seen >= 1, "no pack with 1.3 alarm rows");
 });
 check("V7 Night chat from the rows: ventilator modes and changes, peak airway pressure, lowest SpO2, alarms by label with counts, the table times", () => {
-  assert.ok(ventPacks.length >= 1);
+  assert.ok(ventPacks.some(([, pack]) => !standbyAll(pack)));
   for (const [id, pack] of ventPacks) {
+    if (standbyAll(pack)) { console.log(`  ${id}: machine in Standby in every frame, no ventilator answer expected (allowed)`); continue; }
     const csv = readFileSync(join(folderOf(id), "tracks/physio.csv"), "utf8").trim().split("\n");
     const head = csv[0].split(",");
     const col = (name) => head.indexOf(name);

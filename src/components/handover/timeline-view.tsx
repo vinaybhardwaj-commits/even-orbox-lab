@@ -421,6 +421,8 @@ export type TimelineProps = {
   pack: CasePack;
   /** Patient aged 16 or more: only then the 65 mmHg line, shading and mark are drawn. */
   adult?: boolean;
+  /** The ventilator lane is not drawn: a case that is not general, with the machine in Standby the whole case. */
+  noVentLane?: boolean;
   /** The patient is off the ventilator at the cursor: the EtCO₂ read-out of the lane shows no number (the trace stays as recorded). */
   etco2Off?: boolean;
   /** Blood loss and red cells as the facts state them, one mark at each change. */
@@ -452,7 +454,7 @@ function PlotLane({ spec }: { spec: LaneSpec }) {
   return <div ref={ref} data-lane={spec.id} className="relative min-h-0 border-t border-zinc-800/80" style={{ flex: `${spec.weight} 1 0`, minHeight: spec.min }}>{box.w > 0 && spec.draw(box)}</div>;
 }
 
-export function TimelineView({ pack, adult = true, etco2Off = false, bloodMarks, samples, domain, jumps, cursor, scale, onScale, onCursor, onJump, playing, onPlay, onFilmBar, recordSwitch, fill = false }: TimelineProps) {
+export function TimelineView({ pack, adult = true, etco2Off = false, noVentLane = false, bloodMarks, samples, domain, jumps, cursor, scale, onScale, onCursor, onJump, playing, onPlay, onFilmBar, recordSwitch, fill = false }: TimelineProps) {
   const stamp = useStamp();
   const view: View = scale === "stay" && domain.stay ? domain.stay : { from: domain.from, to: domain.to };
   const [plotRef, plot] = useBox<HTMLDivElement>();
@@ -497,7 +499,7 @@ export function TimelineView({ pack, adult = true, etco2Off = false, bloodMarks,
   if (channels.hr) { const [lo, hi] = lineRange(rows, "hr", 30); lanes.push({ id: "hr", label: "Heart rate", unit: "/min", weight: 1.4, min: 36, draw: (box) => <LineLane box={box} view={view} rows={rows} field="hr" colour={COLOUR.hr} minSpan={30} />, scale: { lo, hi, marks: marksOf(lo, hi, [100, 50], COLOUR.hr) } }); }
   if (channels.spo2) { const [lo, hi] = lineRange(rows, "spo2", 8, 100); lanes.push({ id: "spo2", label: "SpO₂", unit: "%", weight: 1.2, min: 36, draw: (box) => <LineLane box={box} view={view} rows={rows} field="spo2" colour={COLOUR.spo2} minSpan={8} top={100} />, scale: { lo, hi, marks: marksOf(lo, hi, [100, 90], COLOUR.spo2) } }); }
   if (channels.etco2) { const [lo, hi] = lineRange(rows, "etco2", 20); lanes.push({ id: "etco2", label: "EtCO₂", unit: "mmHg", weight: 1.2, min: 36, draw: (box) => <LineLane box={box} view={view} rows={rows} field="etco2" colour={COLOUR.etco2} minSpan={20} />, scale: { lo, hi, marks: marksOf(lo, hi, [40, 20], COLOUR.etco2) } }); }
-  if (hasVentilator(pack.physio)) lanes.push({ id: "vent", label: "Ventilator", weight: 1.9, min: 28, draw: (box) => <VentLane box={box} view={view} pack={pack} /> });
+  if (hasVentilator(pack.physio) && !noVentLane) lanes.push({ id: "vent", label: "Ventilator", weight: 1.9, min: 28, draw: (box) => <VentLane box={box} view={view} pack={pack} /> });
   if (given.some((mark) => inView(mark.t))) lanes.push({ id: "given", label: "Given and lost", weight: 1.3, min: 22, draw: (box) => <GivenLane box={box} view={view} marks={given} onSeek={onCursor} /> });
   const alarms = pack.alarms.filter((alarm) => alarm.t_start >= domain.from && alarm.t_start <= domain.to);
   if (alarms.length) {

@@ -7,6 +7,7 @@ import type { PacFill } from "@/lib/pac";
 import type { HandoverFacts } from "@/lib/handover/facts";
 import type { GivenView } from "@/lib/handover/given";
 import type { TimeKey, TimeProposal, TotalKey, TotalProposal } from "@/lib/anaes-record/close";
+import type { TechniqueView } from "@/lib/anaes-record/technique";
 
 /** What the record panels need from the Handover surface. */
 export type RecCtx = {
@@ -32,6 +33,8 @@ export type RecCtx = {
   proposals: { times: Record<TimeKey, TimeProposal>; totals: Record<TotalKey, TotalProposal> };
   /** The pack's events of kind drugs/fluids and haemostasis/blood loss, for "Heard in the room". */
   heard: { id: string; t: number; kind: "drugs/fluids" | "haemostasis/blood loss"; text: string }[];
+  /** The technique of the case and where it came from: the panels and the entries of the record follow it. */
+  tech: TechniqueView;
 };
 
 export function Btn({ children, onClick, active = false, disabled = false, touch = false, tone = "plain", title, id, type = "button" }: { children: ReactNode; onClick?: () => void; active?: boolean; disabled?: boolean; touch?: boolean; tone?: "plain" | "go" | "warn" | "quiet"; title?: string; id?: string; type?: "button" | "submit" }) {

@@ -6,12 +6,14 @@ import { activeEntries, airwayTypeOf, isoAt, techniquesOf, type RecEntry } from 
 import { lineOf } from "@/lib/handover/interventions";
 import { toIntervention } from "@/lib/anaes-record/model";
 import { DRUG_UNITS, DRUGS, FLUID_PRESETS, FLUID_QUICK, GASES, genericOf, drugSearch, INFUSION_RATES, INFUSIONS, runningOf, MORE_LINES, MORE_SURGICAL, nameCap, nameWords, OFFSETS_MIN, POSITIONS, PROBLEMS, TRAY_PRESETS, trayKeyOf, trayLine, unitLabel, drugClass, type Drug, type Infusion, type TrayItem, saneTray } from "@/lib/anaes-record/vocab";
+import { BROMAGE_WORDS, DERMATOMES, HEIGHT_METHODS } from "@/lib/anaes-record/technique";
 import { Btn, Field, fieldStyle, inputClass, selectStyle, Row, Say, type RecCtx } from "./ui";
 
 /** The tray of this case: the confirmed card, else the preset of the technique (shown as presets), then the drugs added with "+ Drug". */
-export function trayOf(ctx: Pick<RecCtx, "record">): { items: TrayItem[]; confirmed: boolean } {
+export function trayOf(ctx: Pick<RecCtx, "record" | "tech">): { items: TrayItem[]; confirmed: boolean } {
   const card = ctx.record.setup.tray;
-  const techniques = techniquesOf(ctx.record);
+  // The Set-up technique first; with none, the technique the pack or the booking names (a spinal case opens on the spinal tray, a local case on the local tray).
+  const techniques = techniquesOf(ctx.record).length ? techniquesOf(ctx.record) : ctx.tech.names;
   // A stored item that is not a drug with a name, a dose and a unit is left out, so a damaged card can never stop the page.
   const base = card && Array.isArray(card.data.items) ? saneTray(card.data.items) : TRAY_PRESETS[trayKeyOf(techniques)];
   const extra = saneTray(ctx.record.extra_tray).filter((item) => !base.some((held) => held.name === item.name && held.unit === item.unit));
@@ -40,7 +42,9 @@ type Form =
   | { kind: "loss"; entry: "urine_output" | "estimated_blood_loss"; volume: string }
   | { kind: "note"; text: string }
   | { kind: "problem"; pick: string; text: string }
-  | { kind: "more"; site: string };
+  | { kind: "more"; site: string }
+  | { kind: "height"; left: string; right: string; method: string }
+  | { kind: "bromage" };
 
 const numberOf = (text: string) => { const n = Number(text.replace(",", ".")); return text.trim() !== "" && Number.isFinite(n) ? n : null; };
 
@@ -57,7 +61,9 @@ export function DuringTab({ ctx, offset, setOffset }: { ctx: RecCtx; offset: num
   const tube = airwayType === "tracheal tube";
   const lma = airwayType === "laryngeal mask";
   // Face mask, cannula, oxygen mask and none have neither button. With no Airway card the buttons ask what goes in or comes out.
+  const { tech } = ctx;
   const hideAirway = ["none", "face mask", "nasal cannula", "simple oxygen mask", "non-rebreather mask"].includes(airwayType);
+  const lastHeight = [...entries].filter((entry) => entry.entry === "block_height").sort((a, b) => Date.parse(b.t) - Date.parse(a.t))[0];
   const at = ctx.cursor - offset * 60000;
   const atClock = ctx.clock(at);
   const last = (match: (entry: RecEntry) => boolean) => [...entries].filter(match).sort((a, b) => Date.parse(b.t) - Date.parse(a.t))[0];
@@ -198,6 +204,22 @@ export function DuringTab({ ctx, offset, setOffset }: { ctx: RecCtx; offset: num
       {input(f.text, (v) => setForm({ ...f, text: v }), { label: "Words (optional)", w: "w-48", mode: "text" })}
       <Btn touch={touch} tone="go" id="problem-save" onClick={() => { if (!f.pick) { setSay("Pick the problem."); return; } void save({ group: "event", entry: "problem", name: f.pick, ...(f.text.trim() ? { text: f.text.trim() } : {}) }, null, true); }}>Save</Btn>
     </>);
+  } else if (form?.kind === "height") {
+    const f = form;
+    const level = (side: "left" | "right") => (
+      <Field label={side === "left" ? "Left side" : "Right side"}>
+        <select aria-label={side === "left" ? "Left level" : "Right level"} value={f[side]} onChange={(event) => { const v = event.target.value; setForm(side === "left" && (f.right === "" || f.right === f.left) ? { ...f, left: v, right: v } : { ...f, [side]: v }); }} style={selectStyle(touch)} className={`${inputClass(touch)} w-24`}><option value="">Choose</option>{DERMATOMES.map((d) => <option key={d} value={d}>{d}</option>)}</select>
+      </Field>
+    );
+    formNode = formBox("Block height", <>
+      {level("left")}{level("right")}
+      {HEIGHT_METHODS.map((method) => <Btn key={method} touch={touch} active={f.method === method} id={`height-${method}`} onClick={() => setForm({ ...f, method })}>{method === "cold" ? "Cold" : "Pinprick"}</Btn>)}
+      <Btn touch={touch} tone="go" id="height-save" onClick={() => { if (!f.left || !f.right) { setSay("Choose the level of each side."); return; } if (!f.method) { setSay("Choose cold or pinprick."); return; } void save({ group: "event", entry: "block_height", left: f.left, right: f.right, method: f.method }, null, true); }}>Save</Btn>
+    </>);
+  } else if (form?.kind === "bromage") {
+    formNode = formBox("Bromage score", <>
+      {BROMAGE_WORDS.map((words, n) => <Btn key={n} touch={touch} id={`bromage-${n}`} title={words} onClick={() => void save({ group: "event", entry: "bromage", score: n }, null, true)}>{n}: {words}</Btn>)}
+    </>);
   } else if (form?.kind === "more") {
     const f = form;
     formNode = formBox("More", <>
@@ -257,6 +279,8 @@ export function DuringTab({ ctx, offset, setOffset }: { ctx: RecCtx; offset: num
           const outEntry = wentIn ? (wentIn === "intubation" ? "extubation" : "lma_out") : tube ? "extubation" : lma ? "lma_out" : null;
           return <Btn touch={touch} id="ev-airway-out" onClick={() => (outEntry ? void event(outEntry, "airway") : openForm({ kind: "airway", dir: "out" }))}>{outEntry === "extubation" ? "Extubation" : outEntry === "lma_out" ? "LMA out" : "Airway out"}</Btn>;
         })()}
+        {tech.neuraxial && <Btn touch={touch} id="ev-block-height" onClick={() => openForm({ kind: "height", left: lastHeight?.left ?? "", right: lastHeight?.right ?? "", method: lastHeight?.method ?? "" })}>Block height</Btn>}
+        {tech.neuraxial && <Btn touch={touch} id="ev-bromage" onClick={() => openForm({ kind: "bromage" })}>Bromage</Btn>}
         <Btn touch={touch} id="ev-problem" onClick={() => openForm({ kind: "problem", pick: "", text: "" })}>Problem</Btn>
         <Btn touch={touch} id="ev-more" onClick={() => openForm({ kind: "more", site: "" })}>More</Btn>
       </Row>

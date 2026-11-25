@@ -29,7 +29,7 @@ function fit(parts: string[]): string | null {
   return null;
 }
 
-export type SummaryContext = { /** The mean pressure on the monitor at the cursor. */ mapNow?: number | null; /** The day of the operation, "11 Nov". */ date?: string | null };
+export type SummaryContext = { /** The mean pressure on the monitor at the cursor. */ mapNow?: number | null; /** The day of the operation, "11 Nov". */ date?: string | null; /** A case that is not general: its technique and block as one clause ("Spinal at 17:05, block to T8, Bromage 3"); it takes the place of the ventilator sentence. */ technique?: string | null };
 
 /**
  * The summary with no model, as a doctor says it. In theatre:
@@ -61,7 +61,8 @@ export function ruleSummary(facts: HandoverFacts, clock: (t: number) => string, 
   out.push(first ?? "A patient in theatre.");
 
   // 2. Airway and breathing.
-  if (z3?.off) out.push(fit([`Off the ventilator since ${z3.off.sinceClock}`]));
+  if (context.technique) out.push(fit([context.technique]));
+  else if (z3?.off) out.push(fit([`Off the ventilator since ${z3.off.sinceClock}`]));
   else if (z3?.tiles.length) {
     const mode = tile("Mode");
     const fio2 = tile("FiO₂");

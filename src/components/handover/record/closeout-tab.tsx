@@ -1,7 +1,8 @@
 "use client";
 
 import { useState, type ReactNode } from "react";
-import { clockToMs, isoAt, SCORE_KEYS, TIME_KEYS, TOTAL_KEYS, type AnaesRecord } from "@/lib/anaes-record/model";
+import { activeEntries, clockToMs, isoAt, SCORE_KEYS, TIME_KEYS, TOTAL_KEYS, type AnaesRecord, type CloseBlock } from "@/lib/anaes-record/model";
+import { BROMAGE_WORDS, DERMATOMES, HEIGHT_METHODS } from "@/lib/anaes-record/technique";
 import { DISCHARGE_RULE, DRUG_ORDER_KEYS, SCORE_WORDS, scoreTotal, TIME_LABEL, TOTAL_LABEL, TOTAL_UNIT, type DrugOrder, type TimeKey, type TotalKey } from "@/lib/anaes-record/close";
 import { Btn, Field, fieldStyle, inputClass, selectStyle, textStyle, localClock, Say, type RecCtx } from "./ui";
 
@@ -73,6 +74,25 @@ export function CloseoutTab({ ctx }: { ctx: RecCtx }) {
   const score = c.score ?? {};
   const putScore = (next: Record<string, number>) => { void api.post({ action: "closeout", part: "score", data: next }); };
   const total = scoreTotal(c.score);
+
+  // ---- 3b block at handover (a neuraxial case): values, no pass or fail rule
+  const block: CloseBlock = c.block ?? {};
+  const putBlock = (next: CloseBlock) => { void api.post({ action: "closeout", part: "block", data: next }); };
+  const lastOf = (entry: string) => [...activeEntries(record)].filter((item) => item.entry === entry).sort((a, b) => Date.parse(b.t) - Date.parse(a.t))[0];
+  const lastHeight = lastOf("block_height");
+  const lastBromage = lastOf("bromage");
+  const proposedBlock: CloseBlock = {
+    ...(lastHeight?.left && lastHeight.right ? { left: lastHeight.left, right: lastHeight.right, ...(lastHeight.method ? { method: lastHeight.method } : {}) } : {}),
+    ...(lastBromage?.score !== undefined ? { bromage: lastBromage.score } : {}),
+    ...(lastHeight ? { sensory_t: lastHeight.t } : {}),
+  };
+  const blockCan = Object.keys(proposedBlock).some((key) => block[key as keyof CloseBlock] === undefined);
+  const typedSensory = () => {
+    const ms = clockToMs(t0, typed["block-sensory"] ?? "", ctx.cursor);
+    if (ms === null) { setSay(`"${typed["block-sensory"] ?? ""}" is not a clock time. Type it as 14:30.`); return; }
+    setSay("");
+    putBlock({ ...block, sensory_t: isoAt(t0, ms) });
+  };
 
   // ---- 4 orders
   const setOrder = (key: string, value: unknown) => setOrderEdits((held) => ({ ...held, [key]: value }));
@@ -171,6 +191,40 @@ export function CloseoutTab({ ctx }: { ctx: RecCtx }) {
             </div>
           </div>
         </Section>
+        {ctx.tech.neuraxial && (
+          <Section id="block" title="3b. Block at handover (values only, no pass or fail)">
+            <div className="flex flex-col gap-1" data-rec-block>
+              <div className="flex flex-wrap items-end gap-1.5" data-rec-block-height>
+                <span className="w-32 shrink-0 text-[12px] font-semibold">Block height</span>
+                {(["left", "right"] as const).map((side) => (
+                  <Field key={side} label={side === "left" ? "Left side" : "Right side"}>
+                    <select aria-label={side === "left" ? "Handover left level" : "Handover right level"} value={block[side] ?? ""} onChange={(event) => putBlock({ ...block, [side]: event.target.value || undefined, ...(side === "left" && !block.right && event.target.value ? { right: event.target.value } : {}) })} style={selectStyle(touch)} className={`${inputClass(touch)} w-24`}><option value="">Not set</option>{DERMATOMES.map((d) => <option key={d} value={d}>{d}</option>)}</select>
+                  </Field>
+                ))}
+                {HEIGHT_METHODS.map((method) => <Btn key={method} touch={touch} active={block.method === method} id={`block-method-${method}`} onClick={() => putBlock({ ...block, method })}>{method === "cold" ? "Cold" : "Pinprick"}</Btn>)}
+              </div>
+              <div className="flex flex-wrap items-center gap-1" data-rec-block-bromage>
+                <span className="w-32 shrink-0 text-[12px] font-semibold">Bromage score</span>
+                {[0, 1, 2, 3].map((n) => <Btn key={n} touch={touch} active={block.bromage === n} id={`block-bromage-${n}`} title={BROMAGE_WORDS[n]} onClick={() => putBlock({ ...block, bromage: n })}>{n}</Btn>)}
+                <span className="text-[11px] text-zinc-600">{block.bromage !== undefined ? BROMAGE_WORDS[block.bromage] : ""}</span>
+              </div>
+              <div className="flex flex-wrap items-end gap-1.5" data-rec-block-sensory>
+                <span className="w-32 shrink-0 text-[12px] font-semibold">Last sensory check</span>
+                <span className="min-w-[8rem] text-[12px]" data-rec-block-sensory-value>{block.sensory_t ? <b className="font-mono">{clockOf(block.sensory_t)}</b> : "Not set"}</span>
+                {input("block-sensory", { label: "Clock time", placeholder: "14:30" })}
+                <Btn touch={touch} id="block-sensory-set" onClick={typedSensory}>Set</Btn>
+              </div>
+              <div className="flex flex-wrap items-center gap-1" data-rec-block-urine>
+                <span className="w-32 shrink-0 text-[12px] font-semibold">Urine</span>
+                {(["passed", "catheter"] as const).map((urine) => <Btn key={urine} touch={touch} active={block.urine === urine} id={`block-urine-${urine}`} onClick={() => putBlock({ ...block, urine: block.urine === urine ? undefined : urine })}>{urine === "passed" ? "Passed" : "Catheter"}</Btn>)}
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                <Btn touch={touch} tone="go" id="block-use-last" disabled={!blockCan} onClick={() => putBlock({ ...proposedBlock, ...Object.fromEntries(Object.entries(block).filter(([, v]) => v !== undefined)) })}>Fill from the last checks</Btn>
+                <span className="text-[11px] text-zinc-600" data-rec-block-last>{lastHeight || lastBromage ? `Last checks in the record: ${[lastHeight ? `height ${lastHeight.left === lastHeight.right ? lastHeight.left : `${lastHeight.left}/${lastHeight.right}`} at ${clockOf(lastHeight.t)}` : "", lastBromage ? `Bromage ${lastBromage.score} at ${clockOf(lastBromage.t)}` : ""].filter(Boolean).join("; ")}.` : "No block height or Bromage score in the record yet."}</span>
+              </div>
+            </div>
+          </Section>
+        )}
         <Section id="orders" title="4. Recovery orders">
           <div className="flex flex-col gap-1">
             {DRUG_ORDER_KEYS.map(([key, label]) => {

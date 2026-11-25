@@ -34,6 +34,7 @@ const FIELDS: Record<Exclude<CardKey, "antibiotic" | "tray">, FieldDef[]> = {
   ],
   airway: [
     sel("type", "Airway", [...AIRWAY_TYPES], undefined, "w-44"),
+    numf("flow", "Oxygen flow, L/min", (d) => typeof d.type === "string" && ["face mask", "nasal cannula", "simple oxygen mask", "non-rebreather mask"].includes(d.type)),
     sel("size", "LMA size", ["1", "1.5", "2", "2.5", "3", "4", "5"], (d) => d.type === "laryngeal mask", "w-20"),
     sel("route", "Tube", ["oral", "nasal"], (d) => d.type === "tracheal tube", "w-20"), txt("size", "Tube size", "w-16", (d) => d.type === "tracheal tube"), numf("taped", "Taped at, cm", (d) => d.type === "tracheal tube"), numf("attempts", "Attempts", (d) => d.type === "tracheal tube"),
     sel("scope", "Laryngoscopy", ["direct", "video"], (d) => d.type === "tracheal tube", "w-24"), sel("grade", "Cormack grade", ["I", "II", "III", "IV"], (d) => d.type === "tracheal tube", "w-20"), yn("difficult", "Difficult", (d) => d.type === "tracheal tube"), yn("breath", "Breath sounds confirmed", (d) => d.type === "tracheal tube"),

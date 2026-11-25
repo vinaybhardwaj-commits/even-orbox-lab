@@ -146,6 +146,8 @@ export const sourceWord = (source: InterventionSource) => SOURCE_WORDS[source];
 const UNIT_WORDS: Record<string, string> = { mcg_kg_min: "mcg/kg/min", mcg_kg_h: "mcg/kg/h", mg_h: "mg/h", ml_h: "mL/h", ml: "mL", mcg_min: "mcg/min", percent: "%", meq: "mEq" };
 const unitWord = (unit: string) => UNIT_WORDS[unit] ?? unit;
 
+const BLOCK_HEAD: Record<string, string> = { "block height": "Block height", bromage: "Bromage" };
+
 /** The whole line of one item: "Vasopressor, phenylephrine 100 mcg", "Red cells 2 units", "Estimated blood loss 600 mL". */
 export function lineOf(item: Intervention): string {
   const mine = item.id.startsWith(LOG_PREFIX);
@@ -163,6 +165,8 @@ export function lineOf(item: Intervention): string {
     if (item.mode === "stop") return `${head}${name} stopped`;
     return `${head}${[name, dose].filter(Boolean).join(" ")}${[item.site, item.text].filter(Boolean).length ? `. ${[item.site, item.text].filter(Boolean).join(". ")}` : ""}`;
   }
+  // A block height and a Bromage score of the record read "Block height T8 both sides, cold", "Bromage 3".
+  if (mine && item.group === "event" && BLOCK_HEAD[entryKey(item.entry)]) return item.text ? `${BLOCK_HEAD[entryKey(item.entry)]} ${item.text}` : BLOCK_HEAD[entryKey(item.entry)];
   // A note of the anaesthesia record reads "Note, <text>".
   if (mine && item.group === "note" && item.text && !item.name) return `Note, ${item.text}`;
   const head = headOf(item);
