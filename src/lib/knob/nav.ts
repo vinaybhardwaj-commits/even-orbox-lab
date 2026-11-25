@@ -16,7 +16,7 @@ export type Input =
   /** A swipe never stores, undoes, cancels or confirms a case switch. right = back one level; left on Home = next group to the left; up = next page or option, down = previous. */
   | { type: "swipe"; dir: "left" | "right" | "up" | "down" }
   /** A tap on an explicit on-screen button of screen().buttons. These, press and hold are the only inputs that store, undo or cancel. */
-  | { type: "button"; id: "save" | "cancel" | "undo" | "keep" | "switch" }
+  | { type: "button"; id: "save" | "cancel" | "undo" | "keep" | "switch" | "step:-50" | "step:50" | "step:100" | "step:250" }
   | { type: "tick" }
   // Host events (not the person's hands): the transport's answer for an entry, a new menu, a new list of cases.
   | { type: "ack"; seq: number; ok: boolean; ids?: string[]; error?: string }
@@ -96,6 +96,9 @@ const home = (state: State, i = 0): Out => to(state, { kind: "home", i });
 const out = (state: State): Out => ({ state });
 export const ARM_MS = 3000;
 const PAGE = 5;
+/** The loss totals (blood loss, urine) get step buttons on Confirm. */
+const isTotal = (node: AdjustNode) => node.field === "volume_ml";
+const STEPS: { id: ScreenButton["id"]; label: string }[] = [{ id: "step:-50", label: "−50" }, { id: "step:50", label: "+50" }, { id: "step:100", label: "+100" }, { id: "step:250", label: "+250" }];
 
 function store(state: State, pending: Pending, offsetMin: number, now: number): Out {
   const seq = state.seq + 1;
@@ -184,6 +187,13 @@ function button(state: State, id: Extract<Input, { type: "button" }>["id"], now:
     if (!node) return home(state);
     if (id === "save") return store(state, pendingOf(node, m.option), m.offsetMin, now);
     if (id === "cancel") return backFromConfirm(state, m);
+    // A step button changes the value only (never stores): clamped to the options range, landing on the nearest option.
+    if (id.startsWith("step:") && node.kind === "adjust" && isTotal(node)) {
+      const want = node.options[m.option] + Number(id.slice(5));
+      let best = 0;
+      node.options.forEach((v, k) => { if (Math.abs(v - want) < Math.abs(node.options[best] - want)) best = k; });
+      return to(state, { ...m, option: best });
+    }
   } else if (m.kind === "offset") {
     if (id === "save") return store(state, m.pending, state.menu.offsets[m.i] ?? 0, now);
   } else if (m.kind === "result") {
@@ -316,7 +326,7 @@ export function screen(state: State): Screen {
     case "confirm": {
       const node = confirmNode(state.menu, m.path, m.id);
       const value = node ? pendingOf(node, m.option).line : "";
-      return { ...base, title: "Confirm", hint: "press: store · hold: time", value, buttons: [{ id: "save", label: "Save" }, { id: "cancel", label: "Cancel entry" }] };
+      return { ...base, title: "Confirm", hint: "press: store · hold: time", value, buttons: [...(node?.kind === "adjust" && isTotal(node) ? STEPS : []), { id: "save", label: "Save" }, { id: "cancel", label: "Cancel entry" }] };
     }
     case "offset": return { ...base, title: "When?", items: windowOf(itemsOf(state) ?? [], m.i), selected: m.i, hint: "press: store · hold: back", value: m.pending.line, buttons: [{ id: "save", label: "Save" }] };
     case "result": return { ...base, title: m.result === "saved" ? "Saved" : m.result === "queued" ? "Queued" : "Not saved", hint: m.result === "refused" ? "press: leave" : "hold: undo", value: m.result === "refused" ? m.line : `${m.line} at ${m.clock}`, buttons: m.result === "refused" ? [] : [{ id: "undo", label: m.arm ? "Undo — sure?" : "Undo" }], ring: m.result === "saved" ? "green" : m.result === "queued" ? "amber" : "red" };

@@ -266,12 +266,12 @@ const TOUCH = [
   { name: GOLDEN[4].name, menu: "regional", inputs: [sw("up"), tap(7), tap(2), SAVE], body: GOLDEN[4].body },
   { name: GOLDEN[5].name, menu: "regional", inputs: [sw("up"), tap(7), tap(1), SAVE], body: GOLDEN[5].body },
   { name: GOLDEN[6].name, menu: "general", inputs: [sw("down"), tap(17), tap(1), SAVE], body: GOLDEN[6].body },
-  { name: GOLDEN[7].name, menu: "general", inputs: [sw("left"), tap(19), sw("up"), sw("up"), SAVE], body: GOLDEN[7].body },
+  { name: GOLDEN[7].name, menu: "general", inputs: [sw("left"), tap(19), btn("step:100"), SAVE], body: GOLDEN[7].body },
   { name: GOLDEN[8].name, menu: "general", inputs: [sw("down"), tap(16), tap(2), SAVE], body: GOLDEN[8].body },
   { name: GOLDEN[9].name, menu: "general", inputs: [sw("down"), tap(15), tap(1), SAVE], body: GOLDEN[9].body },
 ];
 
-test("touch golden: same bodies as the knob path; at most 4 moves (one entry is the known exception)", () => {
+test("touch golden: same bodies as the knob path; at most 4 moves, no exception", () => {
   const over = [];
   for (const g of TOUCH) {
     const r = run(fresh(menuNamed(g.menu)), g.inputs);
@@ -280,8 +280,7 @@ test("touch golden: same bodies as the knob path; at most 4 moves (one entry is 
     assert.equal(r.effects[0].store.t_offset_min, 0);
     if (measureT(g.inputs) > 4) over.push(`${g.name}: ${measureT(g.inputs)}`);
   }
-  // Blood loss total +100 mL needs tap + two option steps + Save after the first swipe: 5 moves (G4: one option step per swipe).
-  assert.deepEqual(over, [`${GOLDEN[7].name}: 5`]);
+  assert.deepEqual(over, []);
 });
 
 test("touch undo: tap Undo, then Undo - sure? within 3 s", () => {
@@ -366,7 +365,7 @@ test("G0: a swipe never stores, undoes, cancels or switches a case (500 swipe-on
   let seed = 12345;
   const rnd = (n) => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed % n; };
   const dirs = ["left", "right", "up", "down"];
-  const others = [turn(1), turn(-1), P, H, tap(0), tap(1), tap(2), tap(3), btn("save"), btn("cancel"), btn("keep"), btn("switch"), btn("undo"), { type: "tick" }];
+  const others = [btn("step:-50"), btn("step:50"), btn("step:100"), btn("step:250"), turn(1), turn(-1), P, H, tap(0), tap(1), tap(2), tap(3), btn("save"), btn("cancel"), btn("keep"), btn("switch"), btn("undo"), { type: "tick" }];
   for (let k = 0; k < 500; k++) {
     let st = fresh(k % 2 ? REGIONAL : GENERAL);
     for (let j = 0; j < 30; j++) {
@@ -394,6 +393,21 @@ test("G0: a swipe never stores, undoes, cancels or switches a case (500 swipe-on
       if (r.effect && "switch_case" in r.effect) st = N.step(st, { type: "menu", menu: fresh().menu }, NOW).state;
     }
   }
+});
+
+test("step buttons on a loss total: change the value only, clamp, nearest option, never store", () => {
+  const conf = run(fresh(), [...goTo(GENERAL, "loss:estimated_blood_loss"), P]).state; // last total 250
+  assert.deepEqual(N.screen(conf).buttons.map((b) => b.label), ["−50", "+50", "+100", "+250", "Save", "Cancel entry"]);
+  const plus = N.step(conf, btn("step:100"), NOW);
+  assert.equal(plus.effect, undefined);
+  assert.equal(N.screen(plus.state).value, "Estimated blood loss, 350 mL");
+  assert.equal(N.screen(N.step(conf, btn("step:-50"), NOW).state).value, "Estimated blood loss, 250 mL"); // clamped at the first option
+  let top = conf;
+  for (let k = 0; k < 20; k++) { const r = N.step(top, btn("step:250"), NOW); assert.equal(r.effect, undefined); top = r.state; }
+  assert.equal(N.screen(top).value, "Estimated blood loss, 3250 mL"); // clamped at the last option
+  assert.equal(run(plus.state, [SAVE]).effects[0].store.body.entry.volume_ml, 350);
+  // not on a drug dose
+  assert.deepEqual(N.screen(run(fresh(), [P]).state).buttons.map((b) => b.id), ["save", "cancel"]);
 });
 
 test("Case by touch: tap asks, the Switch button switches; a swipe never does", () => {

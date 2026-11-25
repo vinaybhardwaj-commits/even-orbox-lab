@@ -2621,8 +2621,7 @@
     "inputs": [
      "swipe:left",
      "tap:19",
-     "swipe:up",
-     "swipe:up",
+     "button:step:100",
      "button:save"
     ],
     "store": {
@@ -2635,7 +2634,7 @@
      },
      "t_offset_min": 0
     },
-    "moves": 5,
+    "moves": 4,
     "detents": 0
    },
    {

@@ -161,7 +161,7 @@ export default function KnobSim({ caseId, transport, now }: { caseId: string; tr
               ))}
             </div>
             {view.buttons.length > 0 && (
-              <div style={{ display: "flex", gap: 6 * k, marginTop: 6 * k }}>
+              <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "center", gap: 4 * k, marginTop: 4 * k }}>
                 {view.buttons.map((b) => <div key={b.id} data-button={b.id} style={{ fontSize: 11 * k, fontWeight: 700, padding: `${4 * k}px ${10 * k}px`, borderRadius: 999, background: b.id === "save" || b.id === "switch" ? "#16a34a" : b.id === "undo" || b.id === "cancel" ? "#b91c1c" : "#475569", color: "#fff", cursor: "pointer", whiteSpace: "nowrap" }}>{b.label}</div>)}
               </div>
             )}
