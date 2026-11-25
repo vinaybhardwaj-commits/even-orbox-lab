@@ -180,7 +180,7 @@ test("hold on an entry or on Confirm opens Offset; turn picks; press stores at t
   // Confirm: hold opens Offset for the chosen option
   const c = run(s, [...T(2), P, ...B(1), H, ...T(1), P]);
   assert.equal(c.effects[0].store.t_offset_min, 2);
-  assert.equal(c.effects[0].store.body.entry.dose, 50);
+  assert.equal(c.effects[0].store.body.entry.dose, 75);
 });
 
 test("tap selects and presses", () => {
@@ -238,8 +238,8 @@ test("menu: options, totals, pair, infusion, labels", () => {
   assert.equal(menu.home[n - 3].options[0], 0);
   const fent = menu.home.find((x) => x.id === "drug:fentanyl");
   assert.equal(fent.line_template, "Opioid, Fentanyl {v} mcg");
-  assert.deepEqual(fent.options, [50, 100, 150, 200]);
-  assert.equal(fent.index, 1);
+  assert.deepEqual(fent.options, [25, 50, 75, 100, 150, 200]);
+  assert.equal(fent.index, 3);
   assert.equal(menu.home.find((x) => x.id === "drug:neostigmine").body.entries.length, 2);
   assert.deepEqual(doseOptions(0.2).options, [0.05, 0.1, 0.15, 0.2, 0.3, 0.4]);
   const inf = REGIONAL.home.find((x) => x.id === "drug:dexmedetomidine");
@@ -348,9 +348,9 @@ test("G4 swipe up/down: a page of 5 on Home and lists, one step on Confirm and O
   assert.equal(N.step(s, sw("down"), NOW).state.mode.i, GENERAL.home.length - 5);
   const inList = run(s, [...goTo(GENERAL, "position"), P]).state; // Back + 7
   assert.equal(N.step(inList, sw("up"), NOW).state.mode.i, 6);
-  const conf = run(s, [...T(2), P]).state; // fentanyl at index 1
-  assert.equal(N.step(conf, sw("up"), NOW).state.mode.option, 2);
-  assert.equal(N.step(conf, sw("down"), NOW).state.mode.option, 0);
+  const conf = run(s, [...T(2), P]).state; // fentanyl at index 3
+  assert.equal(N.step(conf, sw("up"), NOW).state.mode.option, 4);
+  assert.equal(N.step(conf, sw("down"), NOW).state.mode.option, 2);
   const off = run(s, [...T(2), P, H]).state;
   assert.equal(off.mode.kind, "offset");
   assert.equal(N.step(off, sw("up"), NOW).state.mode.i, 1);
@@ -578,12 +578,12 @@ test("A5.5b the direct transport answers an undo refusal with the server's line,
   } finally { globalThis.fetch = real; }
 });
 
-test("A5.6 dose options: tray dose x [0.25 .. 2] on a step of 10^floor(log10(dose))/2; no zero, no duplicate, ascending, the exact dose always in", () => {
+test("A5.6 dose options: tray dose x [0.25 .. 2] on a step of 10^floor(log10(dose))/4; no zero, no duplicate, ascending, the exact dose always in", () => {
   const cases = [
-    [25, [5, 15, 20, 25, 40, 50]], // atracurium
-    [2.5, [0.5, 1.5, 2, 2.5, 4, 5]], // neostigmine
-    [100, [50, 100, 150, 200]], // fentanyl, phenylephrine mcg
-    [1, [0.5, 1, 1.5, 2]], // midazolam
+    [25, [7.5, 12.5, 20, 25, 37.5, 50]], // atracurium: step 2.5
+    [2.5, [0.75, 1.25, 2, 2.5, 3.75, 5]], // neostigmine: step 0.25
+    [100, [25, 50, 75, 100, 150, 200]], // fentanyl, phenylephrine mcg: step 25
+    [1, [0.25, 0.5, 0.75, 1, 1.5, 2]], // midazolam: step 0.25
   ];
   for (const [dose, want] of cases) { const o = doseOptions(dose); assert.deepEqual(o.options, want, String(dose)); assert.equal(o.options[o.index], dose); }
   for (const dose of [0.6, 0.2, 4, 8, 10, 12.5, 30, 0.05, 1000, 7.5, 150, 0.001]) {
@@ -594,7 +594,7 @@ test("A5.6 dose options: tray dose x [0.25 .. 2] on a step of 10^floor(log10(dos
   for (const bad of [0, -1, NaN, Infinity, "5", null]) assert.deepEqual(doseOptions(bad), { options: [], index: -1 });
   // the real menu: the tray's neostigmine pair and phenylephrine
   const neo = GENERAL.home.find((n) => n.id === "drug:neostigmine");
-  assert.deepEqual(neo.options, [0.5, 1.5, 2, 2.5, 4, 5]);
+  assert.deepEqual(neo.options, [0.75, 1.25, 2, 2.5, 3.75, 5]);
 });
 
 test("A5.7 Last leaves out entries that were undone", () => {
@@ -608,6 +608,30 @@ test("A5.7 Last leaves out entries that were undone", () => {
   assert.equal(texts.length, 1, texts.join("|"));
   assert.ok(texts[0].includes("Fentanyl"));
   assert.ok(!texts.some((t) => t.includes("Induction")));
+});
+
+test("A6 Last shows only the case on screen; a signed record says so on Home; a loss total that is not a multiple of 50 snaps to the next 50", () => {
+  // Last: an entry stored in one case is not listed after a switch to another
+  const r = stored();
+  const other = buildMenu("other", "OT other, knee case", M.emptyRecord("other"));
+  const sw2 = N.step(N.step(r.state, P, NOW + 11000).state, { type: "menu", menu: other }, NOW + 12000).state;
+  assert.equal(N.screen(run(sw2, [...goTo(other, "last"), P]).state).items[0].text, "None yet");
+  // ... and the entry is back when the first case is shown again (an undo still reaches it by seq)
+  const back = N.step(sw2, { type: "menu", menu: GENERAL }, NOW + 13000).state;
+  assert.ok(N.screen(run(back, [...goTo(GENERAL, "last"), P]).state).items[0].text.includes("Fentanyl"));
+  // signed
+  const signed = buildMenu("fixture", LABEL, { ...generalRecord(), signed: { name: "Dr X", at: "2026-11-25T11:00:00Z" } });
+  assert.equal(signed.signed, true);
+  assert.equal("signed" in GENERAL, false);
+  const sc = N.screen(fresh(signed));
+  assert.equal(sc.title, "Record signed");
+  assert.equal(N.screen(fresh(GENERAL)).title, "Menu");
+  // totals
+  const odd = buildMenu("fixture", LABEL, { ...generalRecord(), entries: [loss(333)] }).home.find((n) => n.id === "loss:estimated_blood_loss");
+  assert.deepEqual(odd.options.slice(0, 4), [333, 350, 400, 450]);
+  assert.equal(odd.options.length, 61);
+  assert.equal(odd.options[0], 333);
+  assert.equal(GENERAL.home.find((n) => n.id === "loss:estimated_blood_loss").options[1], 300);
 });
 
 test("write golden.json", () => {

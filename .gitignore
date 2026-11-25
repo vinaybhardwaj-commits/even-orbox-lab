@@ -50,4 +50,9 @@ next-env.d.ts
 /.bc/shots
 /.bc/check-build
 /.bc/scratch/
-.bc/
+/.bc/_to_delete/
+/.bc/*.png
+/.bc/*.log
+/.bc/*.mjs
+/.bc/*.py
+/.bc/SPEC.md

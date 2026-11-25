@@ -22,13 +22,13 @@ const cap = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
 const entryNode = (id: string, label: string, body: Body | Body[]): EntryNode => { const b = bodyOf(Array.isArray(body) ? body : [body]); return { kind: "entry", id, label, line: lineOfBody(b), body: b }; };
 
-/** The tray dose times 0.25, 0.5, 0.75, 1, 1.5 and 2, each rounded to a step of 10^floor(log10(dose)) / 2 (25 mg: 5; 2.5 mg: 0.5; 100 mcg: 50; 1 mg: 0.5).
+/** The tray dose times 0.25, 0.5, 0.75, 1, 1.5 and 2, each rounded to a step of 10^floor(log10(dose)) / 4 (25 mg: 2.5; 2.5 mg: 0.25; 100 mcg: 25; 1 mg: 0.25).
  *  Values of 0 or less and duplicates are dropped, the list is ascending, and the exact tray dose is always in it. A dose that is not a number above 0 gives no options. */
 export function doseOptions(dose: number): { options: number[]; index: number } {
   if (typeof dose !== "number" || !Number.isFinite(dose) || dose <= 0) return { options: [], index: -1 };
   let power = Math.floor(Math.log10(dose));
   if (10 ** (power + 1) <= dose) power += 1; // log10 of an exact power of ten can fall just below it
-  const step = 10 ** power / 2;
+  const step = 10 ** power / 4;
   const round = (value: number) => Number((Math.round(value / step + 1e-9) * step).toPrecision(12));
   const options = [...new Set([...[0.25, 0.5, 0.75, 1.5, 2].map((k) => round(dose * k)), dose])].filter((v) => v > 0).sort((a, b) => a - b);
   return { options, index: options.indexOf(dose) };
@@ -67,7 +67,8 @@ const lastTotal = (record: AnaesRecord, entry: string) => {
 
 function totalNode(record: AnaesRecord, entry: "estimated_blood_loss" | "urine_output", label: string): AdjustNode {
   const from = lastTotal(record, entry);
-  const options = Array.from({ length: 61 }, (_, i) => from + i * 50);
+  // The last total itself (index 0), then the next multiples of 50: a total of 333 gives 333, 350, 400 ... (60 steps), never 383, 433.
+  const options = [from, ...Array.from({ length: 60 }, (_, i) => (Math.floor(from / 50) + 1 + i) * 50)];
   return adjustNode(`loss:${entry}`, label, [lossBody(entry, from)], "volume_ml", options, 0, unitLabel("ml"));
 }
 
@@ -101,5 +102,5 @@ export function buildMenu(caseId: string, caseLabel: string, record: AnaesRecord
     totalNode(record, "estimated_blood_loss", "Blood loss total"),
     list("events", "Events", events),
   ];
-  return { v: 1, vocab_version: VOCAB_VERSION, caseId, case: { label: caseLabel }, offsets: OFFSETS_MIN, home };
+  return { v: 1, vocab_version: VOCAB_VERSION, caseId, case: { label: caseLabel }, offsets: OFFSETS_MIN, ...(record.signed ? { signed: true as const } : {}), home };
 }

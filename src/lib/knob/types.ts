@@ -11,5 +11,5 @@ export type LastNode = { kind: "last" };
 export type CaseNode = { kind: "case" };
 export type Node = ListNode | EntryNode | AdjustNode | LastNode | CaseNode;
 
-export type Menu = { v: 1; vocab_version: number; caseId: string; case: { label: string }; offsets: number[]; home: Node[] };
+export type Menu = { v: 1; vocab_version: number; caseId: string; case: { label: string }; offsets: number[]; /** The record is signed: every store is refused until it is reopened. Home says so. */ signed?: true; home: Node[] };
 export type CaseItem = { id: string; label: string };

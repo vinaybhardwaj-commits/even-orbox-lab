@@ -37,7 +37,7 @@ export type Input =
 export type StoreEffect = { caseId: string; body: KnobBody; t_offset_min: number; seq: number; line: string };
 export type Effect = { store: StoreEffect } | { undo: number } | { switch_case: string };
 
-export type Done = { seq: number; line: string; clock: string; status: "queued" | "saved" | "refused"; ids?: string[]; error?: string; undone: boolean };
+export type Done = { seq: number; caseId: string; line: string; clock: string; status: "queued" | "saved" | "refused"; ids?: string[]; error?: string; undone: boolean };
 export type Pending = { label: string; line: string; body: KnobBody };
 
 export type Mode =
@@ -75,7 +75,8 @@ function listAt(menu: Menu, path: string[]): Node[] {
 const nodeText = (node: Node): string => (node.kind === "last" ? "Last entries" : node.kind === "case" ? "Case" : node.kind === "list" ? `${node.label} ›` : node.label);
 const asItems = (nodes: Node[]): Item[] => nodes.map((node) => ({ text: nodeText(node), node }));
 
-const standing = (state: State) => state.done.filter((d) => !d.undone && d.status !== "refused").slice(0, 5);
+/** Last: the entries of the case on screen that stand (not undone, not refused). */
+const standing = (state: State) => state.done.filter((d) => d.caseId === state.menu.caseId && !d.undone && d.status !== "refused").slice(0, 5);
 const wrap = (i: number, n: number) => (n <= 0 ? 0 : ((i % n) + n) % n);
 const pad = (n: number) => String(n).padStart(2, "0");
 export function clockOf(ms: number, tzMin: number): string {
@@ -114,7 +115,7 @@ const STEPS: { id: ScreenButton["id"]; label: string }[] = [{ id: "step:-50", la
 function store(state: State, pending: Pending, offsetMin: number, now: number): Out {
   const seq = state.seq + 1;
   const clock = clockOf(now - offsetMin * 60000, state.tzMin);
-  const done: Done = { seq, line: pending.line, clock, status: "queued", undone: false };
+  const done: Done = { seq, caseId: state.menu.caseId, line: pending.line, clock, status: "queued", undone: false };
   const next: State = { ...state, seq, done: [done, ...state.done] };
   return to(next, { kind: "result", result: "queued", line: pending.line, clock, entrySeq: seq, until_ms: now + RESULT_MS },
     { store: { caseId: state.menu.caseId, body: pending.body, t_offset_min: offsetMin, seq, line: pending.line } });
@@ -372,8 +373,8 @@ export function screen(state: State): Screen {
     case "home": case "list": {
       const all = itemsOf(state) ?? [];
       const node = all[m.i]?.node;
-      const hint = !node ? "press: back" : node.kind === "entry" ? "press: store · hold: time" : node.kind === "adjust" ? "press: set amount" : "press: open";
-      const title = m.kind === "home" ? "Menu" : (listAt(state.menu, m.path.slice(0, -1)).find((n) => n.kind === "list" && n.id === m.path[m.path.length - 1]) as ListNode | undefined)?.label ?? "Menu";
+      const hint = state.menu.signed && m.kind === "home" ? "entries are refused" : !node ? "press: back" : node.kind === "entry" ? "press: store · hold: time" : node.kind === "adjust" ? "press: set amount" : "press: open";
+      const title = m.kind === "home" ? (state.menu.signed ? "Record signed" : "Menu") : (listAt(state.menu, m.path.slice(0, -1)).find((n) => n.kind === "list" && n.id === m.path[m.path.length - 1]) as ListNode | undefined)?.label ?? "Menu";
       return { ...base, title, items: windowOf(all, m.i), selected: m.i, hint };
     }
     case "confirm": {

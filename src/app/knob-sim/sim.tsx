@@ -9,7 +9,7 @@ const SWIPE_PX = 40;
 const RING = { green: "#22c55e", amber: "#f59e0b", red: "#ef4444" } as const;
 type Log = { at: string; text: string };
 
-export default function KnobSim({ caseId, transport, now }: { caseId: string; transport: string; now: string }) {
+export default function KnobSim({ caseId, transport, now, refreshMs }: { caseId: string; transport: string; now: string; refreshMs: string }) {
   const direct = transport === "direct";
   const [size, setSize] = useState<240 | 360>(240);
   const [state, setState] = useState<State | null>(null);
@@ -69,7 +69,7 @@ export default function KnobSim({ caseId, transport, now }: { caseId: string; tr
       void tp.menu(id).then((menu) => { if (stateRef.current?.menu.caseId === id && stateRef.current.mode.kind !== "loading") dispatchRef.current({ type: "menu", menu }); }).catch(() => undefined);
     };
   }, [tp]);
-  useEffect(() => { const id = window.setInterval(() => refreshRef.current(), 30000); return () => window.clearInterval(id); }, []);
+  useEffect(() => { const id = window.setInterval(() => refreshRef.current(), Number(refreshMs) >= 200 ? Number(refreshMs) : 30000); return () => window.clearInterval(id); }, [refreshMs]);
 
   // Load the cases and the menu of the case.
   useEffect(() => {

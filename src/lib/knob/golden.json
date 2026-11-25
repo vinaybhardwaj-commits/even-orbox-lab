@@ -59,12 +59,14 @@
      },
      "field": "dose",
      "options": [
+      0.25,
       0.5,
+      0.75,
       1,
       1.5,
       2
      ],
-     "index": 1,
+     "index": 3,
      "unit_label": "mg",
      "line_template": "Midazolam {v} mg"
     },
@@ -84,12 +86,14 @@
      },
      "field": "dose",
      "options": [
+      25,
       50,
+      75,
       100,
       150,
       200
      ],
-     "index": 1,
+     "index": 3,
      "unit_label": "mcg",
      "line_template": "Opioid, Fentanyl {v} mcg"
     },
@@ -109,12 +113,14 @@
      },
      "field": "dose",
      "options": [
+      25,
       50,
+      75,
       100,
       150,
       200
      ],
-     "index": 1,
+     "index": 3,
      "unit_label": "mg",
      "line_template": "Induction agent, Propofol {v} mg"
     },
@@ -134,11 +140,11 @@
      },
      "field": "dose",
      "options": [
-      5,
-      15,
+      7.5,
+      12.5,
       20,
       25,
-      40,
+      37.5,
       50
      ],
      "index": 3,
@@ -161,9 +167,9 @@
      },
      "field": "dose",
      "options": [
-      15,
+      12.5,
       25,
-      40,
+      37.5,
       50,
       75,
       100
@@ -188,12 +194,14 @@
      },
      "field": "dose",
      "options": [
+      0.25,
       0.5,
+      0.75,
       1,
       1.5,
       2
      ],
-     "index": 1,
+     "index": 3,
      "unit_label": "g",
      "line_template": "Paracetamol {v} g"
     },
@@ -250,11 +258,11 @@
      },
      "field": "dose",
      "options": [
-      0.5,
-      1.5,
+      0.75,
+      1.25,
       2,
       2.5,
-      4,
+      3.75,
       5
      ],
      "index": 3,
@@ -304,12 +312,14 @@
      },
      "field": "dose",
      "options": [
+      25,
       50,
+      75,
       100,
       150,
       200
      ],
-     "index": 1,
+     "index": 3,
      "unit_label": "mcg",
      "line_template": "Vasopressor, Phenylephrine {v} mcg"
     },
@@ -1078,12 +1088,14 @@
      },
      "field": "dose",
      "options": [
+      0.25,
       0.5,
+      0.75,
       1,
       1.5,
       2
      ],
-     "index": 1,
+     "index": 3,
      "unit_label": "mg",
      "line_template": "Midazolam {v} mg"
     },
@@ -1103,9 +1115,9 @@
      },
      "field": "dose",
      "options": [
-      15,
+      12.5,
       25,
-      40,
+      37.5,
       50,
       75,
       100
@@ -1157,12 +1169,14 @@
      },
      "field": "dose",
      "options": [
+      25,
       50,
+      75,
       100,
       150,
       200
      ],
-     "index": 1,
+     "index": 3,
      "unit_label": "mcg",
      "line_template": "Vasopressor, Phenylephrine {v} mcg"
     },
@@ -1236,12 +1250,14 @@
      },
      "field": "dose",
      "options": [
+      0.25,
       0.5,
+      0.75,
       1,
       1.5,
       2
      ],
-     "index": 1,
+     "index": 3,
      "unit_label": "g",
      "line_template": "Paracetamol {v} g"
     },
