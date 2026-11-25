@@ -32,9 +32,9 @@ document.getElementById("f").onsubmit = async (e) => { e.preventDefault(); const
 const readGate = () => { try { const t = readFileSync(GATE_FILE, "utf8"), g = {}; for (const l of t.split("\n")) { const m = /^(GATE_SALT|GATE_HASH)=(\S+)$/.exec(l.trim()); if (m) g[m[1]] = m[2]; } return g.GATE_SALT && /^[0-9a-f]{64}$/.test(g.GATE_HASH ?? "") ? g : null; } catch { return null; } };
 const cookieKey = (g) => createHash("sha256").update("s2gate-cookie:" + g.GATE_HASH).digest();
 const sign = (g, exp) => createHmac("sha256", cookieKey(g)).update(String(exp)).digest("base64url");
-const cookieOk = (g, header) => { const m = /(?:^|;\s*)s2gate=([0-9]{10,13})\.([A-Za-z0-9_-]{43})/.exec(header ?? ""); if (!m || Number(m[1]) < Date.now()) return false; const a = Buffer.from(sign(g, m[1])), b = Buffer.from(m[2]); return a.length === b.length && timingSafeEqual(a, b); };
+const cookieOk = (g, header) => { const m = /(?:^|;\s*)s2gate=([0-9]{10,13})\.([A-Za-z0-9_-]{43})(?:;|$)/.exec(header ?? ""); if (!m || Number(m[1]) < Date.now()) return false; const a = Buffer.from(sign(g, m[1])), b = Buffer.from(m[2]); return a.length === b.length && timingSafeEqual(a, b); };
 const passOk = (g, pw) => { const d = scryptSync(String(pw).normalize("NFC"), Buffer.from(g.GATE_SALT, "hex"), 32); return timingSafeEqual(d, Buffer.from(g.GATE_HASH, "hex")); };
-const throttle = createThrottle();
+const throttle = createThrottle({ file: join(S2, "throttle.json") });
 const clientOf = (req) => (req.headers["x-forwarded-for"] ?? "").split(",")[0].trim() || req.socket.remoteAddress || "?";
 function gate(req, res, p) { // returns true when the request may go on
   const g = readGate();
@@ -74,11 +74,11 @@ function clip(req, res, no) {
   const m = /^bytes=(\d*)-(\d*)$/.exec(req.headers.range ?? "");
   if (!m) { res.writeHead(200, { ...h, "content-length": size }); return createReadStream(f).pipe(res); }
   let a = m[1] === "" ? size - Number(m[2]) : Number(m[1]), b = m[1] === "" || m[2] === "" ? size - 1 : Math.min(Number(m[2]), size - 1);
-  if (!(a >= 0 && a <= b)) { res.writeHead(416, { "content-range": `bytes */${size}` }); return res.end(); }
+  if (!(a >= 0 && a <= b)) { res.writeHead(416, { "content-range": `bytes */${size}`, "cache-control": "private, no-store" }); return res.end(); }
   res.writeHead(206, { ...h, "content-range": `bytes ${a}-${b}/${size}`, "content-length": b - a + 1 }); createReadStream(f, { start: a, end: b }).pipe(res);
 }
-const handle = (gated) => (req, res) => {
-  const u = new URL(req.url, "http://x"), p = u.pathname;
+const inner = (gated, req, res, u) => {
+  const p = u.pathname;
   if (gated && !gate(req, res, p)) return;
   if (req.method === "GET" && p === "/") return html(res, 200, page());
   if (req.method === "GET" && PUBLIC[p]) return send(res, 200, readFileSync(join(HERE, "public", PUBLIC[p][0] === "copy.json" ? "../copy.json" : PUBLIC[p][0])), PUBLIC[p][1]);
@@ -107,5 +107,15 @@ const handle = (gated) => (req, res) => {
   }
   send(res, 404, { error: "not found" });
 };
-http.createServer(handle(false)).listen(PORT, HOST, () => console.log(`surgeon2 on ${HOST}:${PORT} (tailnet, no password)`));
-http.createServer(handle(true)).listen(PUBLIC_PORT, PUBLIC_HOST, () => console.log(`surgeon2 on ${PUBLIC_HOST}:${PUBLIC_PORT} (password gate)`));
+// Any error in a request ends that request only: 400 for a bad target, 500 for anything else, never any request data in the reply or the log.
+const handle = (gated) => (req, res) => {
+  try {
+    let u; try { u = new URL(req.url, "http://x"); } catch { return send(res, 400, { error: "bad request" }); }
+    inner(gated, req, res, u);
+  } catch { try { if (!res.headersSent) send(res, 500, { error: "error" }); else res.end(); } catch { /* socket gone */ } }
+};
+process.on("uncaughtException", () => console.error("surgeon2: an error was caught and ignored"));
+process.on("unhandledRejection", () => console.error("surgeon2: a rejected promise was caught and ignored"));
+const mk = (gated) => { const sv = http.createServer(handle(gated)); sv.on("clientError", (e, sock) => { if (sock.writable) sock.end("HTTP/1.1 400 Bad Request\r\nConnection: close\r\ncache-control: private, no-store\r\n\r\n"); else sock.destroy(); }); return sv; };
+mk(false).listen(PORT, HOST, () => console.log(`surgeon2 on ${HOST}:${PORT} (tailnet, no password)`));
+mk(true).listen(PUBLIC_PORT, PUBLIC_HOST, () => console.log(`surgeon2 on ${PUBLIC_HOST}:${PUBLIC_PORT} (password gate)`));

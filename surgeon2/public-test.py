@@ -14,6 +14,12 @@ def req(method, path, body=None, headers=None, port=43142):
     c = http.client.HTTPConnection('127.0.0.1', port, timeout=20); h = dict(headers or {}); 
     if body is not None: body = json.dumps(body).encode(); h['content-type'] = 'application/json'
     c.request(method, path, body, h); r = c.getresponse(); d = r.read(); out = (r.status, dict((k.lower(), v) for k, v in r.getheaders()), d); c.close(); return out
+def raw(port, data, wait=0.4):
+    import socket
+    k = socket.create_connection(('127.0.0.1', port), timeout=5); k.sendall(data); time.sleep(wait)
+    try: out = k.recv(4096)
+    except Exception: out = b''
+    k.close(); return out
 def login(pw, xff='1.1.1.1'): return req('POST', '/login', {'password': pw}, {'x-forwarded-for': xff})
 try:
     # 1 no hash file
@@ -67,11 +73,24 @@ try:
             ctx.close()
         b.close()
     rows = [json.loads(l) for l in open(T + '/answers.jsonl')]; ok('scratch answers written, window ids resolved', len(rows) >= 4 and all(r['window_id'].startswith('C') for r in rows))
+    # bad requests to BOTH listeners: the process must stay up and both listeners must still answer
+    bad = [b'GET //[ HTTP/1.1\r\nHost: x\r\n\r\n', b'GET /% HTTP/1.1\r\nHost: x\r\n\r\n', b'GET /%zz HTTP/1.1\r\nHost: x\r\n\r\n', b'GET /' + b'a' * 10000 + b' HTTP/1.1\r\nHost: x\r\n\r\n',
+           b'GET / HTTP/1.1\r\nHost: [::bad\r\n\r\n', b'GARBAGE\r\n\r\n', b'\x00\xff\xfe\r\n\r\n', b'GET http://[ HTTP/1.1\r\nHost: x\r\n\r\n', b'GET * HTTP/1.1\r\nHost: x\r\n\r\n', b'POST /answer HTTP/1.1\r\nHost: x\r\nContent-Length: 5\r\n\r\n{bad']
+    alive = True; first = []
+    for port in (43141, 43142):
+        for d in bad:
+            o = raw(port, d); first.append((port, o.split(b'\r\n')[0][:20]))
+            if procs[0].poll() is not None: alive = False
+    ok('bad targets (//[ /% /%zz 10 kB path, bad Host, garbage, nul bytes, bad absolute form, short body) to both listeners: process still running', alive and procs[0].poll() is None)
+    ok('//[ gets 400 on both listeners', raw(43141, bad[0]).startswith(b'HTTP/1.1 400') and raw(43142, bad[0]).startswith(b'HTTP/1.1 400'))
+    ok('both listeners still answer after the bad requests (tailnet 200, gate 401)', req('GET', '/api/config', port=43141)[0] == 200 and req('GET', '/api/config')[0] == 401 and login(PW, '7.7.7.7')[0] == 200, str((req('GET', '/api/config', port=43141)[0], req('GET', '/api/config')[0], login(PW, '7.7.7.7')[0])))
+    ok('416 reply carries Cache-Control private, no-store', req('GET', '/clip/1.mp4', headers={**H, 'range': 'bytes=999999999-'})[1].get('cache-control') == 'private, no-store')
+    ok('cookie followed by junk is refused (anchored match)', req('GET', '/api/config', headers={'cookie': cookie + 'XYZ'})[0] == 401 and req('GET', '/api/config', headers={'cookie': cookie + '; other=1'})[0] == 200, str((req('GET', '/api/config', headers={'cookie': cookie + 'XYZ'})[0], req('GET', '/api/config', headers={'cookie': cookie + '; other=1'})[0])))
     # cookie dies when the hash changes
     subprocess.run(['node', HERE + '/set-password.mjs'], input='another-pass-5678', text=True, capture_output=True, env=env)
     ok('old cookie dies after the hash file changes', req('GET', '/api/config', headers=H)[0] == 401 and login(PW, '5.5.5.5')[0] == 401 and login('another-pass-5678', '6.6.6.6')[0] == 200)
     # global limit (fresh server so the count starts at zero); no header is trusted for it
-    env2 = {**env, 'PORT': '43144', 'PUBLIC_PORT': '43143'}; procs.append(subprocess.Popen(['node', HERE + '/server.mjs'], env=env2, stdout=logs, stderr=logs)); time.sleep(1.2)
+    T2 = '/tmp/s2pub2'; shutil.rmtree(T2, ignore_errors=True); os.makedirs(T2); os.symlink(NP + '/clips', T2 + '/clips'); shutil.copy(NP + '/data.json', T2); env2 = {**env, 'S2_DIR': T2, 'PORT': '43144', 'PUBLIC_PORT': '43143'}; srv2 = subprocess.Popen(['node', HERE + '/server.mjs'], env=env2, stdout=logs, stderr=logs); procs.append(srv2); time.sleep(1.2)
     subprocess.run(['node', HERE + '/set-password.mjs'], input=PW, text=True, capture_output=True, env=env2)
     codes = [req('POST', '/login', {'password': 'wrong%d' % i}, {'x-forwarded-for': '10.1.%d.%d' % (i // 200, i % 200)}, port=43143)[0] for i in range(30)]
     ok('30 wrong passwords from 30 different clients are all answered 401', codes == [401] * 30, set(codes))
@@ -80,6 +99,11 @@ try:
     sr = req('POST', '/login', {'password': PW}, {'x-forwarded-for': '10.3.0.1'}, port=43143); ok('right password during the global wait is refused (429, no cookie)', sr[0] == 429 and 'set-cookie' not in sr[1])
     sn = req('POST', '/login', {'password': PW}, port=43143); ok('right password with no header is refused too', sn[0] == 429)
     ok('tailnet listener unaffected by the global wait', req('GET', '/api/config', port=43144)[0] == 200)
+    srv2.terminate(); srv2.wait(); time.sleep(0.5); srv2 = subprocess.Popen(['node', HERE + '/server.mjs'], env=env2, stdout=logs, stderr=logs); procs.append(srv2); time.sleep(1.5)
+    sr2 = req('POST', '/login', {'password': PW}, {'x-forwarded-for': '10.9.0.1'}, port=43143)
+    ok('global lock survives a restart: right password still 429 after the service restarted', sr2[0] == 429 and 'set-cookie' not in sr2[1], sr2[0])
+    tj = T2 + '/throttle.json'; ok('throttle.json is mode 600 and holds no password or hash', oct(os.stat(tj).st_mode & 0o777) == '0o600' and PW not in open(tj).read() and open(GF).read().split('GATE_HASH=')[1].strip() not in open(tj).read())
+    ok('per-client lock survives a restart too', req('POST', '/login', {'password': PW}, {'x-forwarded-for': '10.1.0.5'}, port=43143)[0] == 429)
     # throttle module with a fake clock: expiry, old entries dropped, table bounded
     js = """import { createThrottle } from './throttle.mjs'; let t = 1e9; const now = () => t; let bad = [];
     const a = createThrottle({ now }); for (let i = 0; i < 5; i++) a.failed('x'); if (!a.locked('x')) bad.push('client lock'); if (a.locked('y')) bad.push('other client locked'); t += 599000; if (!a.locked('x')) bad.push('lock ended early'); t += 2000; if (a.locked('x')) bad.push('lock did not end');
