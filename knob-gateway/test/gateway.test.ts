@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, afterEach, beforeEach, describe, it } from "node:test";
 import { lineOf } from "../src/gateway.js";
@@ -466,6 +467,17 @@ describe("a reused seq", () => {
     assert.equal(app.entries("case-a").length, 1);
   });
 
+  it("with the record emptied (start over) the state still refuses a seq reused for another entry", async () => {
+    const d = await dev();
+    await d.request(same, "ack");
+    app.wipe("case-a");
+    const posts = app.posts.length;
+    refusedAs(await d.request({ ...same, body: body(3) }, "ack"));
+    refusedAs(await d.request({ ...same, t: "2026-11-25T10:09:00+05:30" }, "ack"));
+    refusedAs(await d.request({ ...same, caseId: "case-b" }, "ack"));
+    assert.equal(app.posts.length, posts);
+  });
+
   it("a pair resent with one drug changed is refused with the state lost", async () => {
     const d = await dev();
     const pair = (dose: number) => ({ type: "entry", seq: 9, caseId: "case-a", t: t0, body: { entries: [{ group: "drug", entry: "reversal", name: "A", dose: 2.5, unit: "mg" }, { group: "drug", entry: "anticholinergic", name: "B", dose, unit: "mg" }] } });
@@ -476,6 +488,114 @@ describe("a reused seq", () => {
     const d2 = await dev();
     refusedAs(await d2.request(pair(0.5), "ack"));
     assert.equal((await d2.request(pair(0.4), "ack")).dup, true);
+  });
+});
+
+describe("the app's own cleaning, the field allow-list and recovery", () => {
+  const freshState = async () => { await gateway.stop(); config.stateDir = plainConfig(app.url).stateDir; ({ gateway, port } = await startGateway(config, logs)); };
+
+  it("a resend after a lost ack is a duplicate when the app's cleaning changed the entry (stop with a dose, a unit with no dose, padded text)", async () => {
+    const cases: Record<string, unknown>[] = [
+      { group: "drug", entry: "vasopressor", name: "Noradrenaline", mode: "stop", dose: 5, unit: "mcg_kg_min" },
+      { group: "drug", entry: "opioid", name: "Test drug", unit: "mcg" },
+      { group: "drug", entry: "Opioid ", name: "  Padded name  ", dose: 50, unit: "mcg", mode: " bolus " },
+      { group: "note", entry: "note", text: "  some words  " },
+    ];
+    for (const [i, entry] of cases.entries()) {
+      const msg = { type: "entry", seq: 100 + i, caseId: "case-a", t: t0, body: { entry } };
+      const d = await dev();
+      assert.equal((await d.request(msg, "ack")).ok, true, `case ${i} is written`);
+      if (i === 0) { const stored = app.entries("case-a")[0]!; assert.ok(!("dose" in stored) && !("unit" in stored), "the app dropped dose and unit of a stop"); }
+      d.close();
+      await freshState(); // the state is lost: only the record and the app's cleaning can tell it is the same entry
+      const d2 = await dev();
+      const again = await d2.request(msg, "ack");
+      assert.deepEqual({ ok: again.ok, dup: again.dup, error: again.error }, { ok: true, dup: true, error: undefined }, `case ${i} resend`);
+    }
+    assert.equal(app.entries("case-a").length, cases.length);
+  });
+
+  it("only the fields the app reads are passed on (unknown keys and ids never reach the POST), and nested values are refused", async () => {
+    const d = await dev();
+    const ack = await d.request({ type: "entry", seq: 1, caseId: "case-a", t: t0, body: { entry: { group: "note", entry: "note", text: "x", site: "left", caseId: "case-b", signed: true, action2: "x", id: "zz", voids: "q", made_at: "1", by: "me", from: "setup:antibiotic:0" } } }, "ack");
+    assert.equal(ack.ok, true);
+    const sent = (app.posts[0] as { entry: Record<string, unknown> }).entry;
+    assert.deepEqual(Object.keys(sent).sort(), ["entry", "from", "group", "site", "t", "text"]);
+    const before = app.posts.length;
+    for (const [i, bad] of [{ name: { a: 1 } }, { dose: [5] }, { text: null }, { site: true }].entries()) {
+      const r = await d.request({ type: "entry", seq: 10 + i, caseId: "case-a", t: t0, body: { entry: { ...body().entry, ...bad } } }, "ack");
+      assert.equal(r.ok, false, JSON.stringify(bad));
+    }
+    assert.equal(app.posts.length, before);
+  });
+
+  it("an add the app answers without ids is a retry, and the resend finds the entry by its `from`", async () => {
+    const d = await dev();
+    app.setAddMode("no-ids");
+    const first = await ent(d, 1);
+    assert.deepEqual({ ok: first.ok, retry: first.retry }, { ok: false, retry: true });
+    app.setAddMode("none");
+    const again = await ent(d, 1);
+    assert.deepEqual({ ok: again.ok, dup: again.dup }, { ok: true, dup: true });
+    assert.equal(app.entries("case-a").length, 1);
+  });
+
+  it("a state directory that cannot be written still gives a normal ack (no retry loop)", async () => {
+    await gateway.stop();
+    config.stateDir = mkdtempSync(join(tmpdir(), "knobgw-ro-"));
+    chmodSync(config.stateDir, 0o555);
+    try {
+      ({ gateway, port } = await startGateway(config, logs));
+      const d = await dev();
+      const ack = await ent(d, 1);
+      assert.deepEqual({ ok: ack.ok, retry: ack.retry }, { ok: true, retry: undefined });
+      assert.equal(app.entries("case-a").length, 1);
+      assert.ok(logs.some((l) => l.ev === "state-write-failed"));
+      assert.equal((await ent(d, 1)).dup, true);
+    } finally { chmodSync(config.stateDir, 0o755); }
+  });
+
+  it("an add that the app saves and then never answers is found again by its `from`, not retried", async () => {
+    await gateway.stop();
+    ({ gateway, port } = await startGateway(config, logs, 300));
+    const d = await dev();
+    app.setAddMode("hang");
+    const ack = await ent(d, 1);
+    assert.deepEqual({ ok: ack.ok, retry: ack.retry, dup: ack.dup, n: (ack.ids as string[] | undefined)?.length }, { ok: true, retry: undefined, dup: undefined, n: 1 });
+    assert.equal(app.entries("case-a").length, 1);
+    assert.equal(app.posts.filter((p) => p.action === "add").length, 1);
+    assert.equal(app.entries("case-a")[0]!.id, (ack.ids as string[])[0]);
+    app.setAddMode("none");
+    assert.equal((await d.request({ type: "undo", seq: 1 }, "undone")).ok, true);
+  });
+
+  it("an add that the app never saw and never answered is a retry", async () => {
+    await gateway.stop();
+    ({ gateway, port } = await startGateway(config, logs, 300));
+    const d = await dev();
+    app.setDown(true);
+    const ack = await ent(d, 1);
+    assert.deepEqual({ ok: ack.ok, retry: ack.retry }, { ok: false, retry: true });
+    app.setDown(false);
+    assert.equal((await ent(d, 1)).ok, true);
+    assert.equal(app.entries("case-a").length, 1);
+  });
+
+  it("with the state lost, a seq seen on one case is refused on another (the index is rebuilt from the records)", async () => {
+    const d = await dev();
+    assert.equal((await d.request({ type: "entry", seq: 5, caseId: "case-a", t: t0, body: body() }, "ack")).ok, true);
+    d.close();
+    await freshState();
+    const d2 = await dev();
+    const posts = app.posts.length;
+    const other = await d2.request({ type: "entry", seq: 5, caseId: "case-b", t: t0, body: body() }, "ack");
+    assert.deepEqual({ ok: other.ok, error: other.error }, { ok: false, error: "That entry number was already used for a different entry." });
+    assert.equal(app.entries("case-b").length, 0);
+    assert.equal(app.posts.length, posts);
+    assert.equal((await d2.request({ type: "entry", seq: 5, caseId: "case-a", t: t0, body: body() }, "ack")).dup, true);
+    // a new seq on the other case is fine, and then that seq is held there
+    assert.equal((await d2.request({ type: "entry", seq: 6, caseId: "case-b", t: t0, body: body() }, "ack")).ok, true);
+    assert.equal((await d2.request({ type: "entry", seq: 6, caseId: "case-a", t: t0, body: body() }, "ack")).ok, false);
   });
 });
 

@@ -2,6 +2,7 @@
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { randomBytes } from "node:crypto";
+import { cleanEntry } from "../vendor/app-model.js";
 
 type Entry = { id: string; t: string; group: string; entry: string; made_at: string; by: string; from?: string; voids?: string; [k: string]: unknown };
 export type FakeApp = {
@@ -12,6 +13,10 @@ export type FakeApp = {
   setDown(down: boolean): void;
   /** Every reply waits this long (ms). */
   setDelay(ms: number): void;
+  /** The record of a case is emptied, as "Start over" does (the old one is kept aside by the real app). */
+  wipe(caseId: string): void;
+  /** "none": normal. "no-ids": an add is stored but the reply holds no ids. "hang": an add is stored and never answered. */
+  setAddMode(mode: "none" | "no-ids" | "hang"): void;
   voidDirect(caseId: string, id: string): void;
   close(): Promise<void>;
 };
@@ -22,6 +27,7 @@ export async function startFakeApp(cases: { id: string; label: string }[]): Prom
   const gets: string[] = [];
   let down = false;
   let delay = 0;
+  let addMode: "none" | "no-ids" | "hang" = "none";
   const id = () => randomBytes(4).toString("hex");
   const known = (c: string) => cases.some((item) => item.id === c);
   const standing = (list: Entry[]) => { const cancelled = new Set(list.flatMap((e) => (e.voids ? [e.voids] : []))); return list.filter((e) => !e.voids && !cancelled.has(e.id)); };
@@ -61,14 +67,11 @@ export async function startFakeApp(cases: { id: string; label: string }[]): Prom
         const by = typeof body.by === "string" ? body.by.trim().slice(0, 40) : "Unknown device";
         if (body.action === "add") {
           const raw = (body.entries !== undefined ? body.entries : [body.entry]) as Record<string, unknown>[];
-          const made = raw.map((r) => {
-            if (!r || typeof r.group !== "string" || typeof r.entry !== "string") throw new Error("bad");
-            if (!Number.isFinite(Date.parse(String(r.t)))) throw new Error("bad time");
-            const { from, ...rest } = r;
-            return { ...rest, ...(typeof from === "string" ? { from: from.slice(0, 60) } : {}), id: id(), made_at: new Date().toISOString(), by } as Entry;
-          });
+          // The app's own cleaning (the real cleanEntry, bundled from src/lib/anaes-record/model.ts), as the real route applies it.
+          const made = raw.map((r) => ({ ...cleanEntry(r), id: id(), made_at: new Date().toISOString(), by }) as Entry);
           records.set(c, [...list, ...made]);
-          send(200, { record: { entries: records.get(c) }, ids: made.map((m) => m.id) });
+          if (addMode === "hang") return;
+          send(200, { record: { entries: records.get(c) }, ids: addMode === "no-ids" ? [] : made.map((m) => m.id) });
           return;
         }
         if (body.action === "void") {
@@ -87,7 +90,7 @@ export async function startFakeApp(cases: { id: string; label: string }[]): Prom
         }
         // Anything else would be written by the real route; the tests assert none of it ever arrives.
         send(200, { record: { entries: list }, ids: [] });
-      } catch { send(400, { error: "That request could not be read." }); } });
+      } catch (error) { send((error as { status?: number }).status ?? 400, { error: error instanceof Error ? error.message : "That request could not be read." }); } });
       return;
     }
     send(405, { error: "No." });
@@ -100,6 +103,8 @@ export async function startFakeApp(cases: { id: string; label: string }[]): Prom
     posts, gets,
     setDown: (value) => { down = value; },
     setDelay: (ms) => { delay = ms; },
+    wipe: (c) => { records.set(c, []); },
+    setAddMode: (mode) => { addMode = mode; },
     voidDirect(c, target) {
       const list = records.get(c) ?? [];
       const hit = list.find((e) => e.id === target)!;

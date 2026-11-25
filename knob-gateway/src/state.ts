@@ -17,7 +17,7 @@ export function createSeqStore(dir: string, warn: (line: Record<string, unknown>
     const map = new Map<number, SeqInfo>();
     const file = join(dir, `${device}.json`);
     let text: string | null = null;
-    try { text = await readFile(file, "utf8"); } catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
+    try { text = await readFile(file, "utf8"); } catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") warn({ ev: "state-unreadable", device }); /* start empty: the record's `from` still guards */ }
     if (text !== null) {
       try {
         const parsed = JSON.parse(text) as { seqs?: unknown };

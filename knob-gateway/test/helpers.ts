@@ -21,8 +21,8 @@ export function plainConfig(appUrl: string, extra: Partial<Config> = {}): Config
   };
 }
 
-export async function startGateway(config: Config, log: Record<string, unknown>[] = []): Promise<{ gateway: Gateway; port: number }> {
-  const gateway = createGateway(config, { log: (line) => log.push(line) });
+export async function startGateway(config: Config, log: Record<string, unknown>[] = [], appTimeoutMs?: number): Promise<{ gateway: Gateway; port: number }> {
+  const gateway = createGateway(config, { log: (line) => log.push(line), appTimeoutMs });
   const { port } = await gateway.start();
   return { gateway, port };
 }

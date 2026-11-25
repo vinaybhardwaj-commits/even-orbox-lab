@@ -7,6 +7,7 @@ import { WebSocketServer, type RawData, type WebSocket } from "ws";
 import { AppError, createAppClient, type AppClient, type AppEntry } from "./app-client.js";
 import { DEVICE_NAME, isLoopback, type Config } from "./config.js";
 import { createSeqStore } from "./state.js";
+import { cleanEntry } from "../vendor/app-model.js";
 import { tokenMatches } from "./token.js";
 
 const MAX_FRAME = 16 * 1024;
@@ -18,6 +19,7 @@ export const fromOf = (device: string, seq: number) => `knob:${device}:${seq}`;
 const COPIED = ["group", "entry", "name", "dose", "unit", "mode", "status", "volume_ml", "units", "site", "text"] as const;
 /** The fields compared when a seq comes again: does the entry on record equal the entry now sent? */
 const COMPARED = ["group", "entry", "name", "dose", "unit", "volume_ml", "units", "mode", "status", "t"] as const;
+const sha = (text: string) => createHash("sha256").update(text, "utf8").digest("hex");
 const REUSED = "That entry number was already used for a different entry.";
 
 const isObject = (value: unknown): value is Record<string, unknown> => !!value && typeof value === "object" && !Array.isArray(value);
@@ -46,14 +48,12 @@ export function checkBody(body: unknown): { shape: "entry" | "entries"; items: R
   return { shape: keys[0], items };
 }
 
-const normal = (field: string, value: unknown): unknown => {
-  if (typeof value !== "string") return value;
-  const text = value.trim();
-  return field === "entry" ? text.toLowerCase().replace(/\s+/g, "_") : field === "name" ? text.slice(0, 60) : text;
-};
-/** An entry as the fields that tell one entry from another, in a fixed order. */
-export const fingerprint = (entry: Record<string, unknown>): string => JSON.stringify(COMPARED.map((field) => normal(field, Object.hasOwn(entry, field) ? entry[field] : null) ?? null));
-const sha = (text: string) => createHash("sha256").update(text, "utf8").digest("hex");
+/** The fields that tell one stored entry from another. Both sides come from the app's own `cleanEntry`: the sent entry is cleaned with it, the stored one was. */
+const matches = (stored: Record<string, unknown>, cleaned: Record<string, unknown>): boolean => COMPARED.every((field) => JSON.stringify(stored[field] ?? null) === JSON.stringify(cleaned[field] ?? null));
+/** The entry as the record route would store it, or null when the app would refuse it (then nothing on record can be a copy of it). */
+const cleanedOf = (item: Record<string, unknown>): Record<string, unknown> | null => { try { return cleanEntry(item); } catch { return null; } };
+/** A hash of the entries as the device sent them: the same bytes again give the same hash. */
+const bodyHash = (items: Record<string, unknown>[]): string => sha(JSON.stringify(items.map((item) => [...COMPARED.map((field) => item[field] ?? null), item.site ?? null, item.text ?? null])));
 
 /** The stored line as a generic join of the fields the app kept. The menu's own `line` (the app's words) is what the device shows first; this is the fallback in the ack. */
 export function lineOf(entries: Pick<AppEntry, "entry" | "name" | "dose" | "unit" | "volume_ml" | "units" | "text">[]): string {
@@ -69,10 +69,10 @@ export function lineOf(entries: Pick<AppEntry, "entry" | "name" | "dose" | "unit
 }
 
 export type Gateway = { start(): Promise<{ port: number }>; stop(): Promise<void> };
-type Options = { log?: (line: Record<string, unknown>) => void; app?: AppClient; now?: () => Date };
+type Options = { appTimeoutMs?: number; log?: (line: Record<string, unknown>) => void; app?: AppClient; now?: () => Date };
 
 export function createGateway(config: Config, options: Options = {}): Gateway {
-  const app = options.app ?? createAppClient(config.appBaseUrl);
+  const app = options.app ?? createAppClient(config.appBaseUrl, options.appTimeoutMs);
   const now = options.now ?? (() => new Date());
   const log = options.log ?? ((line: Record<string, unknown>) => process.stdout.write(`${JSON.stringify({ ts: now().toISOString(), ...line })}\n`));
   const seqs = createSeqStore(config.stateDir, (line) => log(line));
@@ -120,28 +120,42 @@ export function createGateway(config: Config, options: Options = {}): Gateway {
     const t = msg.t;
     const from = fromOf(device, seq);
     const items = body.items.map((item) => ({ ...item, t }));
-    const prints = items.map(fingerprint);
-    const h = sha(JSON.stringify(prints));
+    const cleaned = items.map(cleanedOf);
+    const h = bodyHash(items);
     const reused = () => { log({ ev: "entry", device, seq, case: caseId, ok: false, reused: true }); return fail(REUSED); };
     try {
       return await withLock(`${device}`, async () => {
         // A seq that was used for another case, time or body is never a resend.
         const known = await seqs.get(device, seq);
         if (known && known.t !== undefined && known.h !== undefined && (known.caseId !== caseId || known.t !== t || known.h !== h)) return reused();
+        // ... and neither is a seq the records already hold on another case, even with the state lost.
+        const elsewhere = (await seenSeqs()).get(device)?.get(seq);
+        if (elsewhere !== undefined && elsewhere !== caseId) return reused();
         const record = await app.record(caseId);
         // The same `from`, cancelled or not, means this entry was written once already: report it and write nothing (if it is the same entry).
-        const same = record.entries.filter((item) => item.from === from && !item.voids);
-        if (same.length) {
-          if (same.length !== items.length || same.some((item, i) => fingerprint(item as unknown as Record<string, unknown>) !== prints[i])) return reused();
-          const ids = same.map((item) => item.id);
-          await keep(device, seq, { caseId, t, h, ids });
+        const held = record.entries.filter((item) => item.from === from && !item.voids);
+        if (held.length) {
+          if (held.length !== items.length || held.some((item, i) => cleaned[i] === null || !matches(item as unknown as Record<string, unknown>, cleaned[i]!))) return reused();
+          const ids = held.map((item) => item.id);
+          await keep(device, seq, caseId, { caseId, t, h, ids });
           log({ ev: "entry", device, seq, case: caseId, ok: true, dup: true });
-          return { type: "ack", seq, ok: true, ids, line: lineOf(same), dup: true };
+          return { type: "ack", seq, ok: true, ids, line: lineOf(held), dup: true };
         }
         const sent = items.map((item) => ({ ...item, from }));
-        const done = await app.add(caseId, `Knob ${device}`, body.shape === "entry" ? { entry: sent[0] } : { entries: sent });
+        let done: { ids: string[]; entries: AppEntry[] };
+        try {
+          done = await app.add(caseId, `Knob ${device}`, body.shape === "entry" ? { entry: sent[0] } : { entries: sent });
+        } catch (error) {
+          if (!(error instanceof AppError) || error.status !== 0) throw error;
+          // The answer never came (timeout, dropped connection): the app may have written the entry. Look for its `from` before telling the device to retry.
+          const after = await app.record(caseId).catch(() => null);
+          const found = after?.entries.filter((item) => item.from === from && !item.voids) ?? [];
+          if (found.length !== sent.length) throw error;
+          done = { ids: found.map((item) => item.id), entries: found };
+          log({ ev: "entry", device, seq, case: caseId, recovered: true });
+        }
         if (done.ids.length !== sent.length) throw new AppError("The record did not confirm the entry. Try again.", 502, true);
-        await keep(device, seq, { caseId, t, h, ids: done.ids });
+        await keep(device, seq, caseId, { caseId, t, h, ids: done.ids });
         log({ ev: "entry", device, seq, case: caseId, ok: true });
         return { type: "ack", seq, ok: true, ids: done.ids, line: lineOf(done.entries) };
       });
@@ -153,8 +167,43 @@ export function createGateway(config: Config, options: Options = {}): Gateway {
   }
 
   /** The entry is written already when this runs: a state file that cannot be written must not turn the ack into a retry loop (the record's `from` still guards a resend). */
-  async function keep(device: string, seq: number, info: { caseId: string; t: string; h: string; ids: string[] }): Promise<void> {
+  async function keep(device: string, seq: number, caseId: string, info: { caseId: string; t: string; h: string; ids: string[] }): Promise<void> {
+    (seen?.get(device) ?? seen?.set(device, new Map()).get(device))?.set(seq, caseId);
     try { await seqs.put(device, seq, info); } catch { log({ ev: "state-write-failed", device, seq }); }
+  }
+
+  /** device -> seq -> case, for every `knob:<device>:<seq>` entry on any case the app lists. Built once (from the records), then kept up to date by this gateway's own writes. */
+  let seen: Map<string, Map<number, string>> | null = null;
+  let building: Promise<Map<string, Map<number, string>>> | null = null;
+  const FROM_KNOB = /^knob:([a-z0-9-]{1,16}):(\d{1,16})$/;
+  function seenSeqs(): Promise<Map<string, Map<number, string>>> {
+    if (seen) return Promise.resolve(seen);
+    building ??= (async () => {
+      const map = new Map<string, Map<number, string>>();
+      let ids: string[] = [];
+      try {
+        const json = (await app.cases()) as { cases?: unknown } | null;
+        ids = Array.isArray(json?.cases) ? (json.cases as unknown[]).flatMap((item) => (isObject(item) && typeof item.id === "string" ? [item.id] : [])) : [];
+      } catch (error) {
+        if (!(error instanceof AppError && error.status === 404)) throw error;
+        log({ ev: "case-index-unavailable" }); // an app without the cases route: the state and the record of the case still guard
+      }
+      for (const id of ids) {
+        let record;
+        try { record = await app.record(id); } catch (error) {
+          if (error instanceof AppError && error.status === 0) throw error; // the app is unreachable: try again later
+          log({ ev: "case-index-skipped", case: id }); // one case that cannot be read must not stop the knob on every other case
+          continue;
+        }
+        for (const entry of record.entries) {
+          const m = typeof entry.from === "string" ? FROM_KNOB.exec(entry.from) : null;
+          if (m) (map.get(m[1]!) ?? map.set(m[1]!, new Map()).get(m[1]!))!.set(Number(m[2]), id);
+        }
+      }
+      seen = map;
+      return map;
+    })().finally(() => { building = null; });
+    return building;
   }
 
   async function undoEntry(device: string, seq: number): Promise<Record<string, unknown>> {
@@ -279,6 +328,7 @@ export function createGateway(config: Config, options: Options = {}): Gateway {
       } else {
         server = createHttp((_req, res) => { res.statusCode = 404; res.end(); });
       }
+      void seenSeqs().catch(() => undefined); // build the index now; a failure is retried by the first entry
       wss = new WebSocketServer({ server, maxPayload: MAX_FRAME });
       wss.on("connection", (socket, req) => { try { onConnection(socket, req.socket.remoteAddress ?? "unknown"); } catch { log({ ev: "error", where: "connection" }); socket.terminate(); } });
       wss.on("error", () => log({ ev: "error", where: "server" }));

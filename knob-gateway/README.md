@@ -7,7 +7,7 @@ The gateway makes five calls to the app and no others: `GET /api/anaes-record/ca
 ## Run
 
     npm install
-    npm run build
+    npm run build          # bundles the app's cleanEntry, then compiles
     KNOB_GATEWAY_CONFIG=/path/to/knob-gateway.json node dist/src/main.js     # or: npm start
 
 The config path is only in the environment variable. Copy `config.example.json`, keep the copy outside git.
@@ -49,8 +49,9 @@ JSON, one per frame, with a `type` field. The first frame must be `hello`; anyth
 | gateway | `welcome { now }`, `cases { cases }`, `menu { menu }`, `ack { seq, ok, ids, line, dup? }`, `ack { seq, ok: false, error, retry? }`, `undone { seq, ok, error?, retry? }`, `error { error, for?, retry? }` |
 
 - `seq` is a positive safe integer from the device's counter. `t` is ISO, made by the device. `body` is exactly `{ entry }` or `{ entries: [1 to 10] }`; any other key, or an `action` inside an entry, is refused. Only these entry fields are passed on: group, entry, name, dose, unit, mode, status, volume_ml, units, site, text (text or numbers only); everything else, including `t`, `from`, `by` and `id`, is dropped, and the gateway sets `t` and `from` itself and `by = "Knob <device>"`.
-- The state keeps, per seq, the case, `t` and a hash of the body sent. The same seq with another case, time or body is refused with "That entry number was already used for a different entry." (`ok:false`, no write, state kept). With the state lost, the record's `from` decides: the stored entry must equal the sent one (group, entry, name, dose, unit, volume_ml, units, mode, status, t), else the same refusal. A state file that cannot be parsed is renamed to `<device>.json.bad-<ms>` and the device starts empty.
+- The state keeps, per seq, the case, `t` and a hash of the body sent. The same seq with another case, time or body is refused with "That entry number was already used for a different entry." (`ok:false`, no write, state kept). With the state lost, the record's `from` decides: the stored entry must equal the sent entry after the app's own cleaning (`cleanEntry` from `src/lib/anaes-record/model.ts`, bundled by `scripts/bundle-model.mjs` into `dist/vendor/app-model.js`; the gateway keeps no copy of the rules), else the same refusal. A gateway-wide index of `knob:<device>:<seq>` entries on every case the app lists is built at start from the records, so a seq seen on one case is refused on another even with the state lost (an app without the cases route skips this). A state file that cannot be parsed is renamed to `<device>.json.bad-<ms>` and the device starts empty.
 - Before adding, the gateway reads the record. An entry (cancelled or not) with the same `from` means "written already": the ack is `ok: true, dup: true` with those ids, and nothing is written. So a replay after a lost ack, after a gateway restart or after an undo never writes twice.
+- When the app does not answer an add (timeout or dropped connection), the gateway reads the record for that `from` before replying: found means ack ok with those ids, not found means a `retry` ack.
 - `undo` voids the ids stored for that seq that still stand. Nothing standing means `ok: true` and no write. An unknown seq is `ok: false` with a plain line.
 - `ack.line` is a generic join of the stored fields ("Test drug 50 mcg"). The app's own words are in the menu's `line`, which the device shows first.
 - Added to the spec: `retry: true` on a refusal that is temporary (app unreachable, a 5xx, or the rate limit), so the device keeps the entry queued and resends; `error { for: "menu" | "cases" }` when the app refuses a pass-through; the 4401 close code.
