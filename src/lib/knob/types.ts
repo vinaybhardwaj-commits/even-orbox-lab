@@ -1,0 +1,15 @@
+// The shapes of the knob menu (GET /api/anaes-record/knob-menu). The server builds it (menu.ts); nav.ts and the firmware read it.
+
+/** The record entry of one tap, without `t`, `from` and `by` (the transport adds them). A pair of drugs is `entries`. */
+export type KnobBody = { entry: Record<string, unknown> } | { entries: Record<string, unknown>[] };
+
+export type ListNode = { kind: "list"; id: string; label: string; children: Node[] };
+export type EntryNode = { kind: "entry"; id: string; label: string; line: string; body: KnobBody };
+/** Press opens Confirm at `index`; turning moves through `options`; press stores. `field` of the first entry takes the chosen option. `line_template` holds `{v}` where the option goes. */
+export type AdjustNode = { kind: "adjust"; id: string; label: string; body: KnobBody; field: "dose" | "volume_ml" | "units"; options: number[]; index: number; unit_label: string; line_template: string };
+export type LastNode = { kind: "last" };
+export type CaseNode = { kind: "case" };
+export type Node = ListNode | EntryNode | AdjustNode | LastNode | CaseNode;
+
+export type Menu = { v: 1; vocab_version: number; caseId: string; case: { label: string }; offsets: number[]; home: Node[] };
+export type CaseItem = { id: string; label: string };

@@ -1,0 +1,157 @@
+"use client";
+
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { HOLD_MS, initial, screen, step, type Effect, type Input, type State } from "@/lib/knob/nav";
+import { directTransport, type KnobTransport } from "@/lib/knob/transport";
+
+const RING = { green: "#22c55e", amber: "#f59e0b", red: "#ef4444" } as const;
+type Log = { at: string; text: string };
+
+export default function KnobSim({ caseId, transport, now }: { caseId: string; transport: string; now: string }) {
+  const direct = transport === "direct";
+  const [size, setSize] = useState<240 | 360>(240);
+  const [state, setState] = useState<State | null>(null);
+  const [error, setError] = useState("");
+  const [log, setLog] = useState<Log[]>([]);
+  const stateRef = useRef<State | null>(null);
+  const tp = useMemo<KnobTransport | null>(() => (direct ? directTransport("sim") : null), [direct]);
+  // The clock of the simulated device: the wall clock, or the clock that starts at ?now= (for a replayed case).
+  const origin = useRef<{ wall: number; sim: number } | null>(null);
+  const clock = useCallback(() => {
+    if (!origin.current) { const wall = Date.now(); const sim = now && Number.isFinite(Date.parse(now)) ? Date.parse(now) : wall; origin.current = { wall, sim }; }
+    return origin.current.sim + (Date.now() - origin.current.wall);
+  }, [now]);
+  const note = useCallback((text: string) => setLog((held) => [{ at: new Date().toLocaleTimeString("en-GB"), text }, ...held].slice(0, 12)), []);
+
+  const dispatchRef = useRef<(input: Input) => void>(() => undefined);
+  const run = useCallback((effect: Effect) => {
+    if (!tp) return;
+    if ("store" in effect) {
+      const s = effect.store;
+      const t = new Date(clock() - s.t_offset_min * 60000).toISOString();
+      note(`store #${s.seq} ${s.line} (${s.t_offset_min} min ago)`);
+      void tp.entry({ seq: s.seq, caseId: s.caseId, t, body: s.body }).then((ack) => {
+        note(ack.ok ? `ack #${s.seq} ok${ack.dup ? " (duplicate)" : ""} ${ack.ids.length} id` : `ack #${s.seq} refused: ${ack.error}`);
+        dispatchRef.current(ack.ok ? { type: "ack", seq: s.seq, ok: true, ids: ack.ids } : { type: "ack", seq: s.seq, ok: false, error: ack.error });
+      });
+    } else if ("undo" in effect) {
+      void tp.undo(effect.undo).then((ack) => note(`undo #${effect.undo} ${ack.ok ? "ok" : `refused: ${ack.error}`}`));
+    } else {
+      note(`switch to ${effect.switch_case}`);
+      void tp.menu(effect.switch_case).then((menu) => { dispatchRef.current({ type: "menu", menu }); const url = new URL(window.location.href); url.searchParams.set("caseId", effect.switch_case); window.history.replaceState(null, "", url); }).catch((e: Error) => setError(e.message));
+    }
+  }, [tp, clock, note]);
+
+  const dispatch = useCallback((input: Input) => {
+    const held = stateRef.current;
+    if (!held) return;
+    const out = step(held, input, clock());
+    stateRef.current = out.state;
+    setState(out.state);
+    if (out.effect) run(out.effect);
+  }, [clock, run]);
+  useEffect(() => { dispatchRef.current = dispatch; }, [dispatch]);
+
+  // Load the cases and the menu of the case.
+  useEffect(() => {
+    if (!tp) return;
+    let alive = true;
+    (async () => {
+      try {
+        const cases = await tp.cases();
+        const id = caseId || cases[0]?.id;
+        if (!id) { setError("There are no cases."); return; }
+        const menu = await tp.menu(id);
+        if (!alive) return;
+        const first = initial(menu, { cases });
+        stateRef.current = first;
+        setState(first);
+      } catch (e) { if (alive) setError((e as Error).message); }
+    })();
+    return () => { alive = false; };
+  }, [tp, caseId]);
+
+  // Tick: the result screen times out.
+  useEffect(() => { const id = window.setInterval(() => dispatchRef.current({ type: "tick" }), 250); return () => window.clearInterval(id); }, []);
+
+  // Keyboard and wheel.
+  const down = useRef<{ at: number; timer: number; held: boolean } | null>(null);
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "ArrowRight" || event.key === "ArrowDown") { event.preventDefault(); dispatchRef.current({ type: "turn", dir: 1 }); }
+      else if (event.key === "ArrowLeft" || event.key === "ArrowUp") { event.preventDefault(); dispatchRef.current({ type: "turn", dir: -1 }); }
+      else if (event.key === "Enter" && !event.repeat) {
+        event.preventDefault();
+        const timer = window.setTimeout(() => { if (down.current) { down.current.held = true; dispatchRef.current({ type: "hold" }); } }, HOLD_MS);
+        down.current = { at: Date.now(), timer, held: false };
+      }
+    };
+    const onUp = (event: KeyboardEvent) => {
+      if (event.key !== "Enter" || !down.current) return;
+      window.clearTimeout(down.current.timer);
+      if (!down.current.held) dispatchRef.current({ type: "press" });
+      down.current = null;
+    };
+    window.addEventListener("keydown", onKey);
+    window.addEventListener("keyup", onUp);
+    return () => { window.removeEventListener("keydown", onKey); window.removeEventListener("keyup", onUp); };
+  }, []);
+
+  const lastWheel = useRef(0);
+  const onWheel = (event: React.WheelEvent) => {
+    const at = Date.now();
+    if (at - lastWheel.current < 90 || event.deltaY === 0) return;
+    lastWheel.current = at;
+    dispatch({ type: "turn", dir: event.deltaY > 0 ? 1 : -1 });
+  };
+  // Pointer: a short click on an item is a tap, elsewhere a press; a long click is a hold.
+  const pointer = useRef<{ index: number | null; timer: number; held: boolean } | null>(null);
+  const onDown = (event: React.PointerEvent) => {
+    const target = (event.target as HTMLElement).closest("[data-index]") as HTMLElement | null;
+    const index = target ? Number(target.dataset.index) : null;
+    const timer = window.setTimeout(() => { if (pointer.current) { pointer.current.held = true; dispatch({ type: "hold" }); } }, HOLD_MS);
+    pointer.current = { index, timer, held: false };
+  };
+  const onUp = () => {
+    const p = pointer.current;
+    if (!p) return;
+    window.clearTimeout(p.timer);
+    pointer.current = null;
+    if (!p.held) dispatch(p.index !== null ? { type: "tap", index: p.index } : { type: "press" });
+  };
+
+  const view = state ? screen(state) : null;
+  const ring = view?.ring ? RING[view.ring] : "#334155";
+  const k = size / 240;
+  return (
+    <main className="flex min-h-screen flex-col items-center gap-4 bg-zinc-100 p-6 text-zinc-900">
+      <h1 className="text-sm font-semibold">OR Box Knob simulator</h1>
+      {!direct && <p data-sim-note className="max-w-md text-center text-sm">The gateway transport is not built yet. Add <code>&amp;transport=direct</code> to the address to use the in-page direct transport, which writes to this app&apos;s record route.</p>}
+      {error && <p role="alert" className="text-sm font-semibold text-rose-800">{error}</p>}
+      <div className="flex gap-2">
+        {([240, 360] as const).map((n) => <button key={n} type="button" onClick={() => setSize(n)} className={`rounded border px-3 py-1 text-sm ${size === n ? "border-zinc-900 bg-zinc-900 text-white" : "border-zinc-400 bg-white"}`}>{n} px</button>)}
+      </div>
+      <div
+        data-knob-screen data-ring={view?.ring ?? "none"}
+        onWheel={onWheel} onPointerDown={onDown} onPointerUp={onUp} onPointerLeave={() => { if (pointer.current) { window.clearTimeout(pointer.current.timer); pointer.current = null; } }}
+        style={{ width: size, height: size, borderRadius: "50%", background: "#0b0f14", boxShadow: `0 0 0 ${Math.round(size * 0.035)}px ${ring}`, transition: "box-shadow 150ms", color: "#e5e7eb", userSelect: "none", touchAction: "none", overflow: "hidden", position: "relative", fontFamily: "system-ui, sans-serif" }}
+      >
+        {view && (
+          <div style={{ position: "absolute", inset: 0, display: "flex", flexDirection: "column", alignItems: "center", padding: `${28 * k}px ${22 * k}px ${22 * k}px` }}>
+            <div data-knob-header style={{ fontSize: 10 * k, color: "#94a3b8", maxWidth: "70%", textAlign: "center", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{view.header}</div>
+            <div data-knob-title style={{ fontSize: 13 * k, fontWeight: 700, color: "#f8fafc", marginTop: 2 * k }}>{view.title}</div>
+            {view.value !== undefined && <div data-knob-value style={{ fontSize: (view.items.length ? 12 : 17) * k, fontWeight: 700, textAlign: "center", margin: `${(view.items.length ? 4 : 18) * k}px 0`, padding: `0 ${10 * k}px`, color: "#fde68a" }}>{view.value}</div>}
+            <div style={{ display: "flex", flexDirection: "column", gap: 2 * k, width: "100%", marginTop: 4 * k }}>
+              {view.items.map((item) => (
+                <div key={item.index} data-index={item.index} data-selected={item.selected} style={{ fontSize: 12 * k, padding: `${3 * k}px ${10 * k}px`, borderRadius: 999, background: item.selected ? "#2563eb" : "transparent", color: item.selected ? "#fff" : "#cbd5e1", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", textAlign: "center", cursor: "pointer" }}>{item.text}</div>
+              ))}
+            </div>
+            <div data-knob-hint style={{ marginTop: "auto", fontSize: 9 * k, color: "#94a3b8", textAlign: "center" }}>{view.hint}</div>
+          </div>
+        )}
+      </div>
+      <p className="max-w-md text-center text-xs text-zinc-600">Wheel or arrow keys turn. Click or Enter presses. Hold the click or Enter for 1 s to hold. Click an item to tap it.</p>
+      <ul data-knob-log className="w-full max-w-md text-xs text-zinc-700">{log.map((row, i) => <li key={i}><span className="font-mono">{row.at}</span> {row.text}</li>)}</ul>
+    </main>
+  );
+}
