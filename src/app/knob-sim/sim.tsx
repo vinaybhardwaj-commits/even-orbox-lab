@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { HOLD_MS, initial, screen, step, type Effect, type Input, type State } from "@/lib/knob/nav";
 import { directTransport, type KnobTransport } from "@/lib/knob/transport";
 
+const SEQ_KEY = "knob-sim-seq";
 const RING = { green: "#22c55e", amber: "#f59e0b", red: "#ef4444" } as const;
 type Log = { at: string; text: string };
 
@@ -28,6 +29,7 @@ export default function KnobSim({ caseId, transport, now }: { caseId: string; tr
     if (!tp) return;
     if ("store" in effect) {
       const s = effect.store;
+      window.localStorage.setItem(SEQ_KEY, String(s.seq));
       const t = new Date(clock() - s.t_offset_min * 60000).toISOString();
       note(`store #${s.seq} ${s.line} (${s.t_offset_min} min ago)`);
       void tp.entry({ seq: s.seq, caseId: s.caseId, t, body: s.body }).then((ack) => {
@@ -63,7 +65,9 @@ export default function KnobSim({ caseId, transport, now }: { caseId: string; tr
         if (!id) { setError("There are no cases."); return; }
         const menu = await tp.menu(id);
         if (!alive) return;
-        const first = initial(menu, { cases });
+        // The counter of the device survives a reload (as the firmware's counter survives a restart), so a new entry never repeats an old `from`.
+        const held = Number(window.localStorage.getItem(SEQ_KEY));
+        const first = initial(menu, { cases, seq: Number.isFinite(held) && held > 0 ? held : Math.floor(Date.now() / 1000) });
         stateRef.current = first;
         setState(first);
       } catch (e) { if (alive) setError((e as Error).message); }
@@ -137,8 +141,8 @@ export default function KnobSim({ caseId, transport, now }: { caseId: string; tr
         style={{ width: size, height: size, borderRadius: "50%", background: "#0b0f14", boxShadow: `0 0 0 ${Math.round(size * 0.035)}px ${ring}`, transition: "box-shadow 150ms", color: "#e5e7eb", userSelect: "none", touchAction: "none", overflow: "hidden", position: "relative", fontFamily: "system-ui, sans-serif" }}
       >
         {view && (
-          <div style={{ position: "absolute", inset: 0, display: "flex", flexDirection: "column", alignItems: "center", padding: `${28 * k}px ${22 * k}px ${22 * k}px` }}>
-            <div data-knob-header style={{ fontSize: 10 * k, color: "#94a3b8", maxWidth: "70%", textAlign: "center", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{view.header}</div>
+          <div style={{ position: "absolute", inset: 0, display: "flex", flexDirection: "column", alignItems: "center", padding: `${24 * k}px ${22 * k}px ${16 * k}px` }}>
+            <div data-knob-header style={{ fontSize: 9 * k, lineHeight: 1.15, color: "#94a3b8", maxWidth: "64%", textAlign: "center", display: "-webkit-box", WebkitLineClamp: 2, WebkitBoxOrient: "vertical", overflow: "hidden" }}>{view.header}</div>
             <div data-knob-title style={{ fontSize: 13 * k, fontWeight: 700, color: "#f8fafc", marginTop: 2 * k }}>{view.title}</div>
             {view.value !== undefined && <div data-knob-value style={{ fontSize: (view.items.length ? 12 : 17) * k, fontWeight: 700, textAlign: "center", margin: `${(view.items.length ? 4 : 18) * k}px 0`, padding: `0 ${10 * k}px`, color: "#fde68a" }}>{view.value}</div>}
             <div style={{ display: "flex", flexDirection: "column", gap: 2 * k, width: "100%", marginTop: 4 * k }}>
@@ -146,7 +150,7 @@ export default function KnobSim({ caseId, transport, now }: { caseId: string; tr
                 <div key={item.index} data-index={item.index} data-selected={item.selected} style={{ fontSize: 12 * k, padding: `${3 * k}px ${10 * k}px`, borderRadius: 999, background: item.selected ? "#2563eb" : "transparent", color: item.selected ? "#fff" : "#cbd5e1", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", textAlign: "center", cursor: "pointer" }}>{item.text}</div>
               ))}
             </div>
-            <div data-knob-hint style={{ marginTop: "auto", fontSize: 9 * k, color: "#94a3b8", textAlign: "center" }}>{view.hint}</div>
+            <div data-knob-hint style={{ marginTop: "auto", fontSize: 9 * k, lineHeight: 1.15, color: "#94a3b8", textAlign: "center", maxWidth: "58%", paddingBottom: 6 * k }}>{view.hint}</div>
           </div>
         )}
       </div>
