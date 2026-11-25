@@ -28,6 +28,7 @@ export default function KnobSim({ caseId, transport, now, refreshMs }: { caseId:
   const dispatchRef = useRef<(input: Input) => void>(() => undefined);
   // Firmware rule 1 (nav.ts): the menu is fetched again after every store ack and undo ack, and every 30 s while idle. The reply is used only for the case on screen.
   const refreshRef = useRef<() => void>(() => undefined);
+  const reqId = useRef(0);
   const run = useCallback((effect: Effect) => {
     if (!tp) return;
     if ("store" in effect) {
@@ -48,7 +49,8 @@ export default function KnobSim({ caseId, transport, now, refreshMs }: { caseId:
       });
     } else {
       note(`switch to ${effect.switch_case}`);
-      void tp.menu(effect.switch_case).then((menu) => { dispatchRef.current({ type: "menu", menu }); const url = new URL(window.location.href); url.searchParams.set("caseId", effect.switch_case); window.history.replaceState(null, "", url); }).catch((e: Error) => setError(e.message));
+      const rid = ++reqId.current;
+      void tp.menu(effect.switch_case).then((menu) => { if (rid !== reqId.current) return; dispatchRef.current({ type: "menu", menu }); const url = new URL(window.location.href); url.searchParams.set("caseId", effect.switch_case); window.history.replaceState(null, "", url); }).catch((e: Error) => setError(e.message));
     }
   }, [tp, clock, note]);
 
@@ -66,7 +68,9 @@ export default function KnobSim({ caseId, transport, now, refreshMs }: { caseId:
       const held = stateRef.current;
       if (!tp || !held || held.mode.kind === "loading") return;
       const id = held.menu.caseId;
-      void tp.menu(id).then((menu) => { if (stateRef.current?.menu.caseId === id && stateRef.current.mode.kind !== "loading") dispatchRef.current({ type: "menu", menu }); }).catch(() => undefined);
+      const rid = ++reqId.current;
+      // A reply that is not the newest request's, or is for another case than the one on screen, is dropped (nav.ts firmware rule 1).
+      void tp.menu(id).then((menu) => { if (rid === reqId.current && stateRef.current?.menu.caseId === id && stateRef.current.mode.kind !== "loading") dispatchRef.current({ type: "menu", menu }); }).catch(() => undefined);
     };
   }, [tp]);
   useEffect(() => { const id = window.setInterval(() => refreshRef.current(), Number(refreshMs) >= 200 ? Number(refreshMs) : 30000); return () => window.clearInterval(id); }, [refreshMs]);
@@ -125,13 +129,17 @@ export default function KnobSim({ caseId, transport, now, refreshMs }: { caseId:
     lastWheel.current = at;
     dispatch({ type: "turn", dir: event.deltaY > 0 ? 1 : -1 });
   };
+  // The "knob press" control: the knob's own push button (the only pointer way to give press and hold). A tap presses; 1 s still holds.
+  const knobBtn = useRef<{ timer: number; held: boolean } | null>(null);
+  const onKnobDown = () => { const timer = window.setTimeout(() => { if (knobBtn.current) { knobBtn.current.held = true; dispatch({ type: "hold" }); } }, HOLD_MS); knobBtn.current = { timer, held: false }; };
+  const onKnobUp = () => { const k = knobBtn.current; if (!k) return; window.clearTimeout(k.timer); knobBtn.current = null; if (!k.held) dispatch({ type: "press" }); };
   // Pointer (mouse or touch): a drag of 40 px or more is a swipe; a click is a tap on an item or on a button; a still long press is a hold.
   const pointer = useRef<{ x: number; y: number; timer: number; held: boolean; moved: boolean; index: number | null; button: string | null } | null>(null);
   const onDown = (event: React.PointerEvent) => {
     const el = event.target as HTMLElement;
     const item = el.closest("[data-index]") as HTMLElement | null;
     const btn = el.closest("[data-button]") as HTMLElement | null;
-    const timer = window.setTimeout(() => { if (pointer.current && !pointer.current.moved) { pointer.current.held = true; dispatch({ type: "hold" }); } }, HOLD_MS);
+    const timer = window.setTimeout(() => { if (pointer.current && !pointer.current.moved) { pointer.current.held = true; dispatch({ type: "touchHold" }); } }, HOLD_MS);
     pointer.current = { x: event.clientX, y: event.clientY, timer, held: false, moved: false, index: item ? Number(item.dataset.index) : null, button: btn ? (btn.dataset.button ?? null) : null };
   };
   const onMove = (event: React.PointerEvent) => {
@@ -185,7 +193,8 @@ export default function KnobSim({ caseId, transport, now, refreshMs }: { caseId:
           </div>
         )}
       </div>
-      <p data-gesture-hint className="max-w-md text-center text-xs text-zinc-600">Knob: wheel or arrow keys turn, Enter presses, hold Enter 1 s to hold. Touch: click an item or button to tap, drag 40 px or more to swipe (right: back, left on Menu: next group, up or down: page or step), press still 1 s to hold. A swipe never saves, undoes or switches case.</p>
+      <div data-knob-press onPointerDown={onKnobDown} onPointerUp={onKnobUp} onPointerLeave={() => { if (knobBtn.current) { window.clearTimeout(knobBtn.current.timer); knobBtn.current = null; } }} style={{ userSelect: "none", touchAction: "none", cursor: "pointer" }} className="rounded-full border border-zinc-500 bg-white px-5 py-2 text-xs font-semibold">Knob press (tap: press, hold 1 s: hold)</div>
+      <p data-gesture-hint className="max-w-md text-center text-xs text-zinc-600">Knob: wheel or arrow keys turn, Enter presses, hold Enter 1 s to hold. Touch: click an item or button to tap, drag 40 px or more to swipe (right: back, left on Menu: next group, up or down: page or step), press still 1 s on the screen to open the time (never undoes). Undo, hold and press of the knob come only from Enter or the Knob press control. A swipe never saves, undoes or switches case.</p>
       <ul data-knob-log className="w-full max-w-md text-xs text-zinc-700">{log.map((row, i) => <li key={i}><span className="font-mono">{row.at}</span> {row.text}</li>)}</ul>
     </main>
   );

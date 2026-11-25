@@ -2692,6 +2692,26 @@
     "undo": 1,
     "moves": 2,
     "note": "moves count the two Undo taps"
+   },
+   {
+    "name": "touchHold on a Result: no undo, no effect, the Result stays",
+    "menu": "general",
+    "inputs": [
+     "tap:2",
+     "button:save",
+     "touchHold"
+    ],
+    "store_then_no_effect": true,
+    "note": "touchHold only opens Offset on an entry or a Confirm; undo is two taps on the Undo button, or the knob's hold"
+   },
+   {
+    "name": "touchHold on a Confirm opens Offset (like the knob hold)",
+    "menu": "general",
+    "inputs": [
+     "tap:2",
+     "touchHold"
+    ],
+    "mode_after": "offset"
    }
   ]
  }
