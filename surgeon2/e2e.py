@@ -4,7 +4,7 @@ import json, os, subprocess, sys, time, shutil, urllib.request
 from playwright.sync_api import sync_playwright
 NP = os.path.expanduser('~/eta-data/orbox-staging/film/note-pilot/surgeon2'); T = '/tmp/s2e2e'; SH = os.path.expanduser('~/wt/demo-surgeon2/.bc/shots')
 shutil.rmtree(T, ignore_errors=True); os.makedirs(T); os.symlink(NP + '/clips', T + '/clips'); shutil.copy(NP + '/data.json', T)
-srv = subprocess.Popen(['node', os.path.dirname(os.path.abspath(__file__)) + '/server.mjs'], env={**os.environ, 'S2_DIR': T, 'PORT': '43139', 'HOST': '127.0.0.1'})
+srv = subprocess.Popen(['node', os.path.dirname(os.path.abspath(__file__)) + '/server.mjs'], env={**os.environ, 'S2_DIR': T, 'PORT': '43139', 'HOST': '127.0.0.1', 'PUBLIC_PORT': '43149', 'GATE_FILE': T + '/nogate.env'})
 time.sleep(1.5); B = 'http://127.0.0.1:43139'; res = []
 def ok(name, cond, extra=''): res.append((name, bool(cond))); print('PASS' if cond else 'FAIL', name, extra, flush=True)
 try:
