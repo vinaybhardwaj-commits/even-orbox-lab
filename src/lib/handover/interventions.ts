@@ -143,7 +143,7 @@ export const words = (entry: string) => ENTRY_WORDS[entryKey(entry).replace(/ /g
 const SOURCE_WORDS: Record<InterventionSource, string> = { log: "Anaesthesia log", chart: "Chart", record: "Hospital record", heard: "Heard in the room" };
 export const sourceWord = (source: InterventionSource) => SOURCE_WORDS[source];
 
-const UNIT_WORDS: Record<string, string> = { mcg_kg_min: "mcg/kg/min", mcg_kg_h: "mcg/kg/h", mg_h: "mg/h", ml_h: "mL/h", ml: "mL", mcg_min: "mcg/min", percent: "%" };
+const UNIT_WORDS: Record<string, string> = { mcg_kg_min: "mcg/kg/min", mcg_kg_h: "mcg/kg/h", mg_h: "mg/h", ml_h: "mL/h", ml: "mL", mcg_min: "mcg/min", percent: "%", meq: "mEq" };
 const unitWord = (unit: string) => UNIT_WORDS[unit] ?? unit;
 
 /** The whole line of one item: "Vasopressor, phenylephrine 100 mcg", "Red cells 2 units", "Estimated blood loss 600 mL". */
@@ -155,6 +155,8 @@ export function lineOf(item: Intervention): string {
   if (mine && item.group === "drug" && item.name) {
     const name = sentence(item.name);
     const dose = item.dose !== undefined ? `${item.dose}${item.unit ? ` ${unitWord(item.unit)}` : ""}` : "";
+    // A volatile agent reads "Sevoflurane 2 %" (on or a change of concentration) and "Sevoflurane off".
+    if (entryKey(item.entry) === "volatile") return item.mode === "stop" ? `${name} off` : [name, dose].filter(Boolean).join(" ");
     const head = entryKey(item.entry) === "other" ? "" : `${words(item.entry)}, `;
     if (item.mode === "infusion_start") return `${head}${[name, dose, "started"].filter(Boolean).join(" ")}`;
     if (item.mode === "rate_change") return `${head}${[name, "rate", dose].filter(Boolean).join(" ")}`;

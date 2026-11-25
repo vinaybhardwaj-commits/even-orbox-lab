@@ -29,3 +29,17 @@
 - Item 6 (endpoint) is in the same commit as the rest: the vocabulary module and the route were written together.
 
 Model that served me: Sonnet 5.5 (global.anthropic.claude-sonnet-5-5)
+
+## Round B (fixes after the review NO GO; one commit on db76fb0)
+- V1/V4: every brand of .bc/billing-brands.txt is an alias of its generic (lower case, strength and pack words stripped), plus magnex, magnex forte, cefosed s, cefosed. Search order is exact generic or alias, then prefix, then substring: "nex" gives Naloxone first, Tranexamic acid second.
+- V2: a "+ Drug" hit on an infusion or gas drug (INFUSIONS, GASES; `runningOf` in vocab.ts) opens the Start/On form with the rate unit and saves mode infusion_start; no tray bolus chip, no tray_add. Typed in full + Give, dexmedetomidine and the gases open the same form.
+- V3 budesonide steroid. V5 cefoperazone_sulbactam (antibiotic, 1.5 g, aliases magnex, magnex forte, cefosed s). V6 potassium chloride 20 mEq, new unit `meq` ("mEq", also in interventions.ts UNIT_WORDS). V7 phenytoin 1000 mg, diltiazem 10 mg, cefuroxime 1.5 g.
+- V8 interventions.ts: volatile lines read "Sevoflurane 2 %", "Sevoflurane 1.5 %", "Sevoflurane off" (no head, no "rate", no "stopped"). V9 TrayItem.route (also on `also`); every preset item has one; general lignocaine 60 mg is iv; the endpoint returns it. V10 isoflurane rates 0.5, 1, 1.2, 1.5, 2, 2.5, 3, opens at 1.2.
+
+## Round B verify
+- npm run typecheck clean; eslint clean on src/lib/anaes-record, src/components/handover/record, src/app/api/anaes-record, src/lib/handover; `next build --webpack` ok.
+- check-interventions: all pass. check-packs: 4 FAILED (V9, RS7, RR1, R28-1), the same 4 as the earlier report. check-history: 1027 passed, 54 failed (no model), the same counts as the review's d665a4d run. I did not rebuild d665a4d for a line-by-line diff of the FAIL lines; none of my changes touch packs or history code.
+- Alias test (node, vocab.ts as module): 138 aliases, each resolves to its own generic as first hit in drugSearch and in genericOf; no alias twice. Every brand of the file maps; only fluid names (ns, rl, dns, glycine) and parse noise are not drug aliases.
+- Headless on facial (server 127.0.0.1:43190, fresh copies of the stores, preview packs): "nex" hits Naloxone (nex) first; "potcl" fills 20 mEq; "dextomid" hit opens "Start, dexmedetomidine", saved "Dexmedetomidine 0.5 mcg/kg/h started" (mode infusion_start); "sevura" hit opens "On, sevoflurane", saved "Sevoflurane 2 %"; typed "sevoflurane" + Give opens the On form; Off saves "Sevoflurane off". Tray chips unchanged (17), none added. No page errors. Server stopped by PID.
+- Not run again: old d665a4d record load and Record-off page comparison. The changes touch only vocab, the +Drug form, and volatile/meq wording in lineOf; old records hold no volatile start before d665a4d except as written by it (those now read the new wording), and the Record-off page does not read these modules.
+- Isoflurane's rate buttons were checked in the data (vocabulary), not in the UI.

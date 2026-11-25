@@ -22,8 +22,8 @@ export const ENTRIES: Record<InterventionGroup, string[]> = {
   event: ["induction", "anaesthesia_start", "anaesthesia_end", "surgery_start", "surgery_end", "problem"],
 };
 
-export const DRUG_UNITS = ["mg", "mcg", "ml", "units", "mcg_kg_min", "mcg_kg_h", "mg_h", "ml_h", "mcg_min", "percent"] as const;
-export const UNIT_LABEL: Record<string, string> = { mcg_kg_min: "mcg/kg/min", mcg_kg_h: "mcg/kg/h", mg_h: "mg/h", ml_h: "mL/h", ml: "mL", mcg_min: "mcg/min", percent: "%" };
+export const DRUG_UNITS = ["mg", "mcg", "ml", "units", "mcg_kg_min", "mcg_kg_h", "mg_h", "ml_h", "mcg_min", "percent", "meq"] as const;
+export const UNIT_LABEL: Record<string, string> = { mcg_kg_min: "mcg/kg/min", mcg_kg_h: "mcg/kg/h", mg_h: "mg/h", ml_h: "mL/h", ml: "mL", mcg_min: "mcg/min", percent: "%", meq: "mEq" };
 export const unitLabel = (unit: string) => UNIT_LABEL[unit] ?? unit;
 
 // ---- the drugs ------------------------------------------------------------------------------------------------------------
@@ -45,84 +45,85 @@ export const DRUG_CLASSES = ["induction_agent", "opioid", "relaxant", "reversal"
 /** Every drug given in EHRC's theatres. A name that was in the vocabulary before keeps its class, so an old record reads the same. */
 export const DRUGS: Drug[] = [
   D("propofol", "induction_agent", 100, "mg", "iv", 147, ["neorof", "diprivan", "fresofol"]),
-  D("ketamine", "induction_agent", 50, "mg", "iv", 8, ["ketmin"]),
-  D("etomidate", "induction_agent", 20, "mg", "iv", 4),
+  D("ketamine", "induction_agent", 50, "mg", "iv", 8, ["ketmin", "aneket"]),
+  D("etomidate", "induction_agent", 20, "mg", "iv", 4, ["troymidate"]),
   D("thiopentone", "induction_agent", 300, "mg", "iv", 0),
   D("fentanyl", "opioid", 100, "mcg", "iv", 0),
   D("morphine", "opioid", 3, "mg", "iv", 0),
-  D("tramadol", "opioid", 50, "mg", "iv", 26),
+  D("tramadol", "opioid", 50, "mg", "iv", 26, ["supridol"]),
   D("pentazocine", "opioid", 30, "mg", "im", 25, ["tazowin", "fortwin"]),
-  D("buprenorphine", "opioid", 0.3, "mg", "iv", 9, ["tidigesic"]),
-  D("atracurium", "relaxant", 25, "mg", "iv", 15, ["tracrium", "atrabloc"]),
-  D("vecuronium", "relaxant", 4, "mg", "iv", 1, ["norcuron"]),
-  D("rocuronium", "relaxant", 50, "mg", "iv", 88, ["esmeron"]),
-  D("succinylcholine", "relaxant", 100, "mg", "iv", 1, ["scoline"]),
-  D("neostigmine", "reversal", 2.5, "mg", "iv", 19),
-  D("sugammadex", "reversal", 200, "mg", "iv", 90, ["sugarev", "bridion"]),
+  D("buprenorphine", "opioid", 0.3, "mg", "iv", 9, ["tidigesic", "buprigesic"]),
+  D("atracurium", "relaxant", 25, "mg", "iv", 15, ["tracrium", "atrabloc", "artacil"]),
+  D("vecuronium", "relaxant", 4, "mg", "iv", 1, ["norcuron", "neovec"]),
+  D("rocuronium", "relaxant", 50, "mg", "iv", 88, ["esmeron", "aesroc", "rocunium"]),
+  D("succinylcholine", "relaxant", 100, "mg", "iv", 1, ["scoline", "sucol"]),
+  D("neostigmine", "reversal", 2.5, "mg", "iv", 19, ["myo pyrolate"]),
+  D("sugammadex", "reversal", 200, "mg", "iv", 90, ["sugarev", "reversee", "bridion"]),
   D("phenylephrine", "vasopressor", 100, "mcg", "iv", 0),
-  D("ephedrine", "vasopressor", 6, "mg", "iv", 2),
+  D("ephedrine", "vasopressor", 6, "mg", "iv", 2, ["efipress"]),
   D("mephentermine", "vasopressor", 6, "mg", "iv", 17, ["termin", "mephentine"]),
-  D("noradrenaline", "vasopressor", 8, "mcg", "iv", 8, ["levophed"]),
-  D("adrenaline", "vasopressor", 10, "mcg", "iv", 35),
-  D("atropine", "anticholinergic", 0.6, "mg", "iv", 27),
+  D("noradrenaline", "vasopressor", 8, "mcg", "iv", 8, ["levophed", "adrenor"]),
+  D("adrenaline", "vasopressor", 10, "mcg", "iv", 35, ["vasocon"]),
+  D("atropine", "anticholinergic", 0.6, "mg", "iv", 27, ["tropine"]),
   D("glycopyrrolate", "anticholinergic", 0.2, "mg", "iv", 120, ["pyrolate", "robinul"]),
-  D("labetalol", "antihypertensive", 10, "mg", "iv", 1),
-  D("esmolol", "antihypertensive", 30, "mg", "iv", 11, ["miniblock"]),
-  D("nitroglycerin", "antihypertensive", 50, "mcg", "iv", 4),
+  D("labetalol", "antihypertensive", 10, "mg", "iv", 1, ["lablol"]),
+  D("esmolol", "antihypertensive", 30, "mg", "iv", 11, ["miniblock", "esocard"]),
+  D("nitroglycerin", "antihypertensive", 50, "mcg", "iv", 4, ["nitroplus"]),
   D("hydralazine", "antihypertensive", 5, "mg", "iv", 0),
-  D("diltiazem", "antihypertensive", 5, "mg", "iv", 6),
+  D("diltiazem", "antihypertensive", 10, "mg", "iv", 6, ["dilzem"]),
   D("bupivacaine_heavy", "local_anaesthetic", 15, "mg", "intrathecal", 62, ["anawin heavy", "sensorcaine heavy", "marcaine heavy"]),
-  D("bupivacaine", "local_anaesthetic", 50, "mg", "infiltration", 46, ["anawin", "sensorcaine", "marcaine"]),
-  D("lignocaine", "local_anaesthetic", 100, "mg", "infiltration", 70, ["lox", "xylocaine"]),
-  D("lignocaine_with_adrenaline", "local_anaesthetic", 100, "mg", "infiltration", 39, ["lox with adrenaline", "xylocaine with adrenaline"]),
+  D("bupivacaine", "local_anaesthetic", 50, "mg", "infiltration", 46, ["anawin", "bipivac", "sensorcaine", "marcaine"]),
+  D("lignocaine", "local_anaesthetic", 100, "mg", "infiltration", 70, ["lox", "loxicard", "xylocaine"]),
+  D("lignocaine_with_adrenaline", "local_anaesthetic", 100, "mg", "infiltration", 39, ["lox with adrenaline", "lignox", "lignospan", "xylocaine with adrenaline"]),
   D("ropivacaine", "local_anaesthetic", 150, "mg", "perineural", 52, ["ropin", "naropin"]),
   D("ondansetron", "antiemetic", 4, "mg", "iv", 105, ["emeset", "ondem", "zofran"]),
   D("dexamethasone", "antiemetic", 8, "mg", "iv", 92, ["dexona", "decadron"]),
   D("metoclopramide", "antiemetic", 10, "mg", "iv", 2, ["perinorm"]),
   D("cefazolin", "antibiotic", 2, "g", "iv", 0),
-  D("ceftriaxone", "antibiotic", 1, "g", "iv", 2, ["monocef"]),
-  D("cefuroxime", "antibiotic", 750, "mg", "iv", 8, ["zocef"]),
-  D("gentamicin", "antibiotic", 80, "mg", "iv", 19),
-  D("amikacin", "antibiotic", 500, "mg", "iv", 9),
-  D("amoxicillin_clavulanate", "antibiotic", 1.2, "g", "iv", 13, ["augmentin", "clavam"]),
-  D("vancomycin", "antibiotic", 1, "g", "iv", 3),
-  D("meropenem", "antibiotic", 1, "g", "iv", 3, ["merrem"]),
+  D("ceftriaxone", "antibiotic", 1, "g", "iv", 2, ["monocef", "xone"]),
+  D("cefuroxime", "antibiotic", 1.5, "g", "iv", 8, ["zocef", "supacef"]),
+  D("cefoperazone_sulbactam", "antibiotic", 1.5, "g", "iv", 5, ["magnex", "magnex forte", "cefosed s", "cefosed"]),
+  D("gentamicin", "antibiotic", 80, "mg", "iv", 19, ["genticyn"]),
+  D("amikacin", "antibiotic", 500, "mg", "iv", 9, ["mikastar"]),
+  D("amoxicillin_clavulanate", "antibiotic", 1.2, "g", "iv", 13, ["augmentin", "advent", "clavam"]),
+  D("vancomycin", "antibiotic", 1, "g", "iv", 3, ["vanking"]),
+  D("meropenem", "antibiotic", 1, "g", "iv", 3, ["mero", "merrem"]),
   D("piperacillin_tazobactam", "antibiotic", 4.5, "g", "iv", 1, ["tazact"]),
-  D("metronidazole", "antibiotic", 500, "mg", "iv", 1, ["flagyl"]),
-  D("tranexamic_acid", "other", 1, "g", "iv", 21, ["cyklokapron"]),
-  D("hydrocortisone", "other", 100, "mg", "iv", 15, ["efcorlin"]),
-  D("calcium_gluconate", "other", 1, "g", "iv", 3),
-  D("midazolam", "other", 1, "mg", "iv", 110),
-  D("dexmedetomidine", "other", 0.5, "mcg_kg_h", "iv", 30, ["precedex"]),
-  D("clonidine", "other", 50, "mcg", "iv", 14),
-  D("methylene_blue", "other", 50, "mg", "iv", 2),
-  D("naloxone", "other", 0.1, "mg", "iv", 2, ["narcan"]),
+  D("metronidazole", "antibiotic", 500, "mg", "iv", 1, ["metrogyl", "flagyl"]),
+  D("tranexamic_acid", "other", 1, "g", "iv", 21, ["pause", "cyklokapron"]),
+  D("hydrocortisone", "other", 100, "mg", "iv", 15, ["cort s", "efcorlin"]),
+  D("calcium_gluconate", "other", 1, "g", "iv", 3, ["gluci"]),
+  D("midazolam", "other", 1, "mg", "iv", 110, ["mezolam", "midof"]),
+  D("dexmedetomidine", "other", 0.5, "mcg_kg_h", "iv", 30, ["dextomid", "precedex"]),
+  D("clonidine", "other", 50, "mcg", "iv", 14, ["cloneon"]),
+  D("methylene_blue", "other", 50, "mg", "iv", 2, ["bluevin"]),
+  D("naloxone", "other", 0.1, "mg", "iv", 2, ["nex", "narcan"]),
   D("pheniramine", "other", 22.5, "mg", "iv", 2, ["avil"]),
-  D("acetylcysteine", "other", 600, "mg", "iv", 2),
-  D("paracetamol", "other", 1, "g", "iv", 143),
-  D("diclofenac", "analgesic", 75, "mg", "im", 43, ["voveran"]),
-  D("ketorolac", "analgesic", 30, "mg", "iv", 1, ["toradol"]),
-  D("triamcinolone", "steroid", 40, "mg", "infiltration", 25, ["kenacort"]),
-  D("levetiracetam", "anticonvulsant", 500, "mg", "iv", 5, ["levipil"]),
-  D("phenytoin", "anticonvulsant", 100, "mg", "iv", 2, ["eptoin"]),
+  D("acetylcysteine", "other", 600, "mg", "iv", 2, ["mucomix"]),
+  D("paracetamol", "other", 1, "g", "iv", 143, ["neomol"]),
+  D("diclofenac", "analgesic", 75, "mg", "im", 43, ["dynapar", "jonac", "voveran"]),
+  D("ketorolac", "analgesic", 30, "mg", "iv", 1, ["ketorol", "toradol"]),
+  D("triamcinolone", "steroid", 40, "mg", "infiltration", 25, ["tricort", "kenacort"]),
+  D("budesonide", "steroid", 200, "mcg", "inhaled", 1, ["budecort"]),
+  D("levetiracetam", "anticonvulsant", 500, "mg", "iv", 5, ["levipil", "epicetam"]),
+  D("phenytoin", "anticonvulsant", 1000, "mg", "iv", 2, ["epsolin", "eptoin"]),
   D("furosemide", "diuretic", 20, "mg", "iv", 9, ["lasix"]),
-  D("mannitol", "diuretic", 25, "g", "iv", 2),
-  D("heparin", "anticoagulant", 5000, "units", "iv", 13),
-  D("oxytocin", "uterotonic", 5, "units", "iv", 3, ["syntocinon", "pitocin"]),
-  D("carbetocin", "uterotonic", 100, "mcg", "iv", 1, ["duratocin"]),
-  D("sodium_tetradecyl_sulphate", "sclerosant", 2, "ml", "iv", 4, ["fibrovein"]),
-  D("polidocanol", "sclerosant", 2, "ml", "iv", 2),
-  D("magnesium_sulphate", "electrolyte", 1, "g", "iv", 36),
-  D("sodium_bicarbonate", "electrolyte", 50, "ml", "iv", 10),
-  D("potassium_chloride", "electrolyte", 10, "ml", "iv", 2),
-  D("pantoprazole", "antacid", 40, "mg", "iv", 15, ["pantop"]),
-  D("ranitidine", "antacid", 50, "mg", "iv", 1, ["zinetac"]),
+  D("mannitol", "diuretic", 25, "g", "iv", 2, ["ashtol"]),
+  D("heparin", "anticoagulant", 5000, "units", "iv", 13, ["caprin", "celhep"]),
+  D("oxytocin", "uterotonic", 5, "units", "iv", 3, ["evatocin", "syntocinon", "pitocin"]),
+  D("carbetocin", "uterotonic", 100, "mcg", "iv", 1, ["caritec", "duratocin"]),
+  D("sodium_tetradecyl_sulphate", "sclerosant", 2, "ml", "iv", 4, ["setrol", "fibrovein"]),
+  D("polidocanol", "sclerosant", 2, "ml", "iv", 2, ["asklerol"]),
+  D("magnesium_sulphate", "electrolyte", 1, "g", "iv", 36, ["magneon"]),
+  D("sodium_bicarbonate", "electrolyte", 50, "ml", "iv", 10, ["sodac"]),
+  D("potassium_chloride", "electrolyte", 20, "meq", "iv", 2, ["potcl"]),
+  D("pantoprazole", "antacid", 40, "mg", "iv", 15, ["pandiff", "pantop"]),
+  D("ranitidine", "antacid", 50, "mg", "iv", 1, ["ranitas", "zinetac"]),
   D("salbutamol", "bronchodilator", 200, "mcg", "inhaled", 1, ["asthalin", "ventolin"]),
-  D("budesonide", "bronchodilator", 200, "mcg", "inhaled", 1, ["budecort"]),
   D("lignocaine_jelly", "topical", 10, "ml", "topical", 147, ["lox jelly", "xylocaine jelly"]),
-  D("haemocoagulase", "topical", 1, "ml", "topical", 25, ["botropase", "reptilase"]),
-  D("sevoflurane", "volatile", 2, "percent", "inhaled", 39, ["sevorane"]),
-  D("isoflurane", "volatile", 1.2, "percent", "inhaled", 20, ["forane"]),
+  D("haemocoagulase", "topical", 1, "ml", "topical", 25, ["botroclot", "botropase", "reptilase"]),
+  D("sevoflurane", "volatile", 2, "percent", "inhaled", 39, ["sevura", "sevorane"]),
+  D("isoflurane", "volatile", 1.2, "percent", "inhaled", 20, ["sosrane", "forane"]),
 ];
 
 /** Drug names of the vocabulary by class (`presets`), derived from DRUGS. */
@@ -153,7 +154,7 @@ export function genericOf(text: string): Drug | null {
   return DRUGS.find((drug) => nameWords(drug.name) === words) ?? DRUGS.find((drug) => drug.aliases.includes(words)) ?? null;
 }
 
-/** "+ Drug": the drugs whose generic name or brand name holds what was typed, a word-start match first, then the most used. */
+/** "+ Drug": the drugs whose generic name or brand name holds what was typed. Order: an exact generic or brand name, then a name that starts with it (or has a word that does), then a name that holds it; then the most used. */
 export function drugSearch(text: string, limit = 8): { drug: Drug; via: string | null }[] {
   const q = text.trim().toLowerCase().replace(/\s+/g, " ");
   if (!q) return [];
@@ -184,10 +185,13 @@ export const INFUSIONS: Infusion[] = [
   { name: "esmolol", entry: "antihypertensive", unit: "mcg_kg_min", rates: [50, 100, 200], start: 50 },
 ];
 
+/** The running drugs and gases by name: a hit of "+ Drug" on one of them opens the start form, never a bolus. */
+export const runningOf = (name: string): { item: Infusion; gas: boolean } | undefined => { const key = keyOf(name); const gas = GASES.find((item) => item.name === key); const inf = INFUSIONS.find((item) => item.name === key); return gas ? { item: gas, gas: true } : inf ? { item: inf, gas: false } : undefined; };
+
 /** The volatile agents: on, concentration change, off. The oxygen, air and nitrous oxide fraction is read from the ventilator and is not entered here. */
 export const GASES: Infusion[] = [
   { name: "sevoflurane", entry: "volatile", unit: "percent", rates: [0.5, 1, 1.5, 2, 2.5, 3], start: 2 },
-  { name: "isoflurane", entry: "volatile", unit: "percent", rates: [0.5, 1, 1.5, 2, 2.5, 3], start: 1.2 },
+  { name: "isoflurane", entry: "volatile", unit: "percent", rates: [0.5, 1, 1.2, 1.5, 2, 2.5, 3], start: 1.2 },
 ];
 
 /** The rates offered when an infusion or a gas is started, by drug name. */
@@ -219,7 +223,7 @@ export const MORE_LINES = ["new_iv", "arterial_line_in", "central_line_in", "flu
 
 // ---- the drug tray ----------------------------------------------------------------------------------------------------
 
-export type TrayItem = { name: string; dose: number; unit: string; entry?: string; infusion?: boolean; /** A second drug given with the first (neostigmine with glycopyrrolate). */ also?: { name: string; dose: number; unit: string; entry?: string } };
+export type TrayItem = { name: string; dose: number; unit: string; entry?: string; /** The route of this item: the drug's own route unless the tray says otherwise (lignocaine 60 mg is IV). */ route?: Route; infusion?: boolean; /** A second drug given with the first (neostigmine with glycopyrrolate). */ also?: { name: string; dose: number; unit: string; entry?: string; route?: Route } };
 
 /** A stored tray as the page may read it: only drugs with a name, a dose and a unit; a broken `also` is dropped. A damaged file can never stop the page. */
 const isDrug = (item: unknown): item is { name: string; dose: number; unit: string } => Boolean(item) && typeof item === "object" && typeof (item as TrayItem).name === "string" && typeof (item as TrayItem).dose === "number" && typeof (item as TrayItem).unit === "string";
@@ -235,7 +239,7 @@ export function saneTray(items: unknown): TrayItem[] {
   });
 }
 
-const T = (name: string, dose: number, unit: string, extra: Partial<TrayItem> = {}): TrayItem => ({ name, dose, unit, entry: drugClass(name), ...extra });
+const T = (name: string, dose: number, unit: string, extra: Partial<TrayItem> = {}): TrayItem => ({ name, dose, unit, entry: drugClass(name), route: drugOf(name)?.route ?? "iv", ...extra });
 const DEX = (): TrayItem => T("dexmedetomidine", 0.5, "mcg_kg_h", { infusion: true });
 
 export type TrayKey = "general" | "spinal" | "block";
@@ -243,8 +247,8 @@ export type TrayKey = "general" | "spinal" | "block";
 export const TRAY_PRESETS: Record<TrayKey, TrayItem[]> = {
   general: [
     T("glycopyrrolate", 0.2, "mg"), T("midazolam", 1, "mg"), T("fentanyl", 100, "mcg"), T("propofol", 100, "mg"), T("rocuronium", 50, "mg"), T("atracurium", 25, "mg"),
-    T("dexamethasone", 8, "mg"), T("ondansetron", 4, "mg"), T("paracetamol", 1, "g"), T("lignocaine", 60, "mg"), T("magnesium_sulphate", 1, "g"), T("diclofenac", 75, "mg"),
-    T("sugammadex", 200, "mg"), T("neostigmine", 2.5, "mg", { also: { name: "glycopyrrolate", dose: 0.5, unit: "mg", entry: "anticholinergic" } }),
+    T("dexamethasone", 8, "mg"), T("ondansetron", 4, "mg"), T("paracetamol", 1, "g"), T("lignocaine", 60, "mg", { route: "iv" }), T("magnesium_sulphate", 1, "g"), T("diclofenac", 75, "mg"),
+    T("sugammadex", 200, "mg"), T("neostigmine", 2.5, "mg", { also: { name: "glycopyrrolate", dose: 0.5, unit: "mg", entry: "anticholinergic", route: "iv" } }),
     T("mephentermine", 6, "mg"), T("ephedrine", 6, "mg"), T("phenylephrine", 100, "mcg"),
   ],
   spinal: [

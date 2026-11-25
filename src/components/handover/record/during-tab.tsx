@@ -5,7 +5,7 @@ import { heardIds } from "@/lib/anaes-record/close";
 import { activeEntries, airwayTypeOf, isoAt, techniquesOf, type RecEntry } from "@/lib/anaes-record/model";
 import { lineOf } from "@/lib/handover/interventions";
 import { toIntervention } from "@/lib/anaes-record/model";
-import { DRUG_UNITS, DRUGS, FLUID_PRESETS, FLUID_QUICK, GASES, genericOf, drugSearch, INFUSION_RATES, INFUSIONS, MORE_LINES, MORE_SURGICAL, nameCap, nameWords, OFFSETS_MIN, POSITIONS, PROBLEMS, TRAY_PRESETS, trayKeyOf, trayLine, unitLabel, drugClass, type Infusion, type TrayItem, saneTray } from "@/lib/anaes-record/vocab";
+import { DRUG_UNITS, DRUGS, FLUID_PRESETS, FLUID_QUICK, GASES, genericOf, drugSearch, INFUSION_RATES, INFUSIONS, runningOf, MORE_LINES, MORE_SURGICAL, nameCap, nameWords, OFFSETS_MIN, POSITIONS, PROBLEMS, TRAY_PRESETS, trayKeyOf, trayLine, unitLabel, drugClass, type Drug, type Infusion, type TrayItem, saneTray } from "@/lib/anaes-record/vocab";
 import { Btn, Field, fieldStyle, inputClass, selectStyle, Row, Say, type RecCtx } from "./ui";
 
 /** The tray of this case: the confirmed card, else the preset of the technique (shown as presets), then the drugs added with "+ Drug". */
@@ -130,6 +130,12 @@ export function DuringTab({ ctx, offset, setOffset }: { ctx: RecCtx; offset: num
     </>);
   } else if (form?.kind === "drug") {
     const f = form;
+    // A drug that runs (an infusion or a gas) opens its start form, never a bolus.
+    const hit = (drug: Drug) => {
+      const run = runningOf(drug.name);
+      if (run) setForm({ kind: "infusion", item: { name: run.item.name, dose: run.item.start, unit: run.item.unit, entry: run.item.entry, infusion: true }, mode: "infusion_start", rate: String(run.item.start), gas: run.gas });
+      else setForm({ ...f, name: nameWords(drug.name), dose: String(drug.dose), unit: [...DRUG_UNITS, "g"].includes(drug.unit) ? drug.unit : f.unit });
+    };
     const found = drugSearch(f.name, 6).filter((hit) => nameWords(hit.drug.name) !== f.name.trim().toLowerCase());
     formNode = formBox("Drug", <>
       {input(f.name, (v) => setForm({ ...f, name: v }), { label: "Name or brand", w: "w-40", mode: "text" })}
@@ -137,7 +143,7 @@ export function DuringTab({ ctx, offset, setOffset }: { ctx: RecCtx; offset: num
       <Field label="Unit"><select aria-label="Unit" value={f.unit} onChange={(event) => setForm({ ...f, unit: event.target.value })} style={selectStyle(touch)} className={`${inputClass(touch)} w-24`}>{[...DRUG_UNITS, "g"].map((unit) => <option key={unit} value={unit}>{unitLabel(unit)}</option>)}</select></Field>
       {found.length > 0 && (
         <span data-rec-drug-hits className="flex w-full flex-wrap items-center gap-1">
-          {found.map(({ drug, via }) => <Btn key={drug.name} touch={touch} id={`drug-hit-${drug.name}`} title={`${nameCap(drug.name)}, usual ${drug.dose} ${unitLabel(drug.unit)} ${drug.route}`} onClick={() => setForm({ ...f, name: nameWords(drug.name), dose: String(drug.dose), unit: [...DRUG_UNITS, "g"].includes(drug.unit) ? drug.unit : f.unit })}>{nameCap(drug.name)}{via ? ` (${via})` : ""}</Btn>)}
+          {found.map(({ drug, via }) => <Btn key={drug.name} touch={touch} id={`drug-hit-${drug.name}`} title={`${nameCap(drug.name)}, usual ${drug.dose} ${unitLabel(drug.unit)} ${drug.route}`} onClick={() => hit(drug)}>{nameCap(drug.name)}{via ? ` (${via})` : ""}</Btn>)}
         </span>
       )}
       <Btn touch={touch} tone="go" id="drug-save" onClick={() => {
@@ -146,6 +152,9 @@ export function DuringTab({ ctx, offset, setOffset }: { ctx: RecCtx; offset: num
         const name = genericOf(typed)?.name ?? typed;
         if (!name) { setSay("Type the name of the drug."); return; }
         if (n === null || n <= 0) { setSay("Type the dose as a number."); return; }
+        // Dexmedetomidine and the gases are given only as a running drug: typed in full, they open the start form too.
+        const run = runningOf(name);
+        if (run && (run.gas || name === "dexmedetomidine")) { setForm({ kind: "infusion", item: { name: run.item.name, dose: run.item.start, unit: run.item.unit, entry: run.item.entry, infusion: true }, mode: "infusion_start", rate: String(run.item.start), gas: run.gas }); return; }
         const item: TrayItem = { name, dose: n, unit: f.unit, entry: drugClass(name) };
         void api.post({ action: "tray_add", item });
         void giveTray(item, item.dose, true);
