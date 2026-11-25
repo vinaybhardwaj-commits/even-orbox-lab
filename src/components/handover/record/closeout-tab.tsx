@@ -61,7 +61,7 @@ export function CloseoutTab({ ctx }: { ctx: RecCtx }) {
   const span = (a: TimeKey, b: TimeKey) => { const x = shown(a); const y = shown(b); return x !== null && y !== null ? hours(y - x) : ""; };
 
   // ---- 2 totals
-  const setTotal = async (key: TotalKey, value: number | null, measured: boolean, source: string) => { await api.post({ action: "closeout", part: "totals", data: { [key]: { value, measured, source } } }); };
+  const setTotal = async (key: TotalKey, value: number | null, measured: boolean, source: string) => { await api.post({ action: "closeout", part: "totals", data: { [key]: { value, measured, source, t: isoAt(t0, ctx.cursor) } } }); };
   const typedTotal = (key: TotalKey) => {
     const n = Number((typed[`total-${key}`] ?? "").replace(",", "."));
     if (!(typed[`total-${key}`] ?? "").trim() || !Number.isFinite(n) || n < 0) { setSay("Type the figure as a number."); return; }

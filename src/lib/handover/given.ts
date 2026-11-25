@@ -3,8 +3,9 @@ import type { HandoverFacts } from "./facts";
 import { entryKey, lineOf, sourceWord, totalsAt, words } from "./interventions";
 import { packAsOf } from "./asof";
 import type { GivenMark } from "./timeline";
-import { inputsAt, momentOf, riskContextAt } from "./asof";
+import { inputsAt, momentOf, riskContextAt, spokenAt } from "./asof";
 import { stampOf } from "./facts";
+import { withHeardDetails } from "@/lib/blood-loss-heard";
 import { detailLines, eblStatement, SOURCE_NAME, type SavedNote } from "@/lib/risk";
 import { rankedBlood, statementUnits } from "@/lib/wanderer";
 import { roomClock } from "@/lib/milestones";
@@ -52,7 +53,7 @@ export function givenAt(pack: CasePack, facts: HandoverFacts, now: number, conte
     if (named) bloodRow.source = named;
   }
   if (bloodRow && spread && facts.z5.bloodRange) bloodRow.range = facts.z5.bloodRange;
-  if (bloodRow && spread && bloodInputs?.eblEntries) bloodRow.details = detailLines(bloodInputs.eblEntries, (ms) => stampOf(pack, ms - Date.parse(pack.manifest.clock.t0)));
+  if (bloodRow && spread && bloodInputs?.eblEntries) bloodRow.details = detailLines(withHeardDetails(pack, { spoken: spokenAt(pack) }, bloodInputs.eblEntries), (ms) => stampOf(pack, ms - Date.parse(pack.manifest.clock.t0)));
   // A figure of the anaesthesia log (cumulative blood loss, red cells) never replaces the figure of the record, the chart or the room: with none, the log figure is the row;
   // with another figure beside it, it stands in a row of its own that names its source.
   const logged = items.filter(isLogged);

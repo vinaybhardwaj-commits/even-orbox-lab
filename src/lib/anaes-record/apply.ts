@@ -24,6 +24,32 @@ function plain(value: unknown, max = 8000): Record<string, unknown> {
   return JSON.parse(JSON.stringify(value)) as Record<string, unknown>;
 }
 
+/** Plausible ranges of the numbers of the Before card: [low, high, words]. A value outside them is refused with one plain line. */
+const BEFORE_NUMBERS: Record<string, [number, number, string]> = {
+  weight: [0.5, 300, "Weight must be 0.5 to 300 kg."], sbp: [40, 300, "Systolic pressure must be 40 to 300."], dbp: [20, 200, "Diastolic pressure must be 20 to 200."],
+  pulse: [20, 300, "Pulse must be 20 to 300."], spo2: [50, 100, "SpO₂ must be 50 to 100 %."],
+};
+const BEFORE_TEXT = new Set(["npo", "allergy", "premed"]);
+
+/** The Before card as stored is checked: ASA 1 to 6, Mallampati I to IV, numbers in plausible ranges, text fields strings under 200 characters. Empty is allowed (a cleared field). */
+function checkBefore(data: Record<string, unknown>): void {
+  for (const [key, value] of Object.entries(data)) {
+    if (value === null || value === undefined || value === "") continue;
+    if (key === "asa") {
+      const n = Number(value);
+      if ((typeof value !== "string" && typeof value !== "number") || !Number.isInteger(n) || n < 1 || n > 6) throw new RecordError("ASA must be 1 to 6.");
+    } else if (key === "mallampati") {
+      if (typeof value !== "string" || !/^(?:IV|III|II|I)$/i.test(value.trim())) throw new RecordError("Mallampati must be I, II, III or IV.");
+    } else if (BEFORE_NUMBERS[key]) {
+      const [low, high, words] = BEFORE_NUMBERS[key];
+      const n = typeof value === "number" ? value : typeof value === "string" && value.trim() ? Number(value) : NaN;
+      if (!Number.isFinite(n) || n < low || n > high) throw new RecordError(words);
+    } else if (BEFORE_TEXT.has(key)) {
+      if (typeof value !== "string" || value.length >= 200) throw new RecordError("Text on the Before card must be under 200 characters.");
+    } else if (typeof value === "object") throw new RecordError("That card holds a value that is not allowed.");
+  }
+}
+
 function cleanTray(raw: unknown): TrayItem {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) throw new RecordError("A drug needs a name, a dose and a unit.");
   const item = plain(raw, 1000);
@@ -110,6 +136,7 @@ export function apply(record: AnaesRecord, input: Action, now: Date, newId: () =
       if (typeof input.card !== "string" || !(CARDS as readonly string[]).includes(input.card)) throw new RecordError("That card is not known.");
       const card = input.card as CardKey;
       const data = plain(input.data);
+      if (card === "before") checkBefore(data);
       if (card === "tray") {
         if (!Array.isArray(data.items) || data.items.length > 60) throw new RecordError("The tray must be a list of drugs.");
         data.items = data.items.map(cleanTrayCardItem);
@@ -175,7 +202,9 @@ export function apply(record: AnaesRecord, input: Action, now: Date, newId: () =
             const measured = row.measured !== false;
             const value = typeof row.value === "number" && Number.isFinite(row.value) && row.value >= 0 && row.value <= 50000 ? row.value : null;
             if (measured && value === null) throw new RecordError("A total needs a figure, or Not measured.");
-            totals[key] = stampOf({ value: measured ? value : null, measured, source: String(row.source ?? "").slice(0, 80) }) as never;
+            // `t` is the case clock time at which the total was confirmed (the page's cursor); `confirmed_at` stays the wall-clock time of the write.
+            const caseTime = typeof row.t === "string" && Number.isFinite(Date.parse(row.t)) && row.t.length <= 40 ? row.t : undefined;
+            totals[key] = stampOf({ value: measured ? value : null, measured, source: String(row.source ?? "").slice(0, 80), ...(caseTime ? { t: caseTime } : {}) }) as never;
           }
         }
         closeout.totals = totals;

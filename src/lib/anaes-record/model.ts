@@ -1,6 +1,7 @@
 // The anaesthesia record of one case: its shape, the rules every write follows, and what it hands to the Handover page.
 // Pure code: the server (store.ts) and the page both use it. No model call, no network.
 
+import type { CasePack } from "@/lib/case-types";
 import type { Intervention, InterventionGroup } from "@/lib/handover/interventions";
 import { entryKey, LOG_PREFIX } from "@/lib/handover/interventions";
 import { ENTRIES, ENTRY_GROUPS, DRUG_UNITS, saneTray, unitLabel, type TrayItem } from "./vocab";
@@ -39,7 +40,7 @@ export type CardKey = (typeof CARDS)[number];
 export type SetupCard = { data: Record<string, unknown>; confirmed_at: string; by: string };
 
 export type TimeAnswer = { t: string; source: string; confirmed_at: string };
-export type TotalAnswer = { value: number | null; measured: boolean; source: string; confirmed_at: string };
+export type TotalAnswer = { value: number | null; measured: boolean; source: string; confirmed_at: string; /** The case clock time (ISO, room clock) at which the total was confirmed; `confirmed_at` is the wall clock of the write. */ t?: string };
 export const TIME_KEYS = ["anaes_start", "anaes_end", "surgery_start", "surgery_end"] as const;
 export const TOTAL_KEYS = ["crystalloid", "red_cells", "plasma", "platelets", "urine", "loss"] as const;
 export const SCORE_KEYS = ["activity", "respiration", "circulation", "consciousness", "saturation", "pain"] as const;
@@ -160,6 +161,17 @@ export function joinEntries(base: Intervention[] | undefined, record: Pick<Anaes
   const mine = record ? activeEntries(record).flatMap((entry) => toIntervention(entry, t0) ?? []) : [];
   if (!mine.length) return base;
   return [...(base ?? []), ...mine].sort((a, b) => a.t_rel_ms - b.t_rel_ms);
+}
+
+/**
+ * The pack with the anaesthesia record joined: its entries become interventions (source "log") and its close-out total of blood loss becomes the anaesthetist's figure.
+ * The Handover, the Case history and its chat read the pack through this one function, so a logged figure shows the same range and scores on each. With nothing to join it returns `base` itself.
+ */
+export function withAnaesRecord(base: CasePack, record: Pick<AnaesRecord, "entries" | "closeout">): CasePack {
+  const items = joinEntries(base.interventions, record, base.manifest.clock.t0);
+  const total = record.closeout?.totals?.loss;
+  const anaesthesiaRecord = total && typeof total.value === "number" ? { lossMl: total.value, at: total.t ?? null } : null;
+  return items === base.interventions && !anaesthesiaRecord ? base : { ...base, interventions: items, ...(anaesthesiaRecord ? { anaesthesiaRecord } : {}) };
 }
 
 /** An ISO time on the room clock of the pack: `ms` (case ms) from the manifest t0, written with the zone of t0. */

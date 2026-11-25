@@ -1,5 +1,4 @@
 import type { CasePack } from "./case-types";
-import { buildCandidates, recordFacts, resolveSheet } from "./note-agent/extras";
 import { LOG_PREFIX, entryKey } from "./handover/interventions";
 import { eblWords, lineOrigin, parseEblMl, rankFact, recordEbl, SOURCE_NAME, savedEbl, savedEblWords, type RiskContext, type RiskSource } from "./risk";
 
@@ -68,24 +67,13 @@ function anaesthetistOf(pack: CasePack): BloodEntry {
   return ml !== null ? { source: "anaesthetist", ml, words: null, at: null, from: SOURCE_NAME.anaesthesia, weight: null } : none("anaesthetist");
 }
 
-/** What was said in the room: the latest figure is the entry, every other distinct figure heard is kept in `also`. */
-function heardOf(pack: CasePack, context: RiskContext): BloodEntry {
+/**
+ * What was said in the room: the latest figure heard (the context's `spoken`). Its time and the other figures heard come from blood-loss-heard.ts, which reads the speech
+ * candidates; this file stays free of the note agent so the risk code compiles on its own (scripts/check-packs).
+ */
+function heardOf(context: RiskContext): BloodEntry {
   const latest = parseEblMl(context.spoken);
-  if (latest === null) return none("heard");
-  const resolved = resolveSheet(pack.manifest);
-  const t0 = t0Of(pack);
-  let at: number | null = null;
-  const others: number[] = [];
-  if (resolved) {
-    const said = buildCandidates(resolved.sheet, pack.noteSeed, pack.transcript, pack.events, recordFacts(pack.manifest, pack.meta)).filter((candidate) => candidate.slot === "blood_loss" && candidate.source !== "monitor" && !/\b(?:expected|anticipated|estimated|predicted|likely|planned|allowable)\b/i.test(candidate.text));
-    for (const candidate of [...said].sort((a, b) => (b.t_rel_ms ?? 0) - (a.t_rel_ms ?? 0))) {
-      const ml = parseEblMl(candidate.text);
-      if (ml === null) continue;
-      if (ml === latest && at === null && candidate.t_rel_ms !== null) at = t0 + candidate.t_rel_ms;
-      else if (ml !== latest && !others.includes(ml)) others.push(ml);
-    }
-  }
-  return { source: "heard", ml: latest, words: null, at, from: SOURCE_NAME.heard, ...(others.length ? { also: others } : {}), weight: null };
+  return latest === null ? none("heard") : { source: "heard", ml: latest, words: null, at: null, from: SOURCE_NAME.heard, weight: null };
 }
 
 const LOSS_CLAUSE = /\b(?:blood loss|ebl|estimated blood)\b/i;
@@ -113,7 +101,7 @@ function notesOf(pack: CasePack): BloodEntry {
 
 /** The four sources in the fixed order: Surgeon, Anaesthetist, Heard in the room, Case notes. Each appears once. */
 export function bloodLossOf(pack: CasePack, context: RiskContext = {}): BloodEntry[] {
-  return [surgeonOf(pack, context), anaesthetistOf(pack), heardOf(pack, context), notesOf(pack)];
+  return [surgeonOf(pack, context), anaesthetistOf(pack), heardOf(context), notesOf(pack)];
 }
 
 export type BloodRange = { low: number; high: number; /** The sources that hold a figure, in the fixed order. */ entries: BloodEntry[] };

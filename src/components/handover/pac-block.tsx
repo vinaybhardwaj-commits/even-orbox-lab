@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, type ReactNode } from "react";
+import { Fragment, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import type { Pac, PacId } from "@/lib/pac";
 import type { AnaesRecord } from "@/lib/anaes-record/model";
 import { sameValue } from "./record/setup-tab";
@@ -85,7 +85,7 @@ function Value({ id, label, pac, change, extra }: { id: string; label: string; p
 }
 
 /** The rows of the block, in order. */
-function Rows({ pac, record }: { pac: Pac; record: AnaesRecord | null }) {
+function Rows({ pac, record, caseMedications }: { pac: Pac; record: AnaesRecord | null; caseMedications: string[] }) {
   const changes = changesOf(pac, record);
   return (
     <>
@@ -94,26 +94,56 @@ function Rows({ pac, record }: { pac: Pac; record: AnaesRecord | null }) {
         const change = row.id === "mallampati" ? undefined : changes[row.id];
         const extra = row.id === "airway" ? changes.mallampati : undefined;
         if (!row.always && !item && !change) return null;
+        // The pack's own case medication stays the Medication row; the PAC's current medication is a row of its own beside it.
+        if (row.id === "medications" && caseMedications.length) return (
+          <Fragment key={row.id}>
+            <Value id="Medication" label="Medication" pac={caseMedications.join(", ")} />
+            <Value id="pac-medication" label="PAC medication" pac={item ? item.text : null} />
+          </Fragment>
+        );
         return <Value key={row.id} id={row.id === "plan" ? "plan" : row.id === "history" ? "history" : row.label} label={row.label} pac={item ? item.text : null} change={change} extra={extra} />;
       })}
     </>
   );
 }
 
-/** The desktop block, in the zone that holds the patient's facts before surgery. */
-export function PacBlock({ pac, record }: { pac: Pac; record: AnaesRecord | null }) {
+/** The narrowest a column of the block is drawn, px, and the most columns it flows into. */
+const COL_W = 215;
+const MAX_COLS = 6;
+
+/**
+ * The desktop block, in the zone that holds the patient's facts before surgery. With `maxH` (the page flowing sideways under a divider) the block gets as many columns as it needs to fit
+ * the height left, never a vertical scroll: it measures its own height for two columns, then three, and so on. Without `maxH` it is two columns of the stacked page.
+ */
+export function PacBlock({ pac, record, caseMedications = [], maxH }: { pac: Pac; record: AnaesRecord | null; caseMedications?: string[]; maxH?: number }) {
+  const section = useRef<HTMLElement>(null);
+  const body = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const box = section.current;
+    const el = body.current;
+    if (!box || !el) return;
+    if (!maxH) { box.style.width = ""; el.style.columnCount = ""; el.style.columnGap = ""; return; }
+    const head = box.clientHeight - el.clientHeight;
+    let n = 2;
+    for (; n <= MAX_COLS; n++) {
+      box.style.width = `${n * COL_W + 24}px`;
+      el.style.columnCount = String(n);
+      el.style.columnGap = "16px";
+      if (el.scrollHeight + head <= maxH) break;
+    }
+  }, [maxH, pac, record, caseMedications]);
   return (
-    <section data-zone="Z2" data-pac-block className="col-span-7 min-w-0 border border-zinc-300 bg-white px-3 py-1.5">
+    <section ref={section} data-zone="Z2" data-pac-block className={`${maxH ? "" : "col-span-7"} min-w-0 border border-zinc-300 bg-white px-3 py-1.5`}>
       <h2 className="mb-1 flex items-baseline justify-between gap-2 font-mono text-[9px] font-bold uppercase tracking-[0.14em] text-zinc-500"><span>Before surgery, from the PAC</span><span data-pac-date className="font-normal normal-case tracking-normal">{pac.source}</span></h2>
       <div className="text-[12px] leading-snug">
-        <div data-z2 className="columns-2 gap-x-6"><Rows pac={pac} record={record} /></div>
+        <div ref={body} data-z2 className="columns-2 gap-x-6"><Rows pac={pac} record={record} caseMedications={caseMedications} /></div>
       </div>
     </section>
   );
 }
 
 /** The phone screen: one collapsible section, closed, with ASA, allergy and airway on its header line. */
-export function PacPhone({ pac, record }: { pac: Pac; record: AnaesRecord | null }): ReactNode {
+export function PacPhone({ pac, record, caseMedications = [] }: { pac: Pac; record: AnaesRecord | null; caseMedications?: string[] }): ReactNode {
   const [open, setOpen] = useState(false);
   const changes = changesOf(pac, record);
   const asa = changes.asa?.now ?? (pac.asa !== null ? String(pac.asa) : null);
@@ -129,7 +159,7 @@ export function PacPhone({ pac, record }: { pac: Pac; record: AnaesRecord | null
         </span>
         <span aria-hidden className="shrink-0 text-[14px] text-zinc-600">{open ? "▾" : "▸"}</span>
       </button>
-      {open && <div data-pac-body className="border-t border-zinc-200 px-2 py-1 text-[13px] leading-snug"><Rows pac={pac} record={record} /></div>}
+      {open && <div data-pac-body className="border-t border-zinc-200 px-2 py-1 text-[13px] leading-snug"><Rows pac={pac} record={record} caseMedications={caseMedications} /></div>}
     </section>
   );
 }

@@ -1,5 +1,5 @@
 import type { CasePack } from "@/lib/case-types";
-import { childAge, icuPlanned, riskFor, type RiskContext } from "@/lib/risk";
+import { childAge, eblRangeWords, icuPlanned, outcomeSpan, percentSpan, riskFor, type RiskContext } from "@/lib/risk";
 import { THRESHOLD, wandererFor } from "@/lib/wanderer";
 import { inputsAt, minutesUnder65Exact, momentOf, packAsOf, riskContextAt } from "./asof";
 
@@ -23,19 +23,25 @@ export type Trigger<D = unknown> = {
 const entry = <D,>(item: Trigger<D>) => item as Trigger;
 
 export const TRIGGERS: Trigger[] = [
-  entry<{ sas: number; percent: number }>({
+  entry<{ lo: number; hi: number; shared: boolean; percents: number[]; low: number | null }>({
     id: "T1",
     ratified: true,
     source: "Gawande 2007, Surgical Apgar Score",
-    // Case end and SAS 0 to 4.
+    // Case end and SAS 0 to 4 (the lower end of the range when blood loss is a range).
     when: (pack, now, context = {}) => {
       if (!momentOf(pack, now).ended) return null;
       const risk = riskFor(pack, riskContextAt(pack, context));
-      if (!risk.sas || risk.sas.total > 4 || !risk.band?.complication) return null;
-      return { sas: risk.sas.total, percent: risk.band.complication.percent };
+      const out = outcomeSpan(risk);
+      if (!out || out.lo > 4 || !out.percents.length) return null;
+      return { lo: out.lo, hi: out.hi, shared: out.shared, percents: out.percents, low: out.low };
     },
-    line: (data) => `Major complication or death occurred in ${data.percent} % of patients with this score. Plan a monitored bed.`,
-    basis: (data) => `Surgical Apgar Score ${data.sas} of 10`,
+    // One band at both ends: today's sentence. Two bands: the figure at each end, lower first; an end with no published figure is named, not filled in.
+    line: (data) => data.shared
+      ? `Major complication or death occurred in ${percentSpan(data.percents)} % of patients with ${data.lo === data.hi ? "this score" : "these scores"}. Plan a monitored bed.`
+      : data.percents.length > 1
+        ? `Major complication or death occurred in ${percentSpan(data.percents)} % of patients with these scores. Plan a monitored bed.`
+        : `Major complication or death occurred in ${percentSpan(data.percents)} % of patients with a score of ${data.low !== null ? data.lo : data.hi}; the other end of the range has no published figure. Plan a monitored bed.`,
+    basis: (data) => `Surgical Apgar Score ${data.lo === data.hi ? data.lo : `${data.lo}–${data.hi}`} of 10`,
   }),
   entry<{ p: string }>({
     id: "T2",
@@ -65,17 +71,18 @@ export const TRIGGERS: Trigger[] = [
     line: (data) => `MAP was under 65 for ${Math.round(data.min)} minutes. Check urine output and creatinine.`,
     basis: (data) => `${Math.round(data.min)} minutes of measured MAP under 65 mmHg`,
   }),
-  entry<{ ebl: number }>({
+  entry<{ ebl: number; words: string }>({
     id: "T4",
     ratified: true,
     source: "Gawande 2007, Surgical Apgar Score",
-    // Blood loss over 1000 mL.
+    // Blood loss over 1000 mL: the largest figure of the four sources.
     when: (pack, now, context = {}) => {
       const { inputs } = inputsAt(pack, now, context);
-      return inputs.ebl && inputs.ebl.ml > 1000 ? { ebl: inputs.ebl.ml } : null;
+      const high = inputs.eblRange?.high ?? inputs.ebl?.ml ?? null;
+      return high !== null && high > 1000 ? { ebl: high, words: eblRangeWords(inputs) ?? `${high} mL` } : null;
     },
     line: () => "Check haemoglobin.",
-    basis: (data) => `Blood loss ${data.ebl} mL`,
+    basis: (data) => `Blood loss ${data.words}`,
   }),
 ];
 

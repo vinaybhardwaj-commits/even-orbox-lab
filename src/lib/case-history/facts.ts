@@ -1,5 +1,6 @@
 import type { CaseEvent, CasePack, Citation } from "../case-types";
 import { patientWindowMs, processKind, roomClock } from "../milestones";
+import { withHeardDetails } from "../blood-loss-heard";
 import { bandAnswer, childWords, detailLines, eblRangeStatement, eblRangeWords, eblStatement, eblWords, headerAsa, medianWords, packAge, pairWords, rankedDrain, recordDrain, riskFor, SOURCE_NAME, type RiskContext } from "../risk";
 import { wandererFor } from "../wanderer";
 import { saidBloodLoss, recordFacts } from "../note-agent/extras";
@@ -197,7 +198,7 @@ export function buildHistory(pack: CasePack, nowValue: NowValue, context: RiskCo
 
   const source = (name: string | undefined) => (name ? ` (${name})` : "");
   const spread = Boolean(risk.inputs.eblRange && risk.inputs.eblRange.low !== risk.inputs.eblRange.high);
-  if (spread && risk.inputs.eblEntries) add({ id: "ebl", kind: "record", group: "theatre", label: "Blood loss", text: sentence(eblRangeStatement(risk.inputs) as string), detail: `${detailLines(risk.inputs.eblEntries, (ms) => stamp(ms) ?? null).join(". ")}.`, sort: end - 2, at: null, own: true });
+  if (spread && risk.inputs.eblEntries) add({ id: "ebl", kind: "record", group: "theatre", label: "Blood loss", text: sentence(eblRangeStatement(risk.inputs) as string), detail: `${detailLines(withHeardDetails(pack, context, risk.inputs.eblEntries), (ms) => stamp(ms) ?? null).join(". ")}.`, sort: end - 2, at: null, own: true });
   else if (risk.inputs.eblSaid) add({ id: "ebl", kind: "record", group: "theatre", label: "Blood loss", text: sentence(eblStatement(risk.inputs) as string), detail: `${risk.inputs.eblSaid.text}. Source: ${SOURCE_NAME[risk.inputs.eblSaid.source]}.`, sort: end - 2, at: null, own: true });
   else if (risk.inputs.ebl) add({ id: "ebl", kind: "record", group: "theatre", label: "Blood loss", text: sentence(`${eblWords(risk.inputs.ebl.ml)}${source(SOURCE_NAME[risk.inputs.ebl.source])}`), detail: `Blood loss ${eblWords(risk.inputs.ebl.ml)}. Source: ${SOURCE_NAME[risk.inputs.ebl.source] || "the case record"}.`, sort: end - 2, at: null, own: true });
   const given = wanderer?.inputs.filter((item) => item.held) ?? [];

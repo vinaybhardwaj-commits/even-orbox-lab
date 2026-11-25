@@ -22,6 +22,8 @@ import type {
   Role,
 } from "@/lib/case-types";
 import { loadCase } from "@/lib/load-case";
+import { withAnaesRecord } from "@/lib/anaes-record/model";
+import { useAnaesRecord } from "@/components/handover/record/use-record";
 import { recordFacts, saidBloodLoss } from "@/lib/note-agent/extras";
 import type { RiskContext, SavedNote } from "@/lib/risk";
 import { resolveNoteSheet } from "@/lib/note-agent";
@@ -217,9 +219,12 @@ export default function OrBox({ initialPack: held, cases }: { initialPack: CaseP
   // What the Case history and the Handover share: the saved note, the blood loss said in the room, the central line.
   const riskContext = useMemo<RiskContext>(() => ({ saved: savedNote, spoken: pack ? spokenBloodLoss(pack) : null, cvp }), [savedNote, pack, cvp]);
   // Case history reads the case after theatre. Only ratified triggers give recommendation lines.
+  // The anaesthesia record of the case is joined as the Handover joins it, so a logged figure shows the same range and scores on both pages.
+  const anaesRecord = useAnaesRecord(caseId, role === "Case history");
+  const historyPack = useMemo(() => (pack && [pack.manifest.case_id].includes(anaesRecord.record.caseId) && role === "Case history" ? withAnaesRecord(pack, anaesRecord.record) : pack), [pack, role, anaesRecord.record]);
   const recommendations = useMemo(
-    () => (pack && role === "Case history" ? firedTriggers(pack, afterTheatreMs(pack), riskContext).map((item) => item.line) : []),
-    [pack, role, riskContext],
+    () => (historyPack && role === "Case history" ? firedTriggers(historyPack, afterTheatreMs(historyPack), riskContext).map((item) => item.line) : []),
+    [historyPack, role, riskContext],
   );
 
   return (
@@ -242,7 +247,7 @@ export default function OrBox({ initialPack: held, cases }: { initialPack: CaseP
         <div className="mx-auto max-w-[1600px] p-3 pb-[calc(0.75rem+env(safe-area-inset-bottom))] md:p-5 md:pb-[calc(1.25rem+env(safe-area-inset-bottom))]">
           <div className="@container min-w-0">
             <CaseHistorySurface
-              pack={pack}
+              pack={historyPack as CasePack}
               now={caseStartMs(pack) + afterTheatreMs(pack)}
               onOpenClip={cite}
               recommendations={recommendations}

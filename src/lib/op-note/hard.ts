@@ -7,6 +7,7 @@ import { roomClock } from "@/lib/milestones";
 import { afterTheatreMs } from "@/lib/record-v2";
 import { recordDrain, recordRbc, type SavedNote } from "@/lib/risk";
 import { recordV2 } from "@/lib/record-v2";
+import { metaWithoutGeneratedPac } from "@/lib/pac";
 import { tidyCase } from "./normalise";
 import { NOT_AN_OPERATION } from "./sections";
 import type { NoteMark, OpLine, SectionKey } from "./types";
@@ -56,7 +57,8 @@ export function withoutNote(pack: CasePack): CasePack {
 const BLOOD_ROWS = new Set(["blood-loss", "blood", "plasma", "platelets"]);
 
 export function hardSections(full: CasePack, context: HardContext = {}): Hard {
-  const pack = withoutNote(full);
+  // A PAC field made for the pack (generated) never reaches the note or its AI draft: they read the pack as the hospital record alone made it.
+  const pack = withoutNote({ ...full, meta: metaWithoutGeneratedPac(full.meta) });
   const now = noteNow(pack);
   // The AI draft reads no note of ours: not even a draft.
   const facts = handoverFacts(pack, now, { ...context, saved: null });

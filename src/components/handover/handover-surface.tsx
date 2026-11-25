@@ -19,7 +19,7 @@ import { ClockContext } from "@/components/timeline/clock";
 import { AirwayColumn, AroundColumn, GivenColumn, MonitorColumn, WardColumn } from "./state-columns";
 import { cursorKey, TimelineView, type Scale } from "./timeline-view";
 import { FilmPanel } from "./film-panel";
-import { airwayLine, joinEntries, lineWords, type AnaesRecord } from "@/lib/anaes-record/model";
+import { airwayLine, lineWords, withAnaesRecord, type AnaesRecord } from "@/lib/anaes-record/model";
 import { beforeOf, detectedMonitors, plannedOf } from "@/lib/anaes-record/plan";
 import { useAnaesRecord } from "./record/use-record";
 import { PacBlock, PacPhone } from "./pac-block";
@@ -65,13 +65,8 @@ export function HandoverSurface(props: SurfaceProps) {
   const fromAddress = useSyncExternalStore(() => () => undefined, () => /[?&]record=1\b/.test(window.location.search), () => false);
   const [chosen, setRecordOn] = useState<boolean | null>(null);
   const recordOn = chosen ?? fromAddress;
-  const pack = useMemo(() => {
-    const items = joinEntries(base.interventions, api.record, base.manifest.clock.t0);
-    // The close-out total of blood loss is the anaesthetist's own figure: one of the four sources of the range, never written over another.
-    const total = api.record.closeout.totals?.loss;
-    const anaesthesiaRecord = total && typeof total.value === "number" ? { lossMl: total.value, at: total.confirmed_at } : null;
-    return items === base.interventions && !anaesthesiaRecord ? base : { ...base, interventions: items, ...(anaesthesiaRecord ? { anaesthesiaRecord } : {}) };
-  }, [base, api.record]);
+  // The close-out total of blood loss is the anaesthetist's own figure: one of the four sources of the range, never written over another.
+  const pack = useMemo(() => withAnaesRecord(base, api.record), [base, api.record]);
   return <HandoverInner {...props} pack={pack} basePack={base} api={api} recordOn={recordOn} onRecord={setRecordOn} wide={useWide()} />;
 }
 
@@ -280,7 +275,9 @@ function HandoverInner({ pack, basePack, api, recordOn, onRecord, wide, now, onS
   }, [flowMode, dockPct, scale, columns, facts.course.length]);
   const dockPx = Math.round((dockPct / 100) * rootH);
   const flowH = Math.max(120, rootH - dockPx);
-  const colH = Math.max(170, flowH - 12);
+  // The "More to the right" cue has a strip of its own under the columns while it shows: it never lies on text.
+  const cueH = more || notice ? 22 : 0;
+  const colH = Math.max(170, flowH - cueH - 12);
   // An entry that changes a column that is off screen says so for 3 s.
   const watched = useRef<{ rev: number; given: string; airway: string | null; plan: string } | null>(null);
   const noticeTimer = useRef(0);
@@ -340,7 +337,7 @@ function HandoverInner({ pack, basePack, api, recordOn, onRecord, wide, now, onS
               {measured.map(([label, v]) => (v ? <span key={label} className="whitespace-nowrap">{label} {v.text}<span className="font-normal text-zinc-500"> {v.age === "now" ? "now" : v.age}</span></span> : null))}
               {measured.every(([, v]) => v === null) && <span className="font-normal text-zinc-500">No measured values at this time</span>}
             </p>
-            {facts.z2.pac && <PacPhone pac={facts.z2.pac} record={api.record} />}
+            {facts.z2.pac && <PacPhone pac={facts.z2.pac} record={api.record} caseMedications={facts.z2.pac.kind === "generated" ? facts.z2.medications : []} />}
             <RecordPhonePanel ctx={recCtx} />
             <section data-rec-totals className="border border-zinc-300 bg-white px-2 py-1 text-[12px]">
               <p className="mb-0.5 font-mono text-[9px] font-bold uppercase tracking-[0.12em] text-zinc-500">Running totals</p>
@@ -375,14 +372,14 @@ function HandoverInner({ pack, basePack, api, recordOn, onRecord, wide, now, onS
   const planEl = (part: "both" | "plan" | "scores") => <Plan part={part} facts={facts} ordersInWard={showWard} lines={lines} closed={closed} draftLine={draftLine} onDraft={setDraftLine} onAdd={(value) => { setLines((held) => [...held, value]); setDraftLine(""); }} ended={ended} recordPlan={plan} />;
 
   if (flowMode) {
-    const col = (name: string, width: number, child: ReactNode) => <div key={name} data-col={name} className="flex h-full shrink-0 flex-col overflow-y-auto overflow-x-hidden" style={{ width }}>{child}</div>;
+    const col = (name: string, width: number | string, child: ReactNode) => <div key={name} data-col={name} className="flex h-full shrink-0 flex-col overflow-y-auto overflow-x-hidden" style={{ width }}>{child}</div>;
     const scoresHeld = Boolean(facts.z7.scores) && ended;
     return (
       <ClockContext.Provider value={pack.manifest.clock.t0}>
         <div ref={rootRef} data-handover data-record-flow data-case={caseId} data-now={Math.round(at)} data-cursor-now={Math.round(cursor)} tabIndex={-1} onKeyDown={onKey} className="relative box-border h-full w-full overflow-hidden bg-zinc-100 text-zinc-900 outline-none">
           {/* A scrollbar that is always drawn (not the overlay one that hides until it is used): the page runs sideways. */}
           <style>{"[data-flow]::-webkit-scrollbar{height:12px}[data-flow]::-webkit-scrollbar-track{background:#d4d4d8}[data-flow]::-webkit-scrollbar-thumb{background:#71717a;border-radius:6px;border:2px solid #d4d4d8}"}</style>
-          <div ref={flowRef} data-flow className="flex gap-1 overflow-x-auto overflow-y-hidden p-1" style={{ height: flowH }}>
+          <div ref={flowRef} data-flow className="flex gap-1 overflow-x-auto overflow-y-hidden p-1" style={{ height: flowH - cueH }}>
             <div data-col="timeline" className="flex h-full shrink-0 flex-col gap-1" style={{ width: "calc(100% - 8px)" }}>
               <PatientBar pack={pack} facts={facts} />
               {warning.length > 0 && <WatchStrip lines={warning} />}
@@ -394,13 +391,13 @@ function HandoverInner({ pack, basePack, api, recordOn, onRecord, wide, now, onS
             {showGiven && col("given", 420, <GivenColumn given={given} clock={clock} maxH={colH} />)}
             {showAround && col("around", 420, <AroundColumn around={around} clock={clock} maxH={colH} />)}
             {col("summary", 420, summaryEl)}
-            {(facts.z2.pac || facts.z2.asa || facts.z2.diagnosis || facts.z2.plannedOperation || facts.z2.history || facts.z2.plan || facts.z2.baseline || facts.z2.fasting || facts.z2.comorbidities.length + facts.z2.medications.length + facts.z2.allergies.length > 0) && col("before", 460, <Before facts={facts} record={api.record} />)}
+            {(facts.z2.pac || facts.z2.asa || facts.z2.diagnosis || facts.z2.plannedOperation || facts.z2.history || facts.z2.plan || facts.z2.baseline || facts.z2.fasting || facts.z2.comorbidities.length + facts.z2.medications.length + facts.z2.allergies.length > 0) && col("before", "max-content", <Before facts={facts} record={api.record} maxH={colH} />)}
             {col("plan", 420, planEl("plan"))}
             {scoresHeld && col("scores", 420, planEl("scores"))}
             {facts.course.length > 0 && col("course", 520, <CourseZone facts={facts} onSeek={setCursor} />)}
           </div>
           {(more || notice) && (
-            <button type="button" data-flow-cue aria-label="More to the right: scroll one column" onClick={() => flowRef.current?.scrollBy({ left: 440, behavior: "smooth" })} className="absolute right-3 z-30 flex items-center gap-1 rounded-sm bg-zinc-900/90 px-1.5 text-white shadow" style={{ top: Math.max(8, flowH - 42), height: 22 }}>
+            <button type="button" data-flow-cue aria-label="More to the right: scroll one column" onClick={() => flowRef.current?.scrollBy({ left: 440, behavior: "smooth" })} className="absolute right-3 z-30 flex items-center gap-1 rounded-sm bg-zinc-900/90 px-1.5 text-white shadow" style={{ top: Math.max(8, flowH - 22), height: 20 }}>
               <span className="text-[10px] font-semibold leading-none" style={{ fontSize: 10 }}>{notice || "More to the right"}</span>
               <span aria-hidden className="text-[14px] leading-none" style={{ fontSize: 14 }}>›</span>
             </button>
@@ -578,9 +575,9 @@ const Row = ({ label, children, id }: { label: string; children: ReactNode; id?:
 );
 
 /** Before surgery, from the PAC, in two columns. The airway is in the airway column, once. */
-function Before({ facts, record }: { facts: HandoverFacts; record: AnaesRecord | null }) {
+function Before({ facts, record, maxH }: { facts: HandoverFacts; record: AnaesRecord | null; maxH?: number }) {
   const { z2 } = facts;
-  if (z2.pac) return <PacBlock pac={z2.pac} record={record} />;
+  if (z2.pac) return <PacBlock pac={z2.pac} record={record} caseMedications={z2.pac.kind === "generated" ? z2.medications : []} maxH={maxH} />;
   const held = [z2.asa, z2.diagnosis, z2.plannedOperation, z2.history, z2.plan, z2.baseline, z2.fasting].some(Boolean) || z2.comorbidities.length + z2.medications.length + z2.allergies.length > 0;
   if (!held) return null;
   return (

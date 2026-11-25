@@ -95,12 +95,16 @@ const setRaw = (raw, form, f, used) => {
 };
 const compact = (o) => { for (const k of Object.keys(o)) { const v = o[k]; if (v && typeof v === "object" && !Array.isArray(v)) { compact(v); if (!Object.keys(v).length) delete o[k]; } else if (!present(v)) delete o[k]; } return o; };
 
-/** True for a form row that was finalised: its status says so, or it names who finalised it. */
-const isFinal = (f) => /final|complete|signed|submitted/i.test(String(pick(f, "status", "form_status", "state")?.value ?? "")) || present(pick(f, "finalized_by_username", "finalised_by", "finalized_by")?.value) || String(pick(f, "is_finalized", "is_finalised", "finalized", "finalised")?.value ?? "").toLowerCase() === "true";
+/** True for a form row that was finalised: its status is, as a whole, "final", "finalised", "finalized", "complete", "completed" or "signed" (any case); a status with "in", "not" or "draft" in it ("Incomplete", "Not finalised", "Draft") is not. Or it names who finalised it, or says so in a flag. */
+const FINAL_STATUS = /^(?:final|finali[sz]ed|complete|completed|signed)$/i;
+export const isFinal = (f) => FINAL_STATUS.test(String(pick(f, "status", "form_status", "state")?.value ?? "").trim()) || present(pick(f, "finalized_by_username", "finalised_by", "finalized_by")?.value) || String(pick(f, "is_finalized", "is_finalised", "finalized", "finalised")?.value ?? "").toLowerCase() === "true";
+
+/** The time a PAC row was made: its form date or created_at first, then updated_at (a PAC made before the operation and edited after it still counts as made before it). */
+const pacStamp = (f) => iso(pick(f, "date", "created_at", "created_on")?.value) ?? iso(pick(f, "updated_at", "modified_at")?.value) ?? "";
 
 /** The one PAC row to use: the latest finalised one made before the operation start `opAt` (ISO or null). A row with no time counts only when no row has one. */
 export function choosePac(rows, opAt) {
-  const all = latest(rows);
+  const all = rows.map((r) => ({ f: fieldsOf(r), at: "" })).map((x) => ({ ...x, at: pacStamp(x.f) })).sort((a, b) => a.at.localeCompare(b.at));
   const final = all.filter((x) => isFinal(x.f));
   const pool = final.length ? final : all;
   const limit = opAt ? Date.parse(opAt) : NaN;

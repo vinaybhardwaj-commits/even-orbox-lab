@@ -41,7 +41,7 @@
   "mode": "extractive"
  },
  "Any PAC allergies or airway issues?": {
-  "answer": "Not in the record.",
+  "answer": "Airway: Mallampati class 2; mouth opening 3 fingers; neck movement full. Allergies: No known drug allergy. Comorbidities: Hypertension.",
   "citations": [],
   "mode": "extractive"
  },

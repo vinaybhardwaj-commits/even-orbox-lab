@@ -52,14 +52,25 @@ function clean(value: Record<string, unknown>): Record<string, unknown> {
   return out;
 }
 
-/** The PAC held in the raw `record.pac` value of a meta object, or null when it holds nothing. The only place that opens `meta.record.pac`. */
+const TEXT_KEYS = ["anaesthesia_plan", "airway", "diagnosis", "planned_operation", "history", "cardiac", "lungs", "examination", "plan", "fasting", "premedication", "mallampati", "date", "source"] as const;
+/** A list field as the record may hold it: a list, or a lone string taken as a one-item list. Anything else is nothing. */
+const listOf = (value: unknown): string[] => (typeof value === "string" ? list([value]) : list(value));
+
+/**
+ * The PAC held in the raw `record.pac` value of a meta object, or null when it holds nothing. The only place that opens `meta.record.pac`.
+ * A damaged field never reaches a reader: a text field is kept only when it is a string, ASA only as a number, the baseline only as an object.
+ */
 export function pacFactsOf(meta: { record?: unknown } | null | undefined): PacFacts | null {
   const record = object(meta?.record);
   const raw = object(record?.pac);
   if (!raw) return null;
-  const pac = clean(raw) as RecordPac;
-  const lists = { comorbidities: list(raw.comorbidities), medications: list(raw.medications), allergies: list(raw.allergies), investigations: list(raw.investigations) };
-  return Object.keys(pac).length > 0 ? { ...pac, ...lists } : null;
+  const pac: Record<string, unknown> = {};
+  for (const key of TEXT_KEYS) { const t = text(raw[key]); if (t !== undefined) pac[key] = t; }
+  if (typeof raw.asa === "number" && Number.isFinite(raw.asa)) pac.asa = raw.asa;
+  const baseline = object(raw.baseline);
+  if (baseline) { const c = clean(baseline); if (Object.keys(c).length) pac.baseline = c; }
+  const lists = { comorbidities: listOf(raw.comorbidities), medications: listOf(raw.medications), allergies: listOf(raw.allergies), investigations: listOf(raw.investigations) };
+  return Object.keys(pac).length > 0 || Object.values(lists).some((items) => items.length) ? ({ ...pac, ...lists } as PacFacts) : null;
 }
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
@@ -153,6 +164,23 @@ export function pacOf(pack: { meta: Pick<CaseMeta, "record" | "record_kinds"> })
     mallampati: facts.mallampati ? mallampatiOf(`Mallampati ${facts.mallampati}`) ?? facts.mallampati : mallampatiOf(facts.airway),
     weightKg: weight,
   };
+}
+
+/**
+ * The meta without the PAC fields that were made for the pack (kind "generated"). The Surgeon note, its AI draft and the hospital-note GET read through this, so a made value never reads as
+ * clinician-written; the Handover and Case history readers keep it (V, 25 Nov). A field's kind is read as pacOf reads it. The same object comes back when nothing is generated.
+ */
+export function metaWithoutGeneratedPac<T extends { record?: unknown; record_kinds?: Record<string, PacKind> | null }>(meta: T): T {
+  const record = object(meta?.record);
+  const raw = object(record?.pac);
+  const kinds = meta?.record_kinds;
+  if (!record || !raw || !kinds) return meta;
+  const kindOf = (key: string): PacKind => kinds[`record.pac.${key}`] ?? kinds["record.pac.asa"] ?? Object.values(kinds)[0] ?? "record";
+  const kept = Object.fromEntries(Object.entries(raw).filter(([key]) => kindOf(key) !== "generated"));
+  if (Object.keys(kept).length === Object.keys(raw).length) return meta;
+  const { pac: _pac, ...rest } = record;
+  void _pac;
+  return { ...meta, record: Object.keys(kept).length ? { ...rest, pac: kept } : rest };
 }
 
 /** The record's own PAC when it holds one, else `sample` (the /dev preview fills what a pack lacks). */

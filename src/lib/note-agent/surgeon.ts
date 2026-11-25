@@ -2,6 +2,7 @@ import type { BeatSheet, BeatSlot, NoteAgentState } from "@/lib/note-agent";
 import { GENERIC_SHEET_ID, bySlot, layoutDraft, sheetById, withIds } from "@/lib/note-agent";
 import { NoteEditError, answerQuestion, openProposals, resolveSheet, slotForFact, withFigure, type Candidate, type NoteLineEx } from "@/lib/note-agent/extras";
 import type { CaseManifest } from "@/lib/case-types";
+import { metaWithoutGeneratedPac, type PacKind } from "@/lib/pac";
 import { tidyCase } from "@/lib/op-note/normalise";
 import { NOT_AN_OPERATION, V2_SECTIONS, slotForSection, type V2Key } from "@/lib/op-note/sections";
 import { recordOfMeta, type OtNoteFacts, type PacFacts } from "@/lib/record-v2";
@@ -35,7 +36,7 @@ export type SurgeonFacts = {
   drain: string | null;
 };
 
-type MetaLike = { patient?: string | null; procedure?: string; start?: string | null; end?: string | null; team?: { role: string; name?: string }[] | null; record?: unknown } | null | undefined;
+type MetaLike = { record_kinds?: Record<string, PacKind> | null; patient?: string | null; procedure?: string; start?: string | null; end?: string | null; team?: { role: string; name?: string }[] | null; record?: unknown } | null | undefined;
 
 const text = (value: unknown) => (typeof value === "string" && value.trim() ? value.trim() : undefined);
 const num = (value: unknown) => (typeof value === "number" && Number.isFinite(value) ? value : undefined);
@@ -48,7 +49,9 @@ export function withOverlay<T extends MetaLike>(meta: T, caseId: string, overlay
   return { ...meta, ...(found.patient ? { patient: found.patient } : {}), record: { ...((meta.record as object) ?? {}), ...(found.record ?? {}) } } as T;
 }
 
-export function surgeonFacts(manifest: Pick<CaseManifest, "procedure">, meta: MetaLike): SurgeonFacts {
+export function surgeonFacts(manifest: Pick<CaseManifest, "procedure">, whole: MetaLike): SurgeonFacts {
+  // A PAC field made for the pack (generated) is not the clinician's: the note never reads it.
+  const meta = metaWithoutGeneratedPac(whole as MetaLike & { record_kinds?: Record<string, PacKind> | null });
   const record = ((meta?.record && typeof meta.record === "object" ? meta.record : {}) as Record<string, unknown>);
   const { otNote, pac: pacRead } = recordOfMeta(meta);
   const sex = text(record.sex)?.toLowerCase();

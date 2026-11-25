@@ -514,7 +514,8 @@ export function TimelineView({ pack, adult = true, etco2Off = false, bloodMarks,
   }
   if (heard.some(inView)) lanes.push({ id: "heard", label: "Heard in the room", weight: 0.8, min: 10, draw: (box) => <HeardLane box={box} view={view} times={heard} /> });
   if (films.some((bar) => bar.t_end > view.from && bar.t_start < view.to)) lanes.push({ id: "film", label: "Film", weight: 0.8, min: 14, draw: (box) => <FilmLane box={box} view={view} bars={films} onOpen={onFilmBar} /> });
-  if (record.length) lanes.push({ id: "record", label: "Record", weight: 1, min: 16, draw: (box) => <RecordLane box={box} view={view} marks={record} onSeek={onCursor} /> });
+  // A record that holds nothing but the PAC draws no lane: the mark would thin the time line (its phase labels and ticks) for one point that the PAC block already shows.
+  if (record.some((mark) => mark.id !== "pac")) lanes.push({ id: "record", label: "Record", weight: 1, min: 16, draw: (box) => <RecordLane box={box} view={view} marks={record} onSeek={onCursor} /> });
 
   const timeAt = (clientX: number) => {
     const rect = plotRef.current?.getBoundingClientRect();

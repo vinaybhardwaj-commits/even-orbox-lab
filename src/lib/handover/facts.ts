@@ -242,7 +242,8 @@ export function handoverFacts(pack: CasePack, now: number, context: FactsContext
     plannedOperation: keep(text(pac?.planned_operation)),
     history: keep(text(pac?.history)),
     comorbidities: pac ? list(pac.comorbidities) : list(keep(rolePac?.comorbidities)),
-    medications: pac ? list(pac.medications) : list(pack.meta.medications?.filter((item) => keep(item))),
+    // The pack's own case medication (meta.medications) stays the Handover's medication whenever the PAC was made for the pack; the PAC's current medication is its own row in the PAC block.
+    medications: pac && pacHeld?.kind !== "generated" ? list(pac.medications) : list(pack.meta.medications?.filter((item) => keep(item))),
     allergies: pac ? list(pac.allergies) : list(keep(rolePac?.allergies)),
     airway: keep(text(pac?.airway) || text(rolePac?.airway)),
     baseline: baseline || null,

@@ -10,6 +10,8 @@ import { basename, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 export const LOG_PACKS = ["open-maxfac-hyled", "sim-lap-chole", "track-a"];
+/** Packs whose PAC was made for the pack (not pulled from the hospital record): the PAC gives these no interventions item. */
+export const MADE_PAC_PACKS = ["sim-lap-chole", "track-a"];
 export const RECORD_ONLY = ["ot3-20261111-case1", "ot3-20261111-case2", "x7TDbyB4H9FOgRwUZDWl"];
 export const GROUP_ENTRIES = {
   technique: ["general", "spinal", "epidural", "regional_block", "sedation", "combined"],
@@ -134,7 +136,9 @@ export function recordItems(dir, meta, clk) {
   const from = r.ot_note?.from ? Date.parse(r.ot_note.from) : null;
   const clamp = (abs) => Math.min(Math.max(abs, clk.t0ms), clk.endMs);
   const rel = (abs) => clamp(abs) - clk.t0ms;
-  const plan = r.pac?.anaesthesia_plan;
+  // The two public packs hold a PAC made for the pack (PROVENANCE kind "generated"): it is not the hospital's record, so it gives no item and the pack's own log item for the technique stands.
+  const generated = MADE_PAC_PACKS.includes(basename(resolve(dir))) && (() => { try { return (JSON.parse(readFileSync(join(dir, "PROVENANCE.json"), "utf8")).records ?? []).some((row) => typeof row?.field === "string" && row.field.startsWith("record.pac") && row.kind === "generated"); } catch { return false; } })();
+  const plan = generated ? undefined : r.pac?.anaesthesia_plan;
   const tech = techniqueOf(plan);
   if (tech) {
     const startRel = anaesthesiaStartMs(dir) ?? (from != null ? rel(from) : 0);

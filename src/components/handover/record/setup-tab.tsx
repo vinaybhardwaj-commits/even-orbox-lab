@@ -249,7 +249,7 @@ export function SetupTab({ ctx, drafts, setDrafts }: { ctx: RecCtx; drafts: Part
             <div className="flex flex-wrap items-center gap-2">
               <h3 className="text-[12px] font-bold text-zinc-900">{TITLE[card]}</h3>
               {stored && !isOpen && <p data-rec-summary className="min-w-0 flex-1 break-words text-[12px] text-zinc-800">{summary(card)}</p>}
-              {!stored && !isOpen && <p className="min-w-0 flex-1 text-[11px] text-zinc-500">{card === "before" && Object.keys(ctx.before).length > 0 ? `From the PAC: ${summaryOf("before", Object.fromEntries(Object.entries(ctx.before).map(([key, fill]) => [key, fill.value])))}` : "Not confirmed"}</p>}
+              {!stored && !isOpen && <p className="min-w-0 flex-1 text-[11px] text-zinc-500">{card === "before" && Object.keys(ctx.before).length > 0 ? ["PAC", "Monitor"].flatMap((mark) => { const own = Object.entries(ctx.before).filter(([, fill]) => fill.mark === mark); return own.length ? [`${mark}: ${summaryOf("before", Object.fromEntries(own.map(([key, fill]) => [key, fill.value]))).split("; ").join(", ").replace(/\bPulse\b/, "pulse")}`] : []; }).join("; ") : "Not confirmed"}</p>}
               {card === "before" && !stored && !isOpen && Object.keys(ctx.before).length > 0 && <Btn touch={touch} tone="go" id="confirm-before" disabled={signed} title={signed ? "Signed. Reopen to change." : "Confirm the card as filled from the PAC"} onClick={() => void confirm("before")}>Confirm</Btn>}
               {stored && isOpen && <span className="flex-1" />}
               <Btn touch={touch} id={`open-${card}`} disabled={signed} title={signed ? "Signed. Reopen to change." : undefined} onClick={() => setOpen(isOpen ? null : card)}>{isOpen ? "Close" : stored ? "Edit" : "Open"}</Btn>

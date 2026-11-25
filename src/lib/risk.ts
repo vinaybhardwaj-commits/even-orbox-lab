@@ -6,7 +6,7 @@ import { bloodLossOf, bloodRangeOf, rangeWords, detailLines, type BloodEntry, ty
 // Post-operative risk from the pack. Every number is computed here by rule; no model is called. Formulas and citations: docs/RISK-SCORES.md.
 
 /** Where an input came from. "ot_note" is the note of the hospital record; "surgeon_note" is the SIGNED note saved in this viewer; "surgeon_draft" is a line the surgeon typed or edited in an unsigned draft. "fill" carries no mark on screen. */
-export type RiskSource = Extract<NoteSeedSource, "ot_note" | "heard" | "film" | "monitor"> | "surgeon_note" | "surgeon_draft" | "anaesthesia" | "pac" | "fill";
+export type RiskSource = Extract<NoteSeedSource, "ot_note" | "heard" | "film" | "monitor"> | "surgeon_note" | "surgeon_draft" | "anaesthesia" | "pac" | "case_notes" | "fill";
 /** The origin of one line of our saved note. Signed: the surgeon's note, whatever the line first came from. Unsigned: the line keeps its own origin (heard, film, monitor, hospital note); only a line the surgeon typed or edited is "surgeon_draft". */
 export function lineOrigin(signed: boolean | undefined, source: string | undefined): RiskSource {
   if (signed) return "surgeon_note";
@@ -451,7 +451,7 @@ export function resolveInputs(pack: CasePack, context: RiskContext = {}): RiskIn
   // A figure the four sources hold that the single pick missed (the anaesthesia record's running total) stands in for a missing or fill figure.
   if (eblRange && (ebl === null || ebl.source === "fill" || !eblRange.entries.some((entry) => entry.ml === ebl!.ml))) {
     const first = eblRange.entries[0];
-    ebl = { ml: first.ml as number, text: eblWords(first.ml as number), source: first.source === "anaesthetist" ? "anaesthesia" : first.source === "heard" ? "heard" : first.source === "notes" ? "pac" : "ot_note" };
+    ebl = { ml: first.ml as number, text: eblWords(first.ml as number), source: first.source === "anaesthetist" ? "anaesthesia" : first.source === "heard" ? "heard" : first.source === "notes" ? "case_notes" : "ot_note" };
   }
   return {
     ebl,
@@ -498,8 +498,7 @@ export function eblRangeStatement(inputs: Pick<RiskInputs, "eblRange">): string 
   return inputs.eblRange && inputs.eblRange.low !== inputs.eblRange.high ? rangeWords(inputs.eblRange.low, inputs.eblRange.high) : null;
 }
 
-/** Two figures of a range, low-risk end first: "5–4", or one value when both ends agree. `lowEnd` is the figure at the low blood loss, `highEnd` the figure at the high blood loss. */
-/** Two ends of a score in words, smaller number first ("4–7"), one value when equal. */
+/** Two ends of a score in words, smaller number first ("4–7"), one value when equal. `lowEnd` is the figure at the low blood loss, `highEnd` the figure at the high blood loss. */
 export const pairWords = (lowEnd: string | number, highEnd: string | number): string => {
   if (String(lowEnd) === String(highEnd)) return String(lowEnd);
   const [a, b] = [Number(lowEnd), Number(highEnd)];
@@ -518,7 +517,7 @@ export { detailLines };
 
 // ---- Words -------------------------------------------------------------------------------------------------------
 
-export const SOURCE_NAME: Record<RiskSource, string> = { ot_note: "Hospital OT note", surgeon_note: "Surgeon note", surgeon_draft: "Surgeon draft, not signed", film: "Film", monitor: "Monitor", anaesthesia: "Anaesthesia note", pac: "PAC", heard: "Heard in the room", fill: "" };
+export const SOURCE_NAME: Record<RiskSource, string> = { ot_note: "Hospital OT note", surgeon_note: "Surgeon note", surgeon_draft: "Surgeon draft, not signed", film: "Film", monitor: "Monitor", anaesthesia: "Anaesthesia note", pac: "PAC", case_notes: "Case notes", heard: "Heard in the room", fill: "" };
 
 export const eblWords = (ml: number) => `${ml} mL`;
 /** A block median in words: whole numbers as they are, 64.5 with its decimal. */
@@ -530,13 +529,35 @@ export function bandWords(value: Band): string {
   return value.complication ? `Surgical Apgar Score ${value.range}: major complication or death within 30 days ${value.complication.percent} %` : "";
 }
 
-/** The band line of a risk: one line, or the line of each end of the blood-loss range when the two bands differ. */
+/** The SAS of a risk as a span: the lower and the higher total with the band of each. One total (lo = hi) when the blood loss is one figure or both ends agree. Null with no SAS. */
+export function scoreSpan(risk: Risk): { lo: number; hi: number; loBand: Band; hiBand: Band } | null {
+  if (!risk.sas) return null;
+  if (!risk.ends) return { lo: risk.sas.total, hi: risk.sas.total, loBand: band(risk.sas.total), hiBand: band(risk.sas.total) };
+  const [a, b] = [risk.ends.low, risk.ends.high].sort((x, y) => x.sas.total - y.sas.total);
+  return { lo: a.sas.total, hi: b.sas.total, loBand: a.band, hiBand: b.band };
+}
+
+/** The major-complication figures at the two ends of a score span, lower figure first, and the words for them. `shared` is true when both ends sit in one band (one sentence says it). */
+export function outcomeSpan(risk: Risk): { lo: number; hi: number; shared: boolean; low: number | null; high: number | null; percents: number[] } | null {
+  const span = scoreSpan(risk);
+  if (!span) return null;
+  const low = span.loBand.complication?.percent ?? null;
+  const high = span.hiBand.complication?.percent ?? null;
+  return { lo: span.lo, hi: span.hi, shared: span.loBand.range === span.hiBand.range, low, high, percents: [low, high].filter((value): value is number => value !== null).sort((x, y) => x - y) };
+}
+
+/** "12.5–58.6" or "58.6": the figures of an outcome span. */
+export const percentSpan = (percents: number[]): string => (percents.length > 1 && percents[0] !== percents[percents.length - 1] ? `${percents[0]}–${percents[percents.length - 1]}` : String(percents[0]));
+
+/** The band line of a risk: today's one line when the score is one value or both ends sit in one band; else the score range and the outcome figure at each end, lower figure first. */
 export function bandAnswer(risk: Risk): string {
   if (!risk.band) return "";
-  if (!risk.ends) return bandWords(risk.band);
-  const low = bandWords(risk.ends.low.band);
-  const high = bandWords(risk.ends.high.band);
-  return low === high ? low : [low && `${low} at ${eblWords(risk.ends.lowMl)}`, high && `${high} at ${eblWords(risk.ends.highMl)}`].filter(Boolean).join("; ");
+  const out = outcomeSpan(risk);
+  if (!risk.ends || !out || out.shared) return bandWords(risk.band);
+  if (!out.percents.length) return "";
+  const named = `Surgical Apgar Score ${out.lo}–${out.hi}: major complication or death within 30 days`;
+  // An end whose band has no published figure is said so; no figure is made up for it.
+  return out.percents.length === 2 ? `${named} ${percentSpan(out.percents)} %` : `${named} ${percentSpan(out.percents)} % at score ${out.low !== null ? out.lo : out.hi}, no published figure at score ${out.low !== null ? out.hi : out.lo}`;
 }
 
 /** Under 16: the inputs the pack holds, in words, and the line that says no adult score is applied. */
