@@ -50,3 +50,14 @@ next-env.d.ts
 /.bc/shots
 /.bc/check-build
 /.bc/scratch/
+/.bc/_to_delete/
+/.bc/*.png
+/.bc/*.log
+/.bc/*.mjs
+/.bc/*.py
+/.bc/SPEC.md
+
+# knob gateway (its own package)
+/knob-gateway/node_modules/
+/knob-gateway/dist/
+/knob-gateway/.test-certs/

@@ -12,6 +12,8 @@ const eslintConfig = defineConfig([
     "out/**",
     "build/**",
     "next-env.d.ts",
+    // The knob gateway is its own package and service, not part of the app.
+    "knob-gateway/**",
   ]),
 ]);
 
