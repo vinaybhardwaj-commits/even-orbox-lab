@@ -82,3 +82,10 @@ FW2b network code was already in 156b239 (NVS network list with per-network gate
 - DNS not used (gateway host is an IP); WiFi.begin/scan are async.
 - loop gap tracker: serial prints "loop gap N ms" when over 200 ms (rate-limited 1 s); `net status` prints "loop: max gap N ms". Device number needs a flash (not done).
 - Host checks unchanged: golden 11/11, touch 13/13, extras 32/32, fuzz clean, Offset differential 120/120.
+
+## N4c (verdict fix-soon 1-3)
+- rx events: ring of 16 (knob/wsq.h, mutex). Connect and disconnect are never dropped while a data event can go; the oldest data event is dropped first.
+- No welcome 5 s after connect: hello is resent; after 3 hellos the ws task reconnects. The Wi-Fi icon is white only after welcome (linked() = welcomed).
+- txq is flushed on every connect and every disconnect inside the ws task (also the library's own reconnect), so no frame precedes hello.
+- Connect parameters go to the ws task by message (ctlq: start/stop/reconnect, host/port/path copied, CA malloc'd); no shared flags remain.
+- Host tests: tools/host/wsq-test.cpp (12 checks), run from run.sh. Golden, extras, fuzz, Offset differential unchanged and passing.

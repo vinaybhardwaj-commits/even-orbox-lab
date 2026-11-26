@@ -3,6 +3,7 @@
 //   wifi:   wss to the gateway, roots pinned (ISRG X1 + X2, or a CA set with `set ca`), host name verified, never insecure.
 // One request is outstanding at a time, so replies match requests by order. No secret is printed.
 #pragma once
+#include "wsq.h"
 #include <WebSocketsClient.h>
 #include <time.h>
 #include <sys/time.h>
@@ -32,13 +33,16 @@ static uint32_t cAcked = 0, cRefused = 0, cRetried = 0, cMenus = 0, cMenusDroppe
 // wifi
 static WebSocketsClient wsc;
 static bool ntpStarted = false;
-// The WebSocket client (TCP connect, TLS handshake, loop, send) runs in its own task, so a handshake or a dead relay never stalls the screen. Main and task meet only through two queues.
-struct WsEv { uint8_t type; char *data; };   // 1 connected, 2 disconnected, 3 text frame (malloc'd, freed by the receiver)
+// The WebSocket client (TCP connect, TLS handshake, loop, send) runs in its own task, so a handshake or a dead relay never stalls the screen.
+// Main and task meet only through queues: rxr (task to main, events), txq (main to task, frames), ctlq (main to task, start/stop/reconnect with the connect parameters copied in the message).
 struct WsTx { char *data; };
-static QueueHandle_t rxq = nullptr, txq = nullptr;
+struct MutexLock { SemaphoreHandle_t h = nullptr; void lock() { if (h) xSemaphoreTake(h, portMAX_DELAY); } void unlock() { if (h) xSemaphoreGive(h); } };
+static wsq::EvRing<16, MutexLock> rxr;
+static QueueHandle_t txq = nullptr, ctlq = nullptr;
 static TaskHandle_t wsTask = nullptr;
-static volatile bool wsWant = false, wsBusy = false;   // main wants the client running / the task still holds it
-static String taskHost, taskPath, taskCa; static int taskPort = 443;
+struct Ctl { uint8_t op; int port; char host[96]; char path[160]; char *ca; };   // op 1 start (replaces any running client), 2 stop, 3 reconnect with the same parameters
+static bool wsWant = false, wsStopPending = false;   // main loop only
+static int helloTries = 0;
 static uint32_t wifiNext = 0, wifiBackoff = 2000, ntpAt = 0, wsFails = 0;
 static String caStore, gwHost, gwPath;
 static int gwPort = 443;
@@ -153,7 +157,7 @@ static void sendHello() {
   JsonDocument d; d["type"] = "hello"; d["device"] = dev; if (mode == WIFI_WSS) d["token"] = tok; d["fw"] = FW_VERSION;
   String s; serializeJson(d, s);
   sendFrame(s);
-  helloAt = millis();
+  helloAt = millis(); helloTries++;
 }
 static void linkDown(const char *why) {
   if (linkUp || welcomed) note(String("link down: ") + why);
@@ -188,7 +192,7 @@ static void onWelcome(JsonDocument &doc) {
     if (ns.mode.kind == nav::Mode::RESULT) { ns.mode.until += delta; if (ns.mode.arm) ns.mode.arm += delta; }
     assignTimes();
   }
-  welcomed = true; needMenu = true; nextMenuAt = millis() + MENU_EVERY_MS;
+  welcomed = true; helloTries = 0; needMenu = true; nextMenuAt = millis() + MENU_EVERY_MS;
   note("welcome, clock set");
   // Linked, but the gateway has not told this knob its case yet: the baked demo menu must not show or store. The gateway pushes a menu or no_case right after the welcome.
   if (ns.menu->demo) { nav::Input c; c.type = nav::Input::NO_CASE; feedNav(c); }
@@ -323,33 +327,40 @@ static bool parseGw(const String &u) {
   gwHost = colon < 0 ? hp : hp.substring(0, colon); gwPort = colon < 0 ? 443 : hp.substring(colon + 1).toInt();
   return gwHost.length() > 0 && gwPort > 0;
 }
-/** Runs in the ws task: only posts events to the main loop. */
+/** ws task side: post an event. Never drops connect or disconnect while a data event can go instead. */
 static void wsPost(uint8_t type, const uint8_t *p, size_t n) {
-  WsEv e{type, nullptr};
+  wsq::WsEv e{type, nullptr};
   if (type == 3) { e.data = (char *)malloc(n + 1); if (!e.data) return; memcpy(e.data, p, n); e.data[n] = 0; }
-  if (xQueueSend(rxq, &e, 0) != pdTRUE) free(e.data);
+  char *d = rxr.push(e);
+  if (d) free(d);
 }
+static void wsFlushTx() { WsTx t; while (txq && xQueueReceive(txq, &t, 0) == pdTRUE) free(t.data); }
 static void wsEvent(WStype_t type, uint8_t *payload, size_t length) {
   switch (type) {
-    case WStype_CONNECTED: wsFails = 0; wsPost(1, nullptr, 0); break;
-    case WStype_DISCONNECTED: wsFails++; wsc.setReconnectInterval(min<uint32_t>(30000, 1000u << min<uint32_t>(wsFails, 5))); wsPost(2, nullptr, 0); break;
+    case WStype_CONNECTED: wsFails = 0; wsFlushTx(); wsPost(1, nullptr, 0); break;   // nothing queued for an older socket may precede hello
+    case WStype_DISCONNECTED: wsFails++; wsc.setReconnectInterval(min<uint32_t>(30000, 1000u << min<uint32_t>(wsFails, 5))); wsFlushTx(); wsPost(2, nullptr, 0); break;
     case WStype_TEXT: wsPost(3, payload, length); break;
     case WStype_ERROR: wsFails++; break;
     default: break;
   }
 }
 static void wsTaskFn(void *) {
-  bool running = false;
+  bool running = false, handlerSet = false;
+  String host, path, ca; int port = 443;
+  auto startIt = [&]() {
+    if (!handlerSet) { wsc.onEvent(wsEvent); wsc.enableHeartbeat(15000, 4000, 2); handlerSet = true; }
+    wsFails = 0; wsc.setReconnectInterval(2000);
+    wsc.beginSslWithCA(host.c_str(), port, path.c_str(), ca.c_str(), "");
+    running = true;
+  };
+  auto stopIt = [&]() { if (running) { wsc.disconnect(); running = false; } wsFlushTx(); };
   for (;;) {
-    if (wsWant && !running) {
-      wsBusy = true;
-      wsc.onEvent(wsEvent); wsc.enableHeartbeat(15000, 4000, 2); wsc.setReconnectInterval(2000);
-      wsc.beginSslWithCA(taskHost.c_str(), taskPort, taskPath.c_str(), taskCa.c_str(), "");
-      running = true;
-    } else if (!wsWant && running) {
-      wsc.disconnect(); running = false;
-      WsTx t; while (xQueueReceive(txq, &t, 0) == pdTRUE) free(t.data);
-      wsBusy = false;
+    Ctl c;
+    while (xQueueReceive(ctlq, &c, 0) == pdTRUE) {
+      if (c.op == 1) { stopIt(); host = c.host; path = c.path; port = c.port; ca = c.ca ? c.ca : ""; startIt(); }
+      else if (c.op == 2) stopIt();
+      else if (c.op == 3 && running) { wsc.disconnect(); wsFlushTx(); startIt(); }
+      free(c.ca);
     }
     if (running) {
       wsc.loop();
@@ -361,17 +372,28 @@ static void wsTaskFn(void *) {
 }
 static void wsEnsureTask() {
   if (wsTask) return;
-  rxq = xQueueCreate(4, sizeof(WsEv)); txq = xQueueCreate(8, sizeof(WsTx));
+  rxr.lk.h = xSemaphoreCreateMutex();
+  txq = xQueueCreate(8, sizeof(WsTx)); ctlq = xQueueCreate(4, sizeof(Ctl));
   xTaskCreatePinnedToCore(wsTaskFn, "ws", 16384, nullptr, 1, &wsTask, 0);
 }
+static bool wsCtl(uint8_t op, const char *host = nullptr, int port = 0, const char *path = nullptr, const char *ca = nullptr) {
+  if (!ctlq) return false;
+  Ctl c; memset(&c, 0, sizeof(c)); c.op = op; c.port = port;
+  if (host) strlcpy(c.host, host, sizeof(c.host));
+  if (path) strlcpy(c.path, path, sizeof(c.path));
+  if (ca) { c.ca = strdup(ca); if (!c.ca) return false; }
+  if (xQueueSend(ctlq, &c, 0) != pdTRUE) { free(c.ca); return false; }
+  return true;
+}
+/** Ask the task to disconnect. If the control queue is full, tick() retries. */
+static void wsStop() { if (!wsWant) return; wsWant = false; if (!wsCtl(2)) wsStopPending = true; }
 /** Main loop side: take what the ws task posted. Never blocks. */
 static void wsPump() {
-  if (!rxq) return;
-  WsEv e;
-  while (xQueueReceive(rxq, &e, 0) == pdTRUE) {
+  wsq::WsEv e;
+  while (rxr.pop(e)) {
     if (wsWant) {
-      if (e.type == 1) { linkUp = true; note("wss connected"); sendHello(); }
-      else if (e.type == 2) { if (linkUp) linkDown("wss closed"); linkUp = false; }
+      if (e.type == 1) { linkUp = true; helloTries = 0; note("wss connected"); sendHello(); }
+      else if (e.type == 2) { if (linkUp || welcomed) linkDown("wss closed"); linkUp = false; }
       else if (e.type == 3 && e.data) onFrame(e.data);
     }
     free(e.data);
@@ -416,7 +438,7 @@ static void startJoin(uint32_t now) {
 }
 static void wifiDropped(const char *why) {
   if (linkUp || welcomed) linkDown(why);
-  wsWant = false;  // the ws task disconnects
+  wsStop();  // the ws task disconnects
   joinedSlot = 0; gwSlot = 0;
 }
 static void wifiTick(uint32_t now) {
@@ -468,14 +490,14 @@ static void wifiTick(uint32_t now) {
   if (WiFi.status() != WL_CONNECTED) { wifiDropped("wi-fi lost"); wst = W_IDLE; wifiNext = now + 1000; return; }
   if (!ntpStarted) { configTime(0, 0, "pool.ntp.org", "time.google.com"); ntpStarted = true; ntpAt = now; }
   // The clock comes from the gateway's welcome; TLS here checks no dates (mbedTLS has no time). SNTP above runs in the background and is never waited for.
-  if (!wsWant && !wsBusy) {
+  if (!wsWant && !wsStopPending) {
     if (!gwSlot) { if (now - ntpAt > 5000) { note("no gateway entry matches this network (gw_net_N)"); ntpAt = now; } return; }
     String u = cfg.getString(keyN("gw_url_", gwSlot).c_str(), "");
     if (!parseGw(u)) { if (now - ntpAt > 5000) { note("gateway address must be wss://host[:port]/path"); ntpAt = now; } return; }
     if (!cfg.isKey("name") || !cfg.isKey("token")) { note("device name or token not set"); ntpAt = now; return; }
     String gm = cfg.getString(keyN("gw_mode_", gwSlot).c_str(), "public");
     wsEnsureTask();
-    taskHost = gwHost; taskPath = gwPath; taskPort = gwPort; taskCa = String(caPem(gm == "own"));
+    if (!wsCtl(1, gwHost.c_str(), gwPort, gwPath.c_str(), caPem(gm == "own"))) return;   // queue full: try again next tick
     wsWant = true;
     note(String("connecting to the gateway (") + gm + " CA)");
   }
@@ -494,12 +516,20 @@ static void tick() {
       if (!cfg.isKey("name")) { note("device name not set"); helloAt = now; return; }
       sendHello();
     }
-  } else if (mode == WIFI_WSS) wifiTick(now);
+  } else if (mode == WIFI_WSS) {
+    if (wsStopPending && wsCtl(2)) wsStopPending = false;
+    wifiTick(now);
+    if (wsWant) switch (wsq::helloAction(linkUp, welcomed, now, helloAt, helloTries)) {
+      case wsq::H_RESEND: note("no welcome yet, sending hello again"); sendHello(); break;
+      case wsq::H_RECONNECT: note("no welcome after 3 hellos, reconnecting"); linkUp = false; welcomed = false; helloTries = 0; helloAt = now; wsCtl(3); break;
+      default: break;
+    }
+  }
   tickProtocol(now);
 }
 
 static void setMode(Mode m, bool persist) {
-  if (mode == WIFI_WSS && m != WIFI_WSS) { wsWant = false; WiFi.disconnect(); }
+  if (mode == WIFI_WSS && m != WIFI_WSS) { wsStop(); WiFi.disconnect(); }
   if (mode != m) linkDown("mode change");
   mode = m; out.kind = 0; helloAt = millis() - 5000; wifiNext = 0; ntpStarted = false; wst = W_IDLE; joinedSlot = 0; gwSlot = 0;
   if (persist) cfg.putInt("net", (int)m);
