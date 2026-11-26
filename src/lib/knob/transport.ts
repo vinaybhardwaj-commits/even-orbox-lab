@@ -71,7 +71,7 @@ export function directTransport(device = "sim", ot = ""): KnobTransport {
       const mine = made.get(seq);
       if (!mine) return { ok: false, error: "That entry is not known here." };
       try {
-        const res = await fetch(ROUTE, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ caseId: mine.caseId, action: "void", ids: mine.ids, by: `Knob ${name}` }) });
+        const res = await fetch(ROUTE, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ caseId: mine.caseId, action: "void", ids: mine.ids, by: `Knob ${name}`, ...(ot ? { ot } : {}) }) });
         const data = await plain(res);
         // "Already cancelled" is ok. Any other refusal (a signed record also answers 409) is not: the server's plain line goes back to the device.
         if (!res.ok && !(res.status === 409 && ALREADY_CANCELLED.test(data.error ?? ""))) return { ok: false, error: data.error ?? "The entry was not undone." };

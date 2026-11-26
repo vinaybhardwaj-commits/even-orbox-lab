@@ -11,6 +11,14 @@ const dir = () => process.env.ORBOX_NOTE_STORE_DIR?.trim() || null;
 const file = (root: string) => join(root, "knob-active-cases.json");
 /** The OTs that may have an active case (demo level): ORBOX_KNOB_OTS, comma separated; OT1, OT2, OT3 by default. */
 export const allowedOts = (): string[] => (process.env.ORBOX_KNOB_OTS?.trim() || "OT1,OT2,OT3").split(",").map((x) => x.trim()).filter(Boolean);
+/** The Host header must be on the list: ORBOX_ALLOWED_HOSTS (comma separated; "host" matches any port, "host:port" that port only). Default: localhost, 127.0.0.1, [::1] and the bench tailnet address. Blocks DNS rebinding. */
+export const allowedHosts = (): string[] => (process.env.ORBOX_ALLOWED_HOSTS?.trim() || "localhost,127.0.0.1,[::1],100.86.4.104").split(",").map((x) => x.trim().toLowerCase()).filter(Boolean);
+export function hostAllowed(host: string | null): boolean {
+  if (!host) return false;
+  const h = host.trim().toLowerCase();
+  const bare = h.startsWith("[") ? h.slice(0, h.indexOf("]") + 1) : h.split(":")[0]!;
+  return allowedHosts().some((entry) => (/:\d+$/.test(entry) ? entry === h : entry === bare));
+}
 export const otShaped = (ot: unknown): ot is string => typeof ot === "string" && /^[A-Za-z0-9][A-Za-z0-9_-]{0,15}$/.test(ot);
 
 async function load(): Promise<Record<string, string>> {

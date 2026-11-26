@@ -237,7 +237,7 @@ export function createGateway(config: Config, options: Options = {}): Gateway {
         };
         const live = await standing();
         if (live.length === 0) { log({ ev: "undo", device, seq, case: info.caseId, ok: true, already: true }); return { type: "undone", seq, ok: true }; }
-        try { await app.voidIds(info.caseId, `Knob ${device}`, live); } catch (error) {
+        try { await app.voidIds(info.caseId, `Knob ${device}`, live, config.devices[device]?.ot ?? null); } catch (error) {
           // Cancelled by someone else between the read and the write: that is the wanted end state.
           if (error instanceof AppError && error.status === 409 && (await standing()).length === 0) return { type: "undone", seq, ok: true };
           throw error;

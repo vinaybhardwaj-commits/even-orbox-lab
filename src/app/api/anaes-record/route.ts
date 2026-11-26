@@ -2,7 +2,8 @@ import { NextResponse } from "next/server";
 import { RecordError } from "@/lib/anaes-record/model";
 import { knownCaseId, readRecord, readUsual, writeRecord, writeUsual } from "@/lib/anaes-record/store";
 import type { Action } from "@/lib/anaes-record/apply";
-import { activeOf, otShaped } from "@/lib/knob/active";
+import { activeOf, hostAllowed, otShaped } from "@/lib/knob/active";
+import { cleanEntry } from "@/lib/anaes-record/model";
 
 export const dynamic = "force-dynamic";
 
@@ -49,6 +50,31 @@ export async function GET(request: Request) {
   } catch (error) { return fail(error); }
 }
 
+const KNOB_FROM = /^knob:([a-z0-9-]{1,16}):(\d{1,16})$/;
+/** An add is a knob add when any entry's `from`, after the app's own cleaning (trimmed), starts with knob: (the raw text is tested too). */
+function isKnobAdd(body: Record<string, unknown>): boolean {
+  const items = Array.isArray(body.entries) ? body.entries : [body.entry];
+  return items.some((item) => {
+    const raw = (item as { from?: unknown } | null)?.from;
+    if (typeof raw !== "string") return false;
+    if (raw.trim().toLowerCase().startsWith("knob:")) return true;
+    try { return String((cleanEntry(item) as { from?: unknown }).from ?? "").toLowerCase().startsWith("knob:"); } catch { return false; }
+  });
+}
+/** A void is a knob void when it is by "Knob <device>" or carries an `ot`. */
+const isKnobVoid = (body: Record<string, unknown>): boolean => (typeof body.by === "string" && /^knob\s/i.test(body.by.trim())) || body.ot !== undefined;
+/** Every target is an entry of this device (`from` knob:<device>:<seq>), made less than 10 s ago, and the device's newest entry in this record. */
+async function ownLastWithin10s(body: Record<string, unknown>): Promise<boolean> {
+  const device = typeof body.by === "string" ? /^knob\s+([a-z0-9-]{1,16})$/i.exec(body.by.trim())?.[1]?.toLowerCase() : undefined;
+  const ids = Array.isArray(body.ids) ? body.ids : [body.id];
+  if (!device || !ids.length || ids.some((id) => typeof id !== "string")) return false;
+  const record = await readRecord(String(body.caseId));
+  const seqOf = (from: unknown) => { const m = typeof from === "string" ? KNOB_FROM.exec(from) : null; return m && m[1] === device ? Number(m[2]) : null; };
+  const mine = record.entries.flatMap((e) => (!e.voids && seqOf(e.from) !== null ? [{ e, seq: seqOf(e.from)! }] : []));
+  const newest = Math.max(-1, ...mine.map((m) => m.seq));
+  return ids.every((id) => { const hit = mine.find((m) => m.e.id === id); return !!hit && hit.seq === newest && Date.now() - Date.parse(hit.e.made_at) <= 10000 && Date.now() - Date.parse(hit.e.made_at) >= -1000; });
+}
+
 /** POST { caseId, action, ... }: add an entry, void one, set a set-up card, set a part of the close-out, sign, reopen, start over. The reply holds the record and `ids`, the ids this write created. */
 export async function POST(request: Request) {
   let text: string | null;
@@ -64,11 +90,16 @@ export async function POST(request: Request) {
   if (typeof body.caseId !== "string" || !body.caseId || typeof body.action !== "string") return reply("Give the case and what to do.", 400);
   try {
     if (!(await knownCaseId(body.caseId))) return reply("That case is not known.", 404);
-    // An entry from a knob (its `from` starts with "knob:") goes only to the case that is active for the knob's OT, which the gateway (or the sim) passes as `ot`.
-    if (body.action === "add") {
-      const items = Array.isArray(body.entries) ? body.entries : [body.entry];
-      if (items.some((item) => typeof (item as { from?: unknown } | null)?.from === "string" && ((item as { from: string }).from).startsWith("knob:"))) {
-        if (!otShaped(body.ot) || (await activeOf(body.ot)) !== body.caseId) return reply("case_closed", 409);
+    // A knob write goes only to the case that is active for the knob's OT, which the gateway (or the sim) passes as `ot`. The Host must be on the list.
+    if (body.action === "add" && isKnobAdd(body)) {
+      if (!hostAllowed(request.headers.get("host"))) return reply("That request is not allowed from there.", 403);
+      if (!otShaped(body.ot) || (await activeOf(body.ot)) !== body.caseId) return reply("case_closed", 409);
+    }
+    if (body.action === "void" && isKnobVoid(body)) {
+      if (!hostAllowed(request.headers.get("host"))) return reply("That request is not allowed from there.", 403);
+      if (!otShaped(body.ot) || (await activeOf(body.ot)) !== body.caseId) {
+        // The one exception, as in the gateway: the device's own last entry, within 10 s of its store (read from the record, not asserted by the caller).
+        if (!(await ownLastWithin10s(body))) return reply("case_closed", 409);
       }
     }
     const done = await writeRecord(body.caseId, body as unknown as Action);

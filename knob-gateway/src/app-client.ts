@@ -48,7 +48,7 @@ export function createAppClient(baseUrl: string, timeoutMs = 10000) {
       const entries = (json?.record?.entries ?? []).filter((item) => ids.includes(item.id));
       return { ids, entries };
     },
-    async voidIds(caseId: string, by: string, ids: string[]): Promise<void> { await call("POST", "/api/anaes-record", { caseId, action: "void", by, ids }); },
+    async voidIds(caseId: string, by: string, ids: string[], ot?: string | null): Promise<void> { await call("POST", "/api/anaes-record", { caseId, action: "void", by, ...(ot ? { ot } : {}), ids }); },
   };
 }
 export type AppClient = ReturnType<typeof createAppClient>;

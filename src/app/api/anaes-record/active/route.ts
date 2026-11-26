@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { activeOf, allowedOts, otShaped, setActive } from "@/lib/knob/active";
+import { activeOf, allowedOts, hostAllowed, otShaped, setActive } from "@/lib/knob/active";
 import { knownCaseId } from "@/lib/anaes-record/store";
 import { listCases } from "@/lib/read-case";
 
@@ -25,6 +25,7 @@ export async function GET(request: Request) {
 /** POST { ot, caseId | null }: the OR Box sets (or clears) the active case of an OT. The app has no login layer on the bench write routes, so this route is protected the same way as POST anaes-record: it is as open as that route. */
 export async function POST(request: Request) {
   // JSON only (a form or text/plain post from a web page is refused), and a browser request must come from this app's own origin.
+  if (!hostAllowed(request.headers.get("host"))) return reply("That request is not allowed from there.", 403);
   if (!(request.headers.get("content-type") ?? "").toLowerCase().startsWith("application/json")) return reply("Send JSON.", 415);
   const origin = request.headers.get("origin");
   if (origin !== null) { let same = false; try { same = new URL(origin).host === request.headers.get("host"); } catch { /* not a URL */ } if (!same) return reply("That request is not allowed from there.", 403); }
