@@ -62,6 +62,9 @@ struct Effect {
   int t_offset_min = 0, seq = 0;   // store; undo uses seq
 };
 
+/** A store effect for the baked demo menu (caseId "demo:..."): the host writes nothing to the queue for it and never sends it. */
+static bool demoStore(const Effect &e) { return e.kind == Effect::STORE && e.caseId.startsWith("demo:"); }
+
 static State initial(const Menu *menu, int tzMin = 330, int seq = 0) {
   State s; s.menu = menu; s.tzMin = tzMin; s.seq = seq; s.mode.kind = Mode::HOME; s.mode.i = 0; return s;
 }
@@ -121,7 +124,7 @@ static String clockOf(int64_t ms, int tzMin) {
 }
 static String fmtNum(double v) {
   char b[40];
-  if (v == floor(v) && fabs(v) < 1e15) snprintf(b, sizeof b, "%lld", (long long)v); else snprintf(b, sizeof b, "%.15g", v);
+  if (v == floor(v) && fabs(v) < 1e15) snprintf(b, sizeof b, "%lld", (long long)v); else snprintf(b, sizeof b, "%.7g", v);
   return String(b);
 }
 static String fillTpl(const String &t, double v) { String s = t; s.replace("{v}", fmtNum(v)); return s; }
@@ -162,7 +165,8 @@ static bool itemsOf(const State &s, std::vector<Item> &out) {
 // ---- the step -------------------------------------------------------------------------------------------------------------------
 static Effect NOEFF;
 static const Node *heldNode(const State &s, const Mode &m) { return m.held ? m.held.get() : confirmNode(*s.menu, m.path, m.id); }
-static Effect effStore(State &s, const Pending &p, int offsetMin, int64_t now) {
+static Effect effStore(State &s, const Pending &pin, int offsetMin, int64_t now) {
+  const Pending p = pin;  // a copy: pin may be s.mode.pending, and s.mode is replaced below (B1: an Offset store sent an empty body and line)
   if (s.noCase) return NOEFF;  // no active case: nothing stores
   int seq = s.seq + 1;
   String clock = clockOf(now - (int64_t)offsetMin * 60000, s.tzMin);

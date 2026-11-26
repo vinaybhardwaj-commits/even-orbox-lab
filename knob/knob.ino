@@ -454,6 +454,11 @@ static nav::Input touchToInput(int x, int y) {
 static void feed(const nav::Input &in) {
   nav::Effect e = nav::step(ns, in, nowMs());
   if (e.kind == nav::Effect::STORE) {
+    if (nav::demoStore(e)) {  // the baked demo menu: nothing is ever written to the queue (and never sent)
+      Serial.printf("STORE seq=%d demo, not queued off=%d line=\"%s\"\n", e.seq, e.t_offset_min, e.line.c_str());
+      ledFlash(2);
+      return;
+    }
     uint32_t cur = Q.seq();
     if ((uint32_t)e.seq > cur) Q.p.putUInt("seq", e.seq);  // counter committed before the entry file is written; it only grows
     bool ok = Q.push(e.seq, e.caseId, e.body, e.line, e.t_offset_min, millis(), net::synced ? (long long)(nowMs() - (int64_t)e.t_offset_min * 60000) : 0LL);

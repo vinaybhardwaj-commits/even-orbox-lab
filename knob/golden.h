@@ -309,6 +309,25 @@ static void extras(const Menu &gen, Counts &c) {
     Effect u = step(r, W("hold"), NOW + 2000);
     report(c, ok && r.mode.kind == Mode::HOME && u.kind == Effect::UNDO && u.seq == 1, "ext: A10 no_case drops Confirm/Offset/list to a notice then Home; the Result keeps its undo", String(ok) + String(u.kind));
   }
+  {  // B1 regression: a store from Offset carries the full body and line (press, turn x2, press, hold, turn, press = Fentanyl 2 min ago), the same as the Confirm store; Offset Save too
+    State conf = initial(&gen); Effect ec; for (const char **w = FENT; *w; w++) { Effect x = step(conf, W(*w), NOW); if (x.kind == Effect::STORE) ec = x; }
+    State o1 = initial(&gen); Effect eo; for (const char *w : {"press", "turn+", "turn+", "press", "hold", "turn+", "press"}) { Effect x = step(o1, W(w), NOW); if (x.kind == Effect::STORE) eo = x; }
+    State o2 = initial(&gen); Effect es; for (const char *w : {"press", "turn+", "turn+", "press", "hold", "turn+", "button:save"}) { Effect x = step(o2, W(w), NOW); if (x.kind == Effect::STORE) es = x; }
+    State o3 = initial(&gen); Effect et; for (const char *w : {"tap:8", "tap:1", "touchhold", "turn+", "press"}) { Effect x = step(o3, W(w), NOW); if (x.kind == Effect::STORE) et = x; }
+    bool same = eo.kind == Effect::STORE && eo.t_offset_min == 2 && eo.line.length() > 0 && eo.line == ec.line && bodyEq(eo.body, ec.body) && es.kind == Effect::STORE && es.t_offset_min == 2 && es.line == ec.line && bodyEq(es.body, ec.body);
+    bool ev = et.kind == Effect::STORE && et.t_offset_min == 2 && et.line.length() > 0 && et.body.length() > 2;
+    bool shown = screen(o1).value.indexOf(eo.line) >= 0;
+    report(c, same && ev && shown, "ext: B1 an Offset store carries the full body and line, equal to the Confirm store", eo.line + " off=" + eo.t_offset_min + " body=" + eo.body);
+  }
+  {  // decimal doses read clean (0.2, not 0.200000002980232)
+    report(c, fmtNum(0.2f) == "0.2" && fmtNum(0.25) == "0.25" && fmtNum(100) == "100" && fmtNum(0.05f) == "0.05", "ext: fmtNum prints 0.2 for a float 0.2", fmtNum(0.2f));
+  }
+  {  // demo menu: its store effect is a demo store (the host never queues or sends it); a real case's store is not
+    State d = initial(&gen); Effect ed; for (const char **w = FENT; *w; w++) { Effect x = step(d, W(*w), NOW); if (x.kind == Effect::STORE) ed = x; }
+    Menu real = gen; real.caseId = "real-case"; real.demo = false;
+    State r = initial(&real); Effect er; for (const char **w = FENT; *w; w++) { Effect x = step(r, W(*w), NOW); if (x.kind == Effect::STORE) er = x; }
+    report(c, ed.kind == Effect::STORE && ed.caseId.startsWith("demo:") && demoStore(ed) && er.kind == Effect::STORE && !demoStore(er), "ext: demo-menu store is a demo store (never queued, never sent); a real case is not", ed.caseId + " / " + er.caseId);
+  }
   Menu other = gen; other.caseId = "other"; other.caseLabel = "OT other, knee case"; other.demo = false;
   {  // a menu for another case during a Confirm: dropped, "Case changed" 3 s, Home on the same section; nothing stored for the old case; an Offset the same
     State conf = initial(&gen); toSection(conf, gen, "fluids"); play(conf, {"press", "press"});

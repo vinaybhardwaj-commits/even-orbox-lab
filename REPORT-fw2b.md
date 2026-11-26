@@ -69,3 +69,9 @@ FW2b network code was already in 156b239 (NVS network list with per-network gate
 - Baked fixture rebuilt with buildMenu(..., {demo:true}): caseId demo:demo-case-1. ref/ re-copied at 66c2018; golden_data.h regenerated (golden v4).
 - Host checks: tools/host/run.sh builds nav.h + golden.h with g++ and runs them: knob 11/11, touch 13/13, extra rules 29/29 (7 new A10 rules), swipe fuzz 500 sequences 0 violations. Firmware compiles: 1718192 bytes app (10 % of 16 MB), globals 54008 bytes.
 - Images staged on the Air in ~/knob-flash/fw-n4/ (app md5 17bc1acf218f196d1ea5f3afcda552ac). Not flashed: the bench app and gateway are not switched to A10 yet. With the old gateway the knob would stay on "No active case" (it never pushes a menu and answers a caseId-less menu request with an error).
+
+## N4b (26 Nov, Sonnet 5.5): fixes from VERDICT-fw-n4.md. BUILT, NOT FLASHED.
+- B1: effStore took `const Pending &p` that aliased s.mode.pending; it copies it first (`const Pending p = pin;`). Before this, every Offset store sent an empty body and line (also in 12cbe7e). Regression rules in golden.h (press, turn x2, press, hold, turn, press and the Save and touch variants must equal the Confirm store), and tools/host/offset-check.sh: 120 Offset-store scenarios compared with ref/nav.ts (node 24), 0 mismatches. With the bug put back, offset-check fails and 2 golden rules fail.
+- fmtNum prints %.7g (0.2, not 0.200000002980232).
+- nav::demoStore(e): feed() writes nothing to the queue for a demo: store. A rule checks it.
+- tools/host/run.sh: knob 11/11, touch 13/13, extra rules 32/32, swipe fuzz 500 sequences 0 violations. App 1721651 bytes, globals 54008. Images in Air ~/knob-flash/fw-n4b/.
