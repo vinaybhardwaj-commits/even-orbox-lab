@@ -4,7 +4,7 @@
 import type { AnaesRecord } from "@/lib/anaes-record/model";
 import { bloodBody, entryLine, eventBody, eventsRow, fluidBody, lastStanding, lineBody, lossBody, problemBody, trayBodies, trayOf, drugEntry, type Body } from "@/lib/anaes-record/bodies";
 import { ENTRIES, FLUID_QUICK, INFUSION_RATES, MORE_LINES, MORE_SURGICAL, nameCap, nameWords, OFFSETS_MIN, POSITIONS, PROBLEMS, trayLine, unitLabel, VOCAB_VERSION, type TrayItem } from "@/lib/anaes-record/vocab";
-import type { AdjustNode, EntryNode, KnobBody, ListNode, Menu, Node } from "./types";
+import type { AdjustNode, EntryNode, KnobBody, ListNode, Menu, Node, SectionNode } from "./types";
 
 const T0 = "2000-01-01T00:00:00Z";
 const SENTINEL = 987654321;
@@ -73,6 +73,7 @@ function totalNode(record: AnaesRecord, entry: "estimated_blood_loss" | "urine_o
 }
 
 const list = (id: string, label: string, children: Node[]): ListNode => ({ kind: "list", id, label, children });
+const section = (id: string, label: string, icon: string, children: Node[], direct?: true): SectionNode => ({ kind: "section", id, label, icon, children, ...(direct ? { direct } : {}) });
 
 export function buildMenu(caseId: string, caseLabel: string, record: AnaesRecord): Menu {
   // Events, most common first: Induction, Airway in, Incision, Airway out (Extubation), then the rest (Tourniquet). The members, groups and labels come from eventsRow (bodies.ts), as on the page.
@@ -82,25 +83,24 @@ export function buildMenu(caseId: string, caseLabel: string, record: AnaesRecord
     .map((item): Node => item.body
       ? entryNode(`event:${item.id}`, item.label, item.body)
       : list(`event:${item.id}`, item.label, (item.choices ?? []).map((c) => entryNode(`event:${String(c.body.entry)}`, c.label, c.body))));
-  // HOME ORDER (the ring wraps; index 0 is the start, and the cursor returns to it after a store, an undo or the Result timing out).
-  // Going right from 0: the tray drugs in tray order. Going left from 0: Events (-1), Blood loss total (-2), Urine total (-3), Fluids (-4),
-  // Position (-5), Problem (-6), Blood (-7), More (-8), Last 5 (-9), Case (-10). The array below is that ring read from index 0 to the right.
+  // HOME RING, fixed order (index 0 = Drugs; the ring wraps; a turn to the right goes down this list). Every Home entry is a section with an icon (Tabler icon name).
   // This is the only place the order is set; nav.ts shows the menu as it comes.
-  const home: Node[] = [
-    ...trayOf({ record }).items.filter(usable).map(drugNode),
-    { kind: "case" },
-    { kind: "last" },
-    list("more", "More", [
-      ...MORE_SURGICAL.map((entry) => entryNode(`more:${entry}`, cap(nameWords(entry)), eventBody(entry, "surgical"))),
-      ...MORE_LINES.map((entry) => entryNode(`more:${entry}`, cap(nameWords(entry)), lineBody(entry))),
+  const home: SectionNode[] = [
+    section("drugs", "Drugs", "pill", trayOf({ record }).items.filter(usable).map(drugNode)),
+    section("case", "Case", "clipboard-list", [{ kind: "last" }, { kind: "case" }]),
+    section("blood", "Blood", "droplet", ENTRIES.blood.map((entry) => entryNode(`blood:${entry}`, `${cap(nameWords(entry))} 1 unit`, bloodBody(entry, 1)))),
+    section("problem", "Problem", "alert-triangle", PROBLEMS.map((pick) => entryNode(`problem:${pick}`, cap(pick), problemBody(pick)))),
+    section("position", "Position", "bed", POSITIONS.map((entry) => entryNode(`position:${entry}`, cap(nameWords(entry)), eventBody(entry, "position")))),
+    section("fluids", "Fluids", "bottle", FLUID_QUICK.map((q, i) => entryNode(`fluid:${i}`, `${nameCap(q.name)} ${q.volume_ml} mL ${q.status}`, fluidBody(q)))),
+    section("urine", "Urine total", "flask", [totalNode(record, "urine_output", "Urine total")], true),
+    section("bloodloss", "Blood loss", "ripple", [totalNode(record, "estimated_blood_loss", "Blood loss total")], true),
+    section("events", "Events", "flag", [
+      ...events,
+      list("more", "More", [
+        ...MORE_SURGICAL.map((entry) => entryNode(`more:${entry}`, cap(nameWords(entry)), eventBody(entry, "surgical"))),
+        ...MORE_LINES.map((entry) => entryNode(`more:${entry}`, cap(nameWords(entry)), lineBody(entry))),
+      ]),
     ]),
-    list("blood", "Blood", ENTRIES.blood.map((entry) => entryNode(`blood:${entry}`, `${cap(nameWords(entry))} 1 unit`, bloodBody(entry, 1)))),
-    list("problem", "Problem", PROBLEMS.map((pick) => entryNode(`problem:${pick}`, cap(pick), problemBody(pick)))),
-    list("position", "Position", POSITIONS.map((entry) => entryNode(`position:${entry}`, cap(nameWords(entry)), eventBody(entry, "position")))),
-    list("fluids", "Fluids", FLUID_QUICK.map((q, i) => entryNode(`fluid:${i}`, `${nameCap(q.name)} ${q.volume_ml} mL ${q.status}`, fluidBody(q)))),
-    totalNode(record, "urine_output", "Urine total"),
-    totalNode(record, "estimated_blood_loss", "Blood loss total"),
-    list("events", "Events", events),
   ];
-  return { v: 1, vocab_version: VOCAB_VERSION, caseId, case: { label: caseLabel }, offsets: OFFSETS_MIN, ...(record.signed ? { signed: true as const } : {}), home };
+  return { v: 2, vocab_version: VOCAB_VERSION, caseId, case: { label: caseLabel }, offsets: OFFSETS_MIN, ...(record.signed ? { signed: true as const } : {}), home };
 }

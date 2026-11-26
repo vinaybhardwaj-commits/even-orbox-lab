@@ -129,7 +129,7 @@ try {
   await dev.connect();
   const menu0 = await dev.menu();
   check(menu0.caseId === CASE, "menu is for the case", menu0.caseId);
-  check(Array.isArray(menu0.home) && menu0.home.length >= 21, "real menu has the home ring", menu0.home?.length);
+  check(menu0.v === 2 && Array.isArray(menu0.home) && menu0.home.length === 9 && menu0.home.every((n) => n.kind === "section" && n.icon), "real menu has the nine-section home ring", menu0.home?.length);
   const rec0 = await getRecord();
   check(rec0.entries.length === 0, "record starts empty", rec0.entries.length);
 
@@ -150,7 +150,7 @@ try {
       await appSetup("technique", { techniques: ["spinal"] }); // the regional tray comes from the technique card (app setup, not the knob)
       goldenSeq.set("regional-ready", true);
       const m = await dev.menu();
-      check(m.home.some((n) => n.id === "drug:dexmedetomidine"), "regional menu offers dexmedetomidine after the technique card");
+      check(m.home[0].children.some((n) => n.id === "drug:dexmedetomidine"), "regional menu offers dexmedetomidine after the technique card");
     }
     const before = seq;
     const effects = await play(s, `golden ${i} ${s.name}`);
@@ -228,7 +228,7 @@ try {
   check(afterRefuse === base + 3, "refusals wrote nothing; the 3 allow-listed entries wrote 3", { base, afterRefuse });
 
   step("7. menu re-fetch after a store shows the new blood loss total");
-  const lossLabel = (m) => JSON.stringify(m.home.find((n) => n.id === "loss:estimated_blood_loss"));
+  const lossLabel = (m) => JSON.stringify(m.home.find((n) => n.id === "bloodloss").children[0]);
   const lossBefore = lossLabel(await dev.menu());
   seq = Math.max(seq, 950);
   const lt = nextT();

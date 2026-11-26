@@ -3,11 +3,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { HOLD_MS, initial, screen, step, type Effect, type Input, type State } from "@/lib/knob/nav";
 import { directTransport, type KnobTransport } from "@/lib/knob/transport";
+import { AlertTriangle, Bed, ClipboardList, Droplet, FlaskConical, Flag, GlassWater, Pill, Waves, type LucideIcon } from "lucide-react";
 
 const SEQ_KEY = "knob-sim-seq";
 const SWIPE_PX = 40;
 const RING = { green: "#22c55e", amber: "#f59e0b", red: "#ef4444" } as const;
 type Log = { at: string; text: string };
+/** The Tabler icon names of the menu (menu.ts), drawn here with the nearest lucide icon; the firmware draws its own bitmaps. */
+const ICONS: Record<string, LucideIcon> = { "pill": Pill, "clipboard-list": ClipboardList, "droplet": Droplet, "alert-triangle": AlertTriangle, "bed": Bed, "bottle": GlassWater, "flask": FlaskConical, "ripple": Waves, "flag": Flag };
 
 export default function KnobSim({ caseId, transport, now, refreshMs }: { caseId: string; transport: string; now: string; refreshMs: string }) {
   const direct = transport === "direct";
@@ -174,7 +177,28 @@ export default function KnobSim({ caseId, transport, now, refreshMs }: { caseId:
         onWheel={onWheel} onPointerDown={onDown} onPointerMove={onMove} onPointerUp={onUp} onPointerLeave={() => { if (pointer.current) { window.clearTimeout(pointer.current.timer); pointer.current = null; } }}
         style={{ width: size, height: size, borderRadius: "50%", background: "#0b0f14", boxShadow: `0 0 0 ${Math.round(size * 0.035)}px ${ring}`, transition: "box-shadow 150ms", color: "#e5e7eb", userSelect: "none", touchAction: "none", overflow: "hidden", position: "relative", fontFamily: "system-ui, sans-serif" }}
       >
-        {view && (
+        {view?.sections && (
+          <div data-knob-ring style={{ position: "absolute", inset: 0 }}>
+            {view.sections.map((s, n) => {
+              const angle = -Math.PI / 2 + (2 * Math.PI * n) / view.sections!.length;
+              const r = size * 0.36, d = 34 * k;
+              const Icon = ICONS[s.icon];
+              return (
+                <div key={s.index} data-index={s.index} data-icon={s.icon} data-selected={s.selected} title={s.label}
+                  style={{ position: "absolute", left: size / 2 + r * Math.cos(angle) - d / 2, top: size / 2 + r * Math.sin(angle) - d / 2, width: d, height: d, borderRadius: "50%", display: "flex", alignItems: "center", justifyContent: "center", background: s.selected ? "#2563eb" : "#1e293b", color: s.selected ? "#fff" : "#94a3b8", cursor: "pointer" }}>
+                  {Icon ? <Icon size={18 * k} /> : <span style={{ fontSize: 9 * k }}>{s.label.slice(0, 2)}</span>}
+                </div>
+              );
+            })}
+            <div data-knob-centre style={{ position: "absolute", left: "50%", top: "50%", transform: "translate(-50%, -50%)", width: size * 0.5, textAlign: "center", pointerEvents: "none" }}>
+              <div data-knob-title style={{ fontSize: 14 * k, fontWeight: 700, color: "#f8fafc" }}>{view.sections.find((s) => s.selected)?.label ?? view.title}</div>
+              {view.value !== undefined && <div data-knob-value style={{ fontSize: 11 * k, fontWeight: 700, color: "#fde68a", marginTop: 2 * k }}>{view.value}</div>}
+              <div data-knob-header style={{ fontSize: 8 * k, lineHeight: 1.15, color: "#94a3b8", marginTop: 4 * k, display: "-webkit-box", WebkitLineClamp: 2, WebkitBoxOrient: "vertical", overflow: "hidden" }}>{view.header}</div>
+              <div data-knob-hint style={{ fontSize: 8 * k, color: "#94a3b8", marginTop: 2 * k }}>{view.hint}</div>
+            </div>
+          </div>
+        )}
+        {view && !view.sections && (
           <div style={{ position: "absolute", inset: 0, display: "flex", flexDirection: "column", alignItems: "center", padding: `${24 * k}px ${22 * k}px ${16 * k}px` }}>
             <div data-knob-header style={{ fontSize: 9 * k, lineHeight: 1.15, color: "#94a3b8", maxWidth: "64%", textAlign: "center", display: "-webkit-box", WebkitLineClamp: 2, WebkitBoxOrient: "vertical", overflow: "hidden" }}>{view.header}</div>
             <div data-knob-title style={{ fontSize: 13 * k, fontWeight: 700, color: "#f8fafc", marginTop: 2 * k }}>{view.title}</div>
@@ -194,7 +218,7 @@ export default function KnobSim({ caseId, transport, now, refreshMs }: { caseId:
         )}
       </div>
       <div data-knob-press onPointerDown={onKnobDown} onPointerUp={onKnobUp} onPointerLeave={() => { if (knobBtn.current) { window.clearTimeout(knobBtn.current.timer); knobBtn.current = null; } }} style={{ userSelect: "none", touchAction: "none", cursor: "pointer" }} className="rounded-full border border-zinc-500 bg-white px-5 py-2 text-xs font-semibold">Knob press (tap: press, hold 1 s: hold)</div>
-      <p data-gesture-hint className="max-w-md text-center text-xs text-zinc-600">Knob: wheel or arrow keys turn, Enter presses, hold Enter 1 s to hold. Touch: click an item or button to tap, drag 40 px or more to swipe (right: back, left on Menu: next group, up or down: page or step), press still 1 s on the screen to open the time (never undoes). Undo, hold and press of the knob come only from Enter or the Knob press control. A swipe never saves, undoes or switches case.</p>
+      <p data-gesture-hint className="max-w-md text-center text-xs text-zinc-600">Knob: wheel or arrow keys turn, Enter presses, hold Enter 1 s to hold. Touch: click an item or button to tap, drag 40 px or more to swipe (right: back, left or right on Menu: previous or next section, up or down: page or step), press still 1 s on the screen to open the time (never undoes). Undo, hold and press of the knob come only from Enter or the Knob press control. A swipe never saves, undoes or switches case.</p>
       <ul data-knob-log className="w-full max-w-md text-xs text-zinc-700">{log.map((row, i) => <li key={i}><span className="font-mono">{row.at}</span> {row.text}</li>)}</ul>
     </main>
   );

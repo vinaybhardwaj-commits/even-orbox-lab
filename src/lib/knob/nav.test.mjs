@@ -42,9 +42,20 @@ function run(state, inputs, now = NOW) {
   return { state, effects };
 }
 const fresh = (menu = GENERAL) => N.initial(menu, { cases: CASES });
-const idxOf = (menu, id) => menu.home.findIndex((n) => (n.id ?? n.kind) === id);
-/** The turns that take Home from index 0 to the node (shortest way round the ring). */
+const idxOf = (menu, id) => menu.home.findIndex((n) => n.id === id);
+/** The turns that take Home from index 0 to the section (shortest way round the ring). */
 const goTo = (menu, id) => { const n = menu.home.length, i = idxOf(menu, id); return i <= n - i ? T(i) : B(n - i); };
+/** The turns that take Home from where the cursor is to the section. */
+const goFrom = (state, id) => { const n = state.menu.home.length, d = (((idxOf(state.menu, id) - state.mode.i) % n) + n) % n; return d <= n - d ? T(d) : B(n - d); };
+/** The inputs that open "Last 5 entries" / "Switch case" from Home (Case section, then its first / second row). */
+const toLastFrom = (state) => [...goFrom(state, "case"), P, P];
+const toCaseFrom = (state) => [...goFrom(state, "case"), P, ...T(1), P];
+const toLast = (menu = GENERAL) => [...goTo(menu, "case"), P, P];
+const toCase = (menu = GENERAL) => [...goTo(menu, "case"), P, ...T(1), P];
+/** A node of the menu by id, searched through every section and list. */
+const findNode = (menu, id) => { const walk = (nodes) => { for (const n of nodes) { if (n.id === id) return n; const hit = n.children ? walk(n.children) : undefined; if (hit) return hit; } return undefined; }; return walk(menu.home); };
+const SECTIONS = ["drugs", "case", "blood", "problem", "position", "fluids", "urine", "bloodloss", "events"];
+const ICONS = ["pill", "clipboard-list", "droplet", "alert-triangle", "bed", "bottle", "flask", "ripple", "flag"];
 
 const FENT = (dose) => ({ entry: { group: "drug", entry: "opioid", name: "fentanyl", dose, unit: "mcg", mode: "bolus" } });
 const PAIR = { entries: [{ group: "drug", entry: "reversal", name: "neostigmine", dose: 2.5, unit: "mg", mode: "bolus" }, { group: "drug", entry: "anticholinergic", name: "glycopyrrolate", dose: 0.5, unit: "mg", mode: "bolus" }] };
@@ -52,20 +63,20 @@ const DEX = (extra) => ({ entry: { group: "drug", entry: "other", name: "dexmede
 
 // The 10 golden entries (design section 3). menu: which fixture menu the sequence is played on.
 const GOLDEN = [
-  { name: "tray drug at its tray dose (Fentanyl 100 mcg)", menu: "general", inputs: [...T(2), P, P], body: FENT(100), t_offset_min: 0 },
-  { name: "tray drug at another dose (Fentanyl 50 mcg)", menu: "general", inputs: [...T(2), P, ...B(2), P], body: FENT(50), t_offset_min: 0 },
-  { name: "neostigmine with glycopyrrolate (pair)", menu: "general", inputs: [...T(8), P, P], body: PAIR, t_offset_min: 0 },
+  { name: "tray drug at its tray dose (Fentanyl 100 mcg)", menu: "general", inputs: [P, ...T(2), P, P], body: FENT(100), t_offset_min: 0 },
+  { name: "tray drug at another dose (Fentanyl 50 mcg)", menu: "general", inputs: [P, ...T(2), P, ...B(2), P], body: FENT(50), t_offset_min: 0 },
+  { name: "neostigmine with glycopyrrolate (pair)", menu: "general", inputs: [P, ...T(8), P, P], body: PAIR, t_offset_min: 0 },
   { name: "Event: Induction", menu: "general", inputs: [...B(1), P, P], body: { entry: { group: "event", entry: "induction" } }, t_offset_min: 0 },
-  { name: "Infusion start at 0.2 mcg/kg/h (dexmedetomidine, regional tray)", menu: "regional", inputs: [...T(7), P, ...T(1), P], body: DEX({ dose: 0.2, unit: "mcg_kg_h", mode: "infusion_start" }), t_offset_min: 0 },
-  { name: "Infusion stop (dexmedetomidine, regional tray)", menu: "regional", inputs: [...T(7), P, P], body: DEX({ mode: "stop" }), t_offset_min: 0 },
+  { name: "Infusion start at 0.2 mcg/kg/h (dexmedetomidine, regional tray)", menu: "regional", inputs: [P, ...T(7), P, ...T(1), P], body: DEX({ dose: 0.2, unit: "mcg_kg_h", mode: "infusion_start" }), t_offset_min: 0 },
+  { name: "Infusion stop (dexmedetomidine, regional tray)", menu: "regional", inputs: [P, ...T(7), P, P], body: DEX({ mode: "stop" }), t_offset_min: 0 },
   { name: "Fluid: first quick chip", menu: "general", inputs: [...B(4), P, P], body: { entry: { group: "fluid", entry: "crystalloid", name: "ringer lactate", volume_ml: 500, status: "completed" } }, t_offset_min: 0 },
   { name: "Blood loss total, 100 mL above the last (250 -> 350)", menu: "general", inputs: [...B(2), P, ...T(2), P], body: { entry: { group: "loss", entry: "estimated_blood_loss", volume_ml: 350 } }, t_offset_min: 0 },
-  { name: "Position: lithotomy", menu: "general", inputs: [...B(5), P, ...T(1), P], body: { entry: { group: "position", entry: "lithotomy" } }, t_offset_min: 0 },
-  { name: "Problem: hypotension treated", menu: "general", inputs: [...B(6), P, P], body: { entry: { group: "event", entry: "problem", name: "hypotension treated" } }, t_offset_min: 0 },
+  { name: "Position: lithotomy", menu: "general", inputs: [...T(4), P, ...T(1), P], body: { entry: { group: "position", entry: "lithotomy" } }, t_offset_min: 0 },
+  { name: "Problem: hypotension treated", menu: "general", inputs: [...T(3), P, P], body: { entry: { group: "event", entry: "problem", name: "hypotension treated" } }, t_offset_min: 0 },
 ];
 const menuNamed = (name) => (name === "regional" ? REGIONAL : GENERAL);
 
-test("golden sequences: exact body, at most 4 moves, at most 8 detents", () => {
+test("golden sequences: exact body, at most 5 moves (4 before the section step), at most 8 detents", () => {
   assert.equal(GOLDEN.length, 10);
   for (const g of GOLDEN) {
     const r = run(fresh(menuNamed(g.menu)), g.inputs);
@@ -73,24 +84,163 @@ test("golden sequences: exact body, at most 4 moves, at most 8 detents", () => {
     assert.deepEqual(r.effects[0].store.body, g.body, g.name);
     assert.equal(r.effects[0].store.t_offset_min, g.t_offset_min, g.name);
     const m = measure(g.inputs);
-    assert.ok(m.moves <= 4, `${g.name}: ${m.moves} moves`);
+    assert.ok(m.moves <= 5, `${g.name}: ${m.moves} moves`);
     assert.ok(m.detents <= 8, `${g.name}: ${m.detents} detents`);
     assert.equal(r.state.mode.kind, "result");
   }
 });
 
-test("home order: tray to the right of 0, then to the left Events, Blood loss, Urine, Fluids, Position, Problem, Blood, More, Last, Case", () => {
-  const n = GENERAL.home.length;
-  const left = ["events", "loss:estimated_blood_loss", "loss:urine_output", "fluids", "position", "problem", "blood", "more", "last", "case"];
-  left.forEach((id, k) => assert.equal(GENERAL.home[n - 1 - k].id ?? GENERAL.home[n - 1 - k].kind, id));
-  assert.equal(GENERAL.home[0].id, "drug:glycopyrrolate");
-  assert.equal(n, 11 + 10);
-  // Events: Induction, Airway in, Incision, Airway out, Tourniquet
-  assert.deepEqual(GENERAL.home[n - 1].children.map((c) => c.label), ["Induction", "Airway in", "Incision", "Airway out", "Tourniquet up"]);
+test("menu v2: Home is exactly nine sections in a fixed order, each with its icon; Events ends with More", () => {
+  for (const menu of [GENERAL, REGIONAL]) {
+    assert.equal(menu.v, 2);
+    assert.equal(menu.home.length, 9);
+    assert.deepEqual(menu.home.map((n) => n.id), SECTIONS);
+    assert.deepEqual(menu.home.map((n) => n.icon), ICONS);
+    assert.ok(menu.home.every((n) => n.kind === "section" && typeof n.label === "string" && n.label));
+    assert.deepEqual(menu.home.map((n) => n.label), ["Drugs", "Case", "Blood", "Problem", "Position", "Fluids", "Urine total", "Blood loss", "Events"]);
+  }
+  const ev = GENERAL.home[8];
+  assert.deepEqual(ev.children.slice(0, 5).map((c) => c.label), ["Induction", "Airway in", "Incision", "Airway out", "Tourniquet up"]);
+  assert.equal(ev.children.at(-1).kind, "list");
+  assert.equal(ev.children.at(-1).id, "more");
+  assert.equal(ev.children.at(-1).label, "More");
+  assert.ok(ev.children.at(-1).children.length > 5);
+  assert.deepEqual(GENERAL.home[1].children.map((c) => c.kind), ["last", "case"]);
+  assert.equal(GENERAL.home[0].children[0].id, "drug:glycopyrrolate");
+  assert.equal(GENERAL.home[0].children.length, 11);
+  assert.equal(GENERAL.home[6].direct, true); assert.equal(GENERAL.home[7].direct, true);
+  assert.equal(GENERAL.home[6].children[0].kind, "adjust"); assert.equal(GENERAL.home[7].children[0].kind, "adjust");
+  // the ring: index 0 = Drugs; a turn to the right goes down the list and wraps
+  let st = fresh();
+  const seen = [];
+  for (let k = 0; k < 10; k++) { seen.push(st.mode.i); st = N.step(st, turn(1), NOW).state; }
+  assert.deepEqual(seen, [0, 1, 2, 3, 4, 5, 6, 7, 8, 0]);
+  assert.equal(N.step(fresh(), turn(-1), NOW).state.mode.i, 8);
+});
+
+test("every one of the nine sections can be entered; the screen draws nine icons; the loss sections show the total", () => {
+  const sc0 = N.screen(fresh());
+  assert.equal(sc0.sections.length, 9);
+  assert.deepEqual(sc0.sections.map((x) => x.icon), ICONS);
+  assert.deepEqual(sc0.sections.map((x) => x.selected), [true, ...Array(8).fill(false)]);
+  assert.deepEqual(sc0.sections.map((x) => x.index), [0, 1, 2, 3, 4, 5, 6, 7, 8]);
+  assert.equal(sc0.value, undefined);
+  GENERAL.home.forEach((sec, k) => {
+    const at = run(fresh(), T(k)).state;
+    const sc = N.screen(at);
+    assert.equal(sc.sections[k].selected, true, sec.id);
+    for (const how of ["press", "tap"]) {
+      const r = N.step(at, how === "press" ? P : tap(k), NOW);
+      assert.equal(r.effect, undefined, `${sec.id}: entering never stores`);
+      if (sec.direct) {
+        assert.equal(r.state.mode.kind, "confirm", sec.id);
+        assert.equal(r.state.mode.id, sec.children[0].id);
+        assert.deepEqual(r.state.mode.path, [sec.id]);
+      } else {
+        assert.equal(r.state.mode.kind, "list", sec.id);
+        assert.deepEqual(r.state.mode.path, [sec.id]);
+        assert.equal(r.state.mode.i, 1);
+        assert.equal(N.screen(r.state).title, sec.label);
+      }
+      assert.equal(r.state.sec, k);
+    }
+  });
+  // the totals: "so far N mL" in the centre when the section is selected
+  const urine = N.screen(run(fresh(), goTo(GENERAL, "urine")).state);
+  assert.equal(urine.sections[6].total, 0); assert.equal(urine.value, "so far 0 mL");
+  const bl = N.screen(run(fresh(), goTo(GENERAL, "bloodloss")).state);
+  assert.equal(bl.sections[7].total, 250); assert.equal(bl.value, "so far 250 mL");
+  assert.equal(sc0.sections.filter((x) => x.total !== undefined).length, 2);
+});
+
+test("Drugs > Fentanyl > press stores the tray dose in exactly 5 inputs from Home 0 (press, 2 turns, press, press)", () => {
+  const inputs = [P, ...T(2), P, P];
+  assert.equal(inputs.length, 5);
+  const r = run(fresh(), inputs);
+  assert.equal(r.effects.length, 1);
+  assert.deepEqual(r.effects[0].store.body, FENT(100));
+  assert.equal(r.state.mode.kind, "result");
+  assert.deepEqual(measure(inputs), { moves: 4, detents: 2 });
+  // four inputs store nothing
+  assert.equal(run(fresh(), inputs.slice(0, 4)).effects.length, 0);
+});
+
+test("Urine total and Blood loss open Confirm straight from Home; Back and swipe right return to Home on the same section; the total is stored from there", () => {
+  for (const [id, k, first] of [["urine", 6, 0], ["bloodloss", 7, 250]]) {
+    const at = run(fresh(), goTo(GENERAL, id)).state;
+    assert.equal(at.mode.i, k);
+    const c = N.step(at, P, NOW);
+    assert.equal(c.state.mode.kind, "confirm");
+    assert.equal(c.effect, undefined);
+    assert.equal(N.step(at, tap(k), NOW).state.mode.kind, "confirm");
+    assert.deepEqual(c.state.mode.path, [id]);
+    assert.equal(N.screen(c.state).value.endsWith(` ${first} mL`), true);
+    assert.deepEqual(N.step(c.state, btn("back"), NOW).state.mode, { kind: "home", i: k });
+    assert.deepEqual(N.step(c.state, sw("right"), NOW).state.mode, { kind: "home", i: k });
+    const stored = N.step(c.state, P, NOW);
+    assert.equal(stored.effect.store.body.entry.volume_ml, first);
+    // hold on that Confirm opens Offset; hold again goes back to the Confirm
+    const off = N.step(c.state, H, NOW).state;
+    assert.equal(off.mode.kind, "offset");
+    assert.equal(N.step(off, H, NOW).state.mode.kind, "confirm");
+  }
+});
+
+test("swipe on Home: left = previous section, right = next section, both wrap, never store", () => {
+  let st = fresh();
+  const left = [];
+  for (let k = 0; k < 9; k++) { const r = N.step(st, sw("left"), NOW); assert.equal(r.effect, undefined); st = r.state; left.push(SECTIONS[st.mode.i]); }
+  assert.deepEqual(left, ["events", "bloodloss", "urine", "fluids", "position", "problem", "blood", "case", "drugs"]);
+  const right = [];
+  for (let k = 0; k < 9; k++) { const r = N.step(st, sw("right"), NOW); assert.equal(r.effect, undefined); st = r.state; right.push(SECTIONS[st.mode.i]); }
+  assert.deepEqual(right, ["case", "blood", "problem", "position", "fluids", "urine", "bloodloss", "events", "drugs"]);
+  for (const dir of ["left", "right", "up", "down"]) for (let i = 0; i < 9; i++) {
+    const r = N.step({ ...fresh(), mode: { kind: "home", i } }, sw(dir), NOW);
+    assert.equal(r.effect, undefined); assert.equal(r.state.mode.kind, "home"); assert.equal(r.state.done.length, 0);
+  }
+});
+
+test("Result: any way out lands on the section just used (store, undo, timeout, leave), never index 0 by default", () => {
+  const fl = [...goTo(GENERAL, "fluids"), P, P]; // Fluids section, first quick chip
+  const r = run(fresh(), fl);
+  assert.equal(r.state.mode.kind, "result");
+  assert.equal(r.state.sec, 5);
+  for (const input of [turn(1), turn(-1), P, tap(0), sw("right")]) assert.deepEqual(N.step(r.state, input, NOW + 100).state.mode, { kind: "home", i: 5 }, JSON.stringify(input));
+  assert.deepEqual(N.step(r.state, { type: "tick" }, NOW + 10000).state.mode, { kind: "home", i: 5 });
+  assert.deepEqual(N.step(r.state, H, NOW + 100).state.mode, { kind: "home", i: 5 });
+  assert.deepEqual(N.step(r.state, H, NOW + 100).effect, { undo: 1 });
+  assert.deepEqual(N.step(r.state, P, NOW + 60000).state.mode, { kind: "home", i: 5 });
+  // a total stored from Home: the cursor returns to that total
+  const u = run(fresh(), [...goTo(GENERAL, "urine"), P, P]);
+  assert.deepEqual(N.step(u.state, P, NOW + 1).state.mode, { kind: "home", i: 6 });
+  // stored through Offset
+  const o = run(fresh(), [...goTo(GENERAL, "position"), P, H, P]);
+  assert.equal(o.state.mode.kind, "result");
+  assert.deepEqual(N.step(o.state, turn(1), NOW + 1).state.mode, { kind: "home", i: 4 });
+  // an event stored from Events (index 8)
+  const e = run(fresh(), [...goTo(GENERAL, "events"), P, P]);
+  assert.deepEqual(N.step(e.state, { type: "tick" }, NOW + 10000).state.mode, { kind: "home", i: 8 });
+  // an ack and a refused undo do not move the section
+  const refusedUndo = N.step(N.step(r.state, H, NOW + 100).state, { type: "undo_ack", seq: 1, ok: false, error: "no" }, NOW + 200).state;
+  assert.deepEqual(N.step(refusedUndo, P, NOW + 300).state.mode, { kind: "home", i: 5 });
+  // leaving Last or Case also lands on the Case section; a new case starts again at Drugs
+  assert.deepEqual(run(fresh(), [...toLast(), H]).state.mode, { kind: "home", i: 1 });
+  assert.deepEqual(run(fresh(), [...toCase(), H]).state.mode, { kind: "home", i: 1 });
+});
+
+test("Case section: Last 5 entries and Switch case behave as before", () => {
+  const s = run(fresh(), [...goTo(GENERAL, "case"), P]).state;
+  assert.deepEqual(N.screen(s).items.map((x) => x.text), ["‹ Back", "Last 5 entries", "Switch case"]);
+  assert.equal(N.screen(s).title, "Case");
+  assert.equal(N.step(s, P, NOW).state.mode.kind, "last");
+  assert.equal(N.step(N.step(s, turn(1), NOW).state, P, NOW).state.mode.kind, "case");
+  assert.equal(N.step(s, tap(1), NOW).state.mode.kind, "last");
+  assert.equal(N.step(s, tap(2), NOW).state.mode.kind, "case");
+  assert.equal(N.step(N.step(s, tap(2), NOW).state, P, NOW).effect, undefined); // a press only asks
 });
 
 test("undo is one move: hold on the Result; Last then press, press also undoes", () => {
-  const stored = run(fresh(), [...T(2), P, P]);
+  const stored = run(fresh(), [P, ...T(2), P, P]);
   const seq = stored.effects[0].store.seq;
   const hold = run(stored.state, [H]);
   assert.deepEqual(hold.effects, [{ undo: seq }]);
@@ -100,20 +250,22 @@ test("undo is one move: hold on the Result; Last then press, press also undoes",
   assert.equal(hold.state.done[0].undone, true);
   const later = run(stored.state, [turn(1)]).state; // leaving the Result goes to Home(0)
   assert.equal(later.mode.i, 0);
-  const viaLast = run(later, [...goTo(GENERAL, "last"), P, P, P]);
+  const viaLast = run(later, [...toLastFrom(later), P, P]);
   assert.deepEqual(viaLast.effects, [{ undo: seq }]);
-  assert.ok(N.screen(run(later, [...goTo(GENERAL, "last"), P]).state).items[0].text.includes("Fentanyl 100 mcg"));
+  assert.ok(N.screen(run(later, toLastFrom(later)).state).items[0].text.includes("Fentanyl 100 mcg"));
 });
 
-test("after a store, an undo and the Result timing out the cursor is at 0", () => {
-  const stored = run(fresh(), [...B(4), P, P]);
-  assert.equal(N.step(stored.state, { type: "tick" }, NOW + 10000).state.mode.i, 0);
-  assert.equal(run(stored.state, [H]).state.mode.i, 0);
-  assert.equal(run(stored.state, [P]).state.mode.i, 0);
+test("after a store, an undo and the Result timing out the cursor is on the section used", () => {
+  const stored = run(fresh(), [...B(4), P, P]); // Fluids
+  assert.equal(N.step(stored.state, { type: "tick" }, NOW + 10000).state.mode.i, 5);
+  assert.equal(run(stored.state, [H]).state.mode.i, 5);
+  assert.equal(run(stored.state, [P]).state.mode.i, 5);
+  const drug = run(fresh(), [P, ...T(2), P, P]); // Drugs
+  assert.equal(run(drug.state, [P]).state.mode.i, 0);
 });
 
 test("a result lasts 10 s; any turn or press leaves; ack changes the ring", () => {
-  const stored = run(fresh(), [...T(2), P, P]);
+  const stored = run(fresh(), [P, ...T(2), P, P]);
   assert.equal(N.step(stored.state, { type: "tick" }, NOW + 9999).state.mode.kind, "result");
   assert.equal(N.step(stored.state, { type: "tick" }, NOW + 10000).state.mode.kind, "home");
   assert.equal(N.step(stored.state, turn(1), NOW + 100).state.mode.kind, "home");
@@ -132,11 +284,11 @@ test("wrap on Home and in lists, clamp on Confirm", () => {
   const total = s.menu.home.length;
   assert.equal(run(s, [turn(-1)]).state.mode.i, total - 1);
   assert.equal(run(s, T(total)).state.mode.i, 0);
-  const n = s.menu.home[0].options.length;
-  const c = run(s, [P, ...T(n + 2)]).state;
+  const n = s.menu.home[0].children[0].options.length;
+  const c = run(s, [P, P, ...T(n + 2)]).state;
   assert.equal(c.mode.kind, "confirm");
   assert.equal(c.mode.option, n - 1);
-  assert.equal(run(s, [P, ...B(n + 2)]).state.mode.option, 0);
+  assert.equal(run(s, [P, P, ...B(n + 2)]).state.mode.option, 0);
   const inList = run(s, [...goTo(GENERAL, "position"), P]).state; // Back + 7 positions
   assert.equal(inList.mode.kind, "list");
   assert.equal(inList.mode.i, 1);
@@ -151,7 +303,7 @@ test("Back returns to the parent, from a list and from a list inside a list", ()
   assert.equal(opened.state.mode.i, 1);
   const back = run(opened.state, [...B(1), P]);
   assert.equal(back.state.mode.kind, "home");
-  assert.equal(back.state.mode.i, GENERAL.home.length - 1);
+  assert.equal(back.state.mode.i, 8);
   const inner = run(opened.state, [...T(1), P]).state; // "Airway in ›": no airway card, so it asks what goes in
   assert.equal(inner.mode.path.length, 2);
   const out = run(inner, [...B(1), P]).state;
@@ -160,7 +312,7 @@ test("Back returns to the parent, from a list and from a list inside a list", ()
   assert.equal(out.mode.i, 2);
   // With a tube on the Airway card, Intubation is one entry
   const tube = buildMenu("x", "OT x", { ...M.emptyRecord("x"), setup: { airway: card({ type: "tracheal tube" }) } });
-  assert.deepEqual(tube.home.at(-1).children.map((c) => c.label).slice(0, 4), ["Induction", "Intubation", "Incision", "Extubation"]);
+  assert.deepEqual(tube.home[8].children.map((c) => c.label).slice(0, 4), ["Induction", "Intubation", "Incision", "Extubation"]);
 });
 
 test("hold on an entry or on Confirm opens Offset; turn picks; press stores at the offset", () => {
@@ -178,16 +330,17 @@ test("hold on an entry or on Confirm opens Offset; turn picks; press stores at t
   assert.equal(run(inList, [...B(1), H]).effects.length, 0);
   assert.equal(run(inList, [...T(1), P]).effects[0].store.t_offset_min, 0);
   // Confirm: hold opens Offset for the chosen option
-  const c = run(s, [...T(2), P, ...B(1), H, ...T(1), P]);
+  const c = run(s, [P, ...T(2), P, ...B(1), H, ...T(1), P]);
   assert.equal(c.effects[0].store.t_offset_min, 2);
   assert.equal(c.effects[0].store.body.entry.dose, 75);
 });
 
 test("tap selects and presses", () => {
   const s = fresh();
-  const r = N.step(s, { type: "tap", index: 1 }, NOW);
+  const r = N.step(N.step(s, { type: "tap", index: 0 }, NOW).state, { type: "tap", index: 2 }, NOW);
   assert.equal(r.state.mode.kind, "confirm");
   assert.equal(r.state.mode.id, "drug:midazolam");
+  assert.equal(N.step(s, { type: "tap", index: 0 }, NOW).state.mode.kind, "list");
   const inList = run(s, [...goTo(GENERAL, "position"), P]).state;
   assert.equal(N.step(inList, { type: "tap", index: 2 }, NOW).effect, undefined); // a tap on an entry opens Confirm (G1)
   assert.equal(N.step(inList, { type: "tap", index: 2 }, NOW).state.mode.kind, "confirm");
@@ -198,8 +351,8 @@ test("tap selects and presses", () => {
 test("Case: a second press on 'Switch to <label>?' switches; the header keeps the case label", () => {
   const s = fresh();
   const inCase = run(s, goTo(GENERAL, "case")).state;
-  assert.equal(inCase.mode.i, GENERAL.home.length - 10);
-  const open = run(inCase, [P]).state;
+  assert.equal(inCase.mode.i, 1);
+  const open = run(inCase, [P, ...T(1), P]).state;
   assert.equal(open.mode.kind, "case");
   assert.equal(N.screen(open).header, LABEL);
   const pick = run(open, [...T(1), P]);
@@ -213,14 +366,15 @@ test("Case: a second press on 'Switch to <label>?' switches; the header keeps th
   const next = N.step(go.state, { type: "menu", menu: buildMenu("other", "OT other, knee case", M.emptyRecord("other")) }, NOW).state;
   assert.equal(next.mode.kind, "home");
   assert.equal(N.screen(next).header, "OT other, knee case");
-  assert.equal(run(next, [P, P]).effects[0].store.caseId, "other");
-  assert.equal(run(open, [P, P]).state.mode.kind, "home");
+  assert.equal(next.sec, 0);
+  assert.equal(run(next, [P, P, P]).effects[0].store.caseId, "other");
+  assert.deepEqual(run(open, [P, P]).state.mode, { kind: "home", i: 1 });
 });
 
 test("Last shows the latest 5 standing entries; the CancelConfirm undo cancels one", () => {
   let s = fresh();
-  for (let k = 0; k < 7; k++) s = run(run(s, [P, P], NOW + k * 20000).state, T(1), NOW + k * 20000 + 1).state;
-  s = run(s, [...goTo(GENERAL, "last"), P]).state;
+  for (let k = 0; k < 7; k++) s = run(run(s, [P, P, P], NOW + k * 20000).state, T(1), NOW + k * 20000 + 1).state;
+  s = run(s, toLastFrom(s)).state;
   assert.equal(s.mode.kind, "last");
   assert.equal(N.screen(s).items.length, 5);
   const ask = run(s, [P]);
@@ -232,17 +386,16 @@ test("Last shows the latest 5 standing entries; the CancelConfirm undo cancels o
 
 test("menu: options, totals, pair, infusion, labels", () => {
   const menu = GENERAL;
-  const n = menu.home.length;
-  const bl = menu.home[n - 2];
+  const bl = findNode(menu, "loss:estimated_blood_loss");
   assert.equal(bl.options[0], 250); assert.equal(bl.options.at(-1), 3250); assert.equal(bl.index, 0); assert.equal(bl.options.length, 61);
-  assert.equal(menu.home[n - 3].options[0], 0);
-  const fent = menu.home.find((x) => x.id === "drug:fentanyl");
+  assert.equal(findNode(menu, "loss:urine_output").options[0], 0);
+  const fent = findNode(menu, "drug:fentanyl");
   assert.equal(fent.line_template, "Opioid, Fentanyl {v} mcg");
   assert.deepEqual(fent.options, [25, 50, 75, 100, 150, 200]);
   assert.equal(fent.index, 3);
-  assert.equal(menu.home.find((x) => x.id === "drug:neostigmine").body.entries.length, 2);
+  assert.equal(findNode(menu, "drug:neostigmine").body.entries.length, 2);
   assert.deepEqual(doseOptions(0.2).options, [0.05, 0.1, 0.15, 0.2, 0.3, 0.4]);
-  const inf = REGIONAL.home.find((x) => x.id === "drug:dexmedetomidine");
+  const inf = findNode(REGIONAL, "drug:dexmedetomidine");
   assert.equal(inf.kind, "list");
   assert.deepEqual(inf.children.map((c) => c.label), ["Stop", ...[0.2, 0.4, 0.5, 0.7].map((r) => `Start at ${r} mcg/kg/h`), ...[0.2, 0.4, 0.5, 0.7].map((r) => `Change rate to ${r} mcg/kg/h`)]);
   assert.equal(inf.children[0].body.entry.mode, "stop");
@@ -260,32 +413,32 @@ const wordT = (i) => (i.type === "turn" ? `turn${i.dir > 0 ? "+" : "-"}` : i.typ
 const measureT = (inputs) => { let moves = 0, prev = false; for (const i of inputs) { const t = i.type === "turn"; if (!(t && prev)) moves++; prev = t; } return moves; };
 // The 10 golden entries by touch: the same bodies as the knob path; each tap is on a row visible on screen at that moment.
 const TOUCH = [
-  { name: GOLDEN[0].name, menu: "general", inputs: [tap(2), SAVE], body: GOLDEN[0].body },
-  { name: GOLDEN[1].name, menu: "general", inputs: [tap(2), sw("down"), sw("down"), SAVE], body: GOLDEN[1].body },
-  { name: GOLDEN[2].name, menu: "general", inputs: [sw("up"), sw("up"), tap(8), SAVE], body: GOLDEN[2].body },
-  { name: GOLDEN[3].name, menu: "general", inputs: [sw("left"), tap(20), tap(1), SAVE], body: GOLDEN[3].body },
-  { name: GOLDEN[4].name, menu: "regional", inputs: [sw("up"), tap(7), tap(2), SAVE], body: GOLDEN[4].body },
-  { name: GOLDEN[5].name, menu: "regional", inputs: [sw("up"), tap(7), tap(1), SAVE], body: GOLDEN[5].body },
-  { name: GOLDEN[6].name, menu: "general", inputs: [sw("down"), tap(17), tap(1), SAVE], body: GOLDEN[6].body },
-  { name: GOLDEN[7].name, menu: "general", inputs: [sw("left"), tap(19), btn("step:100"), SAVE], body: GOLDEN[7].body },
-  { name: GOLDEN[8].name, menu: "general", inputs: [sw("down"), tap(16), tap(2), SAVE], body: GOLDEN[8].body },
-  { name: GOLDEN[9].name, menu: "general", inputs: [sw("down"), tap(15), tap(1), SAVE], body: GOLDEN[9].body },
+  { name: GOLDEN[0].name, menu: "general", inputs: [tap(0), tap(3), SAVE], body: GOLDEN[0].body },
+  { name: GOLDEN[1].name, menu: "general", inputs: [tap(0), tap(3), sw("down"), sw("down"), SAVE], body: GOLDEN[1].body },
+  { name: GOLDEN[2].name, menu: "general", inputs: [tap(0), sw("up"), sw("up"), tap(9), SAVE], body: GOLDEN[2].body },
+  { name: GOLDEN[3].name, menu: "general", inputs: [sw("left"), tap(8), tap(1), SAVE], body: GOLDEN[3].body },
+  { name: GOLDEN[4].name, menu: "regional", inputs: [tap(0), sw("up"), tap(8), tap(2), SAVE], body: GOLDEN[4].body },
+  { name: GOLDEN[5].name, menu: "regional", inputs: [tap(0), sw("up"), tap(8), tap(1), SAVE], body: GOLDEN[5].body },
+  { name: GOLDEN[6].name, menu: "general", inputs: [sw("down"), tap(5), tap(1), SAVE], body: GOLDEN[6].body },
+  { name: GOLDEN[7].name, menu: "general", inputs: [sw("left"), tap(7), btn("step:100"), SAVE], body: GOLDEN[7].body },
+  { name: GOLDEN[8].name, menu: "general", inputs: [sw("down"), tap(4), tap(2), SAVE], body: GOLDEN[8].body },
+  { name: GOLDEN[9].name, menu: "general", inputs: [sw("down"), tap(3), tap(1), SAVE], body: GOLDEN[9].body },
 ];
 
-test("touch golden: same bodies as the knob path; at most 4 moves, no exception", () => {
+test("touch golden: same bodies as the knob path; at most 5 moves, no exception", () => {
   const over = [];
   for (const g of TOUCH) {
     const r = run(fresh(menuNamed(g.menu)), g.inputs);
     assert.equal(r.effects.length, 1, g.name);
     assert.deepEqual(r.effects[0].store.body, g.body, g.name);
     assert.equal(r.effects[0].store.t_offset_min, 0);
-    if (measureT(g.inputs) > 4) over.push(`${g.name}: ${measureT(g.inputs)}`);
+    if (measureT(g.inputs) > 5) over.push(`${g.name}: ${measureT(g.inputs)}`);
   }
   assert.deepEqual(over, []);
 });
 
 test("touch undo: tap Undo, then Undo - sure? within 3 s", () => {
-  const stored = run(fresh(), [tap(2), SAVE]);
+  const stored = run(fresh(), [tap(0), tap(3), SAVE]);
   const armed = run(stored.state, [btn("undo")]);
   assert.deepEqual(armed.effects, []);
   assert.equal(N.screen(armed.state).buttons[0].label, "Undo — sure?");
@@ -315,30 +468,30 @@ test("G1: a tap on an entry opens Confirm; Save or press stores; Back leaves; th
   assert.equal(run(inList, [...T(1), P]).effects.length, 1);
 });
 
-test("G2 swipe right: Back one level; Home, Result, Last, Case go to Home 0", () => {
+test("G2 swipe right: Back one level; Result, Last, Case go to Home on the section used; on Home it is the next section", () => {
   const s = fresh();
   const inList = run(s, [...goTo(GENERAL, "events"), P, ...T(1), P]).state; // inside Airway in
   assert.equal(inList.mode.path.length, 2);
   const up = N.step(inList, sw("right"), NOW).state;
   assert.equal(up.mode.kind, "list"); assert.equal(up.mode.path.length, 1); assert.equal(up.mode.i, 2);
   assert.equal(N.step(up, sw("right"), NOW).state.mode.kind, "home");
-  const conf = run(s, [P]).state;
-  assert.equal(N.step(conf, sw("right"), NOW).state.mode.kind, "home");
-  assert.equal(N.step(N.step(run(s, [...goTo(GENERAL, "position"), P, ...T(1), H]).state, sw("right"), NOW).state, sw("right"), NOW).state.mode.i, GENERAL.home.length - 5);
-  for (const mode of [{ kind: "home", i: 7 }, { kind: "last", i: 0 }, { kind: "case", i: 1, confirm: 1 }, { kind: "result", result: "saved", line: "x", clock: "10:00", entrySeq: 1, until_ms: NOW + 9000 }]) {
+  const conf = run(s, [P, P]).state;
+  assert.equal(N.step(conf, sw("right"), NOW).state.mode.kind, "list"); // Confirm goes back to the list it came from
+  assert.equal(N.step(N.step(conf, sw("right"), NOW).state, sw("right"), NOW).state.mode.i, 0);
+  assert.equal(N.step(N.step(run(s, [...goTo(GENERAL, "position"), P, ...T(1), H]).state, sw("right"), NOW).state, sw("right"), NOW).state.mode.i, 4);
+  assert.equal(N.step({ ...s, mode: { kind: "home", i: 7 } }, sw("right"), NOW).state.mode.i, 8); // on Home it is the next section
+  for (const mode of [{ kind: "last", i: 0 }, { kind: "case", i: 1, confirm: 1 }, { kind: "result", result: "saved", line: "x", clock: "10:00", entrySeq: 1, until_ms: NOW + 9000 }]) {
     const r = N.step({ ...s, mode }, sw("right"), NOW);
     assert.deepEqual(r.state.mode, { kind: "home", i: 0 });
     assert.equal(r.effect, undefined);
   }
 });
 
-test("G3 swipe left on Home: Events, Blood loss, Urine, Fluids, Position, Problem, Blood, More, Last, Case, then tray 0; elsewhere nothing", () => {
+test("G3 swipe left on Home is the previous section (wraps); in a list it does nothing", () => {
   let st = fresh();
   const ids = [];
-  for (let k = 0; k < 11; k++) { st = N.step(st, sw("left"), NOW).state; ids.push(st.mode.i === 0 ? "start" : st.menu.home[st.mode.i].id ?? st.menu.home[st.mode.i].kind); }
-  assert.deepEqual(ids, ["events", "loss:estimated_blood_loss", "loss:urine_output", "fluids", "position", "problem", "blood", "more", "last", "case", "start"]);
-  const mid = N.step({ ...fresh(), mode: { kind: "home", i: 4 } }, sw("left"), NOW).state; // from a tray drug
-  assert.equal(mid.mode.i, GENERAL.home.length - 1);
+  for (let k = 0; k < 10; k++) { st = N.step(st, sw("left"), NOW).state; ids.push(SECTIONS[st.mode.i]); }
+  assert.deepEqual(ids, ["events", "bloodloss", "urine", "fluids", "position", "problem", "blood", "case", "drugs", "events"]);
   const inList = run(fresh(), [...goTo(GENERAL, "position"), P]).state;
   assert.deepEqual(N.step(inList, sw("left"), NOW).state.mode, inList.mode);
 });
@@ -349,10 +502,10 @@ test("G4 swipe up/down: a page of 5 on Home and lists, one step on Confirm and O
   assert.equal(N.step(s, sw("down"), NOW).state.mode.i, GENERAL.home.length - 5);
   const inList = run(s, [...goTo(GENERAL, "position"), P]).state; // Back + 7
   assert.equal(N.step(inList, sw("up"), NOW).state.mode.i, 6);
-  const conf = run(s, [...T(2), P]).state; // fentanyl at index 3
+  const conf = run(s, [P, ...T(2), P]).state; // fentanyl, option 3 of 6
   assert.equal(N.step(conf, sw("up"), NOW).state.mode.option, 4);
   assert.equal(N.step(conf, sw("down"), NOW).state.mode.option, 2);
-  const off = run(s, [...T(2), P, H]).state;
+  const off = run(s, [P, ...T(2), P, H]).state;
   assert.equal(off.mode.kind, "offset");
   assert.equal(N.step(off, sw("up"), NOW).state.mode.i, 1);
   assert.equal(N.step(off, sw("down"), NOW).state.mode.i, 3);
@@ -397,7 +550,7 @@ test("G0: a swipe never stores, undoes, cancels or switches a case (500 swipe-on
 });
 
 test("step buttons on a loss total: change the value only, clamp, nearest option, never store", () => {
-  const conf = run(fresh(), [...goTo(GENERAL, "loss:estimated_blood_loss"), P]).state; // last total 250
+  const conf = run(fresh(), [...goTo(GENERAL, "bloodloss"), P]).state; // last total 250
   assert.deepEqual(N.screen(conf).buttons.map((b) => b.label), ["−50", "+50", "+100", "+250", "Save", "Back"]);
   const plus = N.step(conf, btn("step:100"), NOW);
   assert.equal(plus.effect, undefined);
@@ -408,11 +561,11 @@ test("step buttons on a loss total: change the value only, clamp, nearest option
   assert.equal(N.screen(top).value, "Estimated blood loss, 3250 mL"); // clamped at the last option
   assert.equal(run(plus.state, [SAVE]).effects[0].store.body.entry.volume_ml, 350);
   // not on a drug dose
-  assert.deepEqual(N.screen(run(fresh(), [P]).state).buttons.map((b) => b.id), ["save", "back"]);
+  assert.deepEqual(N.screen(run(fresh(), [P, P]).state).buttons.map((b) => b.id), ["save", "back"]);
 });
 
 test("Case by touch: tap asks, the Switch button switches; a swipe never does", () => {
-  const open = run(fresh(), [...goTo(GENERAL, "case"), P]).state;
+  const open = run(fresh(), toCase()).state;
   const asked = N.step(open, tap(1), NOW).state;
   assert.equal(N.screen(asked).items[1].text, "Switch to OT other, knee case?");
   assert.equal(N.step(asked, sw("up"), NOW).effect, undefined);
@@ -422,7 +575,7 @@ test("Case by touch: tap asks, the Switch button switches; a swipe never does", 
 // ---- A5 ---------------------------------------------------------------------------------------------------------------------------
 
 const sealed = (state) => ({ ...state, mode: { kind: "home", i: 0 } });
-const stored = (menu = GENERAL) => run(fresh(menu), [...T(2), P, P]); // Fentanyl at its dose: Result at NOW
+const stored = (menu = GENERAL) => run(fresh(menu), [P, ...T(2), P, P]); // Fentanyl at its dose: Result at NOW
 
 test("A5.1 a new menu does not end the Result or the undo window; the cursor stays on the same item id", () => {
   const r = stored();
@@ -443,7 +596,7 @@ test("A5.1 a new menu does not end the Result or the undo window; the cursor sta
   const at = idxOf(GENERAL, "events");
   const onEvents = run(base, goTo(GENERAL, "events")).state;
   assert.equal(onEvents.mode.i, at);
-  const shifted = { ...fresher, home: [{ ...fresher.home[0], id: "drug:new", kind: "entry", label: "x", line: "x", body: { entry: {} } }, ...fresher.home] };
+  const shifted = { ...fresher, home: [{ ...fresher.home[0], id: "drug:new", label: "x" }, ...fresher.home] };
   const moved = N.step(onEvents, { type: "menu", menu: shifted }, NOW).state;
   assert.equal(moved.mode.i, at + 1);
   assert.equal(shifted.home[moved.mode.i].id, "events");
@@ -456,10 +609,11 @@ test("A5.1 a new menu does not end the Result or the undo window; the cursor sta
   const inFluids = run(base, [...goTo(GENERAL, "fluids"), P, T(2)]).state;
   const fl = GENERAL.home.find((n) => n.id === "fluids").children;
   const sameList = N.step(inFluids, { type: "menu", menu: fresher }, NOW).state;
+  assert.deepEqual(sameList.mode.path, ["fluids"]);
   assert.equal(sameList.mode.kind, "list");
   assert.equal(sameList.mode.i, inFluids.mode.i);
   assert.ok(fl.length >= 2);
-  const conf = run(base, [...goTo(GENERAL, "loss:estimated_blood_loss"), P, ...T(2)]).state; // 350
+  const conf = run(base, [...goTo(GENERAL, "bloodloss"), P, ...T(2)]).state; // 350
   const confAfter = N.step(conf, { type: "menu", menu: buildMenu("fixture", LABEL, { ...generalRecord(), entries: [loss(250), { ...loss(300), id: "l2", t: "2026-11-25T10:05:00Z" }] }) }, NOW).state;
   assert.equal(confAfter.mode.kind, "confirm");
   assert.equal(N.screen(confAfter).value, "Estimated blood loss, 350 mL");
@@ -504,23 +658,23 @@ const damaged = () => ({
 
 test("A5.3 a damaged store never makes a wrong entry: text, null, negative or infinite totals are ignored; tray items with no usable dose or unit are left out", () => {
   const menu = buildMenu("fixture", LABEL, damaged());
-  const bl = menu.home.find((n) => n.id === "loss:estimated_blood_loss");
+  const bl = findNode(menu, "loss:estimated_blood_loss");
   assert.equal(bl.options[0], 250); // the text "350", null and -50 are ignored: the last valid total stands
   assert.ok(bl.options.every((v) => Number.isFinite(v) && v >= 0 && v % 50 === 0));
-  const ur = menu.home.find((n) => n.id === "loss:urine_output");
+  const ur = findNode(menu, "loss:urine_output");
   assert.equal(ur.options[0], 0); // Infinity and "900" are ignored
-  const ids = menu.home.filter((n) => String(n.id).startsWith("drug:")).map((n) => n.id);
+  const ids = menu.home[0].children.map((n) => n.id);
   for (const gone of ["zzdrug1", "zzdrug2", "zzdrug3", "zzdrug4", "zzdrug5"]) assert.ok(!ids.includes(`drug:${gone}`), gone);
   assert.ok(ids.includes("drug:zzdrug6"));
   // every entry the menu can store has a finite dose above 0 where it has a dose
-  const walk = (nodes) => nodes.flatMap((n) => (n.kind === "list" ? walk(n.children) : [n]));
+  const walk = (nodes) => nodes.flatMap((n) => (n.kind === "list" || n.kind === "section" ? walk(n.children) : [n]));
   for (const n of walk(menu.home)) {
     if (n.kind === "adjust") { assert.ok(n.options.length > 0 && n.index >= 0, n.id); assert.ok(n.options.every((v) => Number.isFinite(v) && v >= 0), n.id); }
     const bodies = n.body ? ("entries" in n.body ? n.body.entries : [n.body.entry]) : [];
     for (const b of bodies) if (b.group === "drug" && b.mode !== "stop") assert.ok(Number.isFinite(b.dose) && b.dose > 0 && typeof b.unit === "string" && b.unit, JSON.stringify(b));
   }
   // storing the loss total: press, press stores 250 (not 2500 or a concatenation)
-  const r = run(fresh(menu), [...goTo(menu, "loss:estimated_blood_loss"), P, P]);
+  const r = run(fresh(menu), [...goTo(menu, "bloodloss"), P, P]);
   assert.equal(r.effects[0].store.body.entry.volume_ml, 250);
   // the page's own tray is unchanged by this: the damaged items are still read as before
   assert.ok(M.emptyRecord("x"));
@@ -532,7 +686,8 @@ test("A5.4 the Events row is built by eventsRow (bodies.ts): the menu has its me
   for (const record of records) {
     const row = B.eventsRow(record);
     const ev = buildMenu("f", "L", record).home.find((n) => n.id === "events");
-    assert.equal(ev.children.length, row.length);
+    assert.equal(ev.children.length, row.length + 1); // the events row, then More
+    assert.equal(ev.children.at(-1).id, "more");
     for (const item of row) {
       const node = ev.children.find((n) => n.id === `event:${item.id}`);
       assert.ok(node, item.id);
@@ -540,7 +695,7 @@ test("A5.4 the Events row is built by eventsRow (bodies.ts): the menu has its me
       if (item.body) assert.deepEqual(node.body, { entry: item.body });
       else assert.deepEqual(node.children.map((c) => [c.label, c.body.entry]), item.choices.map((c) => [c.label, c.body]));
     }
-    const order = ev.children.map((n) => n.id.slice(6));
+    const order = ev.children.slice(0, -1).map((n) => n.id.slice(6));
     assert.deepEqual(order, ["induction", "airway-in", "incision", "airway-out", "tourniquet"].filter((id) => order.includes(id)));
   }
 });
@@ -557,7 +712,7 @@ test("A5.5 an undo the server refuses (a signed record): the entry stands, red N
   assert.equal(sc.value, line);
   assert.equal(refused.done[0].undone, false);
   // the entry is back in Last
-  assert.equal(N.screen(run(refused, [P, ...goTo(GENERAL, "last"), P]).state).items[0].text.includes("Fentanyl 100 mcg"), true);
+  assert.equal(N.screen(run(refused, [P, ...toLast()]).state).items[0].text.includes("Fentanyl 100 mcg"), true);
   // a good undo changes nothing on screen
   assert.equal(N.step(undone.state, { type: "undo_ack", seq: 1, ok: true }, NOW + 1500).state.mode.kind, "home");
 });
@@ -594,7 +749,7 @@ test("A5.6 dose options: tray dose x [0.25 .. 2] on a step of 10^floor(log10(dos
   }
   for (const bad of [0, -1, NaN, Infinity, "5", null]) assert.deepEqual(doseOptions(bad), { options: [], index: -1 });
   // the real menu: the tray's neostigmine pair and phenylephrine
-  const neo = GENERAL.home.find((n) => n.id === "drug:neostigmine");
+  const neo = findNode(GENERAL, "drug:neostigmine");
   assert.deepEqual(neo.options, [0.75, 1.25, 2, 2.5, 3.75, 5]);
 });
 
@@ -604,7 +759,7 @@ test("A5.7 Last leaves out entries that were undone", () => {
   assert.equal(second.effects.length, 1);
   const two = second.state;
   const undone = N.step(two, H, NOW + 500).state; // undo the Induction while its Result is on screen
-  const last = run(undone, [...goTo(GENERAL, "last"), P]).state;
+  const last = run(undone, toLastFrom(undone)).state;
   const texts = N.screen(last).items.map((i) => i.text);
   assert.equal(texts.length, 1, texts.join("|"));
   assert.ok(texts[0].includes("Fentanyl"));
@@ -616,10 +771,10 @@ test("A6 Last shows only the case on screen; a signed record says so on Home; a 
   const r = stored();
   const other = buildMenu("other", "OT other, knee case", M.emptyRecord("other"));
   const sw2 = N.step({ ...N.step(r.state, P, NOW + 11000).state, mode: { kind: "loading", caseId: "other" } }, { type: "menu", menu: other }, NOW + 12000).state;
-  assert.equal(N.screen(run(sw2, [...goTo(other, "last"), P]).state).items[0].text, "None yet");
+  assert.equal(N.screen(run(sw2, toLast(other)).state).items[0].text, "None yet");
   // ... and the entry is back when the first case is shown again (an undo still reaches it by seq)
   const back = N.step({ ...sw2, mode: { kind: "loading", caseId: "fixture" } }, { type: "menu", menu: GENERAL }, NOW + 13000).state;
-  assert.ok(N.screen(run(back, [...goTo(GENERAL, "last"), P]).state).items[0].text.includes("Fentanyl"));
+  assert.ok(N.screen(run(back, toLast()).state).items[0].text.includes("Fentanyl"));
   // signed
   const signed = buildMenu("fixture", LABEL, { ...generalRecord(), signed: { name: "Dr X", at: "2026-11-25T11:00:00Z" } });
   assert.equal(signed.signed, true);
@@ -628,11 +783,11 @@ test("A6 Last shows only the case on screen; a signed record says so on Home; a 
   assert.equal(sc.title, "Record signed");
   assert.equal(N.screen(fresh(GENERAL)).title, "Menu");
   // totals
-  const odd = buildMenu("fixture", LABEL, { ...generalRecord(), entries: [loss(333)] }).home.find((n) => n.id === "loss:estimated_blood_loss");
+  const odd = findNode(buildMenu("fixture", LABEL, { ...generalRecord(), entries: [loss(333)] }), "loss:estimated_blood_loss");
   assert.deepEqual(odd.options.slice(0, 4), [333, 350, 400, 450]);
   assert.equal(odd.options.length, 61);
   assert.equal(odd.options[0], 333);
-  assert.equal(GENERAL.home.find((n) => n.id === "loss:estimated_blood_loss").options[1], 300);
+  assert.equal(findNode(GENERAL, "loss:estimated_blood_loss").options[1], 300);
 });
 
 // ---- A7 ---------------------------------------------------------------------------------------------------------------------------
@@ -645,14 +800,14 @@ test("B1 touchHold opens Offset on an entry or a Confirm exactly where hold does
   assert.equal(x.state.mode.kind, "result");
   assert.deepEqual(N.step(r.state, H, NOW + 2000).effect, { undo: 1 });
   // Last > cancel screen: touchHold neither cancels nor leaves
-  const lastScreen = run(sealed(r.state), [...goTo(GENERAL, "last"), P]).state;
+  const lastScreen = run(sealed(r.state), toLast()).state;
   assert.equal(N.step(lastScreen, TH, NOW).state.mode.kind, "last");
   const cancelScreen = N.step(lastScreen, P, NOW).state;
   assert.equal(cancelScreen.mode.kind, "cancel");
   assert.equal(N.step(cancelScreen, TH, NOW).effect, undefined);
   assert.equal(N.step(cancelScreen, TH, NOW).state.mode.kind, "cancel");
   // Case: touchHold neither switches nor leaves
-  const caseScreen = run(fresh(), [...goTo(GENERAL, "case"), P]).state;
+  const caseScreen = run(fresh(), toCase()).state;
   assert.equal(N.step(caseScreen, TH, NOW).state.mode.kind, "case");
   const asking = N.step(caseScreen, tap(1), NOW).state;
   assert.equal(N.step(asking, TH, NOW).effect, undefined);
@@ -663,7 +818,7 @@ test("B1 touchHold opens Offset on an entry or a Confirm exactly where hold does
   assert.equal(offA.mode.kind, "offset");
   assert.deepEqual(offA.mode, offB.mode);
   assert.equal(N.step(offA, TH, NOW).state.mode.kind, "offset");
-  const conf = run(fresh(), [...T(2), P]).state;
+  const conf = run(fresh(), [P, ...T(2), P]).state;
   assert.equal(N.step(conf, TH, NOW).state.mode.kind, "offset");
   assert.equal(N.step(conf, TH, NOW).effect, undefined);
   // on Home on a non-entry it does nothing
@@ -714,7 +869,7 @@ test("B2 a menu for another case is ignored unless that case's switch is in prog
   const stale = N.step(onB, { type: "menu", menu: A }, NOW + 1).state;
   assert.equal(stale.menu.caseId, "other");
   // a stale A menu while loading B does not end the switch, and the B menu does
-  const toB = run(fresh(A), [...goTo(A, "case"), P, ...T(1), P, P]);
+  const toB = run(fresh(A), [...toCase(A), ...T(1), P, P]);
   assert.deepEqual(toB.effects, [{ switch_case: "other" }]);
   assert.equal(toB.state.mode.kind, "loading");
   const staleA = N.step(toB.state, { type: "menu", menu: A }, NOW + 5);
@@ -724,7 +879,8 @@ test("B2 a menu for another case is ignored unless that case's switch is in prog
   assert.equal(done.mode.kind, "home");
   assert.equal(done.menu.caseId, "other");
   // and a store after the stale menu goes to B's record, never A's
-  const r2 = run(done, [P]);
+  const r2 = run(done, [P, P, P]);
+  assert.equal(r2.effects.length, 1);
   assert.ok(r2.effects.every((e) => !e.store || e.store.caseId === "other"));
 });
 
@@ -754,12 +910,12 @@ test("F1 an open Confirm keeps the node it was opened with; a vanished item says
 
 test("F2 'Cancel entry' is only the void of a stored entry; leaving a screen is Back", () => {
   const r = stored();
-  const lastScreen = run(sealed(r.state), [...goTo(GENERAL, "last"), P]).state;
+  const lastScreen = run(sealed(r.state), toLast()).state;
   const cancelScreen = N.step(lastScreen, P, NOW).state;
   assert.deepEqual(N.screen(cancelScreen).buttons.map((b) => b.label), ["Cancel entry", "Back"]);
   const labels = [];
   const walk = (state) => { for (const b of N.screen(state).buttons) labels.push([state.mode.kind, b.label]); };
-  walk(run(fresh(), [P]).state); walk(run(fresh(), [...goTo(GENERAL, "loss:estimated_blood_loss"), P]).state);
+  walk(run(fresh(), [P, P]).state); walk(run(fresh(), [...goTo(GENERAL, "bloodloss"), P]).state);
   assert.ok(!labels.some(([, l]) => l === "Cancel entry"));
   assert.ok(labels.some(([, l]) => l === "Back"));
   // the Back on the void screen leaves without voiding
@@ -770,11 +926,11 @@ test("F2 'Cancel entry' is only the void of a stored entry; leaving a screen is 
 test("write golden.json", () => {
   const word = (i) => (i.type === "turn" ? `turn${i.dir > 0 ? "+" : "-"}` : i.type);
   const sequences = GOLDEN.map((g) => ({ name: g.name, menu: g.menu, inputs: g.inputs.map(word), store: { body: g.body, t_offset_min: g.t_offset_min }, ...measure(g.inputs) }));
-  const undo = { name: "undo the entry just stored (hold on the Result within 10 s)", menu: "general", inputs: [...[...T(2), P, P].map(word), "hold"], undo: 1, moves: 1, detents: 0, note: "moves and detents count the hold alone; the first inputs store the entry" };
+  const undo = { name: "undo the entry just stored (hold on the Result within 10 s)", menu: "general", inputs: [...[P, ...T(2), P, P].map(word), "hold"], undo: 1, moves: 1, detents: 0, note: "moves and detents count the hold alone; the first inputs store the entry" };
   writeFileSync(new URL("./golden.json", import.meta.url), JSON.stringify({
-    v: 2,
+    v: 3,
     note: "Replay on initial(menus[menu], {tzMin:330}); play the inputs in order; the store effect must carry the body and t_offset_min. moves: a run of turns is one move, each press/hold/tap is one; detents: single turn steps.",
     menus: { general: GENERAL, regional: REGIONAL }, sequences: [...sequences, undo],
-    touch: { note: "Touch path: tap:N is a tap on the item whose screen().items[].index is N at that moment; swipe:left|right|up|down; button:save|undo|... is a tap on a screen().buttons id. moves: each tap, swipe or button is one move.", sequences: [...TOUCH.map((g) => ({ name: g.name, menu: g.menu, inputs: g.inputs.map(wordT), store: { body: g.body, t_offset_min: 0 }, moves: measureT(g.inputs), detents: 0 })), { name: "undo by touch: Undo, then Undo - sure? within 3 s", menu: "general", inputs: ["tap:2", "button:save", "button:undo", "button:undo"], undo: 1, moves: 2, note: "moves count the two Undo taps" }, { name: "touchHold on a Result: no undo, no effect, the Result stays", menu: "general", inputs: ["tap:2", "button:save", "touchHold"], store_then_no_effect: true, note: "touchHold only opens Offset on an entry or a Confirm; undo is two taps on the Undo button, or the knob's hold" }, { name: "touchHold on a Confirm opens Offset (like the knob hold)", menu: "general", inputs: ["tap:2", "touchHold"], mode_after: "offset" }] },
+    touch: { note: "Touch path: tap:N is a tap on the item whose screen().items[].index is N at that moment; swipe:left|right|up|down; button:save|undo|... is a tap on a screen().buttons id. moves: each tap, swipe or button is one move.", sequences: [...TOUCH.map((g) => ({ name: g.name, menu: g.menu, inputs: g.inputs.map(wordT), store: { body: g.body, t_offset_min: 0 }, moves: measureT(g.inputs), detents: 0 })), { name: "undo by touch: Undo, then Undo - sure? within 3 s", menu: "general", inputs: ["tap:0", "tap:3", "button:save", "button:undo", "button:undo"], undo: 1, moves: 2, note: "moves count the two Undo taps" }, { name: "touchHold on a Result: no undo, no effect, the Result stays", menu: "general", inputs: ["tap:0", "tap:3", "button:save", "touchHold"], store_then_no_effect: true, note: "touchHold only opens Offset on an entry or a Confirm; undo is two taps on the Undo button, or the knob's hold" }, { name: "touchHold on a Confirm opens Offset (like the knob hold)", menu: "general", inputs: ["tap:0", "tap:3", "touchHold"], mode_after: "offset" }] },
   }, null, 1));
 });
