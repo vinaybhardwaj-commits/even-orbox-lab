@@ -315,6 +315,7 @@ export function EntryList({ ctx, list, onCancel, limit }: { ctx: RecCtx; list: R
         <li key={entry.id} data-rec-entry={entry.id} className="flex items-center gap-2 py-0.5">
           <span className="w-12 shrink-0 font-mono text-zinc-500">{ctx.clock(Date.parse(entry.t) - Date.parse(ctx.t0))}</span>
           <span className="min-w-0 flex-1 break-words font-medium text-zinc-900">{entryLine(entry, ctx.t0)}</span>
+          {entry.from?.startsWith("knob:") && <span data-rec-source="knob" title="Stored from the knob" className="shrink-0 rounded-sm border border-zinc-400 px-1 font-mono text-[9px] font-bold uppercase leading-4 tracking-[0.08em] text-zinc-600">knob</span>}
           <span className="hidden shrink-0 text-[10px] text-zinc-500 sm:inline">{entry.by}</span>
           <Btn touch={ctx.touch} tone="warn" id="cancel" onClick={() => onCancel(entry.id)}>{limit ? "Undo" : "Cancel"}</Btn>
         </li>

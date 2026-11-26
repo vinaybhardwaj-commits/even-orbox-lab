@@ -4,6 +4,7 @@ import { useRef, useState } from "react";
 import { activeEntries, CARDS, type CardKey } from "@/lib/anaes-record/model";
 import { Btn, localClock, type RecCtx } from "./ui";
 import { DuringTab, EntryList, newestFirst } from "./during-tab";
+import { KnobControl } from "./knob-control";
 import { SetupTab } from "./setup-tab";
 import { CloseoutTab, closeoutProgress } from "./closeout-tab";
 
@@ -95,6 +96,7 @@ export function RecordDock({ ctx, heightPx, pct, onPct, surface }: { ctx: RecCtx
       </div>
       <div className="flex shrink-0 flex-wrap items-center gap-3 border-b border-zinc-200 bg-white px-2 py-1">
         <TabBar tabs={tabs} tab={tab} setTab={setTab} touch={false} />
+        <KnobControl caseId={ctx.caseId} signedAt={ctx.record.signed?.at ?? null} touch={false} />
         {sign && <p data-rec-sign className={`text-[12px] font-semibold ${ctx.record.signed ? "text-emerald-800" : "text-zinc-700"}`}>{sign}</p>}
       </div>
       <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)_minmax(260px,24rem)] gap-3 overflow-hidden px-2 pb-1 pt-1.5">
@@ -115,6 +117,7 @@ export function RecordPhonePanel({ ctx }: { ctx: RecCtx }) {
   return (
     <div className="flex min-w-0 flex-col gap-2" data-rec-phone-panel>
       <TabBar tabs={tabs} tab={tab} setTab={setTab} touch />
+      <KnobControl caseId={ctx.caseId} signedAt={ctx.record.signed?.at ?? null} touch />
       {sign && <p data-rec-sign className={`text-[13px] font-semibold ${ctx.record.signed ? "text-emerald-800" : "text-zinc-700"}`}>{sign}</p>}
       <div className="min-w-0" data-rec-content>{content}</div>
       <div data-rec-last>
