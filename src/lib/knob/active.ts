@@ -1,4 +1,4 @@
-import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { appendFile, mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 
@@ -9,33 +9,41 @@ const memory = new Map<string, string>();
 let queue: Promise<unknown> = Promise.resolve();
 const dir = () => process.env.ORBOX_NOTE_STORE_DIR?.trim() || null;
 const file = (root: string) => join(root, "knob-active-cases.json");
+/** The OTs that may have an active case (demo level): ORBOX_KNOB_OTS, comma separated; OT1, OT2, OT3 by default. */
+export const allowedOts = (): string[] => (process.env.ORBOX_KNOB_OTS?.trim() || "OT1,OT2,OT3").split(",").map((x) => x.trim()).filter(Boolean);
 export const otShaped = (ot: unknown): ot is string => typeof ot === "string" && /^[A-Za-z0-9][A-Za-z0-9_-]{0,15}$/.test(ot);
 
 async function load(): Promise<Record<string, string>> {
   const root = dir();
-  if (!root) return Object.fromEntries(memory);
+  if (!root) return Object.assign(Object.create(null) as Record<string, string>, Object.fromEntries(memory));
   try {
     const parsed = JSON.parse(await readFile(file(root), "utf8")) as Record<string, unknown>;
-    return Object.fromEntries(Object.entries(parsed).filter(([k, v]) => otShaped(k) && typeof v === "string")) as Record<string, string>;
+    return Object.assign(Object.create(null) as Record<string, string>, Object.fromEntries(Object.entries(parsed).filter(([k, v]) => otShaped(k) && typeof v === "string")));
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return {};
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return Object.create(null) as Record<string, string>;
     throw new Error("The active cases could not be read.");
   }
 }
 
 export async function activeOf(ot: string): Promise<string | null> { return (await load())[ot] ?? null; }
 
-/** Set (caseId) or clear (null) the active case of an OT. */
+/** Set (caseId) or clear (null) the active case of an OT. One case is active in one OT only: it is cleared from any other OT. One audit line per change (OT, old case, new case, time; ids only). */
 export function setActive(ot: string, caseId: string | null): Promise<void> {
   const run = queue.then(async () => {
     const all = await load();
+    const old = all[ot] ?? null;
+    const changes: { ot: string; old: string | null; new: string | null }[] = [];
+    if (caseId !== null) for (const [other, held] of Object.entries(all)) if (other !== ot && held === caseId) { delete all[other]; changes.push({ ot: other, old: held, new: null }); }
     if (caseId === null) delete all[ot]; else all[ot] = caseId;
+    if (old !== caseId) changes.push({ ot, old, new: caseId });
+    const audit = changes.map((c) => JSON.stringify({ ev: "active-set", ...c, at: new Date().toISOString() })).join("\n");
     const root = dir();
-    if (!root) { memory.clear(); for (const [k, v] of Object.entries(all)) memory.set(k, v); return; }
+    if (!root) { memory.clear(); for (const [k, v] of Object.entries(all)) memory.set(k, v); if (audit) for (const line of audit.split("\n")) console.log(line); return; }
     await mkdir(root, { recursive: true });
     const tmp = `${file(root)}.${process.pid}.${randomUUID().slice(0, 8)}.tmp`;
     await writeFile(tmp, JSON.stringify(all, null, 1), "utf8");
     await rename(tmp, file(root));
+    if (audit) { for (const line of audit.split("\n")) console.log(line); await appendFile(join(root, "knob-active-audit.jsonl"), `${audit}\n`, "utf8"); }
   });
   queue = run.catch(() => undefined);
   return run;

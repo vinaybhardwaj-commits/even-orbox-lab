@@ -42,8 +42,8 @@ export function createAppClient(baseUrl: string, timeoutMs = 10000) {
       if (!json?.record || !Array.isArray(json.record.entries)) throw new AppError("The record could not be read just now. Try again.", 502, true);
       return json.record;
     },
-    async add(caseId: string, by: string, shape: { entry: unknown } | { entries: unknown[] }): Promise<{ ids: string[]; entries: AppEntry[] }> {
-      const json = (await call("POST", "/api/anaes-record", { caseId, action: "add", by, ...shape })) as { ids?: unknown; record?: AppRecord } | null;
+    async add(caseId: string, by: string, shape: { entry: unknown } | { entries: unknown[] }, ot?: string | null): Promise<{ ids: string[]; entries: AppEntry[] }> {
+      const json = (await call("POST", "/api/anaes-record", { caseId, action: "add", by, ...(ot ? { ot } : {}), ...shape })) as { ids?: unknown; record?: AppRecord } | null;
       const ids = Array.isArray(json?.ids) ? (json.ids as unknown[]).filter((id): id is string => typeof id === "string") : [];
       const entries = (json?.record?.entries ?? []).filter((item) => ids.includes(item.id));
       return { ids, entries };

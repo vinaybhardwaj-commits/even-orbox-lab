@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { RecordError } from "@/lib/anaes-record/model";
 import { knownCaseId, readRecord, readUsual, writeRecord, writeUsual } from "@/lib/anaes-record/store";
 import type { Action } from "@/lib/anaes-record/apply";
+import { activeOf, otShaped } from "@/lib/knob/active";
 
 export const dynamic = "force-dynamic";
 
@@ -63,6 +64,13 @@ export async function POST(request: Request) {
   if (typeof body.caseId !== "string" || !body.caseId || typeof body.action !== "string") return reply("Give the case and what to do.", 400);
   try {
     if (!(await knownCaseId(body.caseId))) return reply("That case is not known.", 404);
+    // An entry from a knob (its `from` starts with "knob:") goes only to the case that is active for the knob's OT, which the gateway (or the sim) passes as `ot`.
+    if (body.action === "add") {
+      const items = Array.isArray(body.entries) ? body.entries : [body.entry];
+      if (items.some((item) => typeof (item as { from?: unknown } | null)?.from === "string" && ((item as { from: string }).from).startsWith("knob:"))) {
+        if (!otShaped(body.ot) || (await activeOf(body.ot)) !== body.caseId) return reply("case_closed", 409);
+      }
+    }
     const done = await writeRecord(body.caseId, body as unknown as Action);
     return NextResponse.json(done, { headers: { "cache-control": "no-store" } });
   } catch (error) { return fail(error); }
