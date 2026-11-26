@@ -5,6 +5,7 @@ import { HOLD_MS, initial, screen, step, type Effect, type Input, type State } f
 import { buildMenu } from "@/lib/knob/menu";
 import { emptyRecord } from "@/lib/anaes-record/model";
 import { directTransport, type KnobTransport } from "@/lib/knob/transport";
+import { cursorOf } from "./cursor";
 import { AlertTriangle, Bed, ClipboardList, Droplet, FlaskConical, Flag, GlassWater, Pill, Waves, type LucideIcon } from "lucide-react";
 
 const SEQ_KEY = "knob-sim-seq";
@@ -115,6 +116,33 @@ export default function KnobSim({ caseId, ot, transport, now, refreshMs }: { cas
     const id = ot ? window.setInterval(() => { follow().catch(() => undefined); }, 5000) : 0;
     return () => { alive = false; if (id) window.clearInterval(id); };
   }, [tp, caseId, ot, clock]);
+
+  // The mirror (A4): one cursor message per change of the knob's place, at most one per 100 ms (the newest only, never queued), as the gateway will post it (K1, K2).
+  const cursorPost = useRef<{ key: string; last: number; timer: number; seq: number; device: string | null }>({ key: "", last: 0, timer: 0, seq: 0, device: null });
+  useEffect(() => {
+    if (!direct || !state || !ot) return;
+    const body = cursorOf(state);
+    const caseId = state.noCase ? null : state.menu.caseId;
+    const key = JSON.stringify([caseId, body]);
+    const held = cursorPost.current;
+    if (key === held.key) return;
+    held.key = key;
+    const send = async () => {
+      held.timer = 0;
+      held.last = Date.now();
+      try {
+        // The device bound to this OT (the app setting), read once.
+        if (!held.device) { const a = await fetch(`/api/anaes-record/active?ot=${encodeURIComponent(ot)}`, { cache: "no-store" }); const data = (await a.json()) as { knob?: string | null }; held.device = data.knob ?? null; }
+        if (!held.device) return;
+        held.seq = Math.max(held.seq + 1, Date.now());
+        const [newestCase, newestBody] = JSON.parse(held.key) as [string | null, object];
+        await fetch("/api/anaes-record/knob-cursor", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ ot, device: held.device, caseId: newestCase, cursor: { seq: held.seq, ...newestBody }, at: new Date().toISOString() }) });
+      } catch { /* a lost message changes nothing: the next change sends the newest */ }
+    };
+    if (held.timer) return; // a send is already waiting: it takes the newest key
+    const wait = 100 - (Date.now() - held.last);
+    if (wait <= 0) void send(); else held.timer = window.setTimeout(() => void send(), wait);
+  }, [state, direct, ot]);
 
   // Tick: the result screen times out.
   useEffect(() => { const id = window.setInterval(() => dispatchRef.current({ type: "tick" }), 250); return () => window.clearInterval(id); }, []);

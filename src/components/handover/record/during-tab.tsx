@@ -6,6 +6,7 @@ import { activeEntries, isoAt, type RecEntry } from "@/lib/anaes-record/model";
 import { DRUG_UNITS, DRUGS, FLUID_PRESETS, FLUID_QUICK, GASES, genericOf, drugSearch, INFUSION_RATES, INFUSIONS, runningOf, MORE_LINES, MORE_SURGICAL, nameCap, nameWords, OFFSETS_MIN, POSITIONS, PROBLEMS, trayLine, unitLabel, drugClass, type Drug, type Infusion, type TrayItem } from "@/lib/anaes-record/vocab";
 import { BROMAGE_WORDS, DERMATOMES, HEIGHT_METHODS, LIMBS, RASS_SCALE, RASS_WORDS, rassText } from "@/lib/anaes-record/technique";
 import { airwayChoices, airwayStanding, bloodBody, bromageBody, checkBody, drugEntry, entryLine, eventBody, eventsRow, fluidBody, heightBody, lineBody, lossBody, noteBody, problemBody, sedationBody, trayBodies, trayOf } from "@/lib/anaes-record/bodies";
+import { rowOfTarget, sectionTarget, type RowName, type Target } from "@/lib/knob/mirror-map";
 import { Btn, Field, fieldStyle, inputClass, selectStyle, Row, Say, type RecCtx } from "./ui";
 
 // The tray, the airway helpers and the entry bodies live in lib/anaes-record/bodies.ts (the knob builds the same bodies); re-exported here for the other tabs.
@@ -33,7 +34,10 @@ type Form =
 
 const numberOf = (text: string) => { const n = Number(text.replace(",", ".")); return text.trim() !== "" && Number.isFinite(n) ? n : null; };
 
-export function DuringTab({ ctx, offset, setOffset }: { ctx: RecCtx; offset: number; setOffset: (n: number) => void }) {
+/** The mirror of the knob: the ghost line under the row the knob is on. Display only. */
+export type Ghost = { text: string; target: Target; section: string | null };
+
+export function DuringTab({ ctx, offset, setOffset, ghost = null }: { ctx: RecCtx; offset: number; setOffset: (n: number) => void; ghost?: Ghost | null }) {
   const { record, api, touch } = ctx;
   const [form, setForm] = useState<Form>(null);
   const [saved, setSaved] = useState<{ ids: string[]; line: string; clock: string } | null>(null);
@@ -251,6 +255,13 @@ export function DuringTab({ ctx, offset, setOffset }: { ctx: RecCtx; offset: num
     );
   };
 
+  // The ghost line goes under the row of the chip the knob is on; an item with no chip goes under its section's first row.
+  const ghostRow: RowName | null = ghost
+    ? rowOfTarget(ghost.target, { tray: tray.items.map((item) => item.name), infusions: infusionItems.map((item) => item.name), gases: GASES.map((gas) => gas.name) })
+      ?? (ghost.section ? rowOfTarget(sectionTarget(ghost.section), { tray: [], infusions: [], gases: [] }) : null) ?? "Events"
+    : null;
+  const ghostUnder = (row: RowName) => (ghost && ghostRow === row ? <p data-rec-ghost>{ghost.text}</p> : null);
+
   return (
     <div data-rec-during className="flex min-w-0 flex-col gap-1.5">
       <Row label="Time">
@@ -269,14 +280,19 @@ export function DuringTab({ ctx, offset, setOffset }: { ctx: RecCtx; offset: num
         <Btn touch={touch} id="ev-problem" onClick={() => openForm({ kind: "problem", pick: "", text: "" })}>Problem</Btn>
         <Btn touch={touch} id="ev-more" onClick={() => openForm({ kind: "more", site: "" })}>More</Btn>
       </Row>
+      {ghostUnder("Events")}
       <Row label="Position">{POSITIONS.map((entry) => <Btn key={entry} touch={touch} id={`pos-${entry}`} onClick={() => void event(entry, "position")}>{nameWords(entry)}</Btn>)}</Row>
+      {ghostUnder("Position")}
       <Row label="Drugs">
         {tray.items.map((item, i) => chip(item, i))}
         <Btn touch={touch} id="drug-add" onClick={() => openForm({ kind: "drug", name: "", dose: "", unit: "mg" })}>+ Drug</Btn>
         {!tray.confirmed && <span data-rec-tray-note className="text-[11px] font-semibold text-amber-800">Presets. Check each dose.</span>}
       </Row>
+      {ghostUnder("Drugs")}
       {infusionItems.length > 0 && <Row label="Infusions">{infusionItems.map((item, i) => chip(item, i, "inf"))}</Row>}
+      {ghostUnder("Infusions")}
       <Row label="Gases">{GASES.map(gasChip)}</Row>
+      {ghostUnder("Gases")}
       <Row label="In and out">
         <Btn touch={touch} id="io-fluid" onClick={() => openForm({ kind: "fluid", entry: "crystalloid", name: "ringer_lactate", volume: "500", status: "completed" })}>Fluid</Btn>
         {FLUID_QUICK.map((q, i) => <Btn key={i} touch={touch} onClick={() => void save(fluidBody(q))}>{nameCap(q.name)} {q.volume_ml} mL {q.status}</Btn>)}
@@ -285,6 +301,7 @@ export function DuringTab({ ctx, offset, setOffset }: { ctx: RecCtx; offset: num
         <Btn touch={touch} id="io-loss" onClick={() => openForm({ kind: "loss", entry: "estimated_blood_loss", volume: "" })}>Blood loss</Btn>
         <Btn touch={touch} id="io-note" onClick={() => openForm({ kind: "note", text: "" })}>Note</Btn>
       </Row>
+      {ghostUnder("In and out")}
       {suggestions.length > 0 && (
         <div data-rec-heard className="flex flex-col gap-0.5 rounded-sm border border-emerald-300 bg-emerald-50 px-1.5 py-1">
           <span className="font-mono text-[9px] font-bold uppercase tracking-[0.12em] text-emerald-800">Heard in the room (a suggestion, nothing is saved until you save it)</span>

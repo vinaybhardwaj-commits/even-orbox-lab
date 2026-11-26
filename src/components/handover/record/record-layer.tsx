@@ -1,10 +1,12 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { activeEntries, CARDS, type CardKey } from "@/lib/anaes-record/model";
 import { Btn, localClock, type RecCtx } from "./ui";
-import { DuringTab, EntryList, newestFirst } from "./during-tab";
+import { DuringTab, EntryList, newestFirst, type Ghost } from "./during-tab";
 import { KnobControl } from "./knob-control";
+import { useKnobMirror } from "./use-mirror";
+import { MIRROR_CSS, useMirrorMarks } from "./mirror-marks";
 import { SetupTab } from "./setup-tab";
 import { CloseoutTab, closeoutProgress } from "./closeout-tab";
 
@@ -20,8 +22,32 @@ export function signLine(ctx: Pick<RecCtx, "record" | "clock" | "t0">): string |
   return activeEntries(record).length > 0 || Object.keys(record.setup).length > 0 ? "Anaesthesia record, not signed" : null;
 }
 
-export function useRecordTabs(ctx: RecCtx) {
+/** The mirror of the knob in a dock or a phone panel: which OT's knob this case holds, the view of where the knob is, the "Follow knob" switch. Display only. */
+export function useKnobMirrorPanel(caseId: string, setTab: (key: TabKey) => void, rootRef: React.RefObject<HTMLElement | null>) {
+  const [heldOt, setHeldOt] = useState<string | null>(null);
+  const [follow, setFollow] = useState(true);
+  const followRef = useRef(true);
+  useEffect(() => { followRef.current = follow; }, [follow]);
+  // Follow knob: the During tab opens when the knob moves; with Follow off nothing in the dock moves.
+  const onShow = useCallback(() => { if (followRef.current) setTab("during"); }, [setTab]);
+  const view = useKnobMirror(caseId, heldOt, onShow);
+  useMirrorMarks(rootRef, view, follow);
+  const ghost: Ghost | null = view?.ghost ? { text: view.ghost, target: view.target, section: view.section } : null;
+  const toggle = heldOt ? (
+    <>
+    <style>{MIRROR_CSS}</style>
+    <label data-rec-follow-label className="inline-flex cursor-pointer items-center gap-1 text-[12px] font-semibold text-zinc-800">
+      <input type="checkbox" role="switch" data-rec-follow aria-checked={follow} checked={follow} onChange={(event) => setFollow(event.target.checked)} className="size-4 accent-blue-600" />
+      Follow knob
+    </label>
+    </>
+  ) : null;
+  return { onHeld: setHeldOt, ghost, toggle };
+}
+
+export function useRecordTabs(ctx: RecCtx, rootRef: React.RefObject<HTMLElement | null>) {
   const [tab, setTab] = useState<TabKey>("during");
+  const { onHeld, ghost, toggle } = useKnobMirrorPanel(ctx.caseId, setTab, rootRef);
   const [offset, setOffset] = useState(0);
   const [drafts, setDrafts] = useState<Partial<Record<CardKey, Record<string, unknown>>>>({});
   const cards = ctx.tech.localOnly ? CARDS.filter((card) => card !== "airway") : CARDS;
@@ -33,8 +59,8 @@ export function useRecordTabs(ctx: RecCtx) {
     { key: "during", label: "During", progress: during ? `${during} ${during === 1 ? "entry" : "entries"}` : "none yet" },
     { key: "closeout", label: "Close-out", progress: `${close.done} of ${close.total}` },
   ];
-  const content = tab === "setup" ? <SetupTab ctx={ctx} drafts={drafts} setDrafts={setDrafts} /> : tab === "during" ? <DuringTab ctx={ctx} offset={offset} setOffset={setOffset} /> : <CloseoutTab ctx={ctx} />;
-  return { tab, setTab, tabs, content };
+  const content = tab === "setup" ? <SetupTab ctx={ctx} drafts={drafts} setDrafts={setDrafts} /> : tab === "during" ? <DuringTab ctx={ctx} offset={offset} setOffset={setOffset} ghost={ghost} /> : <CloseoutTab ctx={ctx} />;
+  return { tab, setTab, tabs, content, onHeld, follow: toggle };
 }
 
 function TabBar({ tabs, tab, setTab, touch }: { tabs: ReturnType<typeof useRecordTabs>["tabs"]; tab: TabKey; setTab: (key: TabKey) => void; touch: boolean }) {
@@ -60,7 +86,8 @@ export const clampPct = (value: number) => Math.min(DOCK_MAX, Math.max(DOCK_MIN,
  * The tab row stays at the top of the dock; only the body scrolls.
  */
 export function RecordDock({ ctx, heightPx, pct, onPct, surface }: { ctx: RecCtx; heightPx: number; pct: number; onPct: (value: number) => void; surface: { current: HTMLElement | null } }) {
-  const { tab, setTab, tabs, content } = useRecordTabs(ctx);
+  const root = useRef<HTMLElement | null>(null);
+  const { tab, setTab, tabs, content, onHeld, follow } = useRecordTabs(ctx, root);
   const sign = signLine(ctx);
   const list = newestFirst(activeEntries(ctx.record));
   const dragging = useRef(false);
@@ -71,7 +98,7 @@ export function RecordDock({ ctx, heightPx, pct, onPct, surface }: { ctx: RecCtx
     if (rect && rect.height > 0) onPct(clampPct(((rect.bottom - clientY) / rect.height) * 100));
   };
   return (
-    <aside data-rec-dock aria-label="Anaesthesia record entry" style={{ height: heightPx }} className="absolute inset-x-0 bottom-0 z-40 flex min-h-0 flex-col border-t-2 border-zinc-900 bg-white text-zinc-900 shadow-[0_-4px_12px_rgba(0,0,0,0.18)]">
+    <aside ref={root} data-rec-dock aria-label="Anaesthesia record entry" style={{ height: heightPx }} className="absolute inset-x-0 bottom-0 z-40 flex min-h-0 flex-col border-t-2 border-zinc-900 bg-white text-zinc-900 shadow-[0_-4px_12px_rgba(0,0,0,0.18)]">
       <div
         role="separator" aria-orientation="horizontal" aria-label="Divider between the page and the record: drag, or use the arrow keys" aria-valuemin={DOCK_MIN} aria-valuemax={DOCK_MAX} aria-valuenow={Math.round(pct)}
         tabIndex={0} data-rec-grip title="Drag to move. Double click to reset."
@@ -96,7 +123,8 @@ export function RecordDock({ ctx, heightPx, pct, onPct, surface }: { ctx: RecCtx
       </div>
       <div className="flex shrink-0 flex-wrap items-center gap-3 border-b border-zinc-200 bg-white px-2 py-1">
         <TabBar tabs={tabs} tab={tab} setTab={setTab} touch={false} />
-        <KnobControl caseId={ctx.caseId} signedAt={ctx.record.signed?.at ?? null} touch={false} />
+        <KnobControl caseId={ctx.caseId} signedAt={ctx.record.signed?.at ?? null} touch={false} onHeld={onHeld} />
+        {follow}
         {sign && <p data-rec-sign className={`text-[12px] font-semibold ${ctx.record.signed ? "text-emerald-800" : "text-zinc-700"}`}>{sign}</p>}
       </div>
       <div className="grid min-h-0 flex-1 grid-cols-[minmax(0,1fr)_minmax(260px,24rem)] gap-3 overflow-hidden px-2 pb-1 pt-1.5">
@@ -112,12 +140,14 @@ export function RecordDock({ ctx, heightPx, pct, onPct, surface }: { ctx: RecCtx
 
 /** The panel of the phone screen: the tabs at full width, then the tab. */
 export function RecordPhonePanel({ ctx }: { ctx: RecCtx }) {
-  const { tab, setTab, tabs, content } = useRecordTabs(ctx);
+  const root = useRef<HTMLDivElement | null>(null);
+  const { tab, setTab, tabs, content, onHeld, follow } = useRecordTabs(ctx, root);
   const sign = signLine(ctx);
   return (
-    <div className="flex min-w-0 flex-col gap-2" data-rec-phone-panel>
+    <div ref={root} className="flex min-w-0 flex-col gap-2" data-rec-phone-panel>
       <TabBar tabs={tabs} tab={tab} setTab={setTab} touch />
-      <KnobControl caseId={ctx.caseId} signedAt={ctx.record.signed?.at ?? null} touch />
+      <KnobControl caseId={ctx.caseId} signedAt={ctx.record.signed?.at ?? null} touch onHeld={onHeld} />
+      {follow}
       {sign && <p data-rec-sign className={`text-[13px] font-semibold ${ctx.record.signed ? "text-emerald-800" : "text-zinc-700"}`}>{sign}</p>}
       <div className="min-w-0" data-rec-content>{content}</div>
       <div data-rec-last>

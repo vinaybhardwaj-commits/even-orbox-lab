@@ -22,7 +22,7 @@ export function statusWords(status: Status): string {
   return `Last knob entry ${clockOf(status.lastEntryAt)}`;
 }
 
-export function KnobControl({ caseId, signedAt, touch }: { caseId: string; signedAt: string | null; touch: boolean }) {
+export function KnobControl({ caseId, signedAt, touch, onHeld }: { caseId: string; signedAt: string | null; touch: boolean; /** Tells the dock which OT's knob this case holds (null: none), for the mirror. */ onHeld?: (ot: string | null) => void }) {
   // A case whose OT is known from its id offers only that OT's knob; any other case offers the knob of every OT that has one.
   const own = otOfCase(caseId);
   const [items, setItems] = useState<Active[] | null>(null);
@@ -83,6 +83,8 @@ export function KnobControl({ caseId, signedAt, touch }: { caseId: string; signe
     wasSigned.current = signedAt;
     if (before === null && signedAt && heldOt) void set(heldOt, null);
   }, [signedAt, heldOt, set]);
+
+  useEffect(() => { onHeld?.(heldOt); }, [heldOt, onHeld]);
 
   if (!items) return null;
   const size = touch ? "text-[13px]" : "text-[12px]";
