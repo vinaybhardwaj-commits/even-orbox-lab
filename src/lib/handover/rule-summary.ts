@@ -64,12 +64,12 @@ export function ruleSummary(facts: HandoverFacts, clock: (t: number) => string, 
   // A technique clause takes the place of the ventilator sentence when no ventilator ran; when one did, it joins the ventilator sentence.
   const lead = context.technique && context.techniqueAdds ? [context.technique] : [];
   if (context.technique && !context.techniqueAdds) out.push(fit([context.technique]));
-  else if (z3?.off) out.push(fit([...lead, `Off the ventilator since ${z3.off.sinceClock}`]));
+  else if (z3?.off) out.push(fit([...lead, `${lead.length ? "off" : "Off"} the ventilator since ${z3.off.sinceClock}`]));
   else if (z3?.tiles.length) {
     const mode = tile("Mode");
     const fio2 = tile("FiO₂");
     const etco2 = tile("EtCO₂");
-    out.push(fit([...lead, `On the ventilator${mode ? `, ${mode}` : ""}`, fio2 ? `FiO₂ ${fio2.replace(/\s*%$/, "")} %` : "", etco2 ? `EtCO₂ ${etco2.replace(/\s*mmHg$/, "")}` : ""].filter(Boolean)));
+    out.push(fit([...lead, `${lead.length ? "on" : "On"} the ventilator${mode ? `, ${mode}` : ""}`, fio2 ? `FiO₂ ${fio2.replace(/\s*%$/, "")} %` : "", etco2 ? `EtCO₂ ${etco2.replace(/\s*mmHg$/, "")}` : ""].filter(Boolean)));
   } else if (context.technique) out.push(fit([context.technique]));
   else if (z2.airway) out.push(fit([`Airway before surgery ${plain(z2.airway)}`]));
 
