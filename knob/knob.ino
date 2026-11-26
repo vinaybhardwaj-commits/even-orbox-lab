@@ -377,7 +377,8 @@ static void uiRenderHome(const nav::Screen &s) {
     lv_obj_align(uiBigIcon, LV_ALIGN_TOP_MID, 0, c - (int)(62 * k));
     lv_label_set_text(uiHomeName, asciiFy(sel->label).c_str());
     lv_obj_align(uiHomeName, LV_ALIGN_TOP_MID, 0, c + (int)(18 * k));
-    String sub = s.hasValue ? s.value : (s.hint == "entries are refused" ? String("record signed: entries refused") : String(""));
+    String sub = s.noCase ? String("No active case") : s.hasValue ? s.value : (s.hint == "entries are refused" ? String("record signed: entries refused") : String(""));
+    lv_obj_set_style_text_color(uiHomeSub, lv_color_hex(s.noCase ? 0xFFB300 : 0x9AA0A6), 0);
     if (sub.length()) { lv_obj_remove_flag(uiHomeSub, LV_OBJ_FLAG_HIDDEN); lv_label_set_text(uiHomeSub, asciiFy(sub).c_str()); lv_obj_align(uiHomeSub, LV_ALIGN_TOP_MID, 0, c + (int)(82 * k)); }
     else lv_obj_add_flag(uiHomeSub, LV_OBJ_FLAG_HIDDEN);
   }
@@ -389,8 +390,8 @@ static void uiRender(const nav::Screen &s) {
   if (!s.sections.empty()) { uiRenderHome(s); return; }
   for (int k = 0; k < MAXSEC; k++) lv_obj_add_flag(uiSec[k], LV_OBJ_FLAG_HIDDEN);
   lv_obj_add_flag(uiBigIcon, LV_OBJ_FLAG_HIDDEN); lv_obj_add_flag(uiHomeName, LV_OBJ_FLAG_HIDDEN); lv_obj_add_flag(uiHomeSub, LV_OBJ_FLAG_HIDDEN); lv_obj_add_flag(uiStatus, LV_OBJ_FLAG_HIDDEN);
-  lv_obj_remove_flag(uiHeader, LV_OBJ_FLAG_HIDDEN); lv_obj_remove_flag(uiTitle, LV_OBJ_FLAG_HIDDEN); lv_obj_remove_flag(uiHint, LV_OBJ_FLAG_HIDDEN);
-  lv_label_set_text(uiHeader, asciiFy(s.header).c_str());
+  lv_obj_add_flag(uiHeader, LV_OBJ_FLAG_HIDDEN); lv_obj_remove_flag(uiTitle, LV_OBJ_FLAG_HIDDEN); lv_obj_remove_flag(uiHint, LV_OBJ_FLAG_HIDDEN);
+  lv_label_set_text(uiHeader, "");  // the case name is never drawn in a header: only the Case section shows it
   { String ic = iconUtf8(s.icon);  // lists: the section icon and name, small, at the top
     lv_obj_set_style_text_font(uiTitle, ic.length() ? &ui_icons28 : fSmall, 0);
     String tt = ic.length() ? ic + " " + asciiFy(s.title) : asciiFy(s.title); lv_label_set_text(uiTitle, tt.c_str()); }
@@ -462,8 +463,6 @@ static void feed(const nav::Input &in) {
     else { nav::Input a; a.type = nav::Input::ACK; a.seq = e.seq; a.ok = false; a.error = "Could not store on the knob."; nav::step(ns, a, nowMs()); ledFlash(3); }
   } else if (e.kind == nav::Effect::UNDO) {
     net::undoReq(e.seq);
-  } else if (e.kind == nav::Effect::SWITCH_CASE) {
-    net::switchReq(e.caseId, e.req);
   }
 }
 
@@ -599,8 +598,8 @@ static String menuBuf; static int menuExpect = 0; static bool menuRx = false;
 static bool menuInstall(const char *json, bool persist) {
   int nxt = 1 - curMenu;
   if (!loadMenu(json, menus[nxt])) return false;
-  // A dev load is a fresh start on that case (nav ignores another case's menu outside a confirmed switch).
-  ns = nav::initial(&menus[nxt], {{menus[nxt].caseId, menus[nxt].caseLabel}}, 0, (int)Q.seq());
+  // A dev load is a fresh start on that menu.
+  ns = nav::initial(&menus[nxt], 0, (int)Q.seq());
   curMenu = nxt;
   if (persist) { File f = LittleFS.open("/menu.json", "w"); if (f) { f.print(json); f.close(); } }
   return true;
@@ -667,7 +666,7 @@ static void runCmd(String line) {
     else if (rest == "serial" || rest == "wifi" || rest == "off") { net::setMode(rest == "serial" ? net::SERIAL_BR : rest == "wifi" ? net::WIFI_WSS : net::OFF, true); Serial.printf("net mode %s (saved)\n", net::modeName()); }
     else {
       Serial.printf("net: mode=%s link=%d welcomed=%d clock=%s queue=%d unknown=%d undo_ops=%u acked=%u refused=%u retried=%u menus=%u dropped=%u\n", net::modeName(), net::linkUp, net::welcomed, net::synced ? "synced" : "unsynced", Q.length(), net::unknownCount, (unsigned)net::undoOps.size(), (unsigned)net::cAcked, (unsigned)net::cRefused, (unsigned)net::cRetried, (unsigned)net::cMenus, (unsigned)net::cMenusDropped);
-      Serial.printf("net: case=%s cases=%u device=%s gw=%s last=\"%s\"\n", ns.menu->caseId.c_str(), (unsigned)ns.cases.size(), cfg.isKey("name") ? "set" : "unset", cfg.isKey("gw_url_1") ? "set" : "unset", net::lastNote.c_str());
+      Serial.printf("net: case=%s nocase=%d device=%s gw=%s last=\"%s\"\n", ns.menu->caseId.c_str(), (int)ns.noCase, cfg.isKey("name") ? "set" : "unset", cfg.isKey("gw_url_1") ? "set" : "unset", net::lastNote.c_str());
       if (net::synced) Serial.printf("net: time now %s\n", net::isoOf(nowMs()).c_str());
     }
   } else if (c == "netlog") { File f = LittleFS.open("/log.txt", "r"); if (f) { Serial.print(f.readString()); f.close(); } else Serial.println("(no log)"); }
@@ -778,7 +777,7 @@ void setup() {
   if (!mok) { mok = loadMenu(FIXTURE_JSON, menus[0]); if (mok) msrc = "baked fixture.json"; }
   if (!mok) { JsonDocument d; if (!deserializeJson(d, GOLDEN_JSON, DeserializationOption::NestingLimit(32))) mok = loadMenuVar(d["menus"]["general"], menus[0]); msrc = "embedded golden fixture"; }
   Serial.printf("queue %s, menu %s from %s (%u home nodes, case \"%s\")\n", qok ? "ok" : "FAILED", mok ? "ok" : "FAILED", msrc, (unsigned)menus[0].home.size(), menus[0].caseLabel.c_str());
-  ns = nav::initial(&menus[0], {{menus[0].caseId, menus[0].caseLabel}}, 0, (int)Q.seq());
+  ns = nav::initial(&menus[0], 0, (int)Q.seq());
 
   lv_init();
   lv_tick_set_cb(millis);

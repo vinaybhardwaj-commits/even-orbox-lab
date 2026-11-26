@@ -1,7 +1,8 @@
 {
  "v": 2,
  "vocab_version": 1,
- "caseId": "demo-case-1",
+ "demo": true,
+ "caseId": "demo:demo-case-1",
  "case": {
   "label": "OT 1 - demo orthopaedic case"
  },
@@ -334,10 +335,10 @@
    "icon": "clipboard-list",
    "children": [
     {
-     "kind": "last"
+     "kind": "case"
     },
     {
-     "kind": "case"
+     "kind": "last"
     }
    ]
   },

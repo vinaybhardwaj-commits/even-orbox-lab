@@ -1,4 +1,4 @@
-// C++ port of src/lib/knob/nav.ts (t4 demo/knob-tree @ 9643a66, nine-section Home), rule for rule. Pure logic, no I/O.
+// C++ port of src/lib/knob/nav.ts (t4 demo/knob-tree @ 66c2018: A10 no case switching, no_case, case change; A10b), rule for rule. Pure logic, no I/O.
 // Function and rule order follow the TypeScript file so the two can be diffed by eye. ref/nav.ts is the reference.
 // Differences forced by C++: the state is mutated in place (TS builds new objects); times are int64 ms; the menu is a pointer owned by the host.
 #pragma once
@@ -10,16 +10,15 @@
 
 namespace nav {
 
-static const int64_t RESULT_MS = 10000, ARM_MS = 3000;
+static const int64_t RESULT_MS = 10000, ARM_MS = 3000, NOTICE_MS = 3000;
 static const int PAGE = 5, WINDOW = 5;
 
-struct CaseItem { String id, label; };
 struct Pending { String label, line, body; };
-struct Done { int seq = 0; String caseId, line, clock; int status = 0; /*0 queued 1 saved 2 refused*/ bool undone = false; String error; };
+struct Done { int seq = 0; String caseId, line, clock; int status = 0; /*0 queued 1 saved 2 refused 3 closed (the gateway refused it: its case is not the active case)*/ bool undone = false; String error; };
 
 struct Mode {
-  enum Kind { HOME, LIST, CONFIRM, OFFSET, RESULT, LAST, CANCEL, CASE, LOADING } kind = HOME;
-  int i = 0;                       // home, list, offset, last, case
+  enum Kind { HOME, LIST, CONFIRM, OFFSET, RESULT, LAST, CANCEL, NOTICE } kind = HOME;
+  int i = 0;                       // home, list, offset, last
   std::vector<String> path;        // list, confirm
   String id;                       // confirm
   int option = 0, offsetMin = 0;   // confirm
@@ -29,48 +28,42 @@ struct Mode {
   int result = 1;                  // result: 0 saved 1 queued 2 refused
   String line, clock;              // result
   int entrySeq = 0;                // result
-  int64_t until = 0;               // result: until_ms
+  int64_t until = 0;               // result, notice: until_ms
   bool undoRefusal = false;        // result: the refusal of an undo
   int64_t arm = 0;                 // result: Undo armed until this time (0 = not armed)
-  int confirm = -1;                // case: the row asked to switch (-1 = null)
   int seq = 0;                     // cancel
-  String caseId;                   // loading
-  int req = 0;                     // loading: request id of the switch
+  String text;                     // notice: "Case changed" or "No active case"
   std::shared_ptr<Node> held;      // confirm: the node, kept even if the menu refreshes
   bool gone = false;               // confirm: the item is no longer in the menu (nothing can be saved)
 };
 
 struct State {
   const Menu *menu = nullptr;
-  std::vector<CaseItem> cases;
   int tzMin = 330;
   int seq = 0;
-  int reqCounter = 0;              // last switch request id issued
   std::vector<Done> done;          // newest first
   Mode mode;
   int sec = 0;                     // the Home section last entered; Home returns to it after a store, an undo, a Result timeout, or leaving Last or Case
+  bool noCase = false;             // the gateway said there is no active case (also set by the host when linked with only the baked demo menu)
 };
 
 struct Input {
-  enum Type { TURN, PRESS, HOLD, TAP, SWIPE, BUTTON, TICK, ACK, UNDO_ACK, MENU, CASES, TOUCH_HOLD } type = TICK;
+  enum Type { TURN, PRESS, HOLD, TAP, SWIPE, BUTTON, TICK, ACK, UNDO_ACK, MENU, NO_CASE, TOUCH_HOLD } type = TICK;
   int dir = 0;                     // turn +1/-1
   int index = 0;                   // tap
   String s;                        // swipe: left|right|up|down ; button id
   int seq = 0; bool ok = false; String error;       // ack, undo_ack
   const Menu *menu = nullptr;      // menu
-  int req = 0;                     // menu: request id of the reply (0 = a refresh of the open case)
-  std::vector<CaseItem> cases;     // cases
 };
 
 struct Effect {
-  enum Kind { NONE, STORE, UNDO, SWITCH_CASE } kind = NONE;
-  int req = 0;                     // switch_case: request id
-  String caseId, body, line;       // store (caseId also switch_case)
+  enum Kind { NONE, STORE, UNDO } kind = NONE;
+  String caseId, body, line;       // store
   int t_offset_min = 0, seq = 0;   // store; undo uses seq
 };
 
-static State initial(const Menu *menu, const std::vector<CaseItem> &cases = {}, int tzMin = 330, int seq = 0) {
-  State s; s.menu = menu; s.cases = cases; s.tzMin = tzMin; s.seq = seq; s.mode.kind = Mode::HOME; s.mode.i = 0; return s;
+static State initial(const Menu *menu, int tzMin = 330, int seq = 0) {
+  State s; s.menu = menu; s.tzMin = tzMin; s.seq = seq; s.mode.kind = Mode::HOME; s.mode.i = 0; return s;
 }
 
 // ---- helpers ------------------------------------------------------------------------------------------------------------
@@ -96,9 +89,14 @@ static const std::vector<Node> &listAt(const Menu &menu, const std::vector<Strin
   }
   return *nodes;
 }
-static String nodeText(const Node &n) {
+/** The Case section's own id: the section that holds Last 5 entries. */
+static String caseSection(const Menu &menu) {
+  for (const Node &n : menu.home) for (const Node &c : n.children) if (c.kind == Node::LAST) return n.id;
+  return String("");
+}
+static String nodeText(const Node &n, const State &s) {
   if (n.kind == Node::LAST) return "Last 5 entries";
-  if (n.kind == Node::CASE) return "Switch case";
+  if (n.kind == Node::CASE) return s.noCase ? String("No active case") : s.menu->caseLabel;
   if (n.kind == Node::LIST) return n.label + " \xE2\x80\xBA";  // ›
   return n.label;
 }
@@ -109,7 +107,7 @@ struct Item { String text; const Node *node = nullptr; bool back = false; };
 static std::vector<const Done *> standing(const State &s) {
   std::vector<const Done *> r;
   for (const Done &d : s.done) {
-    if (d.caseId == s.menu->caseId && !d.undone && d.status != 2) r.push_back(&d);
+    if (d.status == 3 ? !d.undone : (d.caseId == s.menu->caseId && !d.undone && d.status != 2)) r.push_back(&d);
     if (r.size() >= 5) break;
   }
   return r;
@@ -150,18 +148,14 @@ static bool isTotal(const Node &n) { return n.field == "volume_ml"; }
 static bool itemsOf(const State &s, std::vector<Item> &out) {
   out.clear();
   const Mode &m = s.mode;
-  if (m.kind == Mode::HOME) { for (const Node &n : s.menu->home) out.push_back({nodeText(n), &n, false}); return true; }
+  if (m.kind == Mode::HOME) { for (const Node &n : s.menu->home) out.push_back({nodeText(n, s), &n, false}); return true; }
   if (m.kind == Mode::LIST) {
     out.push_back({String("\xE2\x80\xB9 Back"), nullptr, true});  // ‹ Back
-    for (const Node &n : listAt(*s.menu, m.path)) out.push_back({nodeText(n), &n, false});
+    for (const Node &n : listAt(*s.menu, m.path)) out.push_back({nodeText(n, s), &n, false});
     return true;
   }
   if (m.kind == Mode::OFFSET) { for (int n : s.menu->offsets) out.push_back({n == 0 ? String("Now") : String(n) + " min ago", nullptr, false}); return true; }
-  if (m.kind == Mode::LAST) { for (const Done *d : standing(s)) out.push_back({d->clock + " " + d->line, nullptr, false}); return true; }
-  if (m.kind == Mode::CASE) {
-    for (size_t j = 0; j < s.cases.size(); j++) out.push_back({m.confirm == (int)j ? String("Switch to ") + s.cases[j].label + "?" : s.cases[j].label, nullptr, false});
-    return true;
-  }
+  if (m.kind == Mode::LAST) { for (const Done *d : standing(s)) out.push_back({d->status == 3 ? d->clock + " " + d->line + " \xC2\xB7 Not sent: case closed" : d->clock + " " + d->line, nullptr, false}); return true; }
   return false;
 }
 
@@ -169,6 +163,7 @@ static bool itemsOf(const State &s, std::vector<Item> &out) {
 static Effect NOEFF;
 static const Node *heldNode(const State &s, const Mode &m) { return m.held ? m.held.get() : confirmNode(*s.menu, m.path, m.id); }
 static Effect effStore(State &s, const Pending &p, int offsetMin, int64_t now) {
+  if (s.noCase) return NOEFF;  // no active case: nothing stores
   int seq = s.seq + 1;
   String clock = clockOf(now - (int64_t)offsetMin * 60000, s.tzMin);
   Done d; d.seq = seq; d.caseId = s.menu->caseId; d.line = p.line; d.clock = clock; d.status = 0; d.undone = false;
@@ -227,6 +222,7 @@ static Effect pressItem(State &s, const Item &item, const std::vector<String> *p
   if (!node) return NOEFF;
   Mode m;
   if (node->kind == Node::SECTION) {
+    if (s.noCase && node->id != caseSection(*s.menu)) return NOEFF;  // no active case: only the read-only Case section opens
     s.sec = s.mode.i;
     const Node *only = (node->direct && !node->children.empty()) ? &node->children[0] : nullptr;
     if (only && only->kind == Node::ADJUST) { m.kind = Mode::CONFIRM; m.path = {node->id}; m.id = only->id; m.option = only->index; m.offsetMin = 0; m.held = std::make_shared<Node>(*only); return toMode(s, m); }
@@ -239,14 +235,16 @@ static Effect pressItem(State &s, const Item &item, const std::vector<String> *p
   }
   if (node->kind == Node::ADJUST) { m.kind = Mode::CONFIRM; m.path = p; m.id = node->id; m.option = node->index; m.offsetMin = 0; m.held = std::make_shared<Node>(*node); return toMode(s, m); }
   if (node->kind == Node::LAST) { m.kind = Mode::LAST; m.i = 0; return toMode(s, m); }
-  m.kind = Mode::CASE; m.i = 0; m.confirm = -1; return toMode(s, m);
+  return NOEFF;  // the active-case row is read only
 }
 
 static Effect ack(State &s, const Input &in) {
-  int status = in.ok ? 1 : 2;
+  bool closed = !in.ok && in.error == "case_closed";
+  int status = in.ok ? 1 : closed ? 3 : 2;
   for (Done &d : s.done) if (d.seq == in.seq) { d.status = status; d.error = in.error; }
   Mode &m = s.mode;
-  if (m.kind == Mode::RESULT && m.entrySeq == in.seq) { m.result = status; if (!in.ok && in.error.length()) m.line = in.error; }
+  String line = closed ? String("Not sent: case closed") : in.error;
+  if (m.kind == Mode::RESULT && m.entrySeq == in.seq) { m.result = in.ok ? 0 : 2; if (!in.ok && line.length()) m.line = line; }
   return NOEFF;
 }
 static Effect undoAck(State &s, const Input &in, int64_t now) {
@@ -286,20 +284,29 @@ static Mode refreshedMode(const Menu *old, const Menu *menu, const Mode &mode, i
 }
 
 /** A new menu (firmware rule 1): replaces the menu, keeps the mode and the cursor's item. An Offset is a layer over the screen it came from: that screen is refreshed the same way. */
-static Effect refresh(State &s, const Menu *menu) {
+static Effect refresh(State &s, const Menu *menu, int64_t now) {
   const Menu *old = s.menu;
-  s.menu = menu;
+  s.menu = menu; s.noCase = false;
   Mode &m = s.mode;
-  if (m.kind == Mode::LOADING) { s.sec = 0; return goHome(s, 0); }  // reached only for the awaited case (see step)
-  if (menu->caseId != old->caseId) return goHome(s);
+  // A menu for another case is a case change (the OR Box set a new active case): an open Confirm or Offset is dropped, nothing confirmed for the old case is stored.
+  if (menu->caseId != old->caseId && (m.kind == Mode::CONFIRM || m.kind == Mode::OFFSET)) { Mode n; n.kind = Mode::NOTICE; n.text = "Case changed"; n.until = now + NOTICE_MS; return toMode(s, n); }
   if (m.kind == Mode::OFFSET) { if (m.back) m.back = std::make_shared<Mode>(refreshedMode(old, menu, *m.back, s.sec)); return NOEFF; }
   s.mode = refreshedMode(old, menu, m, s.sec);
   return NOEFF;
 }
 
-/** Back from Last 5 entries or Switch case: the Case list, with the cursor on the item just left. */
-static Effect backToCase(State &s, Mode::Kind kind) {
-  Node::Kind want = kind == Mode::LAST ? Node::LAST : Node::CASE;
+/** The gateway says there is no active case: whatever could store is closed; Home says so. */
+static Effect noCaseInput(State &s, int64_t now) {
+  s.noCase = true;
+  const Mode &m = s.mode;
+  if (m.kind == Mode::CONFIRM || m.kind == Mode::OFFSET || (m.kind == Mode::LIST && (m.path.empty() || m.path[0] != caseSection(*s.menu)))) { Mode n; n.kind = Mode::NOTICE; n.text = "No active case"; n.until = now + NOTICE_MS; return toMode(s, n); }
+  if (m.kind == Mode::CANCEL) { Mode n; n.kind = Mode::LAST; n.i = 0; return toMode(s, n); }
+  return NOEFF;
+}
+
+/** Back from Last 5 entries: the Case list, with the cursor on that row. */
+static Effect backToCase(State &s) {
+  Node::Kind want = Node::LAST;
   for (size_t k = 0; k < s.menu->home.size(); k++) {
     const std::vector<Node> &ch = s.menu->home[k].children;
     for (size_t j = 0; j < ch.size(); j++) if (ch[j].kind == want) {
@@ -336,7 +343,7 @@ static Effect undoSeq(State &s, int seq) {
   Effect e; e.kind = Effect::UNDO; e.seq = seq; return e;
 }
 
-/** Swipes move and go back; they never reach store() or an undo or a switch. */
+/** Swipes move and go back; they never reach store() or an undo. */
 static Effect swipe(State &s, const String &dir) {
   Mode &m = s.mode;
   std::vector<Item> items; itemsOf(s, items);
@@ -347,7 +354,7 @@ static Effect swipe(State &s, const String &dir) {
     if (m.kind == Mode::OFFSET) { Mode b = *m.back; return toMode(s, b); }
     if (m.kind == Mode::CANCEL) { Mode n; n.kind = Mode::LAST; n.i = 0; return toMode(s, n); }
     if (m.kind == Mode::HOME) return s.menu->home.empty() ? NOEFF : goHome(s, wrap(m.i + 1, (int)s.menu->home.size()));  // next section
-    if (m.kind == Mode::LAST || m.kind == Mode::CASE) return backToCase(s, m.kind);
+    if (m.kind == Mode::LAST) return backToCase(s);
     if (m.kind == Mode::RESULT) return goHome(s);
     return NOEFF;
   }
@@ -362,10 +369,9 @@ static Effect swipe(State &s, const String &dir) {
   }
   if (m.kind == Mode::OFFSET) { m.i = wrap(m.i + sign, (int)items.size()); return NOEFF; }
   if (m.kind == Mode::HOME) { if (items.empty()) return NOEFF; m.i = wrap(m.i - sign, (int)items.size()); return NOEFF; }  // one section: up = previous, down = next
-  if (m.kind == Mode::LIST || m.kind == Mode::LAST || m.kind == Mode::CASE) {
+  if (m.kind == Mode::LIST || m.kind == Mode::LAST) {
     if (items.empty()) return NOEFF;
     m.i = wrap(m.i + sign * PAGE, (int)items.size());
-    if (m.kind == Mode::CASE) m.confirm = -1;
     return NOEFF;
   }
   return NOEFF;
@@ -401,37 +407,18 @@ static Effect button(State &s, const String &id, int64_t now) {
       Effect e; e.kind = Effect::UNDO; e.seq = seq; return e;
     }
     if (id == "keep") { Mode n; n.kind = Mode::LAST; n.i = 0; return toMode(s, n); }
-  } else if (m.kind == Mode::CASE) {
-    const CaseItem *c = (m.confirm >= 0 && m.confirm < (int)s.cases.size()) ? &s.cases[m.confirm] : nullptr;
-    if (id == "switch" && c) {
-      if (c->id == s.menu->caseId) return goHome(s);
-      Effect e; e.kind = Effect::SWITCH_CASE; e.caseId = c->id; e.req = ++s.reqCounter;
-      Mode n; n.kind = Mode::LOADING; n.caseId = c->id; n.req = e.req; s.mode = n;
-      return e;
-    }
   }
   return NOEFF;
 }
 
 static Effect step(State &s, const Input &in, int64_t now) {
   if (in.type == Input::ACK) return ack(s, in);
-  if (in.type == Input::CASES) { s.cases = in.cases; return NOEFF; }
   if (in.type == Input::UNDO_ACK) return undoAck(s, in, now);
-  if (in.type == Input::MENU) {
-    // Another case's menu is taken only while a confirmed switch to that case is loading; stale replies (other request id) are dropped.
-    const Mode &lm = s.mode;
-    bool other = in.menu->caseId != s.menu->caseId;
-    if (lm.kind == Mode::LOADING) {
-      if (in.menu->caseId != lm.caseId) return NOEFF;
-      if (in.req != 0 && in.req != lm.req) return NOEFF;
-      return refresh(s, in.menu);
-    }
-    if (other) return NOEFF;
-    if (in.req != 0) return NOEFF;
-    return refresh(s, in.menu);
-  }
+  if (in.type == Input::MENU) return refresh(s, in.menu, now);
+  if (in.type == Input::NO_CASE) return noCaseInput(s, now);
   Mode &m = s.mode;
-  if (m.kind == Mode::LOADING) return NOEFF;
+  // "Case changed": ends by itself after 3 s; any input leaves it at once (and does nothing else).
+  if (m.kind == Mode::NOTICE) return (in.type == Input::TICK && now < m.until) ? NOEFF : goHome(s);
   // The undo window is checked now, not only on a tick: after 10 s any input just leaves the Result (a hold does not undo).
   if (m.kind == Mode::RESULT && in.type != Input::TICK && now >= m.until) return goHome(s);
   if (in.type == Input::TICK) {
@@ -441,7 +428,7 @@ static Effect step(State &s, const Input &in, int64_t now) {
     return NOEFF;
   }
   if (in.type == Input::TOUCH_HOLD) {
-    // A touch long-press may only open Offset where a knob hold would; it never undoes, cancels, leaves or switches.
+    // A touch long-press may only open Offset where a knob hold would; it never undoes, cancels or leaves.
     if (m.kind == Mode::CONFIRM) {
       const Node *node = heldNode(s, m);
       if (!node || m.gone) return NOEFF;
@@ -496,7 +483,7 @@ static Effect step(State &s, const Input &in, int64_t now) {
 
   std::vector<Item> items; itemsOf(s, items);
   int i = m.i;
-  auto setI = [&](int n) { m.i = n; if (m.kind == Mode::CASE) m.confirm = -1; };
+  auto setI = [&](int n) { m.i = n; };
 
   if (in.type == Input::TURN) {
     if (!items.empty()) setI(wrap(i + in.dir, (int)items.size()));
@@ -514,11 +501,7 @@ static Effect step(State &s, const Input &in, int64_t now) {
     if (m.kind == Mode::OFFSET) { setI(pos); return NOEFF; }  // selects; "Save" stores
     if (m.kind == Mode::LAST) {
       auto st = standing(s);
-      if (pos < (int)st.size()) { Mode n; n.kind = Mode::CANCEL; n.seq = st[pos]->seq; return toMode(s, n); }
-      return NOEFF;
-    }
-    if (m.kind == Mode::CASE) {
-      if (pos < (int)s.cases.size()) { Mode n; n.kind = Mode::CASE; n.i = pos; n.confirm = pos; return toMode(s, n); }  // asks; "Switch" confirms
+      if (pos < (int)st.size() && st[pos]->status != 3 && !s.noCase) { Mode n; n.kind = Mode::CANCEL; n.seq = st[pos]->seq; return toMode(s, n); }
       return NOEFF;
     }
     return NOEFF;
@@ -530,17 +513,8 @@ static Effect step(State &s, const Input &in, int64_t now) {
     if (m.kind == Mode::OFFSET) { if (offsetGone(s, m)) { Mode c = m; return offsetBack(s, c); } return effStore(s, m.pending, i < (int)s.menu->offsets.size() ? s.menu->offsets[i] : 0, now); }
     if (m.kind == Mode::LAST) {
       auto st = standing(s);
-      if (i < (int)st.size()) { Mode n; n.kind = Mode::CANCEL; n.seq = st[i]->seq; return toMode(s, n); }
+      if (i < (int)st.size() && st[i]->status != 3 && !s.noCase) { Mode n; n.kind = Mode::CANCEL; n.seq = st[i]->seq; return toMode(s, n); }
       return NOEFF;
-    }
-    if (m.kind == Mode::CASE) {
-      if (i >= (int)s.cases.size()) return NOEFF;
-      CaseItem c = s.cases[i];
-      if (m.confirm != i) { Mode n; n.kind = Mode::CASE; n.i = i; n.confirm = i; return toMode(s, n); }
-      if (c.id == s.menu->caseId) return goHome(s);
-      Effect e; e.kind = Effect::SWITCH_CASE; e.caseId = c.id; e.req = ++s.reqCounter;
-      Mode n; n.kind = Mode::LOADING; n.caseId = c.id; n.req = e.req; s.mode = n;
-      return e;
     }
     return NOEFF;
   }
@@ -555,7 +529,7 @@ static Effect step(State &s, const Input &in, int64_t now) {
       }
       return NOEFF;
     }
-    if (m.kind == Mode::LAST || m.kind == Mode::CASE) return backToCase(s, m.kind);
+    if (m.kind == Mode::LAST) return backToCase(s);
   }
   return NOEFF;
 }
@@ -568,12 +542,13 @@ struct Screen {
   String header, title, hint, value, icon;  // icon: the section icon (Tabler name) shown small at the top of a list
   std::vector<ScreenSection> sections;  // Home only: the icon ring
   bool hasValue = false;
+  bool noCase = false;  // Home: the gateway said there is no active case (the host draws "No active case" in the centre)
   std::vector<ScreenItem> items;
   int selected = 0;
   std::vector<ScreenButton> buttons;
   int ring = 0;  // 0 none, 1 green, 2 amber, 3 red
   String key() const {
-    String k = header + "|" + icon + "|" + title + "|" + hint + "|" + value + "|" + selected + "|" + ring;
+    String k = header + "|" + icon + "|" + title + "|" + hint + "|" + value + "|" + selected + "|" + ring + (noCase ? "|nc" : "");
     for (auto &x : sections) k += "|s:" + String(x.index) + (x.selected ? "*" : "") + x.icon + (x.hasTotal ? String(x.total) : String(""));
     for (auto &i : items) k += "|" + String(i.index) + (i.selected ? "*" : "") + i.text;
     for (auto &b : buttons) k += "|b:" + b.id + b.label;
@@ -591,20 +566,21 @@ static std::vector<ScreenItem> windowOf(const std::vector<Item> &all, int sel) {
 
 static Screen screen(const State &s) {
   const Mode &m = s.mode;
-  Screen sc; sc.header = s.menu->caseLabel;
+  Screen sc; sc.header = s.noCase ? String("") : s.menu->caseLabel; sc.noCase = s.noCase;
   switch (m.kind) {
     case Mode::HOME: case Mode::LIST: {
       std::vector<Item> all; itemsOf(s, all);
       const Node *node = (m.i >= 0 && m.i < (int)all.size()) ? all[m.i].node : nullptr;
       String hint;
-      if (s.menu->signedRec && m.kind == Mode::HOME) hint = "entries are refused";
+      if (s.noCase && m.kind == Mode::HOME) hint = "waiting for the OR Box";
+      else if (s.menu->signedRec && m.kind == Mode::HOME) hint = "entries are refused";
       else if (!node) hint = "press: back";
       else if (node->kind == Node::ENTRY) hint = "press: store \xC2\xB7 hold: time";
       else if (node->kind == Node::ADJUST) hint = "press: set amount";
       else hint = "press: open";
       String title = "Menu";
       if (m.kind == Mode::LIST && !m.path.empty()) for (const Node &n : s.menu->home) if (n.id == m.path[0]) { sc.icon = n.icon; break; }
-      if (m.kind == Mode::HOME) title = s.menu->signedRec ? "Record signed" : "Menu";
+      if (m.kind == Mode::HOME) title = s.noCase ? "No active case" : s.menu->signedRec ? "Record signed" : "Menu";
       else {
         std::vector<String> parent(m.path.begin(), m.path.end() - 1);
         for (const Node &n : listAt(*s.menu, parent)) if ((n.kind == Node::LIST || n.kind == Node::SECTION) && n.id == m.path.back()) { title = n.label; break; }
@@ -657,14 +633,7 @@ static Screen screen(const State &s) {
       sc.title = "Cancel this entry?"; sc.hint = "press: cancel entry"; sc.value = d ? d->clock + " " + d->line : String(""); sc.hasValue = true;
       sc.buttons.push_back({"cancel", "Cancel entry"}); sc.buttons.push_back({"keep", "Back"}); return sc;
     }
-    case Mode::CASE: {
-      std::vector<Item> all; itemsOf(s, all);
-      sc.title = "Case"; sc.items = windowOf(all, m.i); sc.selected = m.i;
-      sc.hint = m.confirm < 0 ? "press: choose" : "press again: switch";
-      if (m.confirm >= 0) sc.buttons.push_back({"switch", "Switch"});
-      return sc;
-    }
-    case Mode::LOADING: sc.title = "Switching"; sc.hint = "wait"; return sc;
+    case Mode::NOTICE: sc.title = m.text; sc.hint = ""; sc.ring = 2; return sc;
   }
   return sc;
 }

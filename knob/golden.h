@@ -47,12 +47,10 @@ static Input parseWord(const String &w) {
   else in.type = Input::TICK;
   return in;
 }
-static std::vector<CaseItem> fixtureCases() { return {{"fixture", "OT fixture, general anaesthesia case"}, {"other", "OT other, knee case"}}; }
 
 static String effStr(const Effect &e) {
   if (e.kind == Effect::STORE) return String("store off=") + e.t_offset_min + " seq=" + e.seq + " body=" + e.body;
   if (e.kind == Effect::UNDO) return String("undo seq=") + e.seq;
-  if (e.kind == Effect::SWITCH_CASE) return String("switch_case ") + e.caseId;
   return "none";
 }
 
@@ -78,7 +76,7 @@ static bool movesOk(JsonArrayConst inputs, bool touch, int goldMoves, int goldDe
 static void runSeq(JsonObjectConst seq, bool touch, const Menu &gen, const Menu &reg, Counts &c) {
   String name = (touch ? "touch: " : "knob:  ") + String(seq["name"].as<const char *>());
   const Menu &menu = String(seq["menu"].as<const char *>()) == "regional" ? reg : gen;
-  State st = initial(&menu, fixtureCases(), 330, 0);
+  State st = initial(&menu, 330, 0);
   std::vector<Effect> effs;
   for (JsonVariantConst v : seq["inputs"].as<JsonArrayConst>()) {
     Effect e = step(st, parseWord(v.as<const char *>()), NOW);
@@ -129,12 +127,12 @@ static void extras(const Menu &gen, Counts &c) {
     static const char *IC[] = {"pill", "clipboard-list", "droplet", "alert-triangle", "bed", "bottle", "flask", "ripple", "flag"};
     bool ok = gen.v == 2 && gen.home.size() == 9;
     for (int k = 0; ok && k < 9; k++) ok = gen.home[k].kind == Node::SECTION && gen.home[k].id == ID[k] && gen.home[k].icon == IC[k] && gen.home[k].direct == (k == 6 || k == 7);
-    State st = initial(&gen, fixtureCases()); Screen s = screen(st);
+    State st = initial(&gen); Screen s = screen(st);
     ok = ok && s.sections.size() == 9 && s.sections[0].selected && !s.hasValue && st.mode.i == 0;
     report(c, ok, "ext: Home is nine sections in order with icons, index 0 = Drugs", String(gen.home.size()));
   }
   {  // Home turn wraps; swipe right = next, left = previous, wrap, never stores
-    State st = initial(&gen, fixtureCases());
+    State st = initial(&gen);
     step(st, W("turn-"), NOW); bool a = st.mode.i == 8;
     step(st, W("turn+"), NOW); bool b = st.mode.i == 0;
     Effect e1 = step(st, W("swipe:left"), NOW); bool l = st.mode.i == 8;
@@ -142,56 +140,55 @@ static void extras(const Menu &gen, Counts &c) {
     report(c, a && b && l && r && !e1.kind && !e2.kind, "ext: Home turn wraps; swipe left/right = previous/next section", String(a) + String(b) + String(l) + String(r));
   }
   {  // a press on Urine total / Blood loss opens the Confirm of the total at once; Back and swipe right go straight back to Home on that section
-    State st = initial(&gen, fixtureCases());
+    State st = initial(&gen);
     toSection(st, gen, "bloodloss"); Screen h = screen(st);
     bool so = h.hasValue && h.value == "so far 250 mL";
     step(st, W("press"), NOW);
     bool conf = st.mode.kind == Mode::CONFIRM && screen(st).value == "Estimated blood loss, 250 mL";
     step(st, W("swipe:right"), NOW); bool back1 = st.mode.kind == Mode::HOME && st.mode.i == 7;
     step(st, W("press"), NOW); step(st, W("button:back"), NOW); bool back2 = st.mode.kind == Mode::HOME && st.mode.i == 7;
-    State u = initial(&gen, fixtureCases()); toSection(u, gen, "urine");
+    State u = initial(&gen); toSection(u, gen, "urine");
     bool uo = screen(u).hasValue && screen(u).value == "so far 0 mL";
     step(u, W("tap:6"), NOW); bool uc = u.mode.kind == Mode::CONFIRM;
-    State d = initial(&gen, fixtureCases()); bool nov = !screen(d).hasValue;
+    State d = initial(&gen); bool nov = !screen(d).hasValue;
     report(c, so && conf && back1 && back2 && uo && uc && nov, "ext: loss totals: 'so far N mL' on Home, press opens Confirm, Back returns to Home", h.value + " / " + screen(u).value);
   }
   {  // result window: any input after 10 s only leaves, hold does not undo
-    State st = initial(&gen, fixtureCases());
+    State st = initial(&gen);
     for (const char **w = FENT; *w; w++) step(st, W(*w), NOW);
     Effect e = step(st, W("hold"), NOW + RESULT_MS + 1);
     report(c, e.kind == Effect::NONE && st.mode.kind == Mode::HOME && st.mode.i == 0, "ext: hold after 10 s leaves, does not undo", effStr(e));
   }
   {  // Home returns to the section last entered: store, tick timeout, undo (Blood = section 2)
-    State a = initial(&gen, fixtureCases());
+    State a = initial(&gen);
     play(a, {"turn+", "turn+", "press", "press", "press"});
     step(a, in(Input::TICK), NOW + RESULT_MS);
     bool timeout = a.mode.kind == Mode::HOME && a.mode.i == 2 && a.sec == 2;
-    State b = initial(&gen, fixtureCases());
+    State b = initial(&gen);
     play(b, {"turn+", "turn+", "press", "press", "press"});
     Effect e = step(b, W("hold"), NOW + 500);
     bool undo = e.kind == Effect::UNDO && b.mode.kind == Mode::HOME && b.mode.i == 2;
-    State d = initial(&gen, fixtureCases());
+    State d = initial(&gen);
     play(d, {"turn+", "turn+", "press", "press", "press"}); step(d, W("tap:-1"), NOW);
     bool leave = d.mode.kind == Mode::HOME && d.mode.i == 2;
-    State f = initial(&gen, fixtureCases());
+    State f = initial(&gen);
     for (const char **w = FENT; *w; w++) step(f, W(*w), NOW);
     step(f, in(Input::TICK), NOW + RESULT_MS);
     report(c, timeout && undo && leave && f.mode.i == 0, "ext: Home returns to the section last entered (timeout, undo, leave); Drugs = 0", String(timeout) + String(undo) + String(leave));
   }
-  {  // A9 F2: swipe right or a knob hold from Last / Switch case returns to the Case list with the cursor on that row; touchHold does nothing there
-    State st = initial(&gen, fixtureCases());
-    play(st, {"turn+", "press", "press"});  // Case section, Last 5 entries
+  {  // A9 F2: swipe right or a knob hold from Last returns to the Case list with the cursor on that row; touchHold does nothing there
+    State st = initial(&gen);
+    play(st, {"turn+", "press", "turn+", "press"});  // Case section (cursor on the read-only case row), Last 5 entries
     bool inLast = st.mode.kind == Mode::LAST;
     step(st, W("touchhold"), NOW); bool th = st.mode.kind == Mode::LAST;
-    step(st, W("swipe:right"), NOW); bool a = st.mode.kind == Mode::LIST && st.mode.path.size() == 1 && st.mode.path[0] == "case" && st.mode.i == 1 && st.sec == 1;
-    play(st, {"turn+", "press"});  // Switch case
-    bool inCase = st.mode.kind == Mode::CASE;
+    step(st, W("swipe:right"), NOW); bool a = st.mode.kind == Mode::LIST && st.mode.path.size() == 1 && st.mode.path[0] == "case" && st.mode.i == 2 && st.sec == 1;
+    play(st, {"press"});  // Last again
+    bool again = st.mode.kind == Mode::LAST;
     step(st, W("hold"), NOW); bool b = st.mode.kind == Mode::LIST && st.mode.i == 2;
-    play(st, {"press", "swipe:right"}); bool c2 = st.mode.kind == Mode::LIST && st.mode.i == 2;
-    report(c, inLast && th && a && inCase && b && c2, "ext: A9 F2 leaving Last / Case returns to the Case list on that row", String(inLast) + String(th) + String(a) + String(inCase) + String(b) + String(c2));
+    report(c, inLast && th && a && again && b, "ext: A9 F2 leaving Last returns to the Case list on that row", String(inLast) + String(th) + String(a) + String(again) + String(b));
   }
   {  // menu refresh keeps the Result, its undo window and the arm
-    State st = initial(&gen, fixtureCases());
+    State st = initial(&gen);
     play(st, {"tap:0", "tap:3", "button:save", "button:undo"});
     int64_t until = st.mode.until, arm = st.mode.arm;
     Input m; m.type = Input::MENU; m.menu = &gen;
@@ -200,7 +197,7 @@ static void extras(const Menu &gen, Counts &c) {
   }
   {  // refresh keeps the Home cursor on the same section id
     Menu less = gen; less.home.erase(less.home.begin());
-    State st = initial(&gen, fixtureCases());
+    State st = initial(&gen);
     step(st, W("turn+"), NOW); step(st, W("turn+"), NOW);  // Blood (index 2)
     Input m; m.type = Input::MENU; m.menu = &less;
     step(st, m, NOW + 100);
@@ -208,7 +205,7 @@ static void extras(const Menu &gen, Counts &c) {
   }
   {  // refresh keeps Confirm and the chosen value
     Menu less = gen; less.home[0].children.erase(less.home[0].children.begin());
-    State st = initial(&gen, fixtureCases());
+    State st = initial(&gen);
     play(st, {"press", "turn+", "turn+", "press", "turn-"});
     String before = screen(st).value;
     Input m; m.type = Input::MENU; m.menu = &less;
@@ -216,7 +213,7 @@ static void extras(const Menu &gen, Counts &c) {
     report(c, st.mode.kind == Mode::CONFIRM && screen(st).value == before, "ext: refresh keeps Confirm and its value", before);
   }
   {  // step buttons on the loss total: -50 clamps at the first option (250), +250 = 500
-    State st = initial(&gen, fixtureCases());
+    State st = initial(&gen);
     toSection(st, gen, "bloodloss"); step(st, W("press"), NOW);
     step(st, W("button:step:-50"), NOW); String a = screen(st).value;
     step(st, W("button:step:250"), NOW); String b = screen(st).value;
@@ -226,26 +223,17 @@ static void extras(const Menu &gen, Counts &c) {
     report(c, screen(st).buttons.size() == 1 && screen(st).ring == 2, "ext: Result screen has Undo and amber ring", "ok");
   }
   {  // a tap on an entry opens Confirm with Save and does not store; lists carry the section icon
-    State st = initial(&gen, fixtureCases());
+    State st = initial(&gen);
     step(st, W("tap:8"), NOW); Screen l = screen(st);
     Effect e = step(st, W("tap:1"), NOW);
     Screen s = screen(st);
     report(c, l.title == "Events" && l.icon == "flag" && e.kind == Effect::NONE && st.mode.kind == Mode::CONFIRM && s.buttons.size() == 2 && s.buttons[0].id == "save", "ext: G1 tap on entry opens Confirm with Save; list shows section icon and name", l.title + " " + l.icon + " / " + s.value);
   }
-  {  // case switch needs a second press; press twice emits switch_case; other case stays loading until a menu
-    State st = initial(&gen, fixtureCases());
-    play(st, {"turn+", "press", "turn+", "press"});  // Case section, Switch case, the case list
-    Effect e0 = step(st, W("press"), NOW);
-    step(st, W("turn+"), NOW);
-    Effect e1 = step(st, W("press"), NOW);
-    Effect e2 = step(st, W("press"), NOW);
-    report(c, e0.kind == Effect::NONE && e1.kind == Effect::NONE && e2.kind == Effect::SWITCH_CASE && e2.caseId == "other" && st.mode.kind == Mode::LOADING, "ext: case switch needs a second press", effStr(e2));
-  }
   {  // Last: tap an entry -> CancelConfirm; press emits undo; Keep does not
-    State st = initial(&gen, fixtureCases());
+    State st = initial(&gen);
     for (const char **w = FENT; *w; w++) step(st, W(*w), NOW);  // store seq 1
     step(st, W("tap:-1"), NOW);  // leave Result
-    play(st, {"tap:1", "tap:1"});  // Case section, Last 5 entries
+    play(st, {"tap:1", "tap:2"});  // Case section, Last 5 entries
     step(st, W("press"), NOW);  // choose first -> cancel
     Effect keep = step(st, W("button:keep"), NOW);
     step(st, W("press"), NOW);
@@ -253,45 +241,141 @@ static void extras(const Menu &gen, Counts &c) {
     report(c, keep.kind == Effect::NONE && e.kind == Effect::UNDO && e.seq == 1, "ext: Last -> CancelConfirm: Keep none, press undoes", effStr(e));
   }
   {  // amendment (1): a touch long-press only opens Offset where a knob hold would; it never undoes, cancels, leaves or switches
-    State st = initial(&gen, fixtureCases());
+    State st = initial(&gen);
     play(st, {"tap:8", "tap:1"});
     Effect a = step(st, W("touchhold"), NOW);
     bool openedOffset = st.mode.kind == Mode::OFFSET && a.kind == Effect::NONE;
     Effect b = step(st, W("touchhold"), NOW);
     bool stayed = st.mode.kind == Mode::OFFSET && b.kind == Effect::NONE;  // inside Offset it does nothing (knob hold would go back)
-    State s2 = initial(&gen, fixtureCases());
+    State s2 = initial(&gen);
     for (const char **w = FENT; *w; w++) step(s2, W(*w), NOW);  // stored: Result
     Effect u = step(s2, W("touchhold"), NOW + 100);
     bool res = s2.mode.kind == Mode::RESULT && u.kind == Effect::NONE && !s2.done[0].undone;
-    State s3 = initial(&gen, fixtureCases());
-    play(s3, {"turn+", "press", "turn+", "press", "press", "turn+", "press"});  // case row asked to switch
+    State s3 = initial(&gen);
+    play(s3, {"turn+", "press", "press"});  // the read-only case row of the Case section
     Effect sw = step(s3, W("touchhold"), NOW);
-    bool noSwitch = sw.kind == Effect::NONE && s3.mode.kind == Mode::CASE;
-    State s4 = initial(&gen, fixtureCases()); step(s4, W("touchhold"), NOW);  // on Home it does nothing
+    bool noSwitch = sw.kind == Effect::NONE && s3.mode.kind == Mode::LIST;
+    State s4 = initial(&gen); step(s4, W("touchhold"), NOW);  // on Home it does nothing
     report(c, openedOffset && stayed && res && noSwitch && s4.mode.kind == Mode::HOME, "ext: touchHold opens Offset only; never undo/cancel/switch", String(openedOffset) + String(stayed) + String(res) + String(noSwitch));
   }
-  {  // amendment (2): a menu for another case only while a confirmed switch to it loads; stale request ids dropped; the new case starts on Drugs
-    Menu oth = gen; oth.caseId = "other"; oth.caseLabel = "other case";
-    State st = initial(&gen, fixtureCases());
-    Input m; m.type = Input::MENU; m.menu = &oth;
-    step(st, m, NOW);
-    bool ignored1 = st.menu == &gen;
-    play(st, {"turn+", "press", "turn+", "press", "press", "turn+", "press"});
-    Effect e = step(st, W("press"), NOW);
-    bool loading = e.kind == Effect::SWITCH_CASE && st.mode.kind == Mode::LOADING && e.req > 0;
-    Input stale = m; stale.req = e.req + 7;
-    step(st, stale, NOW);
-    bool staleDropped = st.menu == &gen && st.mode.kind == Mode::LOADING;
-    Menu wrong = gen; wrong.caseId = "third";
-    Input w3 = m; w3.menu = &wrong; w3.req = e.req; step(st, w3, NOW);
-    bool wrongDropped = st.menu == &gen && st.mode.kind == Mode::LOADING;
-    Input ok = m; ok.req = e.req; step(st, ok, NOW);
-    bool taken = st.menu == &oth && st.mode.kind == Mode::HOME && st.mode.i == 0 && st.sec == 0;
-    report(c, ignored1 && loading && staleDropped && wrongDropped && taken, "ext: other-case menu only while its switch loads; stale req dropped; new case at Home 0", String(ignored1) + String(loading) + String(staleDropped) + String(wrongDropped) + String(taken));
+  // ---- A10 / A10b (t4 demo/knob-tree 66c2018): the knob never switches case; the gateway pushes the menu of the OT's active case or no_case ----
+  {  // the demo menu says demo: true and carries a demo: case id; the Case section is [read-only case row, Last 5 entries]
+    State st = initial(&gen); play(st, {"turn+", "press"});
+    Screen sc = screen(st);
+    bool rows = sc.items.size() == 3 && sc.items[0].text.indexOf("Back") >= 0 && sc.items[1].text == gen.caseLabel && sc.items[2].text == "Last 5 entries" && st.mode.i == 1 && sc.title == "Case";
+    Effect e1 = step(st, W("press"), NOW), e2 = step(st, W("tap:1"), NOW), e3 = step(st, W("hold"), NOW), e4 = step(st, W("touchhold"), NOW);
+    bool ro = !e1.kind && !e2.kind && !e3.kind && !e4.kind && st.mode.kind == Mode::LIST;
+    report(c, gen.demo && gen.caseId.startsWith("demo:") && rows && ro, "ext: A10 demo menu is demo:true with a demo: id; Case section = read-only case row + Last 5", String(gen.demo) + String(rows) + String(ro));
+  }
+  {  // no_case: Home says so; only the Case section opens; nothing stores (3000 random inputs); a menu brings the knob back
+    State n = initial(&gen); Input nc; nc.type = Input::NO_CASE; step(n, nc, NOW);
+    Screen sc = screen(n);
+    bool says = sc.title == "No active case" && sc.header == "" && sc.noCase && sc.hint == "waiting for the OR Box";
+    bool onlyCase = true;
+    for (int k = 0; k < 9; k++) {
+      State a = n; a.mode = Mode(); a.mode.kind = Mode::HOME; a.mode.i = k;
+      Effect e = step(a, W("press"), NOW);
+      bool want = gen.home[k].id == "case";
+      if (e.kind != Effect::NONE || (a.mode.kind == Mode::LIST) != want) onlyCase = false;
+      State b = n; b.mode = Mode(); b.mode.kind = Mode::HOME; b.mode.i = k;
+      step(b, W((String("tap:") + k).c_str()), NOW);
+      if ((b.mode.kind == Mode::LIST) != want) onlyCase = false;
+    }
+    State t = n; step(t, W("turn+"), NOW); bool turns = t.mode.i == 1;
+    State cs = n; play(cs, {"turn+", "press"}); Screen cl = screen(cs);
+    bool caseRows = cl.items.size() == 3 && cl.items[1].text == "No active case";
+    static const char *POOL[] = {"turn+", "turn-", "press", "hold", "touchhold", "tap:0", "tap:1", "tap:2", "tap:3", "swipe:left", "swipe:right", "swipe:up", "swipe:down", "button:save", "button:back", "button:cancel", "button:keep", "button:undo", "button:step:50", "tick"};
+    State z = n; int effs = 0;
+    for (int k = 0; k < 3000; k++) { Effect e = step(z, W(POOL[esp_random() % 20]), NOW + (int64_t)k * 700); if (e.kind != Effect::NONE) effs++; }
+    State back = n; Input m; m.type = Input::MENU; m.menu = &gen; step(back, m, NOW);
+    Screen bs = screen(back);
+    State g = back; play(g, {"press", "turn+", "turn+", "press", "press"});
+    bool restored = !back.noCase && bs.title == "Menu" && g.mode.kind == Mode::RESULT;
+    report(c, says && onlyCase && turns && caseRows && effs == 0 && restored, "ext: A10 no_case: Home says so, only Case opens, nothing stores (3000 inputs), a menu restores", String(says) + String(onlyCase) + String(turns) + String(caseRows) + String(effs) + String(restored));
+  }
+  {  // no_case while a Confirm, an Offset or a deep list is open: dropped, a notice, then Home; a Result keeps its undo
+    Input nc; nc.type = Input::NO_CASE;
+    State conf = initial(&gen); play(conf, {"press", "turn+", "turn+", "press"});
+    State off = conf; step(off, W("hold"), NOW);
+    State lst = initial(&gen); play(lst, {"press", "turn+"});
+    bool ok = true;
+    for (State *o : {&conf, &off, &lst}) {
+      State x = *o; Effect e = step(x, nc, NOW);
+      Effect e2 = step(x, W("press"), NOW + 100);
+      ok = ok && !e.kind && x.noCase && !e2.kind && x.mode.kind == Mode::HOME;
+    }
+    State r = initial(&gen); for (const char **w = FENT; *w; w++) step(r, W(*w), NOW);
+    step(r, nc, NOW + 1000);
+    Effect u = step(r, W("hold"), NOW + 2000);
+    report(c, ok && r.mode.kind == Mode::HOME && u.kind == Effect::UNDO && u.seq == 1, "ext: A10 no_case drops Confirm/Offset/list to a notice then Home; the Result keeps its undo", String(ok) + String(u.kind));
+  }
+  Menu other = gen; other.caseId = "other"; other.caseLabel = "OT other, knee case"; other.demo = false;
+  {  // a menu for another case during a Confirm: dropped, "Case changed" 3 s, Home on the same section; nothing stored for the old case; an Offset the same
+    State conf = initial(&gen); toSection(conf, gen, "fluids"); play(conf, {"press", "press"});
+    bool inConf = conf.mode.kind == Mode::CONFIRM;
+    int sec = conf.sec;
+    Input m; m.type = Input::MENU; m.menu = &other; Effect e = step(conf, m, NOW + 1000);
+    bool notice = !e.kind && conf.mode.kind == Mode::NOTICE && screen(conf).title == "Case changed" && conf.menu == &other && conf.sec == sec;
+    bool inert = true;
+    for (const char *w : {"press", "hold", "touchhold", "tap:0", "tap:1", "button:save", "tick", "turn+"}) { State x = conf; if (step(x, W(w), NOW + 1500).kind != Effect::NONE) inert = false; }
+    State t1 = conf; step(t1, W("tick"), NOW + 3999); State t2 = conf; step(t2, W("tick"), NOW + 4000);
+    bool timed = t1.mode.kind == Mode::NOTICE && t2.mode.kind == Mode::HOME && t2.mode.i == sec;
+    State lv = conf; step(lv, W("press"), NOW + 1200);
+    bool left = lv.mode.kind == Mode::HOME && lv.mode.i == sec;
+    State nx = lv; Effect st = step(nx, W("press"), NOW); (void)st;
+    Effect sv; for (const char *w : {"press", "press"}) sv = step(nx, W(w), NOW);
+    bool newCase = sv.kind == Effect::STORE && sv.caseId == "other";
+    State off = initial(&gen); play(off, {"press", "turn+", "turn+", "press"}); step(off, W("hold"), NOW);
+    bool wasOff = off.mode.kind == Mode::OFFSET; step(off, m, NOW + 100);
+    bool offN = wasOff && off.mode.kind == Mode::NOTICE;
+    report(c, inConf && notice && inert && timed && left && newCase && offN, "ext: A10 other-case menu during Confirm/Offset: Case changed 3 s, Home on the same section, no old-case store", String(inConf) + String(notice) + String(inert) + String(timed) + String(left) + String(newCase) + String(offN));
+  }
+  {  // a case change during a Result and after it: the undo still reaches its own seq; Last shows the new case only; a store in the new case carries its id
+    State r = initial(&gen); for (const char **w = FENT; *w; w++) step(r, W(*w), NOW);
+    int64_t until = r.mode.until;
+    Input m; m.type = Input::MENU; m.menu = &other; step(r, m, NOW + 1000);
+    bool kept = r.mode.kind == Mode::RESULT && r.mode.until == until;
+    State u = r; Effect e = step(u, W("hold"), NOW + 2000);
+    bool undo = e.kind == Effect::UNDO && e.seq == 1 && e.caseId.length() == 0;
+    Input ua; ua.type = Input::UNDO_ACK; ua.seq = 1; ua.ok = true; step(u, ua, NOW + 2100);
+    bool ackd = u.menu == &other && u.done[0].undone;
+    State later = r; step(later, W("press"), NOW + 20000); play(later, {"turn+", "press", "turn+", "press"});
+    Screen ls = screen(later);
+    bool empty = later.mode.kind == Mode::LAST && ls.items.size() == 1 && ls.items[0].text == "None yet";
+    State st2 = r; step(st2, W("press"), NOW + 20000);
+    Effect s2; for (const char *w : {"press", "press", "press"}) { Effect x = step(st2, W(w), NOW + 20000); if (x.kind == Effect::STORE) s2 = x; }
+    report(c, kept && undo && ackd && empty && s2.kind == Effect::STORE && s2.caseId == "other", "ext: A10 case change during/after a Result: undo by seq, Last = new case, new store carries the new id", String(kept) + String(undo) + String(ackd) + String(empty) + String(s2.kind));
+  }
+  {  // a menu for another case on Home or in a list keeps the section; a same-case menu keeps an open Confirm
+    State inList = initial(&gen); toSection(inList, gen, "position"); play(inList, {"press"});
+    Input m; m.type = Input::MENU; m.menu = &other; step(inList, m, NOW);
+    bool a = inList.menu == &other && inList.mode.kind == Mode::LIST;
+    State conf = initial(&gen); play(conf, {"press", "turn+", "turn+", "press"});
+    Input same; same.type = Input::MENU; same.menu = &gen; step(conf, same, NOW);
+    report(c, a && conf.mode.kind == Mode::CONFIRM, "ext: A10 other-case menu in a list keeps the section; same-case menu keeps Confirm", String(a) + String(conf.mode.kind == Mode::CONFIRM));
+  }
+  {  // an entry the gateway refused as case_closed is kept (not re-sent), Last shows "Not sent: case closed", it cannot be cancelled; an ordinary refusal is not listed; ack ok shows Saved
+    State r = initial(&gen); for (const char **w = FENT; *w; w++) step(r, W(*w), NOW);
+    State okd = r; Input ok; ok.type = Input::ACK; ok.seq = 1; ok.ok = true; step(okd, ok, NOW + 50);
+    bool saved = okd.mode.kind == Mode::RESULT && screen(okd).title == "Saved" && screen(okd).ring == 1;
+    Input a; a.type = Input::ACK; a.seq = 1; a.ok = false; a.error = "case_closed"; step(r, a, NOW + 100);
+    bool st = r.done[0].status == 3 && r.mode.kind == Mode::RESULT && r.mode.result == 2 && screen(r).value.indexOf("Not sent: case closed") >= 0;
+    Input m; m.type = Input::MENU; m.menu = &other; step(r, m, NOW + 200);
+    r.mode = Mode(); r.mode.kind = Mode::HOME; r.mode.i = 0;
+    play(r, {"turn+", "press", "turn+", "press"});
+    Screen ls = screen(r);
+    bool listed = r.mode.kind == Mode::LAST && ls.items.size() == 1 && ls.items[0].text.indexOf("Not sent: case closed") >= 0;
+    Effect e = step(r, W("press"), NOW + 300);
+    bool noCancel = r.mode.kind == Mode::LAST && !e.kind;
+    State o = initial(&gen); for (const char **w = FENT; *w; w++) step(o, W(*w), NOW);
+    Input rf; rf.type = Input::ACK; rf.seq = 1; rf.ok = false; rf.error = "no"; step(o, rf, NOW + 100);
+    o.mode = Mode(); o.mode.kind = Mode::HOME; play(o, {"turn+", "press", "turn+", "press"});
+    bool notListed = screen(o).items.size() == 1 && screen(o).items[0].text == "None yet";
+    report(c, saved && st && listed && noCancel && notListed, "ext: A10 case_closed kept and shown in Last; not cancellable; ordinary refusal not listed; ack ok = Saved", String(saved) + String(st) + String(listed) + String(noCancel) + String(notListed));
   }
   {  // amendment (3): an open Confirm keeps its node; if the item vanished: press/hold/swipe right go Back, turn/touchHold/Save do nothing
     Menu bare = gen; bare.home.clear();
-    auto gone = [&]() { State st = initial(&gen, fixtureCases());
+    auto gone = [&]() { State st = initial(&gen);
       play(st, {"tap:8", "tap:1"});
       Input m; m.type = Input::MENU; m.menu = &bare; step(st, m, NOW + 50); return st; };
     State a = gone(); Screen gs = screen(a);
@@ -305,14 +389,14 @@ static void extras(const Menu &gen, Counts &c) {
     report(c, shown && inert && pressBack && holdBack && swBack && btnBack, "ext: vanished Confirm: press/hold/swipe right/Back go back; turn, touchHold, Save, swipe up do nothing", String(shown) + String(inert) + String(pressBack) + String(holdBack) + String(swBack) + String(btnBack));
   }
   {  // A9 F3: swipe up/down on Home moves one section (up = previous, down = next), wraps, never stores; lists keep the 5-row page
-    State st = initial(&gen, fixtureCases());
+    State st = initial(&gen);
     Effect e1 = step(st, W("swipe:up"), NOW); bool a = st.mode.i == 8;
     Effect e2 = step(st, W("swipe:down"), NOW); Effect e3 = step(st, W("swipe:down"), NOW); bool b = st.mode.i == 1;
-    State l = initial(&gen, fixtureCases()); play(l, {"press", "swipe:up"}); bool pg = st.mode.kind == Mode::HOME && l.mode.kind == Mode::LIST && l.mode.i == 6;
+    State l = initial(&gen); play(l, {"press", "swipe:up"}); bool pg = st.mode.kind == Mode::HOME && l.mode.kind == Mode::LIST && l.mode.i == 6;
     report(c, a && b && pg && !e1.kind && !e2.kind && !e3.kind, "ext: A9 F3 Home swipe up/down moves one section; lists page by 5", String(a) + String(b) + String(pg));
   }
   {  // A9 F4: a press on a list entry opens its Confirm and stores nothing; a second press stores
-    State st = initial(&gen, fixtureCases());
+    State st = initial(&gen);
     step(st, W("tap:8"), NOW);
     Effect e1 = step(st, W("press"), NOW); bool conf = st.mode.kind == Mode::CONFIRM && e1.kind == Effect::NONE && st.seq == 0;
     Effect e2 = step(st, W("press"), NOW);
@@ -321,12 +405,12 @@ static void extras(const Menu &gen, Counts &c) {
   {  // A9 B1: a menu refresh updates the screen an Offset returns to; an Offset over a gone Confirm or a gone list row never stores and never crashes
     Menu bare = gen; bare.home.clear();
     Input mb; mb.type = Input::MENU; mb.menu = &bare;
-    State a = initial(&gen, fixtureCases()); play(a, {"tap:8", "tap:1", "hold"});  // Offset over Confirm
+    State a = initial(&gen); play(a, {"tap:8", "tap:1", "hold"});  // Offset over Confirm
     bool off1 = a.mode.kind == Mode::OFFSET; step(a, mb, NOW + 10);
     Effect ea = step(a, W("press"), NOW + 20); bool a1 = !ea.kind && a.mode.kind == Mode::CONFIRM && a.mode.gone && a.seq == 0;
-    State b = initial(&gen, fixtureCases()); play(b, {"tap:8", "tap:1", "hold"}); step(b, mb, NOW + 10);
+    State b = initial(&gen); play(b, {"tap:8", "tap:1", "hold"}); step(b, mb, NOW + 10);
     Effect eb = step(b, W("button:save"), NOW + 20); bool b1 = !eb.kind && b.mode.kind == Mode::CONFIRM && b.mode.gone;
-    State d = initial(&gen, fixtureCases()); play(d, {"tap:8", "hold"});  // Offset opened from the Events list row (src set)
+    State d = initial(&gen); play(d, {"tap:8", "hold"});  // Offset opened from the Events list row (src set)
     bool off2 = d.mode.kind == Mode::OFFSET && d.mode.hasSrc; step(d, mb, NOW + 10);
     Effect ed = step(d, W("press"), NOW + 20); bool d1 = !ed.kind && d.mode.kind == Mode::HOME && d.seq == 0;
     report(c, off1 && a1 && b1 && off2 && d1, "ext: A9 B1 Offset follows menu refresh; over a gone Confirm or list it never stores", String(off1) + String(a1) + String(b1) + String(off2) + String(d1));
@@ -334,23 +418,23 @@ static void extras(const Menu &gen, Counts &c) {
   {  // A9b: an Offset opened from a list row whose entry vanishes cannot store; the row kept still stores
     Menu noRow = gen; noRow.home[8].children.erase(noRow.home[8].children.begin());  // Induction gone, Events list stays
     Input mr; mr.type = Input::MENU; mr.menu = &noRow;
-    State a = initial(&gen, fixtureCases()); play(a, {"tap:8", "hold"}); step(a, mr, NOW + 10);
+    State a = initial(&gen); play(a, {"tap:8", "hold"}); step(a, mr, NOW + 10);
     Effect ea = step(a, W("press"), NOW + 20); bool a1 = !ea.kind && a.mode.kind == Mode::LIST && a.mode.path.size() == 1 && a.seq == 0;
-    State b = initial(&gen, fixtureCases()); play(b, {"tap:8", "hold"}); step(b, mr, NOW + 10);
+    State b = initial(&gen); play(b, {"tap:8", "hold"}); step(b, mr, NOW + 10);
     Effect eb = step(b, W("button:save"), NOW + 20); bool b1 = !eb.kind && b.mode.kind == Mode::LIST && b.seq == 0;
     Input same; same.type = Input::MENU; same.menu = &gen;
-    State k = initial(&gen, fixtureCases()); play(k, {"tap:8", "hold"}); step(k, same, NOW + 10);
+    State k = initial(&gen); play(k, {"tap:8", "hold"}); step(k, same, NOW + 10);
     Effect ek = step(k, W("press"), NOW + 20); bool k1 = ek.kind == Effect::STORE && k.mode.kind == Mode::RESULT;
     Menu noEv = gen; noEv.home[8].children.clear();  // the whole Events list is empty
     Input me; me.type = Input::MENU; me.menu = &noEv;
-    State z = initial(&gen, fixtureCases()); play(z, {"tap:8", "hold"}); step(z, me, NOW + 10);
+    State z = initial(&gen); play(z, {"tap:8", "hold"}); step(z, me, NOW + 10);
     Effect ez = step(z, W("press"), NOW + 20); bool z1 = !ez.kind && z.seq == 0 && z.mode.kind != Mode::OFFSET && z.mode.kind != Mode::RESULT;
     report(c, a1 && b1 && k1 && z1, "ext: A9b Offset from a vanished list row cannot store; a kept row stores", String(a1) + String(b1) + String(k1) + String(z1));
   }
   {  // A9 F1: back from a vanished Confirm goes to the nearest list level that still exists, never an empty list
     Menu noMore = gen; { auto &ch = noMore.home[8].children; ch.pop_back(); }  // More (last child of Events) gone
     Input mm; mm.type = Input::MENU; mm.menu = &noMore;
-    State st = initial(&gen, fixtureCases());
+    State st = initial(&gen);
     play(st, {"tap:8", "tap:6", "tap:1"});  // Events, More, first More entry -> Confirm
     bool conf = st.mode.kind == Mode::CONFIRM && st.mode.path.size() == 2;
     step(st, mm, NOW + 10); bool gone = st.mode.gone;
@@ -359,7 +443,7 @@ static void extras(const Menu &gen, Counts &c) {
     report(c, conf && gone && back, "ext: A9 F1 vanished Confirm goes to the nearest list level that exists", String(conf) + String(gone) + String(back));
   }
   {  // amendment (4): leaving Confirm is labelled Back; Cancel entry only voids
-    State st = initial(&gen, fixtureCases());
+    State st = initial(&gen);
     play(st, {"tap:8", "tap:1"});
     Screen s = screen(st);
     bool back = s.buttons.size() == 2 && s.buttons[1].id == "back" && s.buttons[1].label == "Back";
@@ -367,12 +451,12 @@ static void extras(const Menu &gen, Counts &c) {
   }
 }
 
-// swipe-only fuzz: from many reachable modes, random swipes must never emit store/undo/switch nor change seq/done
+// swipe-only fuzz: from many reachable modes, random swipes must never emit store/undo nor change seq/done
 static const char *PREFIX[][8] = {
   {nullptr}, {"tap:8", nullptr}, {"tap:0", nullptr}, {"tap:0", "tap:3", nullptr}, {"tap:8", "tap:1", nullptr},
   {"tap:8", "hold", nullptr}, {"tap:0", "tap:3", "button:save", nullptr}, {"tap:7", nullptr},
-  {"tap:0", "tap:3", "button:save", "tap:-1", "tap:1", "tap:1", nullptr},          // Last
-  {"tap:0", "tap:3", "button:save", "tap:-1", "tap:1", "tap:1", "tap:0", nullptr},  // CancelConfirm
+  {"tap:0", "tap:3", "button:save", "tap:-1", "tap:1", "tap:2", nullptr},          // Last
+  {"tap:0", "tap:3", "button:save", "tap:-1", "tap:1", "tap:2", "tap:0", nullptr},  // CancelConfirm
   {"tap:1", "tap:2", nullptr}, {"tap:1", "tap:2", "tap:1", nullptr}, {"tap:0", "tap:3", "button:save", "button:undo", nullptr},
 };
 static void fuzz(const Menu &gen, const Menu &reg, int n, Counts &c) {
@@ -380,7 +464,7 @@ static void fuzz(const Menu &gen, const Menu &reg, int n, Counts &c) {
   int swipes = 0, bad = 0, npre = sizeof(PREFIX) / sizeof(PREFIX[0]);
   for (int q = 0; q < n; q++) {
     const Menu &menu = (esp_random() & 1) ? reg : gen;
-    State st = initial(&menu, fixtureCases());
+    State st = initial(&menu);
     const char **p = PREFIX[q % npre];
     for (int k = 0; p[k]; k++) step(st, parseWord(p[k]), NOW);
     int seq0 = st.seq; size_t done0 = st.done.size(); int undone0 = 0; for (auto &d : st.done) undone0 += d.undone;
@@ -392,11 +476,11 @@ static void fuzz(const Menu &gen, const Menu &reg, int n, Counts &c) {
       if (e.kind != Effect::NONE) viol = true;
     }
     int undone1 = 0; for (auto &d : st.done) undone1 += d.undone;
-    if (st.seq != seq0 || st.done.size() != done0 || undone1 != undone0 || st.mode.kind == Mode::LOADING) viol = true;
+    if (st.seq != seq0 || st.done.size() != done0 || undone1 != undone0 ) viol = true;
     if (viol) bad++;
   }
   Serial.printf("  fuzz: %d sequences, %d swipes, %d violations\n", n, swipes, bad);
-  report(c, bad == 0, "swipe-only fuzz (no store/undo/cancel/switch)", String(n) + " sequences");
+  report(c, bad == 0, "swipe-only fuzz (no store/undo/cancel)", String(n) + " sequences");
 }
 
 static bool loadFixtures(JsonDocument &doc, Menu &gen, Menu &reg) {

@@ -18,6 +18,7 @@ struct Menu {
   String caseId, caseLabel;
   std::vector<int> offsets;
   bool signedRec = false;
+  bool demo = false;               // the baked offline demo menu: its caseId starts with "demo:"; nothing from it is ever sent
   std::vector<Node> home;
 };
 
@@ -59,6 +60,7 @@ static bool loadMenuVar(JsonVariantConst d, Menu &m) {
   m.caseId = (const char *)(d["caseId"] | "");
   m.caseLabel = (const char *)(d["case"]["label"] | "");
   m.signedRec = d["signed"] | false;
+  m.demo = d["demo"] | false;
   for (JsonVariantConst v : d["offsets"].as<JsonArrayConst>()) m.offsets.push_back(v.as<int>());
   if (m.offsets.empty()) m.offsets.push_back(0);
   for (JsonVariantConst c : d["home"].as<JsonArrayConst>()) {

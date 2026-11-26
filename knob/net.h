@@ -22,9 +22,8 @@ static int64_t nowMs() { return net::synced ? (int64_t)millis() + net::offsetMs 
 namespace net {
 struct Req { char kind = 0; uint32_t seq = 0; String caseId; int navReq = 0; uint32_t sentAt = 0; };
 static Req out;
-static bool needCases = false, needMenu = false;
-static uint32_t nextMenuAt = 0, lastSendAt = 0, holdUntil = 0, helloAt = 0, bridgeAt = 0, qCheckAt = 0, switchStart = 0;
-static String pendSwitchCase; static int pendSwitchReq = 0;
+static bool needMenu = false;
+static uint32_t nextMenuAt = 0, lastSendAt = 0, holdUntil = 0, helloAt = 0, bridgeAt = 0, qCheckAt = 0;
 static std::vector<uint32_t> undoOps;
 static int unknownCount = 0;
 static String rxFrame;
@@ -145,13 +144,10 @@ static void sendHello() {
 }
 static void linkDown(const char *why) {
   if (linkUp || welcomed) note(String("link down: ") + why);
-  linkUp = false; welcomed = false; out.kind = 0; pendSwitchCase = "";
-  if (ns.mode.kind == nav::Mode::LOADING) { nav::Mode h; ns.mode = h; note("case switch cancelled (no link)"); }
+  linkUp = false; welcomed = false; out.kind = 0;
 }
 
 // ---- protocol ----
-static bool caseListed(const String &id) { for (auto &c : ns.cases) if (c.id == id) return true; return false; }
-
 static void feedNav(const nav::Input &in) { nav::step(ns, in, nowMs()); }
 
 static void assignTimes() {
@@ -179,27 +175,24 @@ static void onWelcome(JsonDocument &doc) {
     if (ns.mode.kind == nav::Mode::RESULT) { ns.mode.until += delta; if (ns.mode.arm) ns.mode.arm += delta; }
     assignTimes();
   }
-  welcomed = true; needCases = true; needMenu = true; nextMenuAt = millis() + MENU_EVERY_MS;
+  welcomed = true; needMenu = true; nextMenuAt = millis() + MENU_EVERY_MS;
   note("welcome, clock set");
+  // Linked, but the gateway has not told this knob its case yet: the baked demo menu must not show or store. The gateway pushes a menu or no_case right after the welcome.
+  if (ns.menu->demo) { nav::Input c; c.type = nav::Input::NO_CASE; feedNav(c); }
 }
 
-/** Install a menu from the wire. navReq: 0 refresh of the open case, >0 the switch request id, -1 first menu (bootstrap). */
-static void adoptMenu(JsonDocument &doc, int navReq) {
+/** Install the menu the gateway pushed (or answered): the menu of this knob's OT's active case. nav handles a case change (drops an open Confirm or Offset, shows "Case changed"). */
+static String lastCaseNoted;
+static void adoptMenu(JsonDocument &doc) {
   int nxt = 1 - curMenu;
   if (!loadMenuVar(doc["menu"], menus[nxt])) { note("menu refused (could not be read)"); cMenusDropped++; return; }
-  bool wasLoading = ns.mode.kind == nav::Mode::LOADING;
-  if (navReq == -1) {
-    ns = nav::initial(&menus[nxt], ns.cases, ns.tzMin, ns.seq);
-    curMenu = nxt; cfg.putString("lastcase", menus[nxt].caseId); cMenus++;
-    note(String("first menu: ") + menus[nxt].caseLabel);
-    return;
-  }
-  nav::Input m; m.type = nav::Input::MENU; m.menu = &menus[nxt]; m.req = navReq > 0 ? navReq : 0;
+  if (menus[nxt].demo || menus[nxt].caseId.startsWith("demo:")) { note("menu refused (a demo menu is never taken from the gateway)"); cMenusDropped++; return; }
+  nav::Input m; m.type = nav::Input::MENU; m.menu = &menus[nxt];
   feedNav(m);
   if (ns.menu == &menus[nxt]) {
     curMenu = nxt; cMenus++;
-    if (wasLoading) { cfg.putString("lastcase", menus[nxt].caseId); note(String("switched to ") + menus[nxt].caseLabel); }
-  } else { cMenusDropped++; Serial.println("net: menu reply dropped by nav (stale or other case)"); }
+    if (menus[nxt].caseId != lastCaseNoted) { lastCaseNoted = menus[nxt].caseId; note(String("active case: ") + menus[nxt].caseLabel); }
+  } else { cMenusDropped++; Serial.println("net: menu dropped by nav"); }
 }
 
 static void onAck(JsonDocument &doc) {
@@ -231,6 +224,7 @@ static void onUndone(JsonDocument &doc) {
   if (out.kind == 'U' && out.seq == seq) out.kind = 0;
   if (!ok && retry) { holdUntil = millis() + 3000; Serial.printf("UNDONE seq=%u retry: %s\n", (unsigned)seq, err.c_str()); return; }
   dropUndoOp(seq); needMenu = true;
+  if (err == "case_closed") err = "Not undone: case closed";
   nav::Input u; u.type = nav::Input::UNDO_ACK; u.seq = seq; u.ok = ok; u.error = err; feedNav(u);
   if (!ok) { logLine(String("seq ") + seq + " undo refused: " + err); ledFlash(3); }
   if (ok) Serial.printf("UNDONE seq=%u ok\n", (unsigned)seq); else Serial.printf("UNDONE seq=%u REFUSED: %s\n", (unsigned)seq, err.c_str());
@@ -242,31 +236,19 @@ static void onFrame(const char *txt) {
   if (deserializeJson(doc, txt, DeserializationOption::NestingLimit(40))) { note("a frame could not be read"); return; }
   String type = doc["type"] | "";
   if (type == "welcome") onWelcome(doc);
-  else if (type == "cases") {
-    if (out.kind == 'C') out.kind = 0;
-    needCases = false;
-    nav::Input c; c.type = nav::Input::CASES;
-    for (JsonVariant v : doc["cases"].as<JsonArray>()) c.cases.push_back({String(v["id"] | ""), String(v["label"] | "")});
-    feedNav(c);
-    Serial.printf("net: %u case(s) listed\n", (unsigned)c.cases.size());
-    if (!caseListed(ns.menu->caseId) && !c.cases.empty()) {
-      String want = cfg.getString("lastcase", "");
-      if (!caseListed(want)) want = c.cases[0].id;
-      pendSwitchCase = want; pendSwitchReq = -1;
-    }
-  } else if (type == "menu") {
-    int nr = out.kind == 'M' ? out.navReq : 0;
+  else if (type == "menu") {
     if (out.kind == 'M') out.kind = 0;
-    String got = doc["menu"]["caseId"] | "";
-    if (nr == 0 && got != ns.menu->caseId) { cMenusDropped++; Serial.println("net: menu reply for another case dropped"); return; }
-    adoptMenu(doc, nr);
+    adoptMenu(doc);
+  } else if (type == "no_case") {
+    if (out.kind == 'M') out.kind = 0;
+    nav::Input c; c.type = nav::Input::NO_CASE; feedNav(c);
+    if (lastCaseNoted != "-") { lastCaseNoted = "-"; note("no active case for this knob"); }
   } else if (type == "ack") onAck(doc);
   else if (type == "undone") onUndone(doc);
   else if (type == "error") {
     String err = doc["error"] | "", f = doc["for"] | "";
     Serial.printf("net: gateway error%s%s: %s\n", f.length() ? " for " : "", f.c_str(), err.c_str());
     if (out.kind == 'E' && !f.length()) holdUntil = millis() + 3000;
-    if (out.kind == 'M' && out.navReq > 0 && ns.mode.kind == nav::Mode::LOADING) { nav::Mode h; ns.mode = h; note("case switch refused: " + err); ledFlash(3); }
     if (out.kind) out.kind = 0;
   }
 }
@@ -279,20 +261,14 @@ static void sendReq(char kind, uint32_t seq, const String &caseId, int navReq, c
 static void tickProtocol(uint32_t now) {
   if (!welcomed) return;
   if (out.kind && now - out.sentAt > REPLY_TIMEOUT_MS) { Serial.println("net: no reply in 20 s, will resend"); out.kind = 0; }
-  if (ns.mode.kind == nav::Mode::LOADING && now - switchStart > 12000) { nav::Mode h; ns.mode = h; pendSwitchCase = ""; note("case switch timed out"); ledFlash(3); }
   if (out.kind || now < holdUntil || now - lastSendAt < MIN_GAP_MS) return;
-  if (needCases) { sendReq('C', 0, "", 0, "{\"type\":\"cases\"}"); return; }
-  if (pendSwitchCase.length()) {
-    JsonDocument d; d["type"] = "menu"; d["caseId"] = pendSwitchCase; String s; serializeJson(d, s);
-    String c = pendSwitchCase; int r = pendSwitchReq; pendSwitchCase = "";
-    sendReq('M', 0, c, r, s); return;
-  }
   if (now - qCheckAt >= 200) {
     qCheckAt = now;
     std::vector<uint32_t> v; Q.seqs(v);
     for (uint32_t s : v) {
       JsonDocument d; if (!Q.get(s, d)) continue;
       if ((d["unk"] | false) || !d["t_ms"].is<long long>()) continue;
+      if (String((const char *)(d["caseId"] | "")).startsWith("demo:")) continue;  // nothing from the demo menu is ever sent
       JsonDocument m; m["type"] = "entry"; m["seq"] = s; m["caseId"] = d["caseId"]; m["t"] = isoOf(d["t_ms"].as<long long>()); m["body"] = d["body"];
       String js; serializeJson(m, js);
       Serial.printf("SEND entry seq=%u\n", (unsigned)s);
@@ -304,19 +280,12 @@ static void tickProtocol(uint32_t now) {
       sendReq('U', s, "", 0, js); return;
     }
   }
-  if (ns.mode.kind != nav::Mode::LOADING && caseListed(ns.menu->caseId) && (needMenu || now >= nextMenuAt)) {
+  if (needMenu || now >= nextMenuAt) {
     needMenu = false; nextMenuAt = now + MENU_EVERY_MS;
-    JsonDocument d; d["type"] = "menu"; d["caseId"] = ns.menu->caseId; String s; serializeJson(d, s);
-    sendReq('M', 0, ns.menu->caseId, 0, s);
+    sendReq('M', 0, "", 0, "{\"type\":\"menu\"}");  // the gateway answers with the menu of this knob's active case, or no_case
   }
 }
 
-/** nav emitted switch_case: fetch that case's menu (the request id travels with the reply so stale ones are dropped). */
-static void switchReq(const String &caseId, int req) {
-  if (!welcomed) { nav::Mode h; ns.mode = h; note("case switch needs the gateway link: staying on this case"); ledFlash(3); return; }
-  pendSwitchCase = caseId; pendSwitchReq = req; switchStart = millis();
-  Serial.printf("SWITCH_CASE %s req=%d\n", caseId.c_str(), req);
-}
 static void kick() { qCheckAt = 0; }
 
 // ---- serial transport lines from the bridge ----
@@ -488,23 +457,6 @@ static void begin() {
   mode = OFF; setMode(m == 1 ? SERIAL_BR : m == 2 ? WIFI_WSS : OFF, false);
 }
 
-/** Short case label for the header: ASCII only (the display font has no middle dot), at most 14 characters, cut at the first non-ASCII byte. */
-static String shortCase(const String &l) {
-  String o;
-  for (size_t i = 0; i < l.length() && o.length() < 14; i++) { unsigned char c = (unsigned char)l[i]; if (c >= 0x80) break; o += (char)c; }
-  while (o.length() && o[o.length() - 1] == ' ') o.remove(o.length() - 1);
-  return o.length() ? o : String("Linked");
-}
 /** True while the knob holds a welcomed link to the gateway (the status icon is white wifi; otherwise red wifi-off). */
 static bool linked() { return welcomed; }
-/** The header status text and its colour: "No Wi-Fi" (grey), "Wi-Fi, no link" (amber), the case label once linked (green); red when entries have no usable time. */
-static String statusText(uint32_t &col) {
-  String s;
-  bool wifiUp = mode == SERIAL_BR || (mode == WIFI_WSS && wst == W_UP && WiFi.status() == WL_CONNECTED);
-  if (!wifiUp) { s = "No Wi-Fi"; col = 0x9AA0A6; }
-  else if (!welcomed) { s = "Wi-Fi, no link"; col = 0xFFB300; }
-  else { s = shortCase(ns.menu->caseLabel); col = 0x35D07F; }
-  if (unknownCount > 0) col = 0xFF4444;
-  return s;
-}
 }  // namespace net
