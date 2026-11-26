@@ -711,7 +711,15 @@ static void runCmd(String line) {
       net::kick();
       Serial.printf("q add seq=%u ok=%d\n", (unsigned)s, ok);
       if ((int)s > ns.seq) ns.seq = s;
-    } else if (rest.startsWith("ack")) { uint32_t s = rest.substring(3).toInt(); Serial.printf("q ack seq=%u removed=%d\n", (unsigned)s, Q.remove(s)); }
+    } else if (rest.startsWith("readd ")) {  // test: replay an already-sent seq (the server must store nothing)
+      String r = rest.substring(6); int sp2 = r.indexOf(' ');
+      if (sp2 < 0) { Serial.println("q readd <seq> <caseId>"); return; }
+      uint32_t s = r.substring(0, sp2).toInt(); String cid = r.substring(sp2 + 1); cid.trim();
+      bool ok = Q.push(s, cid, "{\"entry\":{\"group\":\"event\",\"entry\":\"induction\"}}", "Test entry", 0, millis(), net::synced ? (long long)nowMs() : 0LL);
+      net::kick();
+      Serial.printf("q readd seq=%u ok=%d\n", (unsigned)s, ok);
+    } else if (rest.startsWith("undo ")) { uint32_t s = rest.substring(5).toInt(); net::undoReq(s); net::kick(); Serial.printf("q undo seq=%u requested\n", (unsigned)s); }
+    else if (rest.startsWith("ack")) { uint32_t s = rest.substring(3).toInt(); Serial.printf("q ack seq=%u removed=%d\n", (unsigned)s, Q.remove(s)); }
     else if (rest == "clear") Serial.printf("q cleared %d\n", Q.clear());
     else Serial.println("q: len|list|add|ack <seq>|clear");
   } else if (c == "led") {

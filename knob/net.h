@@ -351,18 +351,23 @@ static void wsEvent(WStype_t type, uint8_t *payload, size_t length) {
   }
 }
 // Up to 4 networks (wifi_ssid_N / wifi_psk_N): scan, join the strongest known one, fall back to the next.
-struct Cand { int slot; int rssi; };
+struct Cand { int slot; int rssi; int ch; uint8_t bssid[6]; };
 static std::vector<Cand> cands; static size_t candAt = 0;
 enum WState { W_IDLE, W_SCAN, W_JOIN, W_UP };
 static WState wst = W_IDLE; static uint32_t wstAt = 0;
 static int joinedSlot = 0, gwSlot = 0;
 static String keyN(const char *base, int n) { return String(base) + n; }
+// BSSIDs that timed out on join (RAM only, cleared at boot), so the next round tries the other radios first.
+struct Bad { uint8_t b[6]; uint8_t n; };
+static std::vector<Bad> bads;
+static int badCount(const uint8_t *b) { for (auto &x : bads) if (!memcmp(x.b, b, 6)) return x.n; return 0; }
+static void markBad(const uint8_t *b) { for (auto &x : bads) if (!memcmp(x.b, b, 6)) { if (x.n < 255) x.n++; return; } if (bads.size() < 16) { Bad x; memcpy(x.b, b, 6); x.n = 1; bads.push_back(x); } }
 static void wifiBackoffIdle(uint32_t now) { wst = W_IDLE; wifiNext = now + wifiBackoff; wifiBackoff = min<uint32_t>(wifiBackoff * 2, 60000); }
 static bool wifiEvSet = false;
 /** Wi-Fi events for the serial log: reason codes and auth mode only, never an SSID password. */
 static void wifiEv(arduino_event_id_t ev, arduino_event_info_t info) {
   if (ev == ARDUINO_EVENT_WIFI_STA_CONNECTED) Serial.printf("wifi-ev: associated ch=%d auth=%d\n", (int)info.wifi_sta_connected.channel, (int)info.wifi_sta_connected.authmode);
-  else if (ev == ARDUINO_EVENT_WIFI_STA_DISCONNECTED) Serial.printf("wifi-ev: disconnected reason=%d\n", (int)info.wifi_sta_disconnected.reason);
+  else if (ev == ARDUINO_EVENT_WIFI_STA_DISCONNECTED) { const uint8_t *b = info.wifi_sta_disconnected.bssid; Serial.printf("wifi-ev: disconnected reason=%d bssid=%02x:%02x:%02x:%02x:%02x:%02x rssi=%d\n", (int)info.wifi_sta_disconnected.reason, b[0], b[1], b[2], b[3], b[4], b[5], (int)info.wifi_sta_disconnected.rssi); }
   else if (ev == ARDUINO_EVENT_WIFI_STA_GOT_IP) Serial.println("wifi-ev: got ip");
   else if (ev == ARDUINO_EVENT_WIFI_STA_AUTHMODE_CHANGE) Serial.println("wifi-ev: authmode change");
 }
@@ -370,9 +375,17 @@ static void startJoin(uint32_t now) {
   if (!wifiEvSet) { WiFi.onEvent(wifiEv); wifiEvSet = true; }
   int slot = cands[candAt].slot;
   String ss = cfg.getString(keyN("wifi_ssid_", slot).c_str(), ""), pw = cfg.getString(keyN("wifi_psk_", slot).c_str(), "");
-  WiFi.disconnect(); WiFi.begin(ss.c_str(), pw.c_str());
+  // One attempt per window: the core's auto-reconnect re-issued esp_wifi_connect on every reason-2 event, so each
+  // auth exchange was cut short by the next one and the following scans returned 0 networks. We own retries here.
+  WiFi.setAutoReconnect(false);
+  WiFi.disconnect();
+  // Join at reduced TX power: at the default (~19.5 dBm) no EHRC AP answered our auth frames (reason 2 on every BSSID).
+  WiFi.setTxPower(WIFI_POWER_8_5dBm);
+  const Cand &c = cands[candAt];
+  // Lock the scanned BSSID and channel (as the bedside terminal does) instead of letting the driver pick any AP with this SSID.
+  WiFi.begin(ss.c_str(), pw.c_str(), c.ch, c.bssid, true);
   wst = W_JOIN; wstAt = now;
-  Serial.printf("net: joining wi-fi slot %d (rssi %d)\n", slot, cands[candAt].rssi);
+  Serial.printf("net: joining wi-fi slot %d bssid=%02x:%02x:%02x:%02x:%02x:%02x ch=%d rssi %d psk_len=%u txp=%d\n", slot, c.bssid[0], c.bssid[1], c.bssid[2], c.bssid[3], c.bssid[4], c.bssid[5], c.ch, c.rssi, (unsigned)pw.length(), (int)WiFi.getTxPower());
 }
 static void wifiDropped(const char *why) {
   if (linkUp || welcomed) linkDown(why);
@@ -391,16 +404,19 @@ static void wifiTick(uint32_t now) {
       if (n < 0) { wifiBackoffIdle(now); return; }
       cands.clear();
       for (int i = 0; i < n; i++) {
-        String ss = WiFi.SSID(i); int r = WiFi.RSSI(i);
+        String ss = WiFi.SSID(i); int r = WiFi.RSSI(i); int ch = WiFi.channel(i); uint8_t *bs = WiFi.BSSID(i);
         for (int slot = 1; slot <= 4; slot++) {
           if (!cfg.isKey(keyN("wifi_ssid_", slot).c_str())) continue;
           if (cfg.getString(keyN("wifi_ssid_", slot).c_str(), "") != ss) continue;
-          bool dup = false; for (auto &c : cands) if (c.slot == slot) { dup = true; if (r > c.rssi) c.rssi = r; }
-          if (!dup) cands.push_back({slot, r});
+          Serial.printf("scan: slot %d bssid=%02x:%02x:%02x:%02x:%02x:%02x ch=%d rssi=%d auth=%d\n", slot, bs[0], bs[1], bs[2], bs[3], bs[4], bs[5], ch, r, (int)WiFi.encryptionType(i));
+          // One candidate per BSSID, not per SSID: at EHRC several radios share the name and the strongest ones refuse us.
+          Cand c; c.slot = slot; c.rssi = r; c.ch = ch; memcpy(c.bssid, bs, 6); cands.push_back(c);
         }
       }
       WiFi.scanDelete();
-      std::sort(cands.begin(), cands.end(), [](const Cand &a, const Cand &b) { return a.rssi > b.rssi; });
+      // Order: BSSIDs that already failed go last; otherwise strongest first. At most 6 attempts per round.
+      std::sort(cands.begin(), cands.end(), [](const Cand &a, const Cand &b) { int fa = badCount(a.bssid), fb = badCount(b.bssid); if (fa != fb) return fa < fb; return a.rssi > b.rssi; });
+      if (cands.size() > 6) cands.resize(6);
       if (cands.empty()) { if (!cfg.isKey("wifi_ssid_1") && !cfg.isKey("wifi_ssid_2") && !cfg.isKey("wifi_ssid_3") && !cfg.isKey("wifi_ssid_4")) note("no wi-fi network configured"); else note(String("no known network in range (") + n + " seen)"); wifiBackoffIdle(now); return; }
       candAt = 0; startJoin(now); return;
     }
@@ -413,8 +429,9 @@ static void wifiTick(uint32_t now) {
         Serial.printf("net: wi-fi up on slot %d, gateway entry %d, rssi %d\n", joinedSlot, gwSlot, WiFi.RSSI());
         return;
       }
-      if (now - wstAt > 15000) {
-        Serial.printf("net: wi-fi slot %d did not join\n", cands[candAt].slot);
+      if (now - wstAt > 10000) {
+        Serial.printf("net: wi-fi slot %d did not join via %02x:%02x:%02x:%02x:%02x:%02x\n", cands[candAt].slot, cands[candAt].bssid[0], cands[candAt].bssid[1], cands[candAt].bssid[2], cands[candAt].bssid[3], cands[candAt].bssid[4], cands[candAt].bssid[5]);
+        markBad(cands[candAt].bssid);
         candAt++;
         if (candAt < cands.size()) startJoin(now); else { WiFi.disconnect(); wifiBackoffIdle(now); }
       }
