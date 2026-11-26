@@ -6,7 +6,7 @@ import { activeEntries, isoAt, type RecEntry } from "@/lib/anaes-record/model";
 import { DRUG_UNITS, DRUGS, FLUID_PRESETS, FLUID_QUICK, GASES, genericOf, drugSearch, INFUSION_RATES, INFUSIONS, runningOf, MORE_LINES, MORE_SURGICAL, nameCap, nameWords, OFFSETS_MIN, POSITIONS, PROBLEMS, trayLine, unitLabel, drugClass, type Drug, type Infusion, type TrayItem } from "@/lib/anaes-record/vocab";
 import { BROMAGE_WORDS, DERMATOMES, HEIGHT_METHODS, LIMBS, RASS_SCALE, RASS_WORDS, rassText } from "@/lib/anaes-record/technique";
 import { airwayChoices, airwayStanding, bloodBody, bromageBody, checkBody, drugEntry, entryLine, eventBody, eventsRow, fluidBody, heightBody, lineBody, lossBody, noteBody, problemBody, sedationBody, trayBodies, trayOf } from "@/lib/anaes-record/bodies";
-import { rowOfTarget, sectionTarget, type RowName, type Target } from "@/lib/knob/mirror-map";
+import { rowOfTarget, sectionTarget, trayKeys, type RowName, type Target } from "@/lib/knob/mirror-map";
 import { Btn, Field, fieldStyle, inputClass, selectStyle, Row, Say, type RecCtx } from "./ui";
 
 // The tray, the airway helpers and the entry bodies live in lib/anaes-record/bodies.ts (the knob builds the same bodies); re-exported here for the other tabs.
@@ -46,6 +46,7 @@ export function DuringTab({ ctx, offset, setOffset, ghost = null }: { ctx: RecCt
   const [heardFrom, setHeardFrom] = useState<string | null>(null);
   const entries = useMemo(() => activeEntries(record), [record]);
   const tray = trayOf(ctx);
+  const trayKey = trayKeys(tray.items); // one unique chip key per tray item (the knob menu uses the same keys)
   const { tech } = ctx;
   const lastHeight = [...entries].filter((entry) => entry.entry === "block_height").sort((a, b) => Date.parse(b.t) - Date.parse(a.t))[0];
   const at = ctx.cursor - offset * 60000;
@@ -224,8 +225,8 @@ export function DuringTab({ ctx, offset, setOffset, ghost = null }: { ctx: RecCt
     </>);
   }
 
-  const chip = (item: TrayItem, i: number, prefix = "tray") => (
-    <span key={`${item.name}-${i}`} data-rec-chip={item.name} className="inline-flex items-stretch">
+  const chip = (item: TrayItem, i: number, prefix = "tray", key = item.name) => (
+    <span key={`${item.name}-${i}`} data-rec-chip={key} className="inline-flex items-stretch">
       {item.infusion ? (
         <>
           <Btn touch={touch} id={`${prefix}-${item.name}`} onClick={() => openForm({ kind: "infusion", item, mode: "infusion_start", rate: String(item.dose) })}>{trayLine(item)} Start</Btn>
@@ -257,7 +258,7 @@ export function DuringTab({ ctx, offset, setOffset, ghost = null }: { ctx: RecCt
 
   // The ghost line goes under the row of the chip the knob is on; an item with no chip goes under its section's first row.
   const ghostRow: RowName | null = ghost
-    ? rowOfTarget(ghost.target, { tray: tray.items.map((item) => item.name), infusions: infusionItems.map((item) => item.name), gases: GASES.map((gas) => gas.name) })
+    ? rowOfTarget(ghost.target, { tray: trayKey, infusions: infusionItems.map((item) => item.name), gases: GASES.map((gas) => gas.name) })
       ?? (ghost.section ? rowOfTarget(sectionTarget(ghost.section), { tray: [], infusions: [], gases: [] }) : null) ?? "Events"
     : null;
   const ghostUnder = (row: RowName) => (ghost && ghostRow === row ? <p data-rec-ghost>{ghost.text}</p> : null);
@@ -284,7 +285,7 @@ export function DuringTab({ ctx, offset, setOffset, ghost = null }: { ctx: RecCt
       <Row label="Position">{POSITIONS.map((entry) => <Btn key={entry} touch={touch} id={`pos-${entry}`} onClick={() => void event(entry, "position")}>{nameWords(entry)}</Btn>)}</Row>
       {ghostUnder("Position")}
       <Row label="Drugs">
-        {tray.items.map((item, i) => chip(item, i))}
+        {tray.items.map((item, i) => chip(item, i, "tray", trayKey[i]))}
         <Btn touch={touch} id="drug-add" onClick={() => openForm({ kind: "drug", name: "", dose: "", unit: "mg" })}>+ Drug</Btn>
         {!tray.confirmed && <span data-rec-tray-note className="text-[11px] font-semibold text-amber-800">Presets. Check each dose.</span>}
       </Row>

@@ -1,4 +1,4 @@
-import { otShaped } from "@/lib/knob/active";
+import { hostAllowed, otShaped } from "@/lib/knob/active";
 import { current, subscribe, type Held } from "../store";
 
 export const dynamic = "force-dynamic";
@@ -10,6 +10,7 @@ const WATCH_MS = 1000;
 /** GET ?ot=[&caseId=]: server-sent events. The current cursor at once ({ cursor: ... | null }), then each change, a heartbeat comment every 15 s.
  *  When the OT's active case moves away from the case of the cursor (the knob is released), the cursor is dropped within a second. With caseId, only that case's cursor is sent. */
 export async function GET(request: Request) {
+  if (!hostAllowed(request.headers.get("host"))) return Response.json({ error: "That request is not allowed from there." }, { status: 403 });
   const params = new URL(request.url).searchParams;
   const ot = (params.get("ot") ?? "").toUpperCase();
   const only = params.get("caseId");

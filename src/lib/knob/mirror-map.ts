@@ -9,6 +9,18 @@ export const SECTION_IDS = ["drugs", "case", "blood", "problem", "position", "fl
 export type SectionId = (typeof SECTION_IDS)[number];
 export const isSectionId = (value: unknown): value is SectionId => typeof value === "string" && (SECTION_IDS as readonly string[]).includes(value);
 
+/** One unique key per tray item, in tray order: the first item of a name keeps its name (so existing ids stay stable); a later item of the same name gets `<name>:<unit>`, and `:<n>` when that is taken too.
+ *  The knob menu ids (`drug:<key>`) and the During tab chips (`data-rec-chip`) both use it, so an id maps to exactly one node and one chip. */
+export function trayKeys(items: ReadonlyArray<{ name: string; unit: string }>): string[] {
+  const used = new Set<string>();
+  return items.map((item) => {
+    let key = item.name;
+    if (used.has(key)) { key = `${item.name}:${item.unit}`; for (let n = 2; used.has(key); n++) key = `${item.name}:${item.unit}:${n}`; }
+    used.add(key);
+    return key;
+  });
+}
+
 /** The During tab rows (the `label` of each Row). */
 export type RowName = "Time" | "Events" | "Position" | "Drugs" | "Infusions" | "Gases" | "In and out";
 
@@ -41,7 +53,12 @@ export function nodeTarget(node: Node, parent?: Node | null): Target {
   if (node.kind === "case" || node.kind === "last" || !id) return GHOST;
   const [head = "", a = "", b = ""] = id.split(":");
   switch (head) {
-    case "drug": return a ? chipDrug(a) : GHOST;
+    case "drug": {
+      // The id is `drug:<key>` (a drug or an infusion list) or `drug:<key>:stop|start:..|rate:..` (a choice of the infusion list, which belongs to the list's chip).
+      const parentId = idOf(parent);
+      if (node.kind === "entry" && parentId.startsWith("drug:")) return chipDrug(parentId.slice("drug:".length));
+      return a ? chipDrug(id.slice("drug:".length)) : GHOST;
+    }
     case "blood": return chipBtn("io-blood");
     case "problem": return chipBtn("ev-problem");
     case "position": return a ? chipBtn(`pos-${a}`) : GHOST;

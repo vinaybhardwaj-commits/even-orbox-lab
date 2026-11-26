@@ -14,6 +14,7 @@ export const MIRROR_CSS = `
 [data-rec-mirror="fade"]{animation:rec-mirror-fade 1.3s ease-out forwards}
 @keyframes rec-mirror-fade{from{outline-color:#2563eb;background-color:#dbeafe}to{outline-color:transparent;background-color:transparent}}
 @media (prefers-reduced-motion:reduce){[data-rec-mirror="fade"]{animation:none;outline-color:transparent}}
+[data-rec-mirror],[data-rec-ghost]{scroll-margin-top:96px;scroll-margin-bottom:16px}
 [data-rec-ghost]{margin:0;font-family:ui-monospace,monospace;font-size:11px;font-weight:700;color:#1d4ed8;padding-left:4.75rem}
 `;
 
@@ -50,12 +51,23 @@ export function useMirrorMarks(rootRef: RefObject<HTMLElement | null>, view: Mir
       const first = els[0];
       const box = root.querySelector(contentSel);
       if (scroll && follow && view.mode !== "fade" && first) {
-        // The dock scrolls its own body; the phone panel has none (the page scrolls): there the row is brought into view on the page.
+        // The chip comes into view together with its ghost line (the line sits under the row, below the chip).
+        const ghost = root.querySelector("[data-rec-ghost]");
+        const last = ghost ?? first;
+        // The dock scrolls its own body; the phone panel has none (the page scrolls): there the page scrolls, and the fixed page header is kept clear.
         if (box instanceof HTMLElement && box.scrollHeight > box.clientHeight + 1 && getComputedStyle(box).overflowY !== "visible") {
-          const a = first.getBoundingClientRect(), b = box.getBoundingClientRect();
+          const a = first.getBoundingClientRect(), z = last.getBoundingClientRect(), b = box.getBoundingClientRect();
           if (a.top < b.top) box.scrollTop += a.top - b.top - 4;
-          else if (a.bottom > b.bottom) box.scrollTop += Math.min(a.bottom - b.bottom + 4, a.top - b.top);
-        } else first.scrollIntoView({ block: "nearest" });
+          else if (z.bottom > b.bottom) box.scrollTop += Math.min(z.bottom - b.bottom + 4, a.top - b.top);
+        } else {
+          // The phone panel: some ancestor (or the page) scrolls. The fixed page header is kept clear by a scroll margin as tall as it is; the ghost line first (so it is in view), then the chip (which wins when both cannot fit).
+          const header = document.querySelector("header");
+          const margin = `${Math.ceil(Math.max(header ? header.getBoundingClientRect().bottom : 0, 0)) + 8}px`;
+          const targets = ghost ? [ghost, first] : [first];
+          targets.forEach((el) => el instanceof HTMLElement && (el.style.scrollMarginTop = margin));
+          targets.forEach((el) => el.scrollIntoView({ block: "nearest" }));
+          targets.forEach((el) => el instanceof HTMLElement && el.style.removeProperty("scroll-margin-top"));
+        }
       }
     };
     apply(true);

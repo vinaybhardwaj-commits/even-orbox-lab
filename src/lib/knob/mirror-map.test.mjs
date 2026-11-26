@@ -16,10 +16,13 @@ const card = (data) => ({ data, confirmed_at: "2026-11-25T10:00:00Z", by: "x" })
 const general = () => M.emptyRecord("fixture");
 const spinal = () => ({ ...M.emptyRecord("fixture"), setup: { technique: card({ techniques: ["spinal"] }) } });
 const regional = spinal;
+const block = () => ({ ...M.emptyRecord("fixture"), setup: { technique: card({ techniques: ["nerve block"] }) } });
+/** A record with a "+ Drug" of the name of a tray drug in another unit (and one twin of the same unit). */
+const twin = (make) => () => { const r = make(); const tray = B.trayOf({ record: r }).items; const first = tray.find((i) => !i.infusion); return { ...r, extra_tray: [{ ...first, dose: 1, unit: first.unit === "mcg_kg" ? "mg_kg" : "mcg_kg" }, { ...first, dose: 2, unit: "mcg_kg" }] }; };
 
 /** The buttons the During tab always draws (ids of data-rec-btn), and the drugs it draws as chips (the tray, the infusions, the gases). */
 function screenOf(menu, record) {
-  const tray = B.trayOf({ record }).items.map((i) => i.name);
+  const tray = MM.trayKeys(B.trayOf({ record }).items);
   const drugs = new Set([...tray, ...V.INFUSIONS.map((i) => i.name), ...V.GASES.map((i) => i.name)]);
   const btns = new Set(["ev-problem", "ev-more", "io-blood", "io-urine", "io-loss", ...V.POSITIONS.map((p) => `pos-${p}`), ...V.FLUID_QUICK.map((_, i) => `io-quick-${i}`),
     ...B.eventsRow(record).map((e) => `ev-${e.id}`)]);
@@ -33,6 +36,7 @@ function walk(menu, visit) {
 
 function check(menu, screen, label) {
   let nodes = 0;
+  const seen = new Set();
   assert.equal(menu.home.length, 9, `${label}: nine sections`);
   for (const s of menu.home) {
     assert.ok(MM.isSectionId(s.id), `${label}: section ${s.id} is one of the nine`);
@@ -42,6 +46,7 @@ function check(menu, screen, label) {
   walk(menu, (node, parent) => {
     if (node.kind === "section") return;
     nodes++;
+    if (typeof node.id === "string") { assert.ok(!seen.has(node.id), `${label}: duplicate menu id ${node.id}`); seen.add(node.id); }
     const t = MM.nodeTarget(node, parent);
     assert.ok(["chip", "row", "ghost"].includes(t.kind), `${label}: ${node.id ?? node.kind} unmapped`);
     if (t.kind === "chip") {
@@ -56,10 +61,22 @@ function check(menu, screen, label) {
 }
 
 test("every node of the general and the spinal menu maps to one target", () => {
-  for (const [name, make] of [["general", general], ["spinal", spinal], ["regional", regional]]) {
+  for (const [name, make] of [["general", general], ["spinal", spinal], ["regional", regional], ["block", block], ["general + twin drug", twin(general)], ["spinal + twin drug", twin(spinal)], ["block + twin drug", twin(block)]]) {
     const record = make();
     check(buildMenu("fixture", "x", record), screenOf(null, record), name);
   }
+});
+
+test("a twin drug has its own id, node and chip", () => {
+  const record = twin(general)();
+  const menu = buildMenu("fixture", "x", record);
+  const keys = MM.trayKeys(B.trayOf({ record }).items);
+  assert.equal(new Set(keys).size, keys.length, "tray keys are unique");
+  const name = record.extra_tray[0].name;
+  assert.equal(keys.filter((k) => k === name || k.startsWith(`${name}:`)).length, 3);
+  const index = MM.indexMenu(menu);
+  for (const k of keys) { const held = index.get(`drug:${k}`); assert.ok(held, `drug:${k} is in the menu`); assert.deepEqual(MM.nodeTarget(held.node, held.parent), { kind: "chip", drug: k }); }
+  assert.equal(keys[B.trayOf({ record }).items.findIndex((i) => i.name === name)], name, "the first of a name keeps its name");
 });
 
 test("the sections map as ruled", () => {
@@ -83,12 +100,12 @@ const base = process.env.MIRROR_BASE;
 test("the live menu of every case (MIRROR_BASE)", { skip: !base }, async () => {
   const cases = await (await fetch(`${base}/api/anaes-record/cases`)).json();
   const list = Array.isArray(cases) ? cases : cases.cases;
-  assert.ok(list.length >= 6, `cases listed: ${list.length}`);
+  assert.ok(list.length >= 7, `cases listed: ${list.length}`);
   for (const c of list) {
     const menu = await (await fetch(`${base}/api/anaes-record/knob-menu?caseId=${encodeURIComponent(c.id)}`)).json();
     // The page's tray is the tray the menu was built from: the drugs of the menu are the chips.
     const drugs = new Set(); const names = new Set();
-    walk(menu, (n) => { if (typeof n.id === "string" && n.id.startsWith("drug:")) names.add(n.id.split(":")[1]); });
+    walk(menu, (n) => { if ((n.kind === "adjust" || n.kind === "list") && typeof n.id === "string" && n.id.startsWith("drug:")) names.add(n.id.slice(5)); });
     const screen = { drugs: new Set([...names, ...V.INFUSIONS.map((i) => i.name), ...V.GASES.map((i) => i.name)]), btns: screenOf(menu, general()).btns };
     // Events differ by case (airway-in or out may be missing); the ids come from the menu itself.
     walk(menu, (n) => { if (typeof n.id === "string" && /^event:[a-z-]+$/.test(n.id)) screen.btns.add(`ev-${n.id.slice(6)}`); });

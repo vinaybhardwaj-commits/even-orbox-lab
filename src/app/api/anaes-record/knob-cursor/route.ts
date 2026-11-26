@@ -16,18 +16,36 @@ const MAX_BODY = 4096;
 const SCREENS = ["home", "list", "confirm", "offset", "saved", "no_case"] as const;
 const OFFSETS = [0, 2, 5, 10] as const;
 
-/** The ids of the menu of a case (for validating a path and an item). Kept 4 s: the ids of a case do not change within a session. */
-const ids = new Map<string, { at: number; ids: Set<string> }>();
-async function menuIds(caseId: string): Promise<Set<string>> {
-  const held = ids.get(caseId);
-  if (held && Date.now() - held.at < 4000) return held.ids;
+/** The menu index of a case (node id -> node, parent, section), kept with the record's rev: a changed rev (a drug added, an entry saved) drops it. */
+type Index = ReturnType<typeof indexMenu>;
+const menus = new Map<string, { rev: number; index: Index }>();
+async function menuIndex(caseId: string): Promise<Index> {
   const record = await readRecord(caseId);
+  const held = menus.get(caseId);
+  if (held && held.rev === record.rev) return held.index;
   const tech = techniqueOf(await readCase(caseId), record);
-  const menu = buildMenu(caseId, "case", record, { tech });
-  const set = new Set<string>([...indexMenu(menu).keys()]);
-  if (ids.size > 50) ids.clear();
-  ids.set(caseId, { at: Date.now(), ids: set });
-  return set;
+  const index = indexMenu(buildMenu(caseId, "case", record, { tech }));
+  if (menus.size > 50) menus.clear();
+  menus.set(caseId, { rev: record.rev, index });
+  return index;
+}
+
+/** The body as text, never more than MAX_BODY bytes: Content-Length first, then the bytes counted as they arrive (a longer body is refused without reading the rest). null: too long. */
+async function readCapped(request: Request): Promise<string | null> {
+  const declared = request.headers.get("content-length");
+  if (declared !== null && (!/^\d+$/.test(declared) || Number(declared) > MAX_BODY)) return null;
+  const reader = request.body?.getReader();
+  if (!reader) return "";
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > MAX_BODY) { void reader.cancel().catch(() => undefined); return null; }
+    chunks.push(value);
+  }
+  return new TextDecoder().decode(Buffer.concat(chunks));
 }
 
 const isObject = (v: unknown): v is Record<string, unknown> => Boolean(v) && typeof v === "object" && !Array.isArray(v);
@@ -35,6 +53,7 @@ const short = (v: unknown, n: number): v is string => typeof v === "string" && v
 
 /** GET ?ot=: the cursor now, { ot, cursor: { caseId, device, ...cursor } | null } (the polling fallback of the stream). */
 export async function GET(request: Request) {
+  if (!hostAllowed(request.headers.get("host"))) return reply("That request is not allowed from there.", 403);
   const ot = (new URL(request.url).searchParams.get("ot") ?? "").toUpperCase();
   if (!otShaped(ot)) return reply("Give the OT to read.", 400);
   try {
@@ -49,9 +68,9 @@ export async function POST(request: Request) {
   if (!(request.headers.get("content-type") ?? "").toLowerCase().startsWith("application/json")) return reply("Send JSON.", 415);
   const origin = request.headers.get("origin");
   if (origin !== null) { let same = false; try { same = new URL(origin).host === request.headers.get("host"); } catch { /* not a URL */ } if (!same) return reply("That request is not allowed from there.", 403); }
-  let text: string;
-  try { text = await request.text(); } catch { return reply("The request could not be read.", 400); }
-  if (text.length > MAX_BODY) return reply("That message is too long.", 413);
+  let text: string | null;
+  try { text = await readCapped(request); } catch { return reply("The request could not be read.", 400); }
+  if (text === null) return reply("That message is too long.", 413);
   let body: unknown;
   try { body = JSON.parse(text); } catch { return reply("The request could not be read.", 400); }
   if (!isObject(body)) return reply("Give the OT, the knob and the cursor.", 400);
@@ -90,8 +109,16 @@ export async function POST(request: Request) {
     if (caseId !== null) {
       // Only the OT's active case is mirrored: a message for any other case is dropped.
       if ((await activeOf(ot)) !== caseId || !(await knownCaseId(caseId))) return reply("That case is not the active case of this OT.", 409);
-      const known = await menuIds(caseId);
+      const known = await menuIndex(caseId);
       if (path.some((p) => !known.has(p)) || (item !== null && !known.has(item))) return reply("The path or the item is not in the menu of this case.", 400);
+      // The value, the unit and the section must be the ones the item offers: a dose or total from its options, the unit of its label, the section it is in.
+      const held = item === null ? undefined : known.get(item);
+      if (held) {
+        if (section !== held.section) return reply("The section is not the section of the item.", 400);
+        const adjust = held.node.kind === "adjust" ? held.node : null;
+        if (value !== null && !(adjust && adjust.options.includes(value))) return reply("The value is not one the item offers.", 400);
+        if (unit !== null && !(adjust && unit === adjust.unit_label)) return reply("The unit is not the unit of the item.", 400);
+      } else if (value !== null || unit !== null) return reply("A value or a unit needs an item.", 400);
     }
     const cursor: Cursor = { seq: c.seq, screen, section, path, item, value, unit, offsetMin };
     const kept = put({ ot, device: body.device, caseId, cursor, receivedAt: Date.now() });

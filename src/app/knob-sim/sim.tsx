@@ -118,15 +118,13 @@ export default function KnobSim({ caseId, ot, transport, now, refreshMs }: { cas
   }, [tp, caseId, ot, clock]);
 
   // The mirror (A4): one cursor message per change of the knob's place, at most one per 100 ms (the newest only, never queued), as the gateway will post it (K1, K2).
-  const cursorPost = useRef<{ key: string; last: number; timer: number; seq: number; device: string | null }>({ key: "", last: 0, timer: 0, seq: 0, device: null });
+  const cursorPost = useRef<{ key: string; last: number; timer: number; seq: number; device: string | null; send: (() => Promise<void>) | null }>({ key: "", last: 0, timer: 0, seq: 0, device: null, send: null });
   useEffect(() => {
     if (!direct || !state || !ot) return;
     const body = cursorOf(state);
     const caseId = state.noCase ? null : state.menu.caseId;
     const key = JSON.stringify([caseId, body]);
     const held = cursorPost.current;
-    if (key === held.key) return;
-    held.key = key;
     const send = async () => {
       held.timer = 0;
       held.last = Date.now();
@@ -139,10 +137,24 @@ export default function KnobSim({ caseId, ot, transport, now, refreshMs }: { cas
         await fetch("/api/anaes-record/knob-cursor", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ ot, device: held.device, caseId: newestCase, cursor: { seq: held.seq, ...newestBody }, at: new Date().toISOString() }) });
       } catch { /* a lost message changes nothing: the next change sends the newest */ }
     };
+    held.send = send;
+    if (key === held.key) return;
+    held.key = key;
     if (held.timer) return; // a send is already waiting: it takes the newest key
     const wait = 100 - (Date.now() - held.last);
     if (wait <= 0) void send(); else held.timer = window.setTimeout(() => void send(), wait);
   }, [state, direct, ot]);
+  // Keep-alive (K1): the mirror clears 15 s after the last message, so while the knob rests on a list, Confirm or the time screen, the latest cursor is sent again every 5 s with a new seq. Nothing is sent from Home.
+  useEffect(() => {
+    if (!direct || !ot) return;
+    const id = window.setInterval(() => {
+      const held = cursorPost.current;
+      if (!held.key || !held.send || held.timer) return;
+      const screen = (JSON.parse(held.key) as [string | null, { screen: string }])[1].screen;
+      if (screen === "list" || screen === "confirm" || screen === "offset") void held.send();
+    }, 5000);
+    return () => window.clearInterval(id);
+  }, [direct, ot]);
 
   // Tick: the result screen times out.
   useEffect(() => { const id = window.setInterval(() => dispatchRef.current({ type: "tick" }), 250); return () => window.clearInterval(id); }, []);
