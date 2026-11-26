@@ -1,6 +1,6 @@
 #!/bin/bash
 # usage: logger_guard.sh <command...>   -- STOPs bvt_logger.py around a command, always CONTs after.
-PID=$(pgrep -f 'venv/bin/python bvt_logger.py' | head -1)
+PID=$(pgrep -f '^venv/bin/python bvt_logger.py' | head -1)
 if [ -z "$PID" ]; then echo "logger not found; continuing"; exec "$@"; fi
 CMD=$(tr '\0' ' ' < /proc/$PID/cmdline); CWD=$(readlink /proc/$PID/cwd)
 echo "logger pid=$PID cmd=[$CMD] cwd=$CWD"

@@ -461,18 +461,21 @@ static void begin() {
   mode = OFF; setMode(m == 1 ? SERIAL_BR : m == 2 ? WIFI_WSS : OFF, false);
 }
 
-/** The header status text and its colour (green gateway link up, amber link without welcome, grey off, red time-unknown entries). */
+/** Short case label for the header: ASCII only (the display font has no middle dot), at most 14 characters, cut at the first non-ASCII byte. */
+static String shortCase(const String &l) {
+  String o;
+  for (size_t i = 0; i < l.length() && o.length() < 14; i++) { unsigned char c = (unsigned char)l[i]; if (c >= 0x80) break; o += (char)c; }
+  while (o.length() && o[o.length() - 1] == ' ') o.remove(o.length() - 1);
+  return o.length() ? o : String("Linked");
+}
+/** The header status text and its colour: "No Wi-Fi" (grey), "Wi-Fi, no link" (amber), the case label once linked (green); red when entries have no usable time. */
 static String statusText(uint32_t &col) {
   String s;
-  if (mode == OFF) { col = 0x6A6F76; return "net off"; }
-  if (mode == SERIAL_BR) s = "S";
-  else {
-    int bars = 0;
-    if (wst == W_UP && WiFi.status() == WL_CONNECTED) { int r = WiFi.RSSI(); bars = r > -60 ? 3 : r > -70 ? 2 : r > -80 ? 1 : 0; s = String("W") + bars; } else s = "W-";
-  }
-  s += welcomed ? " G+" : " G-";
-  if (unknownCount > 0) s += " T!";
-  col = unknownCount > 0 ? 0xFF4444 : welcomed ? 0x35D07F : linkUp ? 0xFFB300 : 0x9AA0A6;
+  bool wifiUp = mode == SERIAL_BR || (mode == WIFI_WSS && wst == W_UP && WiFi.status() == WL_CONNECTED);
+  if (!wifiUp) { s = "No Wi-Fi"; col = 0x9AA0A6; }
+  else if (!welcomed) { s = "Wi-Fi, no link"; col = 0xFFB300; }
+  else { s = shortCase(ns.menu->caseLabel); col = 0x35D07F; }
+  if (unknownCount > 0) col = 0xFF4444;
   return s;
 }
 }  // namespace net

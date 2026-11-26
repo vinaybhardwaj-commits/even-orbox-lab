@@ -4,3 +4,4 @@ build/
 *.bin
 *.elf
 install.log
+tools/node_modules/
