@@ -22,9 +22,11 @@ const [X, Y] = [cases[0].id, cases[1].id];
 const post = (handler, url, body, headers = {}) => handler.POST(new Request(url, { method: "POST", headers: { "content-type": "application/json", host: "127.0.0.1:43145", ...headers }, body: JSON.stringify(body) }));
 const setActive = (ot, caseId, headers) => post(act, "http://127.0.0.1:43145/api/anaes-record/active", { ot, caseId }, headers);
 const add = (body, headers) => post(rec, "http://127.0.0.1:43145/api/anaes-record", { action: "add", by: "Knob t", ...body }, headers);
+const bind = (device) => { process.env.ORBOX_KNOBS = JSON.stringify({ OT3: device }); }; // the knob setting: which device is bound to OT3
 const ev = (from) => ({ group: "event", entry: "induction", t: "2026-11-26T10:00:00Z", ...(from ? { from } : {}) });
 
 test("A10c 1: a knob add is checked on the trimmed `from` (a leading space or capitals do not bypass it)", async () => {
+  bind("t");
   assert.equal((await setActive("OT3", X)).status, 200);
   for (const from of ["knob:t:1", " knob:t:2", "\tknob:t:3 ", "KNOB:t:4"]) {
     const refused = await add({ caseId: Y, ot: "OT3", entry: ev(from) });
@@ -37,6 +39,7 @@ test("A10c 1: a knob add is checked on the trimmed `from` (a leading space or ca
 });
 
 test("A10c 2: the Host header must be on the allow-list (POST /active and knob adds); DNS rebinding is refused", async () => {
+  bind("t");
   assert.equal(A.hostAllowed("localhost:43145"), true);
   assert.equal(A.hostAllowed("100.86.4.104:43147"), true);
   assert.equal(A.hostAllowed("100.86.4.104:1"), false);
@@ -52,6 +55,7 @@ test("A10c 2: the Host header must be on the allow-list (POST /active and knob a
 });
 
 test("A10c 3: a knob void needs the case to be active, except the device's own newest entry within 10 s", async () => {
+  bind("vd");
   await setActive("OT3", X);
   const made = async (n) => { const r = await add({ caseId: X, ot: "OT3", entry: ev(`knob:vd:${n}`), by: "Knob vd" }); assert.equal(r.status, 200); return (await r.json()).ids[0]; };
   const id1 = await made(1), id2 = await made(2);
@@ -62,7 +66,7 @@ test("A10c 3: a knob void needs the case to be active, except the device's own n
   await setActive("OT3", Y); // X is closed
   assert.equal((await voidIt([id2], { ot: "OT3" })).status, 409, "not the newest entry");
   assert.equal((await voidIt([id2])).status, 409, "no ot");
-  assert.equal((await post(rec, "http://127.0.0.1:43145/api/anaes-record", { action: "void", caseId: X, by: "Knob other", ot: "OT3", ids: [id3] })).status, 409, "another device's entry");
+  assert.equal((await post(rec, "http://127.0.0.1:43145/api/anaes-record", { action: "void", caseId: X, by: "Knob other", ot: "OT3", ids: [id3] })).status, 403, "another device is not the bound knob (J2)");
   assert.equal((await voidIt([id3], { ot: "OT3" })).status, 200, "own newest entry within 10 s");
   // after 10 s the exception ends
   await setActive("OT3", X);
@@ -70,11 +74,12 @@ test("A10c 3: a knob void needs the case to be active, except the device's own n
   await setActive("OT3", Y);
   const realNow = Date.now; Date.now = () => realNow() + 11000;
   try { assert.equal((await voidIt([id4], { ot: "OT3" })).status, 409); } finally { Date.now = realNow; }
-  // a void of a knob entry is a knob void whoever says they are voiding it (A10c-F2)
-  assert.equal((await post(rec, "http://127.0.0.1:43145/api/anaes-record", { action: "void", caseId: X, by: "Dr A", ids: [id4] })).status, 409);
+  // a tablet void (no knob `by`) of a knob entry is allowed on any case (J1)
+  assert.equal((await post(rec, "http://127.0.0.1:43145/api/anaes-record", { action: "void", caseId: X, by: "Dr A", ids: [id4] })).status, 200);
 });
 
 test("A10c-F3: an add whose `by` looks like a knob but has no knob `from` gets the knob check", async () => {
+  bind("g");
   await setActive("OT3", X);
   for (const by of ["Knob g", "KNOB G", "\u200bKnob g", "Kno\u200db g", "KNOB\u00a0G", "\uff2bnob g"]) {
     assert.equal((await add({ caseId: Y, by, entry: ev() })).status, 409, JSON.stringify(by));
@@ -84,34 +89,52 @@ test("A10c-F3: an add whose `by` looks like a knob but has no knob `from` gets t
   assert.equal((await add({ caseId: Y, by: "Dr A", entry: ev() })).status, 200); // a person
 });
 
-test("A10c-F2: a void is a knob void because the target entry has a knob `from`, whatever `by` says", async () => {
+test("A10c-F2 / J1: a tablet void of a knob entry is allowed on a closed case whatever `by` says (only the exact knob form is a knob void)", async () => {
+  bind("fz");
   await setActive("OT3", X);
   const id = async (n) => { const r = await add({ caseId: X, ot: "OT3", by: "Knob fz", entry: ev(`knob:fz:${n}`) }); assert.equal(r.status, 200); return (await r.json()).ids[0]; };
-  const old = await id(1); await id(2);
-  await setActive("OT3", Y); // X is closed; entry 1 is not the newest
-  for (const by of ["Knob​g", "​Knob g", "Knob_g", "Tablet", "Dr A"]) {
-    const r = await post(rec, "http://127.0.0.1:43145/api/anaes-record", { action: "void", caseId: X, by, ids: [old] });
-    assert.equal(r.status, 409, JSON.stringify(by));
+  const ids = []; for (let n = 1; n <= 6; n++) ids.push(await id(n));
+  await setActive("OT3", Y); // X is closed
+  for (const [k, by] of ["Knob\u200bg", "\u200bKnob g", "Knob_g", "Tablet", "Dr A"].entries()) {
+    const r = await post(rec, "http://127.0.0.1:43145/api/anaes-record", { action: "void", caseId: X, by, ids: [ids[k]] });
+    assert.equal(r.status, k === 1 ? 409 : 200, JSON.stringify(by)); // only the second is the knob form after cleaning: a knob void with no ot on a closed case
   }
-  // an ordinary entry (no knob `from`) is still voidable by a person on a closed case
-  await setActive("OT3", X);
-  const plain = await (await add({ caseId: X, by: "Dr A", entry: ev() })).json();
-  await setActive("OT3", Y);
-  assert.equal((await post(rec, "http://127.0.0.1:43145/api/anaes-record", { action: "void", caseId: X, by: "Dr A", ids: [plain.ids[0]] })).status, 200);
+  const plain = await (await add({ caseId: Y, by: "Dr A", entry: ev() })).json();
+  assert.equal((await post(rec, "http://127.0.0.1:43145/api/anaes-record", { action: "void", caseId: Y, by: "Dr A", ids: [plain.ids[0]] })).status, 200);
 });
 
-test("A10e B1: a tablet may cancel a knob entry on an active case (no by mark, no ot); on a closed case it stays refused", async () => {
-  await setActive("OT3", X);
-  const id = async (n) => { const r = await add({ caseId: X, ot: "OT3", by: "Knob tb", entry: ev(`knob:tb:${n}`) }); assert.equal(r.status, 200); return (await r.json()).ids[0]; };
-  const [a, b] = [await id(1), await id(2)];
+test("J1: a tablet void of a knob entry works on the active case, after the knob moved to another case and after release (a signed record refuses every void, knob entry or not, with its own plain sentence)", async () => {
+  bind("tb");
   const tablet = (ids, by) => post(rec, "http://127.0.0.1:43145/api/anaes-record", { action: "void", caseId: X, ...(by ? { by } : {}), ids });
-  assert.equal((await tablet([a], "Dr A")).status, 200, "older entry, by a person");
-  assert.equal((await tablet([b])).status, 200, "newest entry, no by");
-  const c = await id(3), d = await id(4);
-  await setActive("OT3", Y);
-  assert.equal((await tablet([c], "Dr A")).status, 409, "closed case, not the newest");
-  assert.equal((await tablet([d], "Dr A")).status, 409, "closed case, a person is not the device");
-  assert.equal((await tablet([d])).status, 409, "closed case, no by");
+  for (const [n, after] of [[1, "active"], [2, "moved"], [3, "released"]]) {
+    await setActive("OT3", X);
+    const r = await add({ caseId: X, ot: "OT3", by: "Knob tb", entry: ev(`knob:tb:${n}`) }); assert.equal(r.status, 200);
+    const id = (await r.json()).ids[0];
+    if (after === "moved") await setActive("OT3", Y);
+    if (after === "released") await setActive("OT3", null);
+    const out = await tablet([id], n % 2 ? undefined : "Dr A");
+    const body = await out.json();
+    assert.equal(out.status, 200, `${after}: ${JSON.stringify(body)}`);
+    assert.ok(body.record.entries.some((e) => e.voids === id), after);
+  }
+});
+
+test("J2: a knob add or void naming a device that is not the knob bound to its OT is refused 403 and nothing is stored", async () => {
+  bind("knob1");
+  await setActive("OT3", X);
+  const count = async () => (await (await rec.GET(new Request(`http://127.0.0.1:43145/api/anaes-record?caseId=${X}`))).json()).record.entries.length;
+  const before = await count();
+  for (const body of [{ ot: "OT3", entry: ev("knob:knob2:1") }, { ot: "OT3", by: "Knob knob2", entry: ev() }, { ot: "OT3", entries: [ev("knob:knob1:90"), ev("knob:knob2:91")] }, { ot: "OT3", entry: ev("knob:knob1:x") }, { ot: "OT9", entry: ev("knob:knob1:92") }]) {
+    const r = await add({ caseId: X, ...body, by: body.by ?? "Dr A" });
+    assert.equal(r.status, 403, JSON.stringify(body));
+    assert.doesNotMatch(JSON.stringify(await r.json()), /case_closed/);
+  }
+  assert.equal(await count(), before, "nothing stored");
+  const ok = await add({ caseId: X, ot: "OT3", by: "Knob knob1", entry: ev("knob:knob1:1") });
+  assert.equal(ok.status, 200);
+  const id = (await ok.json()).ids[0];
+  assert.equal((await post(rec, "http://127.0.0.1:43145/api/anaes-record", { action: "void", caseId: X, by: "Knob knob2", ot: "OT3", ids: [id] })).status, 403);
+  assert.equal((await post(rec, "http://127.0.0.1:43145/api/anaes-record", { action: "void", caseId: X, by: "Knob knob1", ot: "OT3", ids: [id] })).status, 200);
 });
 
 test("A10e B2: only the exact knob `by` form is a knob; ordinary names are tablet adds", async () => {

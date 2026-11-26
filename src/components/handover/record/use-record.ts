@@ -72,7 +72,7 @@ export function useAnaesRecord(caseId: string, on: boolean): RecordApi {
       const text = await response.text();
       let parsed: { record?: AnaesRecord; ids?: string[]; error?: string; missing?: string[] } = {};
       try { parsed = JSON.parse(text); } catch { /* not JSON */ }
-      if (!response.ok || !parsed.record) { setError(parsed.error ?? "That could not be saved. Please try again."); setMissing(parsed.missing ?? []); return null; }
+      if (!response.ok || !parsed.record) { setError(parsed.error === "case_closed" ? "That knob entry belongs to a case the knob no longer holds, so it could not be changed from here." : (parsed.error ?? "That could not be saved. Please try again.")); setMissing(parsed.missing ?? []); return null; }
       take(parsed.record);
       return { record: parsed.record, ids: Array.isArray(parsed.ids) ? parsed.ids : [] };
     } catch { setError("That could not be saved. Check the connection and try again."); return null; }

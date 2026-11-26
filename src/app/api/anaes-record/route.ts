@@ -3,8 +3,9 @@ import { RecordError } from "@/lib/anaes-record/model";
 import { readNoteContext } from "@/lib/read-case";
 import { knownCaseId, readRecord, readUsual, writeRecord, writeUsual } from "@/lib/anaes-record/store";
 import type { Action } from "@/lib/anaes-record/apply";
-import { activeOf, allowedOts, hostAllowed, otShaped } from "@/lib/knob/active";
+import { activeOf, hostAllowed, otShaped } from "@/lib/knob/active";
 import { cleanEntry } from "@/lib/anaes-record/model";
+import { knobDevices } from "./active/knobs";
 
 export const dynamic = "force-dynamic";
 
@@ -72,11 +73,24 @@ async function knobVoidKind(body: Record<string, unknown>): Promise<"marked" | "
   const record = await readRecord(String(body.caseId));
   return record.entries.some((e) => ids.includes(e.id) && typeof e.from === "string" && e.from.trim().toLowerCase().startsWith("knob:")) ? "entry" : null;
 }
-/** True when the case is the active case of any OT on the list. */
-async function activeSomewhere(caseId: string): Promise<boolean> {
-  for (const ot of allowedOts()) if ((await activeOf(ot)) === caseId) return true;
-  return false;
+/** The devices a write names: the device in each knob `from` (knob:<device>:<seq>, after trimming) and the one in a knob-form `by`. A knob `from` with no readable device names "?", which is no device's. */
+function namedDevices(body: Record<string, unknown>): string[] {
+  const out: string[] = [];
+  if (knobLikeBy(body.by)) out.push(String(body.by).normalize("NFKC").replace(/\p{Cf}/gu, "").trim().split(/\s+/)[1]!.toLowerCase());
+  for (const item of body.action === "add" ? (Array.isArray(body.entries) ? body.entries : [body.entry]) : []) {
+    const raw = (item as { from?: unknown } | null)?.from;
+    if (typeof raw === "string" && raw.trim().toLowerCase().startsWith("knob:")) out.push(/^knob:([a-z0-9-]{1,16}):\d{1,16}$/i.exec(raw.trim())?.[1]?.toLowerCase() ?? "?");
+  }
+  return out;
 }
+/** False when the write names a device that is not the knob bound to its OT in the knob setting. */
+async function namesBoundDevice(body: Record<string, unknown>): Promise<boolean> {
+  const named = namedDevices(body);
+  if (!named.length || !otShaped(body.ot)) return true;
+  const bound = (await knobDevices())[body.ot.toUpperCase()]?.toLowerCase();
+  return !!bound && named.every((device) => device === bound);
+}
+const NOT_BOUND = "That knob is not set up for this operating room, so nothing was stored.";
 /** Every target is an entry of this device (`from` knob:<device>:<seq>), made less than 10 s ago, and the device's newest entry in this record. */
 async function ownLastWithin10s(body: Record<string, unknown>): Promise<boolean> {
   const device = typeof body.by === "string" ? /^knob\s+([a-z0-9-]{1,16})$/i.exec(body.by.trim())?.[1]?.toLowerCase() : undefined;
@@ -114,6 +128,7 @@ export async function POST(request: Request) {
     // A knob write goes only to the case that is active for the knob's OT, which the gateway (or the sim) passes as `ot`. The Host must be on the list.
     if (body.action === "add" && isKnobAdd(body)) {
       if (!hostAllowed(request.headers.get("host"))) return reply("That request is not allowed from there.", 403);
+      if (!(await namesBoundDevice(body))) return reply(NOT_BOUND, 403);
       if (!otShaped(body.ot) || (await activeOf(body.ot)) !== body.caseId) return reply("case_closed", 409);
       // A knob entry is stored once: its `from` (knob:<device>:<seq>) may not already be on this case's record (cancelled or not), nor twice in this request.
       const seen = new Set((await readRecord(body.caseId)).entries.flatMap((entry) => (entry.from?.toLowerCase().startsWith("knob:") ? [entry.from.trim().toLowerCase()] : [])));
@@ -128,14 +143,13 @@ export async function POST(request: Request) {
     const voidKind = body.action === "void" ? await knobVoidKind(body) : null;
     if (voidKind === "marked") {
       if (!hostAllowed(request.headers.get("host"))) return reply("That request is not allowed from there.", 403);
+      if (!(await namesBoundDevice(body))) return reply(NOT_BOUND, 403);
       if (!otShaped(body.ot) || (await activeOf(body.ot)) !== body.caseId) {
         // The one exception, as in the gateway: the device's own last entry, within 10 s of its store (read from the record, not asserted by the caller).
         if (!(await ownLastWithin10s(body))) return reply("case_closed", 409);
       }
-    } else if (voidKind === "entry") {
-      // A tablet cancelling a knob entry (no mark): accepted on a case that is active in some OT; on a closed case only the knob exception applies.
-      if (!(await activeSomewhere(body.caseId)) && !(await ownLastWithin10s(body))) return reply("case_closed", 409);
     }
+    // A tablet void of a knob entry (voidKind "entry": no knob `from`, no knob `by`) is allowed on any case, as for any other entry.
     const done = await writeRecord(body.caseId, body as unknown as Action);
     return NextResponse.json(done, { headers: { "cache-control": "no-store" } });
   } catch (error) { return fail(error); }
