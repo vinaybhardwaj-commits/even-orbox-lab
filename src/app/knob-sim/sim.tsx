@@ -21,7 +21,7 @@ export default function KnobSim({ caseId, ot, transport, now, refreshMs }: { cas
   const [error, setError] = useState("");
   const [log, setLog] = useState<Log[]>([]);
   const stateRef = useRef<State | null>(null);
-  const tp = useMemo<KnobTransport | null>(() => (direct ? directTransport("sim") : null), [direct]);
+  const tp = useMemo<KnobTransport | null>(() => (direct ? directTransport("sim", ot) : null), [direct, ot]);
   // The clock of the simulated device: the wall clock, or the clock that starts at ?now= (for a replayed case).
   const origin = useRef<{ wall: number; sim: number } | null>(null);
   const clock = useCallback(() => {

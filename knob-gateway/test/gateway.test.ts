@@ -781,6 +781,40 @@ describe("A10 OT binding and the active case", () => {
     assert.equal(app.entries("case-a").length, 1);
   });
 
+  it("A10b B1: a resend after the state was wiped never opens a void window: resend seq 5, then undo seq 5, is refused", async () => {
+    const d = await dev();
+    assert.equal((await ent(d, 5)).ok, true);
+    assert.equal((await ent(d, 6)).ok, true);
+    d.close();
+    await gateway.stop();
+    config.stateDir = plainConfig(app.url).stateDir; // the state is wiped: the stored seqs carry no `at` any more
+    ({ gateway, port } = await startGateway(config, logs));
+    app.setActive(OT, "case-b"); // case-a is closed
+    const d2 = await dev();
+    const again = await ent(d2, 5);
+    assert.deepEqual({ ok: again.ok, dup: again.dup }, { ok: true, dup: true });
+    const voids = app.posts.filter((p) => p.action === "void").length;
+    const undo = await d2.request({ type: "undo", seq: 5 }, "undone");
+    assert.deepEqual({ ok: undo.ok, error: undo.error }, { ok: false, error: "case_closed" });
+    assert.equal((await ent(d2, 6)).dup, true); // the later seq is no "last entry" either
+    assert.equal((await d2.request({ type: "undo", seq: 6 }, "undone")).error, "case_closed");
+    assert.equal(app.posts.filter((p) => p.action === "void").length, voids);
+  });
+
+  it("A10b the gateway passes the knob's OT in an add (the app checks it against its own active case)", async () => {
+    const d = await dev();
+    assert.equal((await ent(d, 1)).ok, true);
+    assert.equal(app.posts.find((p) => p.action === "add")!.ot, OT);
+  });
+
+  it("A10b the app's own refusal (case_closed, 409) comes back as case_closed", async () => {
+    const d = await dev();
+    app.setAddRefusal("case_closed");
+    const ack = await ent(d, 1);
+    assert.deepEqual({ ok: ack.ok, error: ack.error }, { ok: false, error: "case_closed" });
+    app.setAddRefusal(null);
+  });
+
   it("the active check fails closed: when the app cannot say, nothing is written and the knob may retry", async () => {
     const d = await dev();
     await d.next((f) => f.type === "menu");

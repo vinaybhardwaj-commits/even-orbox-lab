@@ -26,15 +26,15 @@ export const deviceName = (name: string) => name.toLowerCase().replace(/[^a-z0-9
 export const fromOf = (device: string, seq: number) => `knob:${device}:${seq}`.slice(0, 60);
 
 /** The body the gateway builds for an entry message. */
-export function recordBody(device: string, request: EntryRequest): Record<string, unknown> {
+export function recordBody(device: string, request: EntryRequest, ot?: string): Record<string, unknown> {
   const stamp = (entry: Record<string, unknown>) => ({ ...entry, t: request.t, from: fromOf(device, request.seq) });
   return "entries" in request.body
-    ? { caseId: request.caseId, action: "add", by: `Knob ${device}`, entries: request.body.entries.map((entry) => stamp(entry)) }
-    : { caseId: request.caseId, action: "add", by: `Knob ${device}`, entry: stamp(request.body.entry) };
+    ? { caseId: request.caseId, action: "add", by: `Knob ${device}`, ...(ot ? { ot } : {}), entries: request.body.entries.map((entry) => stamp(entry)) }
+    : { caseId: request.caseId, action: "add", by: `Knob ${device}`, ...(ot ? { ot } : {}), entry: stamp(request.body.entry) };
 }
 
 /** In-page transport: calls the app's routes directly. Behind a flag in the simulator; not the knob's real path. */
-export function directTransport(device = "sim"): KnobTransport {
+export function directTransport(device = "sim", ot = ""): KnobTransport {
   const name = deviceName(device);
   const made = new Map<number, { caseId: string; ids: string[] }>();
   return {
@@ -59,7 +59,7 @@ export function directTransport(device = "sim"): KnobTransport {
         const from = fromOf(name, request.seq);
         const twins = record.record?.entries.filter((e) => e.from === from).map((e) => e.id) ?? [];
         if (twins.length) { made.set(request.seq, { caseId: request.caseId, ids: twins }); return { ok: true, ids: twins, dup: true }; }
-        const res = await fetch(ROUTE, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(recordBody(name, request)) });
+        const res = await fetch(ROUTE, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(recordBody(name, request, ot)) });
         const data = await plain(res);
         if (!res.ok) return { ok: false, error: data.error ?? "The entry was not saved." };
         const ids = (data as unknown as { ids: string[] }).ids;
@@ -71,7 +71,7 @@ export function directTransport(device = "sim"): KnobTransport {
       const mine = made.get(seq);
       if (!mine) return { ok: false, error: "That entry is not known here." };
       try {
-        const res = await fetch(ROUTE, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ caseId: mine.caseId, action: "void", ids: mine.ids, by: `Knob ${name}` }) });
+        const res = await fetch(ROUTE, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ caseId: mine.caseId, action: "void", ids: mine.ids, by: `Knob ${name}`, ...(ot ? { ot } : {}) }) });
         const data = await plain(res);
         // "Already cancelled" is ok. Any other refusal (a signed record also answers 409) is not: the server's plain line goes back to the device.
         if (!res.ok && !(res.status === 409 && ALREADY_CANCELLED.test(data.error ?? ""))) return { ok: false, error: data.error ?? "The entry was not undone." };

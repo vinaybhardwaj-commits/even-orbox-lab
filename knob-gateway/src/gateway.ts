@@ -146,7 +146,7 @@ export function createGateway(config: Config, options: Options = {}): Gateway {
         if (held.length) {
           if (held.length !== items.length || held.some((item, i) => cleaned[i] === null || !matches(item as unknown as Record<string, unknown>, cleaned[i]!))) return reused();
           const ids = held.map((item) => item.id);
-          await keep(device, seq, caseId, { caseId, t, h, ids, at: known?.at ?? nowMs() });
+          await keep(device, seq, caseId, { caseId, t, h, ids, ...(known?.at !== undefined ? { at: known.at } : {}) }, false);
           log({ ev: "entry", device, seq, case: caseId, ok: true, dup: true });
           return { type: "ack", seq, ok: true, ids, line: lineOf(held), dup: true };
         }
@@ -155,7 +155,7 @@ export function createGateway(config: Config, options: Options = {}): Gateway {
         const sent = items.map((item) => ({ ...item, from }));
         let done: { ids: string[]; entries: AppEntry[] };
         try {
-          done = await app.add(caseId, `Knob ${device}`, body.shape === "entry" ? { entry: sent[0] } : { entries: sent });
+          done = await app.add(caseId, `Knob ${device}`, body.shape === "entry" ? { entry: sent[0] } : { entries: sent }, config.devices[device]?.ot ?? null);
         } catch (error) {
           if (!(error instanceof AppError) || error.status !== 0) throw error;
           // The answer never came (timeout, dropped connection): the app may have written the entry. Look for its `from` before telling the device to retry.
@@ -166,7 +166,7 @@ export function createGateway(config: Config, options: Options = {}): Gateway {
           log({ ev: "entry", device, seq, case: caseId, recovered: true });
         }
         if (done.ids.length !== sent.length) throw new AppError("The record did not confirm the entry. Try again.", 502, true);
-        await keep(device, seq, caseId, { caseId, t, h, ids: done.ids, at: nowMs() });
+        await keep(device, seq, caseId, { caseId, t, h, ids: done.ids, at: nowMs() }, true);
         log({ ev: "entry", device, seq, case: caseId, ok: true });
         return { type: "ack", seq, ok: true, ids: done.ids, line: lineOf(done.entries) };
       });
@@ -178,8 +178,9 @@ export function createGateway(config: Config, options: Options = {}): Gateway {
   }
 
   /** The entry is written already when this runs: a state file that cannot be written must not turn the ack into a retry loop (the record's `from` still guards a resend). */
-  async function keep(device: string, seq: number, caseId: string, info: { caseId: string; t: string; h: string; ids: string[]; at: number }): Promise<void> {
-    if (seq >= (lastSeq.get(device) ?? 0)) lastSeq.set(device, seq);
+  async function keep(device: string, seq: number, caseId: string, info: { caseId: string; t: string; h: string; ids: string[]; at?: number }, added: boolean): Promise<void> {
+    // Only a real add opens the 10 s void window and becomes the "last" entry; a resend of a stored entry never does.
+    if (added && seq >= (lastSeq.get(device) ?? 0)) lastSeq.set(device, seq);
     (seen?.get(device) ?? seen?.set(device, new Map()).get(device))?.set(seq, caseId);
     try { await seqs.put(device, seq, info); } catch { log({ ev: "state-write-failed", device, seq }); }
   }
@@ -236,7 +237,7 @@ export function createGateway(config: Config, options: Options = {}): Gateway {
         };
         const live = await standing();
         if (live.length === 0) { log({ ev: "undo", device, seq, case: info.caseId, ok: true, already: true }); return { type: "undone", seq, ok: true }; }
-        try { await app.voidIds(info.caseId, `Knob ${device}`, live); } catch (error) {
+        try { await app.voidIds(info.caseId, `Knob ${device}`, live, config.devices[device]?.ot ?? null); } catch (error) {
           // Cancelled by someone else between the read and the write: that is the wanted end state.
           if (error instanceof AppError && error.status === 409 && (await standing()).length === 0) return { type: "undone", seq, ok: true };
           throw error;

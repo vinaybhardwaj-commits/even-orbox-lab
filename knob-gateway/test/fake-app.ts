@@ -12,6 +12,8 @@ export type FakeApp = {
   gets: string[];
   /** The active case of an OT (null: none), as the app's active route keeps it. */
   setActive(ot: string, caseId: string | null): void;
+  /** An add is refused with 409 and this line (as the app does for a case that is not active for the knob). */
+  setAddRefusal(error: string | null): void;
   setDown(down: boolean): void;
   /** Every reply waits this long (ms). */
   setDelay(ms: number): void;
@@ -29,6 +31,7 @@ export async function startFakeApp(cases: { id: string; label: string }[]): Prom
   const posts: Record<string, unknown>[] = [];
   const gets: string[] = [];
   let down = false;
+  let addRefusal: string | null = null;
   let delay = 0;
   let addMode: "none" | "no-ids" | "hang" = "none";
   const id = () => randomBytes(4).toString("hex");
@@ -75,6 +78,7 @@ export async function startFakeApp(cases: { id: string; label: string }[]): Prom
         const list = records.get(c) ?? [];
         const by = typeof body.by === "string" ? body.by.trim().slice(0, 40) : "Unknown device";
         if (body.action === "add") {
+          if (addRefusal) { send(409, { error: addRefusal }); return; }
           const raw = (body.entries !== undefined ? body.entries : [body.entry]) as Record<string, unknown>[];
           // The app's own cleaning (the real cleanEntry, bundled from src/lib/anaes-record/model.ts), as the real route applies it.
           const made = raw.map((r) => ({ ...cleanEntry(r), id: id(), made_at: new Date().toISOString(), by }) as Entry);
@@ -111,6 +115,7 @@ export async function startFakeApp(cases: { id: string; label: string }[]): Prom
     entries: (c) => records.get(c) ?? [],
     posts, gets,
     setActive: (ot, caseId) => { active.set(ot, caseId); },
+    setAddRefusal: (error) => { addRefusal = error; },
     setDown: (value) => { down = value; },
     setDelay: (ms) => { delay = ms; },
     wipe: (c) => { records.set(c, []); },
