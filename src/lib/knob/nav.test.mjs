@@ -668,6 +668,30 @@ test("A9 F4 a press on any entry row opens its Confirm; nothing stores from a li
   assert.equal(run(stop.state, [P]).effects.length, 1);
 });
 
+test("A9b an Offset opened from a list row whose entry vanishes cannot store; press or Save returns to the nearest list level, or Home on the section", () => {
+  // the row is gone but its list stays: regional drugs with the dexmedetomidine Start row, menu refreshed without that row
+  const inDex = run(fresh(REGIONAL), [P, ...T(7), P, ...T(1)]).state; // on "Start at 0.2" in the dex list
+  const off = N.step(inDex, H, NOW).state;
+  assert.equal(off.mode.kind, "offset");
+  const noRow = { ...REGIONAL, home: REGIONAL.home.map((n) => (n.id !== "drugs" ? n : { ...n, children: n.children.map((c) => (c.id === "drug:dexmedetomidine" ? { ...c, children: c.children.filter((x) => x.id !== "drug:dexmedetomidine:start:0.2") } : c)) })) };
+  const a = N.step(off, { type: "menu", menu: noRow }, NOW).state;
+  for (const input of [P, SAVE]) { const r = N.step(a, input, NOW); assert.equal(r.effect, undefined); assert.equal(r.state.mode.kind, "list"); assert.deepEqual(r.state.mode.path, ["drugs", "drug:dexmedetomidine"]); }
+  // the list is gone too (general menu): the nearest surviving level
+  const b = N.step(off, { type: "menu", menu: GENERAL }, NOW).state;
+  for (const input of [P, SAVE]) { const r = N.step(b, input, NOW); assert.equal(r.effect, undefined); assert.deepEqual([r.state.mode.kind, r.state.mode.path], ["list", ["drugs"]]); }
+  // the whole section is gone: Home
+  const c = N.step(off, { type: "menu", menu: { ...GENERAL, home: GENERAL.home.map((n) => (n.id === "drugs" ? { ...n, id: "drugs2" } : n)) } }, NOW).state;
+  assert.equal(N.step(c, P, NOW).effect, undefined); assert.equal(N.step(c, P, NOW).state.mode.kind, "home");
+  // a row that is still there keeps storing through Offset
+  const keep = N.step(off, { type: "menu", menu: REGIONAL }, NOW);
+  assert.equal(N.step(keep.state, P, NOW).effect.store.body.entry.mode, "infusion_start");
+  // Home-level and a plain list row too
+  const pos = run(fresh(), [...goTo(GENERAL, "position"), P, ...T(1), H]).state;
+  const gonePos = N.step(pos, { type: "menu", menu: { ...GENERAL, home: GENERAL.home.map((n) => (n.id === "position" ? { ...n, children: n.children.slice(2) } : n)) } }, NOW).state;
+  assert.equal(N.step(gonePos, P, NOW).effect, undefined);
+  assert.deepEqual(N.step(gonePos, P, NOW).state.mode.path, ["position"]);
+});
+
 const stored = (menu = GENERAL) => run(fresh(menu), [P, ...T(2), P, P]); // Fentanyl at its dose: Result at NOW
 
 test("A5.1 a new menu does not end the Result or the undo window; the cursor stays on the same item id", () => {

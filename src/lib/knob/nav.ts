@@ -50,7 +50,8 @@ export type Mode =
   | { kind: "list"; path: string[]; i: number }
   /** `node` is the node the Confirm was opened with; a menu refresh never changes it. `gone`: the item is no longer in the menu (nothing can be saved). */
   | { kind: "confirm"; path: string[]; id: string; option: number; offsetMin: number; node: AdjustNode | EntryNode; gone?: true }
-  | { kind: "offset"; pending: Pending; i: number; back: Mode }
+  /** `src`: set when the Offset was opened from a list row: the list path and row id, checked against the menu before anything is stored. */
+  | { kind: "offset"; pending: Pending; i: number; back: Mode; src?: { path: string[]; id: string } }
   | { kind: "result"; result: "saved" | "queued" | "refused"; line: string; clock: string; ids?: string[]; entrySeq: number; until_ms: number; /** The refusal of an undo (red ring, "Not undone"). */ undo?: true; /** The Undo button was tapped once: a second tap before this time undoes. */ arm?: number | null }
   | { kind: "last"; i: number }
   | { kind: "cancel"; seq: number }
@@ -237,7 +238,19 @@ function backToCase(state: State, kind: "last" | "case"): Out {
 }
 
 /** An Offset over a Confirm whose item vanished cannot store: a press or Save only returns to that Confirm ("This item changed, go back"). */
-const offsetGone = (m: Extract<Mode, { kind: "offset" }>): boolean => m.back.kind === "confirm" && m.back.gone === true;
+const offsetGone = (state: State, m: Extract<Mode, { kind: "offset" }>): boolean =>
+  (m.back.kind === "confirm" && m.back.gone === true) || (!!m.src && !listAt(state.menu, m.src.path).some((n) => (n as { id?: string }).id === m.src!.id));
+/** Where an Offset over a vanished item returns: the Confirm it came from (marked gone), or the nearest list level that still exists, else Home on the section. */
+function offsetBack(state: State, m: Extract<Mode, { kind: "offset" }>): Out {
+  if (!m.src || m.back.kind === "confirm") return to(state, m.back);
+  for (let k = m.src.path.length; k >= 1; k--) {
+    const prefix = m.src.path.slice(0, k);
+    if (!pathExists(state.menu, prefix)) continue;
+    const nodes = listAt(state.menu, prefix);
+    return to(state, { kind: "list", path: prefix, i: nodes.length ? Math.min(Math.max(k === m.src.path.length && m.back.kind === "list" ? m.back.i : 1, 1), nodes.length) : 0 });
+  }
+  return home(state);
+}
 
 const undoSeq = (state: State, seq: number): Out => to({ ...state, done: state.done.map((d) => (d.seq === seq ? { ...d, undone: true } : d)) }, { kind: "home", i: Math.max(0, Math.min(state.sec, state.menu.home.length - 1)) }, { undo: seq });
 
@@ -292,7 +305,7 @@ function button(state: State, id: Extract<Input, { type: "button" }>["id"], now:
       return to(state, { ...m, option: best });
     }
   } else if (m.kind === "offset") {
-    if (id === "save") return offsetGone(m) ? to(state, m.back) : store(state, m.pending, state.menu.offsets[m.i] ?? 0, now);
+    if (id === "save") return offsetGone(state, m) ? offsetBack(state, m) : store(state, m.pending, state.menu.offsets[m.i] ?? 0, now);
   } else if (m.kind === "result") {
     if (id === "undo" && m.result !== "refused") return m.arm && now < m.arm ? undoSeq(state, m.entrySeq) : to(state, { ...m, arm: now + ARM_MS });
   } else if (m.kind === "cancel") {
@@ -364,7 +377,7 @@ export function step(state: State, input: Input, now_ms: number): Out {
   if (input.type === "press") {
     if (m.kind === "home") return pressItem(state, items[i], null, now_ms, false);
     if (m.kind === "list") return pressItem(state, items[i], m.path, now_ms, false);
-    if (m.kind === "offset") return offsetGone(m) ? to(state, m.back) : store(state, m.pending, state.menu.offsets[i] ?? 0, now_ms);
+    if (m.kind === "offset") return offsetGone(state, m) ? offsetBack(state, m) : store(state, m.pending, state.menu.offsets[i] ?? 0, now_ms);
     if (m.kind === "last") { const d = standing(state)[i]; return d ? to(state, { kind: "cancel", seq: d.seq }) : out(state); }
     if (m.kind === "case") {
       const c = state.cases[i];
@@ -380,7 +393,7 @@ export function step(state: State, input: Input, now_ms: number): Out {
     if (m.kind === "offset") return input.type === "hold" ? to(state, m.back) : out(state);
     if (m.kind === "home" || m.kind === "list") {
       const item = items[i];
-      if (item?.node?.kind === "entry") { const n = item.node as EntryNode; return to(state, { kind: "offset", pending: { label: n.label, line: n.line, body: n.body }, i: 0, back: m }); }
+      if (item?.node?.kind === "entry") { const n = item.node as EntryNode; return to(state, { kind: "offset", pending: { label: n.label, line: n.line, body: n.body }, i: 0, back: m, src: { path: m.kind === "list" ? m.path : [], id: n.id } }); }
       return out(state);
     }
     if (m.kind === "last" || m.kind === "case") return input.type === "hold" ? backToCase(state, m.kind) : out(state);
