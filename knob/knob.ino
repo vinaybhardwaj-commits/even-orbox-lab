@@ -18,6 +18,7 @@
 #include "fixture.h"
 
 LV_FONT_DECLARE(ui_icons28);  // Tabler icons (nine section glyphs), 28 px, falls back to Montserrat 16 for text
+LV_FONT_DECLARE(ui_icons20);  // Tabler wifi / wifi-off, 20 px
 LV_FONT_DECLARE(ui_icons64);  // the same glyphs, 64 px
 
 #define FW_VERSION "knob-fw-tree 0.1"
@@ -56,6 +57,7 @@ using G146 = LGFXT<lgfx::Panel_ST77961_Elecrow, 360, 360, false, true>;   // 1.4
 static G128 g128;
 static G146 g146;
 static lgfx::LGFX_Device *gfx = nullptr;
+static uint32_t circleUntil = 0;
 static int panelKind = 128, SW = 240, SH = 240;
 static const char *panelSrc = "default";
 
@@ -321,7 +323,7 @@ static void uiBuild() {
   lv_obj_align(uiHeader, LV_ALIGN_TOP_MID, 0, SH * 0.092f);
   uiTitle = lv_label_create(s); lv_label_set_long_mode(uiTitle, LV_LABEL_LONG_SCROLL_CIRCULAR); uiLabel(uiTitle, fSmall, 0xE8EAED, SW * 0.5f);
   lv_obj_align(uiTitle, LV_ALIGN_TOP_MID, 0, SH * 0.165f);
-  uiStatus = lv_label_create(s); uiLabel(uiStatus, fSmall, 0x9AA0A6, SW * 0.4f); lv_obj_align(uiStatus, LV_ALIGN_TOP_MID, 0, SH * 0.012f);
+  uiStatus = lv_label_create(s); uiLabel(uiStatus, &ui_icons20, 0xFF4444, 40); lv_obj_align(uiStatus, LV_ALIGN_TOP_MID, 0, (int)(SH * 235 / 360.0f) - 10); lv_obj_add_flag(uiStatus, LV_OBJ_FLAG_HIDDEN);  // one Wi-Fi icon, Home only, inside the safe circle under the section name
   uiHint = lv_label_create(s); lv_label_set_long_mode(uiHint, LV_LABEL_LONG_SCROLL_CIRCULAR); uiLabel(uiHint, fSmall, 0x9AA0A6, SW * 0.5f);
   lv_obj_align(uiHint, LV_ALIGN_BOTTOM_MID, 0, -(int)(SH * 0.085f));
   for (int k = 0; k < 5; k++) { uiRow[k] = uiBox(s, &uiRowL[k], 12); lv_obj_set_style_text_font(uiRowL[k], fRow, 0); }
@@ -354,6 +356,7 @@ static void uiRenderHome(const nav::Screen &s) {
   for (int k = 0; k < 5; k++) lv_obj_add_flag(uiRow[k], LV_OBJ_FLAG_HIDDEN);
   for (int k = 0; k < 6; k++) lv_obj_add_flag(uiBtn[k], LV_OBJ_FLAG_HIDDEN);
   lv_obj_set_style_border_opa(uiRing, LV_OPA_TRANSP, 0);
+  lv_obj_remove_flag(uiStatus, LV_OBJ_FLAG_HIDDEN);
   float k = SW / 360.0f; int c = SW / 2;
   const nav::ScreenSection *sel = nullptr;
   for (int i = 0; i < MAXSEC; i++) {
@@ -375,7 +378,7 @@ static void uiRenderHome(const nav::Screen &s) {
     lv_label_set_text(uiHomeName, asciiFy(sel->label).c_str());
     lv_obj_align(uiHomeName, LV_ALIGN_TOP_MID, 0, c + (int)(18 * k));
     String sub = s.hasValue ? s.value : (s.hint == "entries are refused" ? String("record signed: entries refused") : String(""));
-    if (sub.length()) { lv_obj_remove_flag(uiHomeSub, LV_OBJ_FLAG_HIDDEN); lv_label_set_text(uiHomeSub, asciiFy(sub).c_str()); lv_obj_align(uiHomeSub, LV_ALIGN_TOP_MID, 0, c + (int)(56 * k)); }
+    if (sub.length()) { lv_obj_remove_flag(uiHomeSub, LV_OBJ_FLAG_HIDDEN); lv_label_set_text(uiHomeSub, asciiFy(sub).c_str()); lv_obj_align(uiHomeSub, LV_ALIGN_TOP_MID, 0, c + (int)(82 * k)); }
     else lv_obj_add_flag(uiHomeSub, LV_OBJ_FLAG_HIDDEN);
   }
   Serial.printf("UI: Home drawn, %d sections, selected %d \"%s\" icon=%s%s%s\n", nSec, s.selected, sel ? sel->label.c_str() : "-", sel ? sel->icon.c_str() : "-", s.hasValue ? " sub=" : "", s.hasValue ? s.value.c_str() : "");
@@ -385,7 +388,7 @@ static void uiRender(const nav::Screen &s) {
   layoutFor(s);
   if (!s.sections.empty()) { uiRenderHome(s); return; }
   for (int k = 0; k < MAXSEC; k++) lv_obj_add_flag(uiSec[k], LV_OBJ_FLAG_HIDDEN);
-  lv_obj_add_flag(uiBigIcon, LV_OBJ_FLAG_HIDDEN); lv_obj_add_flag(uiHomeName, LV_OBJ_FLAG_HIDDEN); lv_obj_add_flag(uiHomeSub, LV_OBJ_FLAG_HIDDEN);
+  lv_obj_add_flag(uiBigIcon, LV_OBJ_FLAG_HIDDEN); lv_obj_add_flag(uiHomeName, LV_OBJ_FLAG_HIDDEN); lv_obj_add_flag(uiHomeSub, LV_OBJ_FLAG_HIDDEN); lv_obj_add_flag(uiStatus, LV_OBJ_FLAG_HIDDEN);
   lv_obj_remove_flag(uiHeader, LV_OBJ_FLAG_HIDDEN); lv_obj_remove_flag(uiTitle, LV_OBJ_FLAG_HIDDEN); lv_obj_remove_flag(uiHint, LV_OBJ_FLAG_HIDDEN);
   lv_label_set_text(uiHeader, asciiFy(s.header).c_str());
   { String ic = iconUtf8(s.icon);  // lists: the section icon and name, small, at the top
@@ -692,6 +695,10 @@ static void runCmd(String line) {
   } else if (c == "touchlog") { touchLog = rest == "on"; Serial.printf("touchlog %s\n", touchLog ? "on" : "off"); }
   else if (c == "view") printView();
   else if (c == "menu") menuCmd(rest);
+  else if (c == "circle") {  // panel check: 1 px circle r=SW/2-2 and crosshair at the centre, drawn straight on the panel for 12 s, then the UI is redrawn
+    int m = SW / 2; gfx->drawCircle(m, m, m - 2, 0xFFFF); gfx->drawFastHLine(0, m, SW, 0xF800); gfx->drawFastVLine(m, 0, SH, 0xF800); gfx->drawRect(0, 0, SW, SH, 0x07E0);
+    circleUntil = millis() + 12000; Serial.printf("circle: r=%d centre=(%d,%d) panel offset 0,0 memory %dx%d\n", m - 2, m, m, SW, SH);
+  }
   else if (c == "q") {
     if (rest == "len") Serial.printf("queue len=%d seq=%u\n", Q.length(), (unsigned)Q.seq());
     else if (rest == "list") { Serial.printf("queue len=%d seq=%u\n", Q.length(), (unsigned)Q.seq()); Q.list(Serial); }
@@ -810,8 +817,9 @@ void loop() {
   String k = curScreen.key();
   if (k != lastKey) { lastKey = k; uiRender(curScreen); }
   net::tick();
-  static uint32_t stAt = 0; static String stLast;
-  if (now - stAt > 500) { stAt = now; uint32_t col; String st = net::statusText(col); if (st != stLast) { stLast = st; lv_label_set_text(uiStatus, st.c_str()); } lv_obj_set_style_text_color(uiStatus, lv_color_hex(col), 0); }
+  static uint32_t stAt = 0; static int stLast = -1;
+  if (now - stAt > 500) { stAt = now; int up = net::linked() ? 1 : 0; if (up != stLast) { stLast = up; lv_label_set_text(uiStatus, up ? "\xEE\xAD\x92" : "\xEE\xB3\xBA"); lv_obj_set_style_text_color(uiStatus, lv_color_hex(up ? 0xFFFFFF : 0xFF4444), 0); } }
+  if (circleUntil && now > circleUntil) { circleUntil = 0; lv_obj_invalidate(lv_screen_active()); }
   ledTick();
   lv_timer_handler();
   delay(3);

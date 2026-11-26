@@ -440,8 +440,9 @@ static void wifiTick(uint32_t now) {
   }
   if (WiFi.status() != WL_CONNECTED) { wifiDropped("wi-fi lost"); wst = W_IDLE; wifiNext = now + 1000; return; }
   if (!ntpStarted) { configTime(0, 0, "pool.ntp.org", "time.google.com"); ntpStarted = true; ntpAt = now; }
-  bool timeOk = time(nullptr) > buildEpoch();
-  if (!timeOk && now - ntpAt > 20000) { struct timeval tv = {buildEpoch(), 0}; settimeofday(&tv, nullptr); timeOk = true; note("no NTP: certificate dates checked against the build time"); }
+  static bool ntpFallback = false;   // set once: the build-time fallback is applied one time and never re-applied
+  bool timeOk = ntpFallback || time(nullptr) > buildEpoch();
+  if (!timeOk && now - ntpAt > 20000) { struct timeval tv = {buildEpoch(), 0}; settimeofday(&tv, nullptr); ntpFallback = true; timeOk = true; note("no NTP: certificate dates checked against the build time"); }
   if (!wsStarted && timeOk) {
     if (!gwSlot) { if (now - ntpAt > 5000) { note("no gateway entry matches this network (gw_net_N)"); ntpAt = now; } return; }
     String u = cfg.getString(keyN("gw_url_", gwSlot).c_str(), "");
@@ -494,6 +495,8 @@ static String shortCase(const String &l) {
   while (o.length() && o[o.length() - 1] == ' ') o.remove(o.length() - 1);
   return o.length() ? o : String("Linked");
 }
+/** True while the knob holds a welcomed link to the gateway (the status icon is white wifi; otherwise red wifi-off). */
+static bool linked() { return welcomed; }
 /** The header status text and its colour: "No Wi-Fi" (grey), "Wi-Fi, no link" (amber), the case label once linked (green); red when entries have no usable time. */
 static String statusText(uint32_t &col) {
   String s;
