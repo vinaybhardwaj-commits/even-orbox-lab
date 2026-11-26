@@ -14,8 +14,9 @@
 #include "nav.h"
 #include "queue.h"
 #include "golden.h"
+#include "panel_st77961_elecrow.h"
 
-#define FW_VERSION "knob-fw2a 0.1"
+#define FW_VERSION "knob-fw2b 0.1"
 #define PIN_LED 48
 #define PIN_POWER_LIGHT 40  // HIGH = off
 #define PIN_BACKLIGHT 46
@@ -46,7 +47,7 @@ class LGFXT : public lgfx::LGFX_Device {
   }
 };
 using G128 = LGFXT<lgfx::Panel_GC9A01, 240, 240, true, false>;    // 1.28" GC9A01, as Elecrow RotaryScreen_1_28
-using G146 = LGFXT<lgfx::Panel_ST77961, 360, 360, false, true>;   // 1.46" ST77961, as Elecrow RotaryScreen_1_46
+using G146 = LGFXT<lgfx::Panel_ST77961_Elecrow, 360, 360, false, true>;   // 1.46" ST77961, Elecrow init (see panel_st77961_elecrow.h)
 
 static G128 g128;
 static G146 g146;
@@ -179,9 +180,11 @@ static void ledTick() {
   if (ledOffAt && (int32_t)(millis() - ledOffAt) >= 0) { ring.clear(); ring.show(); ledOffAt = 0; }
 }
 
+#include "net.h"
+
 // ---- UI (LVGL 9, round layout), drawn from nav::screen() ----
 struct Rect { int x, y, w, h; };
-static lv_obj_t *uiRing, *uiHeader, *uiTitle, *uiHint, *uiValue, *uiRow[5], *uiRowL[5], *uiBtn[6], *uiBtnL[6];
+static lv_obj_t *uiStatus, *uiRing, *uiHeader, *uiTitle, *uiHint, *uiValue, *uiRow[5], *uiRowL[5], *uiBtn[6], *uiBtnL[6];
 static const lv_font_t *fRow, *fSmall, *fBig;
 static Rect rowR[5], btnR[6], valR;
 static int nRows = 0, nBtns = 0, rowItem[5];
@@ -285,9 +288,10 @@ static void uiBuild() {
   lv_obj_set_style_border_width(uiRing, 6, 0); lv_obj_set_style_border_opa(uiRing, LV_OPA_TRANSP, 0);
   lv_obj_remove_flag(uiRing, LV_OBJ_FLAG_SCROLLABLE); lv_obj_remove_flag(uiRing, LV_OBJ_FLAG_CLICKABLE);
   uiHeader = lv_label_create(s); lv_label_set_long_mode(uiHeader, LV_LABEL_LONG_SCROLL_CIRCULAR); uiLabel(uiHeader, fSmall, 0x9AA0A6, SW * 0.5f);
-  lv_obj_align(uiHeader, LV_ALIGN_TOP_MID, 0, SH * 0.07f);
+  lv_obj_align(uiHeader, LV_ALIGN_TOP_MID, 0, SH * 0.092f);
   uiTitle = lv_label_create(s); lv_label_set_long_mode(uiTitle, LV_LABEL_LONG_SCROLL_CIRCULAR); uiLabel(uiTitle, fSmall, 0xE8EAED, SW * 0.5f);
-  lv_obj_align(uiTitle, LV_ALIGN_TOP_MID, 0, SH * 0.15f);
+  lv_obj_align(uiTitle, LV_ALIGN_TOP_MID, 0, SH * 0.165f);
+  uiStatus = lv_label_create(s); uiLabel(uiStatus, fSmall, 0x9AA0A6, SW * 0.4f); lv_obj_align(uiStatus, LV_ALIGN_TOP_MID, 0, SH * 0.018f);
   uiHint = lv_label_create(s); lv_label_set_long_mode(uiHint, LV_LABEL_LONG_SCROLL_CIRCULAR); uiLabel(uiHint, fSmall, 0x9AA0A6, SW * 0.5f);
   lv_obj_align(uiHint, LV_ALIGN_BOTTOM_MID, 0, -(int)(SH * 0.085f));
   for (int k = 0; k < 5; k++) { uiRow[k] = uiBox(s, &uiRowL[k], 12); lv_obj_set_style_text_font(uiRowL[k], fRow, 0); }
@@ -354,23 +358,21 @@ static nav::Input touchToInput(int x, int y) {
 }
 
 // ---- input -> nav, effects -> queue / LED ----
-static int64_t nowMs() { return (int64_t)millis(); }  // no gateway clock yet: Result clocks show uptime hh:mm
 
 static void feed(const nav::Input &in) {
   nav::Effect e = nav::step(ns, in, nowMs());
   if (e.kind == nav::Effect::STORE) {
     uint32_t cur = Q.seq();
     if ((uint32_t)e.seq > cur) Q.p.putUInt("seq", e.seq);  // counter committed before the entry file is written; it only grows
-    bool ok = Q.push(e.seq, e.caseId, e.body, e.line, e.t_offset_min, millis());
+    bool ok = Q.push(e.seq, e.caseId, e.body, e.line, e.t_offset_min, millis(), net::synced ? (long long)(nowMs() - (int64_t)e.t_offset_min * 60000) : 0LL);
+    if (ok) net::kick();
     Serial.printf("STORE seq=%d ok=%d off=%d line=\"%s\"\n", e.seq, ok, e.t_offset_min, e.line.c_str());
     if (ok) ledFlash(2);
     else { nav::Input a; a.type = nav::Input::ACK; a.seq = e.seq; a.ok = false; a.error = "Could not store on the knob."; nav::step(ns, a, nowMs()); ledFlash(3); }
   } else if (e.kind == nav::Effect::UNDO) {
-    bool ok = Q.remove(e.seq);
-    Serial.printf("UNDO seq=%d removed=%d\n", e.seq, ok);
+    net::undoReq(e.seq);
   } else if (e.kind == nav::Effect::SWITCH_CASE) {
-    Serial.printf("SWITCH_CASE %s req=%d (no gateway in this stage: aborting the switch, staying on the loaded case)\n", e.caseId.c_str(), e.req);
-    nav::Mode h; ns.mode = h;  // no network yet: an unanswered switch would hang on Loading, so return Home
+    net::switchReq(e.caseId, e.req);
   }
 }
 
@@ -399,9 +401,17 @@ static bool nameOk(const String &s) {
   for (size_t i = 0; i < s.length(); i++) { char c = s[i]; if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-')) return false; }
   return true;
 }
+/** NVS key for a config word, or nullptr. wifi_ssid_N / wifi_psk_N (N 1..4), gw_url_N / gw_mode_N / gw_net_N (N 1..2), device, token, ca. */
+static String cfgKeyBuf;
 static const char *cfgKey(const String &k) {
-  if (k == "ssid") return "ssid"; if (k == "pass") return "pass"; if (k == "gw") return "gw";
-  if (k == "ca") return "ca"; if (k == "name") return "name"; if (k == "token") return "token";
+  if (k == "device") return "name";
+  if (k == "token") return "token";
+  if (k == "ca") return "ca";
+  if (k == "case") return "lastcase";
+  int n = k.length() ? k.charAt(k.length() - 1) - '0' : -1;
+  String base = k.length() > 2 ? k.substring(0, k.length() - 1) : String("");
+  if ((base == "wifi_ssid_" || base == "wifi_psk_") && n >= 1 && n <= 4) { cfgKeyBuf = k; return cfgKeyBuf.c_str(); }
+  if ((base == "gw_url_" || base == "gw_mode_" || base == "gw_net_") && n >= 1 && n <= 2) { cfgKeyBuf = k; return cfgKeyBuf.c_str(); }
   return nullptr;
 }
 static void wifiStatus() {
@@ -409,19 +419,12 @@ static void wifiStatus() {
   if (s == WL_CONNECTED) Serial.printf("wifi: connected ip=%s rssi=%d\n", WiFi.localIP().toString().c_str(), WiFi.RSSI());
   else Serial.printf("wifi: not connected (status=%d)\n", (int)s);
 }
-static void wifiConnect(bool wait) {
-  if (!cfg.isKey("ssid")) { Serial.println("wifi: ssid unset"); return; }
-  WiFi.mode(WIFI_STA);
-  String ss = cfg.getString("ssid"), pw = cfg.getString("pass");
-  WiFi.begin(ss.c_str(), pw.c_str());
-  if (!wait) return;
-  uint32_t t0 = millis();
-  while (WiFi.status() != WL_CONNECTED && millis() - t0 < 15000) delay(200);
-  wifiStatus();
-}
+static void wifiConnect(bool) { wifiStatus(); }  // the network layer (net.h) owns joining
 static void printCfg() {
-  const char *keys[] = {"ssid", "pass", "gw", "ca", "name", "token"};
-  for (auto k : keys) Serial.printf("cfg %s: %s\n", k, cfg.isKey(k) ? "set" : "unset");
+  const char *fixed[] = {"name", "token", "ca"};
+  for (auto k : fixed) Serial.printf("cfg %s: %s\n", k, cfg.isKey(k) ? "set" : "unset");
+  for (int n = 1; n <= 4; n++) Serial.printf("cfg wifi_%d: ssid %s, psk %s\n", n, cfg.isKey(net::keyN("wifi_ssid_", n).c_str()) ? "set" : "unset", cfg.isKey(net::keyN("wifi_psk_", n).c_str()) ? "set" : "unset");
+  for (int n = 1; n <= 2; n++) Serial.printf("cfg gw_%d: url %s, mode %s, net %s\n", n, cfg.isKey(net::keyN("gw_url_", n).c_str()) ? "set" : "unset", cfg.getString(net::keyN("gw_mode_", n).c_str(), "-").c_str(), cfg.isKey(net::keyN("gw_net_", n).c_str()) ? "set" : "unset");
   Serial.printf("cfg panel: %d (%s)\n", panelKind, panelSrc);
 }
 static void odLow(int p) { gpio_set_level((gpio_num_t)p, 0); }
@@ -529,7 +532,7 @@ static void runCmd(String line) {
   String c = sp < 0 ? line : line.substring(0, sp);
   String rest = sp < 0 ? "" : line.substring(sp + 1);
   if (c == "help") {
-    Serial.println("cmds: help | golden | fuzz [n] | selftest [enc] | cfg | status | set <ssid|pass|gw|name|token> <v> | set ca (lines, end '.') | unset <key> | panel <128|146|auto>");
+    Serial.println("cmds: help | golden | fuzz [n] | selftest [enc] | cfg | status | set <wifi_ssid_N|wifi_psk_N|gw_url_N|gw_mode_N|gw_net_N|device|token> <v> | set ca (lines, end '.') | unset <key> | panel <128|146|auto>");
     Serial.println("      view | sim turn <+1|-1> | sim press | sim hold | sim tap <index> | sim button <id> | gesture <up|down|left|right|tap|hold> | gestures | touchlog <on|off>");
     Serial.println("      menu load <bytes> / menu c <text> / menu end | menu | menu clear | q len|list|add|ack <seq>|clear | led <green|amber|red> | wifi | reset");
   } else if (c == "golden") { golden::run(true, 500); }
@@ -550,19 +553,31 @@ static void runCmd(String line) {
     if (!key) { Serial.println("set: unknown key"); return; }
     if (k == "ca") { caMode = true; caBuf = ""; Serial.println("ca: send PEM lines, finish with a line containing only '.'"); return; }
     if (!v.length()) { Serial.println("set: empty value"); return; }
-    if (k == "name" && !nameOk(v)) { Serial.println("set name: 1-16 chars of [a-z0-9-]"); return; }
-    if (k == "gw" && !(v.startsWith("wss://") || v.startsWith("ws://"))) { Serial.println("set gw: must start with wss:// or ws://"); return; }
+    if (k == "device" && !nameOk(v)) { Serial.println("set device: 1-16 chars of [a-z0-9-]"); return; }
+    if (k.startsWith("gw_url_") && !v.startsWith("wss://")) { Serial.println("set gw_url: must start with wss://"); return; }
+    if (k.startsWith("gw_mode_") && v != "own" && v != "public") { Serial.println("set gw_mode: own or public"); return; }
+    if (k.startsWith("wifi_ssid_") && v.length() > 32) { Serial.println("set wifi_ssid: at most 32 characters"); return; }
+    if (k.startsWith("wifi_psk_") && (v.length() < 8 || v.length() > 63)) { Serial.println("set wifi_psk: 8 to 63 characters"); return; }
     cfg.putString(key, v);
-    Serial.printf("%s set\n", key);
+    Serial.printf("%s set\n", k.c_str());
   } else if (c == "unset") {
     const char *key = cfgKey(rest);
     if (!key) { Serial.println("unset: unknown key"); return; }
     cfg.remove(key); Serial.printf("%s unset\n", key);
   } else if (c == "panel") {
     if (rest == "128" || rest == "146") { cfg.putInt("panel", rest.toInt()); Serial.println("panel set, restarting"); delay(150); ESP.restart(); }
-    else if (rest == "auto") { cfg.remove("panel"); Serial.println("panel auto (default 128), restarting"); delay(150); ESP.restart(); }
+    else if (rest == "auto") { cfg.remove("panel"); Serial.println("panel auto (default 146), restarting"); delay(150); ESP.restart(); }
     else Serial.println("panel: 128|146|auto");
   } else if (c == "wifi") wifiConnect(true);
+  else if (c == "net") {
+    if (rest == "menu") { net::needMenu = true; Serial.println("net: menu refresh requested"); }
+    else if (rest == "serial" || rest == "wifi" || rest == "off") { net::setMode(rest == "serial" ? net::SERIAL_BR : rest == "wifi" ? net::WIFI_WSS : net::OFF, true); Serial.printf("net mode %s (saved)\n", net::modeName()); }
+    else {
+      Serial.printf("net: mode=%s link=%d welcomed=%d clock=%s queue=%d unknown=%d undo_ops=%u acked=%u refused=%u retried=%u menus=%u dropped=%u\n", net::modeName(), net::linkUp, net::welcomed, net::synced ? "synced" : "unsynced", Q.length(), net::unknownCount, (unsigned)net::undoOps.size(), (unsigned)net::cAcked, (unsigned)net::cRefused, (unsigned)net::cRetried, (unsigned)net::cMenus, (unsigned)net::cMenusDropped);
+      Serial.printf("net: case=%s cases=%u device=%s gw=%s last=\"%s\"\n", ns.menu->caseId.c_str(), (unsigned)ns.cases.size(), cfg.isKey("name") ? "set" : "unset", cfg.isKey("gw_url_1") ? "set" : "unset", net::lastNote.c_str());
+      if (net::synced) Serial.printf("net: time now %s\n", net::isoOf(nowMs()).c_str());
+    }
+  } else if (c == "netlog") { File f = LittleFS.open("/log.txt", "r"); if (f) { Serial.print(f.readString()); f.close(); } else Serial.println("(no log)"); }
   else if (c == "sim") {
     if (rest.startsWith("turn")) pushEv(EV_TURN, rest.indexOf('-') >= 0 ? -1 : 1);
     else if (rest == "press") pushEv(EV_PRESS);
@@ -590,9 +605,20 @@ static void runCmd(String line) {
   else if (c == "q") {
     if (rest == "len") Serial.printf("queue len=%d seq=%u\n", Q.length(), (unsigned)Q.seq());
     else if (rest == "list") { Serial.printf("queue len=%d seq=%u\n", Q.length(), (unsigned)Q.seq()); Q.list(Serial); }
-    else if (rest == "add") {
+    else if (rest.startsWith("addraw ")) {  // test: q addraw <caseId> <json body>
+      String r = rest.substring(7); int sp2 = r.indexOf(' ');
+      if (sp2 < 0) { Serial.println("q addraw <caseId> <json>"); return; }
+      String cid = r.substring(0, sp2), body = r.substring(sp2 + 1);
       uint32_t s = Q.bump();
-      bool ok = Q.push(s, ns.menu->caseId, "{\"entry\":{\"group\":\"test\"}}", "Test entry", 0, millis());
+      bool ok = Q.push(s, cid, body, "Test entry", 0, millis(), net::synced ? (long long)nowMs() : 0LL);
+      net::kick(); if ((int)s > ns.seq) ns.seq = s;
+      Serial.printf("q addraw seq=%u ok=%d\n", (unsigned)s, ok);
+    }
+    else if (rest == "add" || rest.startsWith("addcase ")) {
+      uint32_t s = Q.bump();
+      String cid = rest.startsWith("addcase ") ? rest.substring(8) : ns.menu->caseId; cid.trim();
+      bool ok = Q.push(s, cid, rest.startsWith("addcase ") ? "{\"entry\":{\"group\":\"event\",\"entry\":\"induction\"}}" : "{\"entry\":{\"group\":\"test\"}}", "Test entry", 0, millis(), net::synced ? (long long)nowMs() : 0LL);
+      net::kick();
       Serial.printf("q add seq=%u ok=%d\n", (unsigned)s, ok);
       if ((int)s > ns.seq) ns.seq = s;
     } else if (rest.startsWith("ack")) { uint32_t s = rest.substring(3).toInt(); Serial.printf("q ack seq=%u removed=%d\n", (unsigned)s, Q.remove(s)); }
@@ -612,6 +638,7 @@ static void serialPoll() {
     if (ch == '\r') continue;
     if (ch != '\n') { if (serBuf.length() < 4200) serBuf += ch; continue; }
     String l = serBuf; serBuf = "";
+    if (l.startsWith("@@")) { net::serialLine(l); continue; }
     if (caMode) {
       if (l == ".") { caMode = false; cfg.putString("ca", caBuf); Serial.printf("ca set (%u bytes)\n", (unsigned)caBuf.length()); }
       else caBuf += l + "\n";
@@ -629,7 +656,7 @@ void setup() {
   uint32_t t0 = millis(); while (!Serial && millis() - t0 < 1500) delay(10);
   cfg.begin("cfg", false);
   int pk = cfg.getInt("panel", 0);
-  if (pk == 128 || pk == 146) { panelKind = pk; panelSrc = "nvs"; } else { panelKind = 128; panelSrc = "default (box label 1.28)"; }
+  if (pk == 128 || pk == 146) { panelKind = pk; panelSrc = "nvs"; } else { panelKind = 146; panelSrc = "default (1.46 board)"; }
   Serial.printf("\nBOOT %s reset_reason=%d panel=%d (%s)\n", FW_VERSION, (int)esp_reset_reason(), panelKind, panelSrc);
   pinMode(1, OUTPUT); digitalWrite(1, HIGH);
   pinMode(2, OUTPUT); digitalWrite(2, HIGH);
@@ -669,7 +696,7 @@ void setup() {
   xTaskCreatePinnedToCore(inputTask, "input", 3072, NULL, 2, NULL, 0);
 
   ledcAttach(PIN_BACKLIGHT, 5000, 8); ledcWrite(PIN_BACKLIGHT, 150);
-  if (cfg.isKey("ssid")) wifiConnect(false);
+  net::begin();
   Serial.printf("READY touchID=0x%02X queue=%d seq=%u (type help)\n", touchId, Q.length(), (unsigned)Q.seq());
 }
 
@@ -683,6 +710,9 @@ void loop() {
   curScreen = nav::screen(ns);
   String k = curScreen.key();
   if (k != lastKey) { lastKey = k; uiRender(curScreen); }
+  net::tick();
+  static uint32_t stAt = 0; static String stLast;
+  if (now - stAt > 500) { stAt = now; uint32_t col; String st = net::statusText(col); if (st != stLast) { stLast = st; lv_label_set_text(uiStatus, st.c_str()); } lv_obj_set_style_text_color(uiStatus, lv_color_hex(col), 0); }
   ledTick();
   lv_timer_handler();
   delay(3);

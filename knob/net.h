@@ -1,0 +1,478 @@
+// FW2b network layer: the knob-gateway protocol (spec section 5) over two transports.
+//   serial: the same JSON frames over USB serial through tools/bridge.mjs (bench, no Wi-Fi).
+//   wifi:   wss to the gateway, roots pinned (ISRG X1 + X2, or a CA set with `set ca`), host name verified, never insecure.
+// One request is outstanding at a time, so replies match requests by order. No secret is printed.
+#pragma once
+#include <WebSocketsClient.h>
+#include <time.h>
+#include <sys/time.h>
+#include "roots.h"
+
+namespace net {
+enum Mode { OFF = 0, SERIAL_BR = 1, WIFI_WSS = 2 };
+static Mode mode = OFF;
+static bool synced = false;        // a welcome has set the clock since power-on
+static int64_t offsetMs = 0;       // epoch ms minus millis(), valid when synced
+static bool linkUp = false, welcomed = false;
+}  // namespace net
+
+/** The nav clock: epoch ms once synced, else uptime ms (the Result clock shows the real time after the first welcome). */
+static int64_t nowMs() { return net::synced ? (int64_t)millis() + net::offsetMs : (int64_t)millis(); }
+
+namespace net {
+struct Req { char kind = 0; uint32_t seq = 0; String caseId; int navReq = 0; uint32_t sentAt = 0; };
+static Req out;
+static bool needCases = false, needMenu = false;
+static uint32_t nextMenuAt = 0, lastSendAt = 0, holdUntil = 0, helloAt = 0, bridgeAt = 0, qCheckAt = 0, switchStart = 0;
+static String pendSwitchCase; static int pendSwitchReq = 0;
+static std::vector<uint32_t> undoOps;
+static int unknownCount = 0;
+static String rxFrame;
+static String lastNote;            // last plain line (no secrets), for `net status`
+static uint32_t cAcked = 0, cRefused = 0, cRetried = 0, cMenus = 0, cMenusDropped = 0, cFrames = 0;
+// wifi
+static WebSocketsClient wsc;
+static bool wsStarted = false, ntpStarted = false, wsHandlerSet = false;
+static uint32_t wifiNext = 0, wifiBackoff = 2000, ntpAt = 0, wsFails = 0;
+static String caStore, gwHost, gwPath;
+static int gwPort = 443;
+
+static const uint32_t MIN_GAP_MS = 250;   // 4 messages per second at most (the gateway allows 5)
+static const uint32_t REPLY_TIMEOUT_MS = 20000;
+static const uint32_t MENU_EVERY_MS = 30000;
+
+static void note(const String &s) { lastNote = s; Serial.printf("net: %s\n", s.c_str()); }
+
+/** Local log line for refused entries and other events: LittleFS /log.txt, kept under 8 KB. No patient data, no secrets. */
+static void logLine(const String &s) {
+  File f = LittleFS.open("/log.txt", "a");
+  if (!f) return;
+  f.printf("%lld %s\n", (long long)nowMs(), s.c_str());
+  size_t sz = f.size();
+  f.close();
+  if (sz > 8192) {
+    File r = LittleFS.open("/log.txt", "r");
+    r.seek(sz / 2);
+    String tail = r.readString();
+    r.close();
+    File w = LittleFS.open("/log.txt", "w");
+    w.print(tail);
+    w.close();
+  }
+}
+
+// ---- time helpers ----
+static int64_t daysFromCivil(int y, int m, int d) {
+  y -= m <= 2; int64_t era = (y >= 0 ? y : y - 399) / 400; unsigned yoe = (unsigned)(y - era * 400);
+  unsigned doy = (153 * (m + (m > 2 ? -3 : 9)) + 2) / 5 + d - 1; unsigned doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+  return era * 146097 + (int64_t)doe - 719468;
+}
+static bool parseIso(const char *s, int64_t &ms) {
+  int Y, M, D, h, mi, se, n = 0;
+  if (sscanf(s, "%d-%d-%dT%d:%d:%d%n", &Y, &M, &D, &h, &mi, &se, &n) != 6) return false;
+  int frac = 0;
+  if (s[n] == '.') { int digits = 0; int i = n + 1; while (s[i] >= '0' && s[i] <= '9' && digits < 3) { frac = frac * 10 + (s[i] - '0'); digits++; i++; } while (digits++ < 3) frac *= 10; }
+  ms = (daysFromCivil(Y, M, D) * 86400LL + h * 3600 + mi * 60 + se) * 1000LL + frac;
+  return true;
+}
+static String isoOf(int64_t ms) {
+  time_t secs = (time_t)(ms / 1000); struct tm tmv; gmtime_r(&secs, &tmv);
+  char b[40]; snprintf(b, sizeof b, "%04d-%02d-%02dT%02d:%02d:%02d.%03dZ", tmv.tm_year + 1900, tmv.tm_mon + 1, tmv.tm_mday, tmv.tm_hour, tmv.tm_min, tmv.tm_sec, (int)(ms % 1000));
+  return String(b);
+}
+static time_t buildEpoch() {
+  static const char *mon = "JanFebMarAprMayJunJulAugSepOctNovDec";
+  char m[4] = {__DATE__[0], __DATE__[1], __DATE__[2], 0}; int D = atoi(__DATE__ + 4), Y = atoi(__DATE__ + 7), h = 0, mi = 0, se = 0;
+  sscanf(__TIME__, "%d:%d:%d", &h, &mi, &se);
+  int M = (int)((strstr(mon, m) - mon) / 3) + 1;
+  return (time_t)(daysFromCivil(Y, M, D) * 86400LL + h * 3600 + mi * 60 + se);
+}
+
+// ---- unknown-time entries ----
+static void countUnknown() {
+  std::vector<uint32_t> v; Q.seqs(v); int c = 0;
+  for (uint32_t s : v) { JsonDocument d; if (Q.get(s, d) && (d["unk"] | false)) c++; }
+  unknownCount = c;
+}
+/** At boot: an entry from an earlier power-on with no absolute time cannot be placed in time: mark it, never send it. */
+static void markOldUnknown() {
+  std::vector<uint32_t> v; Q.seqs(v);
+  for (uint32_t s : v) {
+    JsonDocument d; if (!Q.get(s, d)) continue;
+    if (!d["t_ms"].is<long long>() && (uint32_t)(d["boot"] | 0) != Q.bootId && !(d["unk"] | false)) { d["unk"] = true; Q.put(s, d); logLine(String("seq ") + s + " time unknown (power was lost before a welcome)"); }
+  }
+  countUnknown();
+}
+
+// ---- undo bookkeeping ----
+static void saveUndoOps() {
+  JsonDocument d; JsonArray a = d.to<JsonArray>();
+  for (uint32_t s : undoOps) a.add(s);
+  File f = LittleFS.open("/undo.json", "w"); if (!f) return; serializeJson(d, f); f.close();
+}
+static void loadUndoOps() {
+  undoOps.clear();
+  File f = LittleFS.open("/undo.json", "r"); if (!f) return;
+  JsonDocument d; if (!deserializeJson(d, f)) for (JsonVariant v : d.as<JsonArray>()) undoOps.push_back((uint32_t)v.as<unsigned long>());
+  f.close();
+}
+static void dropUndoOp(uint32_t s) {
+  for (size_t i = 0; i < undoOps.size(); i++) if (undoOps[i] == s) { undoOps.erase(undoOps.begin() + i); saveUndoOps(); return; }
+}
+/** nav emitted undo: an unsent entry is removed here; a sent (or in-flight) one gets an undo message when the link allows. */
+static void undoReq(uint32_t seq) {
+  if (Q.has(seq) && !(out.kind == 'E' && out.seq == seq)) { Q.remove(seq); countUnknown(); logLine(String("seq ") + seq + " undone before it was sent"); Serial.printf("UNDO local seq=%u (unsent, removed from the queue)\n", (unsigned)seq); return; }
+  for (uint32_t s : undoOps) if (s == seq) return;
+  undoOps.push_back(seq); saveUndoOps();
+  Serial.printf("UNDO queued seq=%u (sent: asks the gateway)\n", (unsigned)seq);
+}
+
+// ---- transport ----
+static bool sendFrame(const String &json) {
+  lastSendAt = millis();
+  if (mode == SERIAL_BR) { Serial.print(">>"); Serial.println(json); return true; }
+  if (mode == WIFI_WSS) { String j = json; return wsc.sendTXT(j); }
+  return false;
+}
+static void sendHello() {
+  String dev = cfg.getString("name", ""), tok = cfg.getString("token", "");
+  // Serial bridge: the bridge host adds the token from its own file, so no token is ever written to the serial line (a logger may read it).
+  // Wi-Fi: the token travels inside the TLS connection only. It is never printed.
+  JsonDocument d; d["type"] = "hello"; d["device"] = dev; if (mode == WIFI_WSS) d["token"] = tok; d["fw"] = FW_VERSION;
+  String s; serializeJson(d, s);
+  sendFrame(s);
+  helloAt = millis();
+}
+static void linkDown(const char *why) {
+  if (linkUp || welcomed) note(String("link down: ") + why);
+  linkUp = false; welcomed = false; out.kind = 0; pendSwitchCase = "";
+  if (ns.mode.kind == nav::Mode::LOADING) { nav::Mode h; ns.mode = h; note("case switch cancelled (no link)"); }
+}
+
+// ---- protocol ----
+static bool caseListed(const String &id) { for (auto &c : ns.cases) if (c.id == id) return true; return false; }
+
+static void feedNav(const nav::Input &in) { nav::step(ns, in, nowMs()); }
+
+static void assignTimes() {
+  std::vector<uint32_t> v; Q.seqs(v);
+  for (uint32_t s : v) {
+    JsonDocument d; if (!Q.get(s, d)) continue;
+    if (d["t_ms"].is<long long>() || (d["unk"] | false)) continue;
+    if ((uint32_t)(d["boot"] | 0) == Q.bootId) {
+      long long t = (long long)offsetMs + (long long)(d["up_ms"] | 0) - (long long)(d["off"] | 0) * 60000LL;
+      d["t_ms"] = t; d["clock"] = true; Q.put(s, d);
+      for (auto &dn : ns.done) if (dn.seq == (int)s) dn.clock = nav::clockOf(t, ns.tzMin);
+    } else { d["unk"] = true; Q.put(s, d); }
+  }
+  countUnknown();
+}
+
+static void onWelcome(JsonDocument &doc) {
+  int64_t ms;
+  if (!parseIso(doc["now"] | "", ms)) { note("welcome without a usable time"); return; }
+  if (!synced) {
+    int64_t before = nowMs();                 // uptime ms
+    offsetMs = ms - (int64_t)millis();
+    synced = true;
+    int64_t delta = nowMs() - before;         // the nav time base jumps from uptime to epoch: move the Result window with it
+    if (ns.mode.kind == nav::Mode::RESULT) { ns.mode.until += delta; if (ns.mode.arm) ns.mode.arm += delta; }
+    assignTimes();
+  }
+  welcomed = true; needCases = true; needMenu = true; nextMenuAt = millis() + MENU_EVERY_MS;
+  note("welcome, clock set");
+}
+
+/** Install a menu from the wire. navReq: 0 refresh of the open case, >0 the switch request id, -1 first menu (bootstrap). */
+static void adoptMenu(JsonDocument &doc, int navReq) {
+  int nxt = 1 - curMenu;
+  if (!loadMenuVar(doc["menu"], menus[nxt])) { note("menu refused (could not be read)"); cMenusDropped++; return; }
+  bool wasLoading = ns.mode.kind == nav::Mode::LOADING;
+  if (navReq == -1) {
+    ns = nav::initial(&menus[nxt], ns.cases, ns.tzMin, ns.seq);
+    curMenu = nxt; cfg.putString("lastcase", menus[nxt].caseId); cMenus++;
+    note(String("first menu: ") + menus[nxt].caseLabel);
+    return;
+  }
+  nav::Input m; m.type = nav::Input::MENU; m.menu = &menus[nxt]; m.req = navReq > 0 ? navReq : 0;
+  feedNav(m);
+  if (ns.menu == &menus[nxt]) {
+    curMenu = nxt; cMenus++;
+    if (wasLoading) { cfg.putString("lastcase", menus[nxt].caseId); note(String("switched to ") + menus[nxt].caseLabel); }
+  } else { cMenusDropped++; Serial.println("net: menu reply dropped by nav (stale or other case)"); }
+}
+
+static void onAck(JsonDocument &doc) {
+  uint32_t seq = doc["seq"] | 0;
+  bool ok = doc["ok"] | false, retry = doc["retry"] | false;
+  String err = doc["error"] | "";
+  if (out.kind == 'E' && out.seq == seq) out.kind = 0;
+  if (ok) {
+    Q.remove(seq); cAcked++; needMenu = true; countUnknown();
+    nav::Input a; a.type = nav::Input::ACK; a.seq = seq; a.ok = true; feedNav(a);
+    ledFlash(1);
+    Serial.printf("ACK seq=%u ok%s\n", (unsigned)seq, (doc["dup"] | false) ? " dup" : "");
+  } else if (retry) {
+    cRetried++; holdUntil = millis() + 3000;
+    Serial.printf("ACK seq=%u retry (kept in the queue): %s\n", (unsigned)seq, err.c_str());
+  } else {
+    Q.remove(seq); dropUndoOp(seq); cRefused++; needMenu = true; countUnknown();
+    if (!err.length()) err = "The entry was refused.";
+    logLine(String("seq ") + seq + " refused: " + err);
+    nav::Input a; a.type = nav::Input::ACK; a.seq = seq; a.ok = false; a.error = err; feedNav(a);
+    ledFlash(3);
+    Serial.printf("ACK seq=%u REFUSED, dropped: %s\n", (unsigned)seq, err.c_str());
+  }
+}
+static void onUndone(JsonDocument &doc) {
+  uint32_t seq = doc["seq"] | 0;
+  bool ok = doc["ok"] | false, retry = doc["retry"] | false;
+  String err = doc["error"] | "";
+  if (out.kind == 'U' && out.seq == seq) out.kind = 0;
+  if (!ok && retry) { holdUntil = millis() + 3000; Serial.printf("UNDONE seq=%u retry: %s\n", (unsigned)seq, err.c_str()); return; }
+  dropUndoOp(seq); needMenu = true;
+  nav::Input u; u.type = nav::Input::UNDO_ACK; u.seq = seq; u.ok = ok; u.error = err; feedNav(u);
+  if (!ok) { logLine(String("seq ") + seq + " undo refused: " + err); ledFlash(3); }
+  if (ok) Serial.printf("UNDONE seq=%u ok\n", (unsigned)seq); else Serial.printf("UNDONE seq=%u REFUSED: %s\n", (unsigned)seq, err.c_str());
+}
+
+static void onFrame(const char *txt) {
+  cFrames++;
+  JsonDocument doc;
+  if (deserializeJson(doc, txt, DeserializationOption::NestingLimit(40))) { note("a frame could not be read"); return; }
+  String type = doc["type"] | "";
+  if (type == "welcome") onWelcome(doc);
+  else if (type == "cases") {
+    if (out.kind == 'C') out.kind = 0;
+    needCases = false;
+    nav::Input c; c.type = nav::Input::CASES;
+    for (JsonVariant v : doc["cases"].as<JsonArray>()) c.cases.push_back({String(v["id"] | ""), String(v["label"] | "")});
+    feedNav(c);
+    Serial.printf("net: %u case(s) listed\n", (unsigned)c.cases.size());
+    if (!caseListed(ns.menu->caseId) && !c.cases.empty()) {
+      String want = cfg.getString("lastcase", "");
+      if (!caseListed(want)) want = c.cases[0].id;
+      pendSwitchCase = want; pendSwitchReq = -1;
+    }
+  } else if (type == "menu") {
+    int nr = out.kind == 'M' ? out.navReq : 0;
+    if (out.kind == 'M') out.kind = 0;
+    String got = doc["menu"]["caseId"] | "";
+    if (nr == 0 && got != ns.menu->caseId) { cMenusDropped++; Serial.println("net: menu reply for another case dropped"); return; }
+    adoptMenu(doc, nr);
+  } else if (type == "ack") onAck(doc);
+  else if (type == "undone") onUndone(doc);
+  else if (type == "error") {
+    String err = doc["error"] | "", f = doc["for"] | "";
+    Serial.printf("net: gateway error%s%s: %s\n", f.length() ? " for " : "", f.c_str(), err.c_str());
+    if (out.kind == 'E' && !f.length()) holdUntil = millis() + 3000;
+    if (out.kind == 'M' && out.navReq > 0 && ns.mode.kind == nav::Mode::LOADING) { nav::Mode h; ns.mode = h; note("case switch refused: " + err); ledFlash(3); }
+    if (out.kind) out.kind = 0;
+  }
+}
+
+static void sendReq(char kind, uint32_t seq, const String &caseId, int navReq, const String &json) {
+  out.kind = kind; out.seq = seq; out.caseId = caseId; out.navReq = navReq; out.sentAt = millis();
+  sendFrame(json);
+}
+
+static void tickProtocol(uint32_t now) {
+  if (!welcomed) return;
+  if (out.kind && now - out.sentAt > REPLY_TIMEOUT_MS) { Serial.println("net: no reply in 20 s, will resend"); out.kind = 0; }
+  if (ns.mode.kind == nav::Mode::LOADING && now - switchStart > 12000) { nav::Mode h; ns.mode = h; pendSwitchCase = ""; note("case switch timed out"); ledFlash(3); }
+  if (out.kind || now < holdUntil || now - lastSendAt < MIN_GAP_MS) return;
+  if (needCases) { sendReq('C', 0, "", 0, "{\"type\":\"cases\"}"); return; }
+  if (pendSwitchCase.length()) {
+    JsonDocument d; d["type"] = "menu"; d["caseId"] = pendSwitchCase; String s; serializeJson(d, s);
+    String c = pendSwitchCase; int r = pendSwitchReq; pendSwitchCase = "";
+    sendReq('M', 0, c, r, s); return;
+  }
+  if (now - qCheckAt >= 200) {
+    qCheckAt = now;
+    std::vector<uint32_t> v; Q.seqs(v);
+    for (uint32_t s : v) {
+      JsonDocument d; if (!Q.get(s, d)) continue;
+      if ((d["unk"] | false) || !d["t_ms"].is<long long>()) continue;
+      JsonDocument m; m["type"] = "entry"; m["seq"] = s; m["caseId"] = d["caseId"]; m["t"] = isoOf(d["t_ms"].as<long long>()); m["body"] = d["body"];
+      String js; serializeJson(m, js);
+      Serial.printf("SEND entry seq=%u\n", (unsigned)s);
+      sendReq('E', s, "", 0, js); return;
+    }
+    for (uint32_t s : undoOps) if (!Q.has(s)) {
+      JsonDocument m; m["type"] = "undo"; m["seq"] = s; String js; serializeJson(m, js);
+      Serial.printf("SEND undo seq=%u\n", (unsigned)s);
+      sendReq('U', s, "", 0, js); return;
+    }
+  }
+  if (ns.mode.kind != nav::Mode::LOADING && caseListed(ns.menu->caseId) && (needMenu || now >= nextMenuAt)) {
+    needMenu = false; nextMenuAt = now + MENU_EVERY_MS;
+    JsonDocument d; d["type"] = "menu"; d["caseId"] = ns.menu->caseId; String s; serializeJson(d, s);
+    sendReq('M', 0, ns.menu->caseId, 0, s);
+  }
+}
+
+/** nav emitted switch_case: fetch that case's menu (the request id travels with the reply so stale ones are dropped). */
+static void switchReq(const String &caseId, int req) {
+  if (!welcomed) { nav::Mode h; ns.mode = h; note("case switch needs the gateway link: staying on this case"); ledFlash(3); return; }
+  pendSwitchCase = caseId; pendSwitchReq = req; switchStart = millis();
+  Serial.printf("SWITCH_CASE %s req=%d\n", caseId.c_str(), req);
+}
+static void kick() { qCheckAt = 0; }
+
+// ---- serial transport lines from the bridge ----
+static void serialLine(const String &l) {
+  if (l.startsWith("@@bridge")) { bridgeAt = millis(); return; }
+  if (l.startsWith("@@closed")) { linkDown(l.length() > 9 ? l.c_str() + 9 : "closed"); helloAt = millis() - 3000; return; }
+  if (l.startsWith("@@f ")) { if (rxFrame.length() < 40000) rxFrame += l.substring(4); return; }
+  if (l == "@@end") { String f = rxFrame; rxFrame = ""; if (mode == SERIAL_BR) onFrame(f.c_str()); return; }
+}
+
+// ---- wifi transport ----
+/** own: our own CA PEM kept in NVS ("ca"); public: the ISRG roots built in. Never insecure. */
+static const char *caPem(bool own) {
+  if (own) { caStore = cfg.getString("ca", ""); return caStore.c_str(); }
+  return ISRG_ROOTS;
+}
+static bool parseGw(const String &u) {
+  if (!u.startsWith("wss://")) return false;   // never ws:// on Wi-Fi
+  String rest = u.substring(6); int slash = rest.indexOf('/');
+  String hp = slash < 0 ? rest : rest.substring(0, slash); gwPath = slash < 0 ? "/" : rest.substring(slash);
+  int colon = hp.indexOf(':');
+  gwHost = colon < 0 ? hp : hp.substring(0, colon); gwPort = colon < 0 ? 443 : hp.substring(colon + 1).toInt();
+  return gwHost.length() > 0 && gwPort > 0;
+}
+static void wsEvent(WStype_t type, uint8_t *payload, size_t length) {
+  switch (type) {
+    case WStype_CONNECTED: linkUp = true; wsFails = 0; note("wss connected"); sendHello(); break;
+    case WStype_DISCONNECTED: if (linkUp) linkDown("wss closed"); linkUp = false; wsFails++; wsc.setReconnectInterval(min<uint32_t>(30000, 1000u << min<uint32_t>(wsFails, 5))); break;
+    case WStype_TEXT: { String f; f.reserve(length + 1); f.concat((const char *)payload, length); onFrame(f.c_str()); break; }
+    case WStype_ERROR: wsFails++; break;
+    default: break;
+  }
+}
+// Up to 4 networks (wifi_ssid_N / wifi_psk_N): scan, join the strongest known one, fall back to the next.
+struct Cand { int slot; int rssi; };
+static std::vector<Cand> cands; static size_t candAt = 0;
+enum WState { W_IDLE, W_SCAN, W_JOIN, W_UP };
+static WState wst = W_IDLE; static uint32_t wstAt = 0;
+static int joinedSlot = 0, gwSlot = 0;
+static String keyN(const char *base, int n) { return String(base) + n; }
+static void wifiBackoffIdle(uint32_t now) { wst = W_IDLE; wifiNext = now + wifiBackoff; wifiBackoff = min<uint32_t>(wifiBackoff * 2, 60000); }
+static void startJoin(uint32_t now) {
+  int slot = cands[candAt].slot;
+  String ss = cfg.getString(keyN("wifi_ssid_", slot).c_str(), ""), pw = cfg.getString(keyN("wifi_psk_", slot).c_str(), "");
+  WiFi.disconnect(); WiFi.begin(ss.c_str(), pw.c_str());
+  wst = W_JOIN; wstAt = now;
+  Serial.printf("net: joining wi-fi slot %d (rssi %d)\n", slot, cands[candAt].rssi);
+}
+static void wifiDropped(const char *why) {
+  if (linkUp || welcomed) linkDown(why);
+  if (wsStarted) { wsc.disconnect(); wsStarted = false; }
+  joinedSlot = 0; gwSlot = 0;
+}
+static void wifiTick(uint32_t now) {
+  switch (wst) {
+    case W_IDLE:
+      if (now < wifiNext) return;
+      WiFi.mode(WIFI_STA); WiFi.disconnect(); WiFi.scanDelete(); WiFi.scanNetworks(true);
+      wst = W_SCAN; wstAt = now; return;
+    case W_SCAN: {
+      int n = WiFi.scanComplete();
+      if (n == WIFI_SCAN_RUNNING) { if (now - wstAt > 15000) { WiFi.scanDelete(); wifiBackoffIdle(now); } return; }
+      if (n < 0) { wifiBackoffIdle(now); return; }
+      cands.clear();
+      for (int i = 0; i < n; i++) {
+        String ss = WiFi.SSID(i); int r = WiFi.RSSI(i);
+        for (int slot = 1; slot <= 4; slot++) {
+          if (!cfg.isKey(keyN("wifi_ssid_", slot).c_str())) continue;
+          if (cfg.getString(keyN("wifi_ssid_", slot).c_str(), "") != ss) continue;
+          bool dup = false; for (auto &c : cands) if (c.slot == slot) { dup = true; if (r > c.rssi) c.rssi = r; }
+          if (!dup) cands.push_back({slot, r});
+        }
+      }
+      WiFi.scanDelete();
+      std::sort(cands.begin(), cands.end(), [](const Cand &a, const Cand &b) { return a.rssi > b.rssi; });
+      if (cands.empty()) { if (!cfg.isKey("wifi_ssid_1") && !cfg.isKey("wifi_ssid_2") && !cfg.isKey("wifi_ssid_3") && !cfg.isKey("wifi_ssid_4")) note("no wi-fi network configured"); else note(String("no known network in range (") + n + " seen)"); wifiBackoffIdle(now); return; }
+      candAt = 0; startJoin(now); return;
+    }
+    case W_JOIN:
+      if (WiFi.status() == WL_CONNECTED) {
+        joinedSlot = cands[candAt].slot; wst = W_UP; wifiBackoff = 2000; ntpStarted = false;
+        String js = cfg.getString(keyN("wifi_ssid_", joinedSlot).c_str(), "");
+        gwSlot = 0;
+        for (int g = 1; g <= 2; g++) if (cfg.isKey(keyN("gw_url_", g).c_str()) && cfg.getString(keyN("gw_net_", g).c_str(), "") == js) { gwSlot = g; break; }
+        Serial.printf("net: wi-fi up on slot %d, gateway entry %d, rssi %d\n", joinedSlot, gwSlot, WiFi.RSSI());
+        return;
+      }
+      if (now - wstAt > 15000) {
+        Serial.printf("net: wi-fi slot %d did not join\n", cands[candAt].slot);
+        candAt++;
+        if (candAt < cands.size()) startJoin(now); else { WiFi.disconnect(); wifiBackoffIdle(now); }
+      }
+      return;
+    case W_UP: break;
+  }
+  if (WiFi.status() != WL_CONNECTED) { wifiDropped("wi-fi lost"); wst = W_IDLE; wifiNext = now + 1000; return; }
+  if (!ntpStarted) { configTime(0, 0, "pool.ntp.org", "time.google.com"); ntpStarted = true; ntpAt = now; }
+  bool timeOk = time(nullptr) > buildEpoch();
+  if (!timeOk && now - ntpAt > 20000) { struct timeval tv = {buildEpoch(), 0}; settimeofday(&tv, nullptr); timeOk = true; note("no NTP: certificate dates checked against the build time"); }
+  if (!wsStarted && timeOk) {
+    if (!gwSlot) { if (now - ntpAt > 5000) { note("no gateway entry matches this network (gw_net_N)"); ntpAt = now; } return; }
+    String u = cfg.getString(keyN("gw_url_", gwSlot).c_str(), "");
+    if (!parseGw(u)) { if (now - ntpAt > 5000) { note("gateway address must be wss://host[:port]/path"); ntpAt = now; } return; }
+    if (!cfg.isKey("name") || !cfg.isKey("token")) { note("device name or token not set"); ntpAt = now; return; }
+    String gm = cfg.getString(keyN("gw_mode_", gwSlot).c_str(), "public");
+    if (!wsHandlerSet) { wsc.onEvent(wsEvent); wsc.enableHeartbeat(15000, 4000, 2); wsHandlerSet = true; }
+    wsc.setReconnectInterval(2000);
+    wsc.beginSslWithCA(gwHost.c_str(), gwPort, gwPath.c_str(), caPem(gm == "own"), "");
+    wsStarted = true;
+    note(String("connecting to the gateway (") + gm + " CA)");
+  }
+  if (wsStarted) wsc.loop();
+}
+
+// ---- driver ----
+static void tick() {
+  uint32_t now = millis();
+  if (mode == OFF) return;
+  if (mode == SERIAL_BR) {
+    bool bridgeUp = bridgeAt != 0 && now - bridgeAt < 3500;
+    if (!bridgeUp) { if (linkUp || welcomed) linkDown("bridge gone"); linkUp = false; return; }
+    linkUp = true;
+    if (!welcomed && now - helloAt > 5000) {
+      if (!cfg.isKey("name")) { note("device name not set"); helloAt = now; return; }
+      sendHello();
+    }
+  } else if (mode == WIFI_WSS) wifiTick(now);
+  tickProtocol(now);
+}
+
+static void setMode(Mode m, bool persist) {
+  if (mode == WIFI_WSS && m != WIFI_WSS) { wsc.disconnect(); wsStarted = false; WiFi.disconnect(); }
+  if (mode != m) linkDown("mode change");
+  mode = m; out.kind = 0; helloAt = millis() - 5000; wifiNext = 0; ntpStarted = false; wst = W_IDLE; joinedSlot = 0; gwSlot = 0;
+  if (persist) cfg.putInt("net", (int)m);
+}
+static const char *modeName() { return mode == SERIAL_BR ? "serial" : mode == WIFI_WSS ? "wifi" : "off"; }
+
+static void begin() {
+  loadUndoOps(); markOldUnknown();
+  int m = cfg.getInt("net", 0);
+  mode = OFF; setMode(m == 1 ? SERIAL_BR : m == 2 ? WIFI_WSS : OFF, false);
+}
+
+/** The header status text and its colour (green gateway link up, amber link without welcome, grey off, red time-unknown entries). */
+static String statusText(uint32_t &col) {
+  String s;
+  if (mode == OFF) { col = 0x6A6F76; return "net off"; }
+  if (mode == SERIAL_BR) s = "S";
+  else {
+    int bars = 0;
+    if (wst == W_UP && WiFi.status() == WL_CONNECTED) { int r = WiFi.RSSI(); bars = r > -60 ? 3 : r > -70 ? 2 : r > -80 ? 1 : 0; s = String("W") + bars; } else s = "W-";
+  }
+  s += welcomed ? " G+" : " G-";
+  if (unknownCount > 0) s += " T!";
+  col = unknownCount > 0 ? 0xFF4444 : welcomed ? 0x35D07F : linkUp ? 0xFFB300 : 0x9AA0A6;
+  return s;
+}
+}  // namespace net

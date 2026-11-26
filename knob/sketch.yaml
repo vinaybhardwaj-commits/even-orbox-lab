@@ -8,4 +8,5 @@ profiles:
       - lvgl (9.1.0)
       - Adafruit NeoPixel (1.15.5)
       - ArduinoJson (7.4.3)
+      - WebSockets (2.7.2)
 default_profile: knob
