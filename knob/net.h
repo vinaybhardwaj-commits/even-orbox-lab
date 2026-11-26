@@ -358,7 +358,16 @@ static WState wst = W_IDLE; static uint32_t wstAt = 0;
 static int joinedSlot = 0, gwSlot = 0;
 static String keyN(const char *base, int n) { return String(base) + n; }
 static void wifiBackoffIdle(uint32_t now) { wst = W_IDLE; wifiNext = now + wifiBackoff; wifiBackoff = min<uint32_t>(wifiBackoff * 2, 60000); }
+static bool wifiEvSet = false;
+/** Wi-Fi events for the serial log: reason codes and auth mode only, never an SSID password. */
+static void wifiEv(arduino_event_id_t ev, arduino_event_info_t info) {
+  if (ev == ARDUINO_EVENT_WIFI_STA_CONNECTED) Serial.printf("wifi-ev: associated ch=%d auth=%d\n", (int)info.wifi_sta_connected.channel, (int)info.wifi_sta_connected.authmode);
+  else if (ev == ARDUINO_EVENT_WIFI_STA_DISCONNECTED) Serial.printf("wifi-ev: disconnected reason=%d\n", (int)info.wifi_sta_disconnected.reason);
+  else if (ev == ARDUINO_EVENT_WIFI_STA_GOT_IP) Serial.println("wifi-ev: got ip");
+  else if (ev == ARDUINO_EVENT_WIFI_STA_AUTHMODE_CHANGE) Serial.println("wifi-ev: authmode change");
+}
 static void startJoin(uint32_t now) {
+  if (!wifiEvSet) { WiFi.onEvent(wifiEv); wifiEvSet = true; }
   int slot = cands[candAt].slot;
   String ss = cfg.getString(keyN("wifi_ssid_", slot).c_str(), ""), pw = cfg.getString(keyN("wifi_psk_", slot).c_str(), "");
   WiFi.disconnect(); WiFi.begin(ss.c_str(), pw.c_str());

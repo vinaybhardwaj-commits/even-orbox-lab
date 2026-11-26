@@ -49,3 +49,8 @@ FW2b network code was already in 156b239 (NVS network list with per-network gate
 - flash.sh: up to 3 attempts, 2 s apart, port looked up again each time, busy check with fuser; knob-serial.py retries the port open 3 times. No udev rule added (ModemManager untouched).
 - Rerun: gateway tests 63/63; relay tests 6/6; E2E device.mjs through a relay instance 136 passed, 0 failed.
 - Not done from the review: lifetime cap for connections under 2 KB after 15 s, gateway handshakeTimeout, DHCP reservation (a request for EHRC IT and the home router).
+
+## On-device attempt on the Air (26 Nov, ~11:30 IST) - BLOCKED at Wi-Fi join
+- Knob plugged into the MacBook Air (10.10.8.237, /dev/cu.usbmodem1101, found by USB serial = 44:BD:8D:71:D5:9C; esptool read-mac confirmed before writing). Air: venv with esptool 4.14 + pyserial in ~/knob-flash (user dir only), flash.sh/knob-port.py/knob-serial.py adapted (port by serial number, MAC check, 3 retries). Flash ok (NVS and LittleFS kept). provision-air.sh streamed the three secrets over ssh into stdin; 12 keys + CA set.
+- Result: the knob sees the 2.4 GHz EHRC (WPA2 Personal, channel 1; the 5 GHz EHRC is invisible to an ESP32-S3) but never associates. New serial lines (wifi-ev, in net.h): first reason=4 (ASSOC_EXPIRE), then reason=2 (AUTH_EXPIRE) repeated; no "associated" event, so the failure is before the 4-way handshake and before DHCP, the TLS and relay steps were never reached. A wrong PSK normally gives reason 15 (handshake timeout), not 2/4.
+- Likely causes, in order: the AP ignores this client (MAC allow-list or client policy on the 2.4 GHz SSID: STA MAC 44:BD:8D:71:D5:9C), band/IoT policy on EHRC, weak PSK mismatch (unlikely). Not tried: another 2.4 GHz network for comparison (Obimacht is at home).
