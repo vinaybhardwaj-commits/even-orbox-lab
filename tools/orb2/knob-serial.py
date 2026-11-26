@@ -14,8 +14,15 @@ def find():
     return os.path.realpath(c[0])
 
 def open_port():
-    s = serial.Serial(); s.port = find(); s.baudrate = 115200; s.timeout = 0.05; s.dtr = False; s.rts = False; s.open()
-    return s
+    """Opens the knob port; retries up to 3 times, 2 s apart, when it is busy or has just reset (the port is looked up again each time)."""
+    last = None
+    for _ in range(3):
+        try:
+            s = serial.Serial(); s.port = find(); s.baudrate = 115200; s.timeout = 0.05; s.dtr = False; s.rts = False; s.open()
+            return s
+        except (serial.SerialException, OSError) as e:
+            last = e; time.sleep(2)
+    sys.exit(f"could not open the knob port after 3 tries: {last}")
 
 class Rd:
     def __init__(s, ser): s.ser = ser; s.buf = b""
