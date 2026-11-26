@@ -51,8 +51,11 @@ export async function GET(request: Request) {
 }
 
 const KNOB_FROM = /^knob:([a-z0-9-]{1,16}):(\d{1,16})$/;
-/** An add is a knob add when any entry's `from`, after the app's own cleaning (trimmed), starts with knob: (the raw text is tested too). */
+/** A `by` that looks like a knob ("Knob g", "Knobg", with zero-width marks or NBSP): such a write is treated as a knob write even with no knob `from`. */
+const knobLikeBy = (by: unknown): boolean => typeof by === "string" && by.toLowerCase().replace(/[^a-z0-9]/g, "").startsWith("knob");
+/** An add is a knob add when any entry's `from`, after the app's own cleaning (trimmed), starts with knob: (the raw text is tested too), or when its `by` looks like a knob. */
 function isKnobAdd(body: Record<string, unknown>): boolean {
+  if (knobLikeBy(body.by)) return true;
   const items = Array.isArray(body.entries) ? body.entries : [body.entry];
   return items.some((item) => {
     const raw = (item as { from?: unknown } | null)?.from;
@@ -61,8 +64,13 @@ function isKnobAdd(body: Record<string, unknown>): boolean {
     try { return String((cleanEntry(item) as { from?: unknown }).from ?? "").toLowerCase().startsWith("knob:"); } catch { return false; }
   });
 }
-/** A void is a knob void when it is by "Knob <device>" or carries an `ot`. */
-const isKnobVoid = (body: Record<string, unknown>): boolean => (typeof body.by === "string" && /^knob\s/i.test(body.by.trim())) || body.ot !== undefined;
+/** A void is a knob void when any target entry in the record has a `from` that starts with knob: (the entry decides, not the spelling of `by`), or when its `by` looks like a knob or it carries an `ot`. */
+async function isKnobVoid(body: Record<string, unknown>): Promise<boolean> {
+  if (knobLikeBy(body.by) || body.ot !== undefined) return true;
+  const ids = Array.isArray(body.ids) ? body.ids : [body.id];
+  const record = await readRecord(String(body.caseId));
+  return record.entries.some((e) => ids.includes(e.id) && typeof e.from === "string" && e.from.trim().toLowerCase().startsWith("knob:"));
+}
 /** Every target is an entry of this device (`from` knob:<device>:<seq>), made less than 10 s ago, and the device's newest entry in this record. */
 async function ownLastWithin10s(body: Record<string, unknown>): Promise<boolean> {
   const device = typeof body.by === "string" ? /^knob\s+([a-z0-9-]{1,16})$/i.exec(body.by.trim())?.[1]?.toLowerCase() : undefined;
@@ -95,7 +103,7 @@ export async function POST(request: Request) {
       if (!hostAllowed(request.headers.get("host"))) return reply("That request is not allowed from there.", 403);
       if (!otShaped(body.ot) || (await activeOf(body.ot)) !== body.caseId) return reply("case_closed", 409);
     }
-    if (body.action === "void" && isKnobVoid(body)) {
+    if (body.action === "void" && (await isKnobVoid(body))) {
       if (!hostAllowed(request.headers.get("host"))) return reply("That request is not allowed from there.", 403);
       if (!otShaped(body.ot) || (await activeOf(body.ot)) !== body.caseId) {
         // The one exception, as in the gateway: the device's own last entry, within 10 s of its store (read from the record, not asserted by the caller).

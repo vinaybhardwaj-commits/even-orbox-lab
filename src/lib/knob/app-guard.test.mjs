@@ -33,7 +33,7 @@ test("A10c 1: a knob add is checked on the trimmed `from` (a leading space or ca
     assert.equal((await add({ caseId: Y, ot: "OT3", entries: [ev(), ev(from)] })).status, 409, `second entry ${JSON.stringify(from)}`);
   }
   assert.equal((await add({ caseId: X, ot: "OT3", entry: ev(" knob:t:9") })).status, 200); // the active case takes it
-  assert.equal((await add({ caseId: Y, entry: ev() })).status, 200); // no knob `from`: not a knob write
+  assert.equal((await add({ caseId: Y, by: "Dr A", entry: ev() })).status, 200); // no knob `from`, not a knob `by`: not a knob write
 });
 
 test("A10c 2: the Host header must be on the allow-list (POST /active and knob adds); DNS rebinding is refused", async () => {
@@ -70,6 +70,32 @@ test("A10c 3: a knob void needs the case to be active, except the device's own n
   await setActive("OT3", Y);
   const realNow = Date.now; Date.now = () => realNow() + 11000;
   try { assert.equal((await voidIt([id4], { ot: "OT3" })).status, 409); } finally { Date.now = realNow; }
-  // a void with no knob mark (a person at the OR Box app) is untouched
-  assert.equal((await post(rec, "http://127.0.0.1:43145/api/anaes-record", { action: "void", caseId: X, by: "Dr A", ids: [id4] })).status, 200);
+  // a void of a knob entry is a knob void whoever says they are voiding it (A10c-F2)
+  assert.equal((await post(rec, "http://127.0.0.1:43145/api/anaes-record", { action: "void", caseId: X, by: "Dr A", ids: [id4] })).status, 409);
+});
+
+test("A10c-F3: an add whose `by` looks like a knob but has no knob `from` gets the knob check", async () => {
+  await setActive("OT3", X);
+  for (const by of ["Knob g", "Knobg", "Knob_g", "​Knob g", "KNOB G"]) {
+    assert.equal((await add({ caseId: Y, by, entry: ev() })).status, 409, JSON.stringify(by));
+    assert.equal((await add({ caseId: Y, by, ot: "OT3", entry: ev() })).status, 409, `ot ${JSON.stringify(by)}`);
+  }
+  assert.equal((await add({ caseId: X, by: "Knob g", ot: "OT3", entry: ev() })).status, 200); // the active case takes it
+  assert.equal((await add({ caseId: Y, by: "Dr A", entry: ev() })).status, 200); // a person
+});
+
+test("A10c-F2: a void is a knob void because the target entry has a knob `from`, whatever `by` says", async () => {
+  await setActive("OT3", X);
+  const id = async (n) => { const r = await add({ caseId: X, ot: "OT3", by: "Knob fz", entry: ev(`knob:fz:${n}`) }); assert.equal(r.status, 200); return (await r.json()).ids[0]; };
+  const old = await id(1); await id(2);
+  await setActive("OT3", Y); // X is closed; entry 1 is not the newest
+  for (const by of ["Knob​g", "​Knob g", "Knob_g", "Tablet", "Dr A"]) {
+    const r = await post(rec, "http://127.0.0.1:43145/api/anaes-record", { action: "void", caseId: X, by, ids: [old] });
+    assert.equal(r.status, 409, JSON.stringify(by));
+  }
+  // an ordinary entry (no knob `from`) is still voidable by a person on a closed case
+  await setActive("OT3", X);
+  const plain = await (await add({ caseId: X, by: "Dr A", entry: ev() })).json();
+  await setActive("OT3", Y);
+  assert.equal((await post(rec, "http://127.0.0.1:43145/api/anaes-record", { action: "void", caseId: X, by: "Dr A", ids: [plain.ids[0]] })).status, 200);
 });

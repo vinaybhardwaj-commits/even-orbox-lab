@@ -67,3 +67,10 @@ Built by Sonnet 5.5 (claude-sonnet-5-5). Tests: src/lib/knob/app-guard.test.mjs 
 2. Host allow-list (ORBOX_ALLOWED_HOSTS; default localhost, 127.0.0.1, [::1], 100.86.4.104; "host" = any port, "host:port" = that port) on POST /active and on knob adds and voids: 403 otherwise.
 3. Knob voids (by "Knob <device>" or an `ot`) need the OT's active case; the exception is read from the record, not asserted: every target is the device's newest knob entry (`from` knob:<device>:<seq>) and made under 10 s ago. The gateway and the sim now pass `ot` on a void.
 - Counts: tsc app 0 errors; nav tests 52/52; golden unchanged (11 + 13); gateway 78/78; app-guard 3/3; E2E 146/0; /knob-sim 200; test ports stopped. Nothing installed or restarted. The frozen copy in ~/srv/knob-gw-bench/66c2018 predates A10c (gateway change here is only the `ot` on a void): rebuild a new frozen copy before switching.
+
+## A10c staging at aac6f7c, and A10d (F2, F3)
+Built by Sonnet 5.5 (claude-sonnet-5-5). Staged, nothing installed or restarted:
+- App: ~/srv/knob-bench-aac6f7c (git archive, hard-linked node_modules, `next build --webpack`), knob-bench.service.new beside it (same env and store dir as the live unit, plus ORBOX_ALLOWED_HOSTS=100.86.4.104:43147,localhost,127.0.0.1). Smoke on 43145 with a temp store: GET /active?ot=OT3 200, foreign Host POST 403; stopped.
+- Gateway: ~/srv/knob-gw-bench/aac6f7c (built from the archive), knob-gw-bench.service.new; config is the existing ~/.config/knob-gw-bench/knob-gateway.A10.json (knob1 = {same hash, ot OT3}, app 43147). Smoke-started on a test port, stopped.
+- Live knob-gw-bench still runs the worktree dist (now A10d code) with the OLD config; a restart without the switch below disables knob1.
+- A10d (F2, F3 of the verdict): a void is a knob void when a target entry has a knob `from` (not by `by`); an add whose `by` looks like a knob (case, spaces, zero-width, NBSP, underscore ignored) is treated as a knob add. Tests in app-guard.test.mjs (5 total). Counts: tsc 0; nav 52/52; gateway 78/78; app-guard 5/5; E2E 146/0.
