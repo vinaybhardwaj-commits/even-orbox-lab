@@ -66,17 +66,17 @@ const GOLDEN = [
   { name: "tray drug at its tray dose (Fentanyl 100 mcg)", menu: "general", inputs: [P, ...T(2), P, P], body: FENT(100), t_offset_min: 0 },
   { name: "tray drug at another dose (Fentanyl 50 mcg)", menu: "general", inputs: [P, ...T(2), P, ...B(2), P], body: FENT(50), t_offset_min: 0 },
   { name: "neostigmine with glycopyrrolate (pair)", menu: "general", inputs: [P, ...T(8), P, P], body: PAIR, t_offset_min: 0 },
-  { name: "Event: Induction", menu: "general", inputs: [...B(1), P, P], body: { entry: { group: "event", entry: "induction" } }, t_offset_min: 0 },
-  { name: "Infusion start at 0.2 mcg/kg/h (dexmedetomidine, regional tray)", menu: "regional", inputs: [P, ...T(7), P, ...T(1), P], body: DEX({ dose: 0.2, unit: "mcg_kg_h", mode: "infusion_start" }), t_offset_min: 0 },
-  { name: "Infusion stop (dexmedetomidine, regional tray)", menu: "regional", inputs: [P, ...T(7), P, P], body: DEX({ mode: "stop" }), t_offset_min: 0 },
-  { name: "Fluid: first quick chip", menu: "general", inputs: [...B(4), P, P], body: { entry: { group: "fluid", entry: "crystalloid", name: "ringer lactate", volume_ml: 500, status: "completed" } }, t_offset_min: 0 },
+  { name: "Event: Induction", menu: "general", inputs: [...B(1), P, P, P], body: { entry: { group: "event", entry: "induction" } }, t_offset_min: 0 },
+  { name: "Infusion start at 0.2 mcg/kg/h (dexmedetomidine, regional tray)", menu: "regional", inputs: [P, ...T(7), P, ...T(1), P, P], body: DEX({ dose: 0.2, unit: "mcg_kg_h", mode: "infusion_start" }), t_offset_min: 0 },
+  { name: "Infusion stop (dexmedetomidine, regional tray)", menu: "regional", inputs: [P, ...T(7), P, P, P], body: DEX({ mode: "stop" }), t_offset_min: 0 },
+  { name: "Fluid: first quick chip", menu: "general", inputs: [...B(4), P, P, P], body: { entry: { group: "fluid", entry: "crystalloid", name: "ringer lactate", volume_ml: 500, status: "completed" } }, t_offset_min: 0 },
   { name: "Blood loss total, 100 mL above the last (250 -> 350)", menu: "general", inputs: [...B(2), P, ...T(2), P], body: { entry: { group: "loss", entry: "estimated_blood_loss", volume_ml: 350 } }, t_offset_min: 0 },
-  { name: "Position: lithotomy", menu: "general", inputs: [...T(4), P, ...T(1), P], body: { entry: { group: "position", entry: "lithotomy" } }, t_offset_min: 0 },
-  { name: "Problem: hypotension treated", menu: "general", inputs: [...T(3), P, P], body: { entry: { group: "event", entry: "problem", name: "hypotension treated" } }, t_offset_min: 0 },
+  { name: "Position: lithotomy", menu: "general", inputs: [...T(4), P, ...T(1), P, P], body: { entry: { group: "position", entry: "lithotomy" } }, t_offset_min: 0 },
+  { name: "Problem: hypotension treated", menu: "general", inputs: [...T(3), P, P, P], body: { entry: { group: "event", entry: "problem", name: "hypotension treated" } }, t_offset_min: 0 },
 ];
 const menuNamed = (name) => (name === "regional" ? REGIONAL : GENERAL);
 
-test("golden sequences: exact body, at most 5 moves (4 before the section step), at most 8 detents", () => {
+test("golden sequences: exact body, at most 6 moves, at most 8 detents", () => {
   assert.equal(GOLDEN.length, 10);
   for (const g of GOLDEN) {
     const r = run(fresh(menuNamed(g.menu)), g.inputs);
@@ -84,7 +84,7 @@ test("golden sequences: exact body, at most 5 moves (4 before the section step),
     assert.deepEqual(r.effects[0].store.body, g.body, g.name);
     assert.equal(r.effects[0].store.t_offset_min, g.t_offset_min, g.name);
     const m = measure(g.inputs);
-    assert.ok(m.moves <= 5, `${g.name}: ${m.moves} moves`);
+    assert.ok(m.moves <= 6, `${g.name}: ${m.moves} moves`);
     assert.ok(m.detents <= 8, `${g.name}: ${m.detents} detents`);
     assert.equal(r.state.mode.kind, "result");
   }
@@ -201,7 +201,7 @@ test("swipe on Home: left = previous section, right = next section, both wrap, n
 });
 
 test("Result: any way out lands on the section just used (store, undo, timeout, leave), never index 0 by default", () => {
-  const fl = [...goTo(GENERAL, "fluids"), P, P]; // Fluids section, first quick chip
+  const fl = [...goTo(GENERAL, "fluids"), P, P, P]; // Fluids section, first quick chip: open the list, open its Confirm, store
   const r = run(fresh(), fl);
   assert.equal(r.state.mode.kind, "result");
   assert.equal(r.state.sec, 5);
@@ -218,14 +218,14 @@ test("Result: any way out lands on the section just used (store, undo, timeout, 
   assert.equal(o.state.mode.kind, "result");
   assert.deepEqual(N.step(o.state, turn(1), NOW + 1).state.mode, { kind: "home", i: 4 });
   // an event stored from Events (index 8)
-  const e = run(fresh(), [...goTo(GENERAL, "events"), P, P]);
+  const e = run(fresh(), [...goTo(GENERAL, "events"), P, P, P]);
   assert.deepEqual(N.step(e.state, { type: "tick" }, NOW + 10000).state.mode, { kind: "home", i: 8 });
   // an ack and a refused undo do not move the section
   const refusedUndo = N.step(N.step(r.state, H, NOW + 100).state, { type: "undo_ack", seq: 1, ok: false, error: "no" }, NOW + 200).state;
   assert.deepEqual(N.step(refusedUndo, P, NOW + 300).state.mode, { kind: "home", i: 5 });
   // leaving Last or Case also lands on the Case section; a new case starts again at Drugs
-  assert.deepEqual(run(fresh(), [...toLast(), H]).state.mode, { kind: "home", i: 1 });
-  assert.deepEqual(run(fresh(), [...toCase(), H]).state.mode, { kind: "home", i: 1 });
+  assert.deepEqual(run(fresh(), [...toLast(), H]).state.mode, { kind: "list", path: ["case"], i: 1 });
+  assert.deepEqual(run(fresh(), [...toCase(), H]).state.mode, { kind: "list", path: ["case"], i: 2 });
 });
 
 test("Case section: Last 5 entries and Switch case behave as before", () => {
@@ -256,7 +256,7 @@ test("undo is one move: hold on the Result; Last then press, press also undoes",
 });
 
 test("after a store, an undo and the Result timing out the cursor is on the section used", () => {
-  const stored = run(fresh(), [...B(4), P, P]); // Fluids
+  const stored = run(fresh(), [...B(4), P, P, P]); // Fluids
   assert.equal(N.step(stored.state, { type: "tick" }, NOW + 10000).state.mode.i, 5);
   assert.equal(run(stored.state, [H]).state.mode.i, 5);
   assert.equal(run(stored.state, [P]).state.mode.i, 5);
@@ -328,7 +328,8 @@ test("hold on an entry or on Confirm opens Offset; turn picks; press stores at t
   assert.equal(run(off, B(1)).state.mode.i, 3);
   assert.equal(run(off, [H]).state.mode.kind, "list");
   assert.equal(run(inList, [...B(1), H]).effects.length, 0);
-  assert.equal(run(inList, [...T(1), P]).effects[0].store.t_offset_min, 0);
+  assert.equal(run(inList, [...T(1), P]).effects.length, 0); // F4: a press on a row only opens its Confirm
+  assert.equal(run(inList, [...T(1), P, P]).effects[0].store.t_offset_min, 0);
   // Confirm: hold opens Offset for the chosen option
   const c = run(s, [P, ...T(2), P, ...B(1), H, ...T(1), P]);
   assert.equal(c.effects[0].store.t_offset_min, 2);
@@ -465,7 +466,8 @@ test("G1: a tap on an entry opens Confirm; Save or press stores; Back leaves; th
   assert.equal(cancelled.effects.length, 0);
   assert.equal(cancelled.state.mode.kind, "list");
   assert.equal(cancelled.state.mode.i, 2);
-  assert.equal(run(inList, [...T(1), P]).effects.length, 1);
+  assert.equal(run(inList, [...T(1), P]).effects.length, 0); // F4: nothing stores straight from a list
+  assert.equal(run(inList, [...T(1), P, P]).effects.length, 1);
 });
 
 test("G2 swipe right: Back one level; Result, Last, Case go to Home on the section used; on Home it is the next section", () => {
@@ -480,7 +482,9 @@ test("G2 swipe right: Back one level; Result, Last, Case go to Home on the secti
   assert.equal(N.step(N.step(conf, sw("right"), NOW).state, sw("right"), NOW).state.mode.i, 0);
   assert.equal(N.step(N.step(run(s, [...goTo(GENERAL, "position"), P, ...T(1), H]).state, sw("right"), NOW).state, sw("right"), NOW).state.mode.i, 4);
   assert.equal(N.step({ ...s, mode: { kind: "home", i: 7 } }, sw("right"), NOW).state.mode.i, 8); // on Home it is the next section
-  for (const mode of [{ kind: "last", i: 0 }, { kind: "case", i: 1, confirm: 1 }, { kind: "result", result: "saved", line: "x", clock: "10:00", entrySeq: 1, until_ms: NOW + 9000 }]) {
+  assert.deepEqual(N.step({ ...s, mode: { kind: "last", i: 0 } }, sw("right"), NOW).state.mode, { kind: "list", path: ["case"], i: 1 }); // F2
+  assert.deepEqual(N.step({ ...s, mode: { kind: "case", i: 1, confirm: 1 } }, sw("right"), NOW).state.mode, { kind: "list", path: ["case"], i: 2 });
+  for (const mode of [{ kind: "result", result: "saved", line: "x", clock: "10:00", entrySeq: 1, until_ms: NOW + 9000 }]) {
     const r = N.step({ ...s, mode }, sw("right"), NOW);
     assert.deepEqual(r.state.mode, { kind: "home", i: 0 });
     assert.equal(r.effect, undefined);
@@ -496,10 +500,10 @@ test("G3 swipe left on Home is the previous section (wraps); in a list it does n
   assert.deepEqual(N.step(inList, sw("left"), NOW).state.mode, inList.mode);
 });
 
-test("G4 swipe up/down: a page of 5 on Home and lists, one step on Confirm and Offset", () => {
+test("G4 swipe up/down: one section on Home, a page of 5 in lists, one step on Confirm and Offset", () => {
   const s = fresh();
-  assert.equal(N.step(s, sw("up"), NOW).state.mode.i, 5);
-  assert.equal(N.step(s, sw("down"), NOW).state.mode.i, GENERAL.home.length - 5);
+  assert.equal(N.step(s, sw("up"), NOW).state.mode.i, 8); // F3: on Home one section, up = previous, down = next
+  assert.equal(N.step(s, sw("down"), NOW).state.mode.i, 1);
   const inList = run(s, [...goTo(GENERAL, "position"), P]).state; // Back + 7
   assert.equal(N.step(inList, sw("up"), NOW).state.mode.i, 6);
   const conf = run(s, [P, ...T(2), P]).state; // fentanyl, option 3 of 6
@@ -575,6 +579,95 @@ test("Case by touch: tap asks, the Switch button switches; a swipe never does", 
 // ---- A5 ---------------------------------------------------------------------------------------------------------------------------
 
 const sealed = (state) => ({ ...state, mode: { kind: "home", i: 0 } });
+// ---- A9 (refuter findings) ---------------------------------------------------------------------------------------------------------
+
+test("A9 B1 a menu refresh updates the screen an Offset returns to: its list gone (no crash), its Confirm gone (cannot store)", () => {
+  // list gone: regional -> general while Offset is open over the dexmedetomidine list
+  const off = run(fresh(REGIONAL), [P, ...T(7), P, ...T(2), H]).state;
+  assert.equal(off.mode.kind, "offset");
+  const refreshed = N.step(off, { type: "menu", menu: GENERAL }, NOW).state;
+  assert.equal(refreshed.mode.kind, "offset");
+  assert.equal(refreshed.mode.back.kind, "home");
+  const back = run(refreshed, [H]);
+  assert.equal(back.state.mode.kind, "home");
+  assert.doesNotThrow(() => run(refreshed, [H, P]));
+  assert.equal(run(refreshed, [H, P]).effects.length, 0);
+  // Confirm gone: the Offset over it cannot store, and the Confirm it returns to is "gone"
+  const conf = run(fresh(REGIONAL), [P, ...T(7), P, ...T(1), P]).state; // Start at 0.2 (Confirm)
+  assert.equal(conf.mode.kind, "confirm");
+  const off2 = N.step(conf, TH, NOW).state;
+  assert.equal(off2.mode.kind, "offset");
+  const gone = N.step(off2, { type: "menu", menu: GENERAL }, NOW).state;
+  assert.equal(gone.mode.back.gone, true);
+  for (const input of [P, SAVE]) { const r = N.step(gone, input, NOW); assert.equal(r.effect, undefined); assert.equal(r.state.mode.kind, "confirm"); assert.equal(r.state.mode.gone, true); assert.equal(N.screen(r.state).value, "This item changed, go back"); }
+  const viaHold = run(gone, [H]);
+  assert.equal(viaHold.state.mode.gone, true);
+  assert.equal(run(viaHold.state, [P]).effects.length, 0);
+  assert.equal(run(viaHold.state, [SAVE]).effects.length, 0);
+  // an Offset over a Confirm that is still there keeps working after a refresh
+  const ok = N.step(N.step(run(fresh(), [P, ...T(2), P]).state, TH, NOW).state, { type: "menu", menu: buildMenu("fixture", LABEL, { ...generalRecord(), entries: [loss(400)] }) }, NOW).state;
+  assert.equal(ok.mode.back.gone, undefined);
+  assert.equal(run(ok, [P]).effects[0].store.body.entry.dose, 100);
+});
+
+test("A9 F1 a press or hold on a vanished Confirm whose list is also gone goes to the nearest level that exists, never an empty list", () => {
+  const conf = run(fresh(REGIONAL), [P, ...T(7), P, ...T(1), P]).state; // Start at, path [drugs, drug:dexmedetomidine]
+  const gone = N.step(conf, { type: "menu", menu: GENERAL }, NOW).state;
+  assert.equal(gone.mode.gone, true);
+  for (const input of [P, H, btn("back")]) {
+    const m = N.step(gone, input, NOW).state.mode;
+    assert.deepEqual([m.kind, m.path, m.i], ["list", ["drugs"], 1], JSON.stringify(input));
+  }
+  // the whole section gone: Home
+  const noDrugs = { ...GENERAL, home: GENERAL.home.map((n) => (n.id === "drugs" ? { ...n, id: "drugs2" } : n)) };
+  const gone2 = N.step(conf, { type: "menu", menu: noDrugs }, NOW).state;
+  assert.equal(N.step(gone2, P, NOW).state.mode.kind, "home");
+});
+
+test("A9 F2 swipe right or a knob hold from Last 5 entries or Switch case returns to the Case list on that item", () => {
+  const last = run(fresh(), toLast()).state, cs = run(fresh(), toCase()).state;
+  for (const [st, i] of [[last, 1], [cs, 2]]) for (const input of [sw("right"), H]) {
+    const r = N.step(st, input, NOW);
+    assert.equal(r.effect, undefined);
+    assert.deepEqual([r.state.mode.kind, r.state.mode.path, r.state.mode.i], ["list", ["case"], i], JSON.stringify(input));
+  }
+  assert.equal(N.step(cs, TH, NOW).state.mode.kind, "case"); // touchHold still does nothing here
+});
+
+test("A9 F3 swipe up/down on Home moves exactly one section (up = previous, down = next), wraps, never stores", () => {
+  for (let i = 0; i < 9; i++) {
+    const at = { ...fresh(), mode: { kind: "home", i } };
+    const up = N.step(at, sw("up"), NOW), down = N.step(at, sw("down"), NOW);
+    assert.equal(up.state.mode.i, (i + 8) % 9); assert.equal(down.state.mode.i, (i + 1) % 9);
+    assert.equal(up.effect, undefined); assert.equal(down.effect, undefined);
+  }
+});
+
+test("A9 F4 a press on any entry row opens its Confirm; nothing stores from a list; Save or a press on the Confirm stores", () => {
+  let rows = 0;
+  const check = (menu, sectionId) => {
+    const sec = menu.home.find((n) => n.id === sectionId);
+    sec.children.forEach((child, k) => {
+      if (child.kind !== "entry") return;
+      rows++;
+      const inList = run(fresh(menu), [...goTo(menu, sectionId), P, ...T(k)]).state;
+      const pressed = N.step(inList, P, NOW);
+      assert.equal(pressed.effect, undefined, child.id);
+      assert.equal(pressed.state.mode.kind, "confirm", child.id);
+      assert.equal(pressed.state.mode.id, child.id);
+      assert.equal(N.step(pressed.state, P, NOW).effect.store.body.entry.entry ?? "x", child.body.entry.entry ?? "x", child.id);
+      assert.equal(N.step(pressed.state, SAVE, NOW).effect.store.line, child.line);
+    });
+  };
+  for (const id of ["blood", "problem", "position", "fluids", "events"]) check(GENERAL, id);
+  check(REGIONAL, "drugs");
+  assert.ok(rows > 20);
+  // an infusion list (Stop) and a nested list (Events > More) too
+  const stop = run(fresh(REGIONAL), [P, ...T(7), P, P]);
+  assert.equal(stop.effects.length, 0); assert.equal(stop.state.mode.kind, "confirm");
+  assert.equal(run(stop.state, [P]).effects.length, 1);
+});
+
 const stored = (menu = GENERAL) => run(fresh(menu), [P, ...T(2), P, P]); // Fentanyl at its dose: Result at NOW
 
 test("A5.1 a new menu does not end the Result or the undo window; the cursor stays on the same item id", () => {
@@ -755,7 +848,7 @@ test("A5.6 dose options: tray dose x [0.25 .. 2] on a step of 10^floor(log10(dos
 
 test("A5.7 Last leaves out entries that were undone", () => {
   const r = stored();
-  const second = run(sealed(r.state), [...goTo(GENERAL, "events"), P, P]); // Induction: open Events, press the first row (stores)
+  const second = run(sealed(r.state), [...goTo(GENERAL, "events"), P, P, P]); // Induction: open Events, press the first row (stores)
   assert.equal(second.effects.length, 1);
   const two = second.state;
   const undone = N.step(two, H, NOW + 500).state; // undo the Induction while its Result is on screen

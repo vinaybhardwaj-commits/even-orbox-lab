@@ -2327,6 +2327,7 @@
    "inputs": [
     "turn-",
     "press",
+    "press",
     "press"
    ],
    "store": {
@@ -2338,7 +2339,7 @@
     },
     "t_offset_min": 0
    },
-   "moves": 3,
+   "moves": 4,
    "detents": 1
   },
   {
@@ -2355,6 +2356,7 @@
     "turn+",
     "press",
     "turn+",
+    "press",
     "press"
    ],
    "store": {
@@ -2370,7 +2372,7 @@
     },
     "t_offset_min": 0
    },
-   "moves": 5,
+   "moves": 6,
    "detents": 8
   },
   {
@@ -2386,6 +2388,7 @@
     "turn+",
     "turn+",
     "press",
+    "press",
     "press"
    ],
    "store": {
@@ -2399,7 +2402,7 @@
     },
     "t_offset_min": 0
    },
-   "moves": 4,
+   "moves": 5,
    "detents": 7
   },
   {
@@ -2410,6 +2413,7 @@
     "turn-",
     "turn-",
     "turn-",
+    "press",
     "press",
     "press"
    ],
@@ -2425,7 +2429,7 @@
     },
     "t_offset_min": 0
    },
-   "moves": 3,
+   "moves": 4,
    "detents": 4
   },
   {
@@ -2462,6 +2466,7 @@
     "turn+",
     "press",
     "turn+",
+    "press",
     "press"
    ],
    "store": {
@@ -2473,7 +2478,7 @@
     },
     "t_offset_min": 0
    },
-   "moves": 4,
+   "moves": 5,
    "detents": 5
   },
   {
@@ -2483,6 +2488,7 @@
     "turn+",
     "turn+",
     "turn+",
+    "press",
     "press",
     "press"
    ],
@@ -2496,7 +2502,7 @@
     },
     "t_offset_min": 0
    },
-   "moves": 3,
+   "moves": 4,
    "detents": 3
   },
   {
