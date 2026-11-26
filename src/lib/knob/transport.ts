@@ -1,7 +1,7 @@
 // How the knob (or its simulator) reaches the app. The gateway transport (WebSocket) comes later; the in-page "direct" transport talks to the app's own routes
 // and builds the same record body the gateway will build: { caseId, action: "add", by: "Knob <device>", entry | entries } with `t` on every entry and `from` = "knob:<device>:<seq>".
 
-import type { CaseItem, KnobBody, Menu } from "./types";
+import type { KnobBody, Menu } from "./types";
 
 export type EntryRequest = { seq: number; caseId: string; /** ISO, made by the device. */ t: string; body: KnobBody };
 export type EntryAck = { ok: true; ids: string[]; dup?: boolean } | { ok: false; error: string };
@@ -9,7 +9,8 @@ export type UndoAck = { ok: boolean; error?: string };
 
 export interface KnobTransport {
   readonly name: string;
-  cases(): Promise<CaseItem[]>;
+  /** The active case of an OT: null means "No active case". */
+  active(ot: string): Promise<{ caseId: string | null; label?: string }>;
   menu(caseId: string): Promise<Menu>;
   entry(request: EntryRequest): Promise<EntryAck>;
   undo(seq: number): Promise<UndoAck>;
@@ -38,11 +39,11 @@ export function directTransport(device = "sim"): KnobTransport {
   const made = new Map<number, { caseId: string; ids: string[] }>();
   return {
     name: `direct (${name})`,
-    async cases() {
-      const res = await fetch(`${ROUTE}/cases`, { cache: "no-store" });
+    async active(ot) {
+      const res = await fetch(`${ROUTE}/active?ot=${encodeURIComponent(ot)}`, { cache: "no-store" });
       const data = await plain(res);
-      if (!res.ok) throw new Error(data.error ?? "The cases could not be read.");
-      return (data as unknown as { cases: CaseItem[] }).cases;
+      if (!res.ok) throw new Error(data.error ?? "The active case could not be read.");
+      return data as unknown as { caseId: string | null; label?: string };
     },
     async menu(caseId) {
       const res = await fetch(`${ROUTE}/knob-menu?caseId=${encodeURIComponent(caseId)}`, { cache: "no-store" });

@@ -2,11 +2,12 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { describe, it } from "node:test";
 import { startFakeApp } from "./fake-app.js";
-import { CASES, Device, DEVICE, plainConfig, startGateway, testCerts, TOKEN } from "./helpers.js";
+import { CASES, Device, DEVICE, OT, plainConfig, startGateway, testCerts, TOKEN } from "./helpers.js";
 
 describe("wss with our own CA", async () => {
   const certs = testCerts();
   const app = await startFakeApp(CASES);
+  app.setActive(OT, "case-a");
   const config = { ...plainConfig(app.url), plainWs: false, tls: { certFile: certs.cert, keyFile: certs.key } };
   const { gateway, port } = await startGateway(config);
   const url = `wss://localhost:${port}`;

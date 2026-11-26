@@ -11,18 +11,20 @@ import { hashToken } from "../src/token.js";
 export const CASES = [{ id: "case-a", label: "OT 1, facial trauma repair" }, { id: "case-b", label: "OT 2, knee arthroscopy" }];
 export const TOKEN = "test-token-not-secret-1";
 export const DEVICE = "knob-1";
+/** The OT knob-1 is bound to (V ruled: knob1 = OT3). */
+export const OT = "OT3";
 export const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 export function plainConfig(appUrl: string, extra: Partial<Config> = {}): Config {
   return {
     host: "127.0.0.1", port: 0, tls: null, plainWs: true, appBaseUrl: appUrl,
-    devices: { [DEVICE]: hashToken(TOKEN), "knob-2": hashToken("other-token") },
+    devices: { [DEVICE]: { tokenHash: hashToken(TOKEN), ot: OT }, "knob-2": { tokenHash: hashToken("other-token"), ot: "OT4" } },
     stateDir: mkdtempSync(join(tmpdir(), "knobgw-state-")), maxPerSecond: 50, ...extra,
   };
 }
 
 export async function startGateway(config: Config, log: Record<string, unknown>[] = [], appTimeoutMs?: number): Promise<{ gateway: Gateway; port: number }> {
-  const gateway = createGateway(config, { log: (line) => log.push(line), appTimeoutMs });
+  const gateway = createGateway(config, { log: (line) => log.push(line), appTimeoutMs, activePollMs: 100 });
   const { port } = await gateway.start();
   return { gateway, port };
 }

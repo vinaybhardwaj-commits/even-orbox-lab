@@ -1,4 +1,4 @@
-// The only calls the gateway makes to the app: three GETs (cases, knob-menu, record) and two POST actions (add, void).
+// The only calls the gateway makes to the app: four GETs (cases, active, knob-menu, record) and two POST actions (add, void).
 
 export class AppError extends Error {
   constructor(message: string, readonly status: number, readonly transient: boolean) { super(message); }
@@ -30,6 +30,12 @@ export function createAppClient(baseUrl: string, timeoutMs = 10000) {
   const q = encodeURIComponent;
   return {
     cases: () => call("GET", "/api/anaes-record/cases"),
+    /** The active case of an OT: its case id, or null (no active case). */
+    async active(ot: string): Promise<string | null> {
+      const json = (await call("GET", `/api/anaes-record/active?ot=${q(ot)}`)) as { caseId?: unknown } | null;
+      if (!json || !("caseId" in json)) throw new AppError("The active case could not be read just now. Try again.", 502, true);
+      return typeof json.caseId === "string" && json.caseId ? json.caseId : null;
+    },
     menu: (caseId: string) => call("GET", `/api/anaes-record/knob-menu?caseId=${q(caseId)}`),
     async record(caseId: string): Promise<AppRecord> {
       const json = (await call("GET", `/api/anaes-record?caseId=${q(caseId)}`)) as { record?: AppRecord } | null;

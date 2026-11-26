@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { after, afterEach, beforeEach, describe, it } from "node:test";
 import { lineOf } from "../src/gateway.js";
 import { startFakeApp, type FakeApp } from "./fake-app.js";
-import { body, CASES, DEVICE, Device, login, plainConfig, sleep, startGateway, TOKEN } from "./helpers.js";
+import { body, CASES, DEVICE, Device, login, OT, plainConfig, sleep, startGateway, TOKEN } from "./helpers.js";
 import type { Gateway } from "../src/gateway.js";
 
 let app: FakeApp;
@@ -18,6 +18,8 @@ const dev = async (...args: Parameters<typeof login> extends [number, ...infer R
 
 beforeEach(async () => {
   app = await startFakeApp(CASES);
+  app.setActive(OT, "case-a"); // the OR Box set case-a as the active case of OT3 (knob-1) and OT4 (knob-2)
+  app.setActive("OT4", "case-a");
   logs = [];
   config = plainConfig(app.url);
   ({ gateway, port } = await startGateway(config, logs));
@@ -187,7 +189,7 @@ describe("add, pair, duplicates, undo", () => {
 
   it("`from` stays within 60 characters for the largest seq and the longest device name", async () => {
     const long = "abcdefghijklmnop"; // 16 characters
-    config.devices[long] = config.devices[DEVICE]!;
+    config.devices[long] = { ...config.devices[DEVICE]! };
     await gateway.stop();
     ({ gateway, port } = await startGateway(config));
     const d = await dev(long, TOKEN);
@@ -323,8 +325,8 @@ describe("robustness", () => {
   });
 
   it("a stored hash of the wrong form never matches (hand-made config)", async () => {
-    config.devices["bad-hash"] = "sha256:abc";
-    config.devices["fn-hash"] = (() => 1) as unknown as string;
+    config.devices["bad-hash"] = { tokenHash: "sha256:abc", ot: null };
+    config.devices["fn-hash"] = { tokenHash: (() => 1) as unknown as string, ot: null };
     for (const name of ["bad-hash", "fn-hash"]) { const d = await Device.connect(`ws://127.0.0.1:${port}`); d.send({ type: "hello", device: name, token: "abc" }); assert.equal(await d.waitClosed(), 4401); }
     assert.deepEqual(internalErrors(), []);
   });
@@ -343,7 +345,7 @@ describe("robustness", () => {
       const roll = rnd();
       if (roll < 0.1) return pick(["", "{", "[", "null", "5", "\"x\"", "{\"type\":", "[[[[[[", "{\"type\":\"entry\"", "\u0000"]);
       if (roll < 0.2) return JSON.stringify(junk());
-      const type = rnd() < 0.7 ? pick(["entry", "undo", "cases", "menu", "hello", "setup", "closeout", "sign", "constructor", "__proto__", "toString"]) : junk();
+      const type = rnd() < 0.7 ? pick(["entry", "undo", "cases", "active", "no_case", "menu", "hello", "setup", "closeout", "sign", "constructor", "__proto__", "toString"]) : junk();
       const msg: Record<string, unknown> = { type };
       for (const key of ["device", "token", "seq", "caseId", "t", "body", "fw", "now", "ids"]) if (rnd() < 0.6) msg[key] = rnd() < 0.4 ? pick([DEVICE, TOKEN, 1, 2, "case-a", t0, { entry: { group: "note", entry: "note", text: "x" } }]) : junk();
       return JSON.stringify(msg);
@@ -363,7 +365,7 @@ describe("robustness", () => {
     // still answering: on a fresh socket and (if it was not closed for a bad frame) on the old one
     const fresh = await dev();
     const last = await ent(fresh, 4242); assert.equal(last.ok, true, JSON.stringify(last) + JSON.stringify(app.posts.slice(-3)));
-    assert.deepEqual((await fresh.request({ type: "cases" }, "cases")).cases, CASES);
+    assert.equal((await fresh.request({ type: "cases" }, "error")).error, "That message is not allowed."); // the knob has no case list any more
   });
 
   it("a flood of bad hellos from the same address does not stop the real device", async () => {
@@ -593,7 +595,8 @@ describe("the app's own cleaning, the field allow-list and recovery", () => {
     assert.equal(app.entries("case-b").length, 0);
     assert.equal(app.posts.length, posts);
     assert.equal((await d2.request({ type: "entry", seq: 5, caseId: "case-a", t: t0, body: body() }, "ack")).dup, true);
-    // a new seq on the other case is fine, and then that seq is held there
+    // a new seq on the other case is fine once that case is the active one, and then that seq is held there
+    app.setActive(OT, "case-b");
     assert.equal((await d2.request({ type: "entry", seq: 6, caseId: "case-b", t: t0, body: body() }, "ack")).ok, true);
     assert.equal((await d2.request({ type: "entry", seq: 6, caseId: "case-a", t: t0, body: body() }, "ack")).ok, false);
   });
@@ -636,26 +639,157 @@ describe("offline replay", () => {
   });
 });
 
-describe("cases and menu pass-through", () => {
-  it("cases and menu come back as the app sent them", async () => {
+describe("menu pass-through", () => {
+  it("the menu request answers with the menu of the OT's active case, whatever case it names", async () => {
     const d = await dev();
-    const c = await d.request({ type: "cases" }, "cases");
-    assert.deepEqual(c.cases, CASES);
-    const m = await d.request({ type: "menu", caseId: "case-a" }, "menu");
+    const m = await d.request({ type: "menu", caseId: "case-b" }, "menu");
     assert.equal((m.menu as { caseId: string }).caseId, "case-a");
     assert.deepEqual((m.menu as { offsets: number[] }).offsets, [0, 2, 5, 10]);
     assert.ok(app.gets.includes("/api/anaes-record/knob-menu?caseId=case-a"));
+    assert.ok(!app.gets.some((g) => g.startsWith("/api/anaes-record/knob-menu") && g.includes("caseId=case-b")));
     assert.equal(app.posts.length, 0);
   });
 
-  it("a menu for a case the app does not list is an error line, and a malformed case id never reaches the app", async () => {
+  it("with no active case the menu request answers no_case; a malformed or unknown case id changes nothing", async () => {
+    app.setActive(OT, null);
     const d = await dev();
-    const e = await d.request({ type: "menu", caseId: "nope" }, "error");
-    assert.deepEqual({ for: e.for, error: e.error }, { for: "menu", error: "That case is not known." });
-    const before = app.gets.length;
-    const bad = await d.request({ type: "menu", caseId: "a&b=../" }, "error");
-    assert.equal(bad.for, "menu");
-    assert.equal(app.gets.length, before);
+    assert.equal((await d.request({ type: "menu", caseId: "case-a" }, "no_case")).type, "no_case");
+    await d.request({ type: "menu", caseId: "a&b=../" }, "no_case");
+  });
+});
+
+describe("A10 OT binding and the active case", () => {
+  const stateOf = async (d: Device) => d.frames.filter((f) => f.type === "menu" || f.type === "no_case");
+
+  it("a knob is told its OT's active case at once after welcome (a menu), or no_case", async () => {
+    const d = await dev();
+    const first = await d.next((f) => f.type === "menu");
+    assert.equal((first.menu as { caseId: string }).caseId, "case-a");
+    app.setActive("OT4", null);
+    const d2 = await dev("knob-2", "other-token");
+    assert.equal((await d2.next((f) => f.type === "no_case")).type, "no_case");
+    assert.ok(app.gets.some((g) => g === "/api/anaes-record/active?ot=OT3"));
+    assert.ok(app.gets.some((g) => g === "/api/anaes-record/active?ot=OT4"));
+  });
+
+  it("the gateway follows a change: a new menu is pushed when the OT's active case changes, no_case when it is cleared, and nothing while it stays", async () => {
+    const d = await dev();
+    await d.next((f) => f.type === "menu");
+    await sleep(350);
+    assert.deepEqual(await stateOf(d), [], "no push while the case stays");
+    app.setActive(OT, "case-b");
+    const pushed = await d.next((f) => f.type === "menu");
+    assert.equal((pushed.menu as { caseId: string }).caseId, "case-b");
+    app.setActive(OT, null);
+    assert.equal((await d.next((f) => f.type === "no_case")).type, "no_case");
+    app.setActive(OT, "case-a");
+    assert.equal(((await d.next((f) => f.type === "menu")).menu as { caseId: string }).caseId, "case-a");
+  });
+
+  it("knob-1's change never reaches knob-2 (each is bound to its own OT)", async () => {
+    app.setActive("OT4", "case-b");
+    const d1 = await dev(); const d2 = await dev("knob-2", "other-token");
+    await d1.next((f) => f.type === "menu"); await d2.next((f) => f.type === "menu");
+    app.setActive(OT, "case-b"); // same case, but knob-2's OT is unchanged
+    assert.equal(((await d1.next((f) => f.type === "menu")).menu as { caseId: string }).caseId, "case-b");
+    app.setActive(OT, null);
+    await d1.next((f) => f.type === "no_case");
+    await sleep(300);
+    assert.deepEqual(await stateOf(d2), []);
+  });
+
+  it("an entry for a case that is not the active case is refused with case_closed and writes nothing", async () => {
+    const d = await dev();
+    const other = await d.request({ type: "entry", seq: 1, caseId: "case-b", t: t0, body: body() }, "ack");
+    assert.deepEqual({ ok: other.ok, error: other.error }, { ok: false, error: "case_closed" });
+    assert.equal(app.entries("case-b").length, 0);
+    assert.equal(app.posts.length, 0);
+    assert.equal((await ent(d, 2)).ok, true); // the active case still takes entries
+  });
+
+  it("a queued entry whose case is no longer active is refused case_closed; the knob keeps it (the same seq is never written later)", async () => {
+    const d = await dev();
+    app.setActive(OT, "case-b");
+    const ack = await ent(d, 7);
+    assert.equal(ack.error, "case_closed");
+    assert.equal(app.entries("case-a").length, 0);
+    app.setActive(OT, "case-a"); // even when it is active again, the seq was refused, not stored: a resend now stores it normally
+    assert.equal((await ent(d, 7)).ok, true);
+    assert.equal(app.entries("case-a").length, 1);
+  });
+
+  it("a knob with no OT (old config form, or ot null) has no active case: every entry and undo is refused", async () => {
+    config.devices["old-form"] = { tokenHash: config.devices[DEVICE]!.tokenHash, ot: null };
+    await gateway.stop();
+    ({ gateway, port } = await startGateway(config, logs));
+    const d = await dev("old-form", TOKEN);
+    assert.equal((await d.next((f) => f.type === "no_case")).type, "no_case");
+    assert.equal((await ent(d, 1)).error, "case_closed");
+    assert.equal((await d.request({ type: "undo", seq: 1 }, "undone")).ok, false);
+    assert.equal(app.posts.length, 0);
+    assert.ok(!app.gets.some((g) => g.includes("/active?ot=null")));
+  });
+
+  it("a demo case id never reaches the app: it is refused as an unknown case", async () => {
+    const d = await dev();
+    const ack = await d.request({ type: "entry", seq: 1, caseId: "demo:fixture", t: t0, body: body() }, "ack");
+    assert.deepEqual({ ok: ack.ok, error: ack.error }, { ok: false, error: "That case is not known." });
+    assert.equal(app.posts.length, 0);
+  });
+
+  it("a void is refused for a case that is not active, except the device's own last entry within 10 s of its store", async () => {
+    const d = await dev();
+    assert.equal((await ent(d, 1)).ok, true);
+    assert.equal((await ent(d, 2)).ok, true);
+    app.setActive(OT, "case-b"); // case-a is closed
+    // seq 1 is not the last entry: refused. seq 2 is the last one and fresh: allowed.
+    const first = await d.request({ type: "undo", seq: 1 }, "undone");
+    assert.deepEqual({ ok: first.ok, error: first.error }, { ok: false, error: "case_closed" });
+    assert.equal((await d.request({ type: "undo", seq: 2 }, "undone")).ok, true);
+    assert.equal(app.posts.filter((p) => p.action === "void").length, 1);
+    // while the case is active, any entry can be undone as before
+    app.setActive(OT, "case-a");
+    assert.equal((await d.request({ type: "undo", seq: 1 }, "undone")).ok, true);
+  });
+
+  it("the void exception ends 10 s after the store, and a later entry of the same device moves it", async () => {
+    let clock = Date.parse("2026-11-26T10:00:00Z");
+    await gateway.stop();
+    const { createGateway } = await import("../src/gateway.js");
+    gateway = createGateway(config, { log: (l) => logs.push(l), activePollMs: 100000, now: () => new Date(clock) });
+    ({ port } = await gateway.start());
+    const d = await dev();
+    assert.equal((await ent(d, 1)).ok, true);
+    clock += 10001;
+    app.setActive(OT, "case-b");
+    const late = await d.request({ type: "undo", seq: 1 }, "undone");
+    assert.equal(late.error, "case_closed");
+    app.setActive(OT, "case-a");
+    clock += 1;
+    assert.equal((await ent(d, 2)).ok, true);
+    app.setActive(OT, "case-b");
+    assert.equal((await d.request({ type: "undo", seq: 1 }, "undone")).error, "case_closed"); // seq 1 is not the last any more
+    assert.equal((await d.request({ type: "undo", seq: 2 }, "undone")).ok, true);
+  });
+
+  it("a resend of an entry that is already stored still gets its dup ack after the case closed", async () => {
+    const d = await dev();
+    const a = await ent(d, 1);
+    app.setActive(OT, "case-b");
+    const again = await ent(d, 1);
+    assert.deepEqual({ ok: again.ok, dup: again.dup, ids: again.ids }, { ok: true, dup: true, ids: a.ids });
+    assert.equal(app.entries("case-a").length, 1);
+  });
+
+  it("the active check fails closed: when the app cannot say, nothing is written and the knob may retry", async () => {
+    const d = await dev();
+    await d.next((f) => f.type === "menu");
+    app.setDown(true);
+    const ack = await ent(d, 1);
+    assert.equal(ack.ok, false);
+    assert.equal(ack.retry, true);
+    app.setDown(false);
+    assert.equal(app.entries("case-a").length, 0);
   });
 });
 

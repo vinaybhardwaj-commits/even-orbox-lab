@@ -21,6 +21,10 @@ const COPIED = ["group", "entry", "name", "dose", "unit", "mode", "status", "vol
 const COMPARED = ["group", "entry", "name", "dose", "unit", "volume_ml", "units", "mode", "status", "t"] as const;
 const sha = (text: string) => createHash("sha256").update(text, "utf8").digest("hex");
 const REUSED = "That entry number was already used for a different entry.";
+/** The error for an entry whose case is not the active case of the knob's OT. The knob keeps the entry and shows "Not sent: case closed". */
+export const CASE_CLOSED = "case_closed";
+/** A knob may void its own last entry from the previous case for this long after the store. */
+const LAST_VOID_MS = 10000;
 
 const isObject = (value: unknown): value is Record<string, unknown> => !!value && typeof value === "object" && !Array.isArray(value);
 const refused = "That message is not allowed.";
@@ -69,7 +73,7 @@ export function lineOf(entries: Pick<AppEntry, "entry" | "name" | "dose" | "unit
 }
 
 export type Gateway = { start(): Promise<{ port: number }>; stop(): Promise<void> };
-type Options = { appTimeoutMs?: number; log?: (line: Record<string, unknown>) => void; app?: AppClient; now?: () => Date };
+type Options = { activePollMs?: number; appTimeoutMs?: number; log?: (line: Record<string, unknown>) => void; app?: AppClient; now?: () => Date };
 
 export function createGateway(config: Config, options: Options = {}): Gateway {
   const app = options.app ?? createAppClient(config.appBaseUrl, options.appTimeoutMs);
@@ -79,6 +83,11 @@ export function createGateway(config: Config, options: Options = {}): Gateway {
   const locks = new Map<string, Promise<unknown>>();
   const stamps = new Map<string, number[]>();
   const failures = new Map<string, number[]>();
+  /** The last seq stored per device (memory only: it serves the 10 s void of the previous case). */
+  const lastSeq = new Map<string, number>();
+  const nowMs = () => now().getTime();
+  /** The active case of the OT the device is bound to (null: none, or a device with no OT). Read from the app each time: nothing is cached for a write. */
+  const activeOf = async (device: string): Promise<string | null> => { const ot = config.devices[device]?.ot ?? null; return ot === null ? null : app.active(ot); };
   
   const withLock = <T>(key: string, step: () => Promise<T>): Promise<T> => {
     const run = (locks.get(key) ?? Promise.resolve()).then(step, step);
@@ -137,10 +146,12 @@ export function createGateway(config: Config, options: Options = {}): Gateway {
         if (held.length) {
           if (held.length !== items.length || held.some((item, i) => cleaned[i] === null || !matches(item as unknown as Record<string, unknown>, cleaned[i]!))) return reused();
           const ids = held.map((item) => item.id);
-          await keep(device, seq, caseId, { caseId, t, h, ids });
+          await keep(device, seq, caseId, { caseId, t, h, ids, at: known?.at ?? nowMs() });
           log({ ev: "entry", device, seq, case: caseId, ok: true, dup: true });
           return { type: "ack", seq, ok: true, ids, line: lineOf(held), dup: true };
         }
+        // Only the active case of the knob's OT takes entries (after the duplicate check above, so a resend of a stored entry still gets its ack).
+        if ((await activeOf(device)) !== caseId) { log({ ev: "entry", device, seq, case: caseId, ok: false, closed: true }); return fail(CASE_CLOSED); }
         const sent = items.map((item) => ({ ...item, from }));
         let done: { ids: string[]; entries: AppEntry[] };
         try {
@@ -155,7 +166,7 @@ export function createGateway(config: Config, options: Options = {}): Gateway {
           log({ ev: "entry", device, seq, case: caseId, recovered: true });
         }
         if (done.ids.length !== sent.length) throw new AppError("The record did not confirm the entry. Try again.", 502, true);
-        await keep(device, seq, caseId, { caseId, t, h, ids: done.ids });
+        await keep(device, seq, caseId, { caseId, t, h, ids: done.ids, at: nowMs() });
         log({ ev: "entry", device, seq, case: caseId, ok: true });
         return { type: "ack", seq, ok: true, ids: done.ids, line: lineOf(done.entries) };
       });
@@ -167,7 +178,8 @@ export function createGateway(config: Config, options: Options = {}): Gateway {
   }
 
   /** The entry is written already when this runs: a state file that cannot be written must not turn the ack into a retry loop (the record's `from` still guards a resend). */
-  async function keep(device: string, seq: number, caseId: string, info: { caseId: string; t: string; h: string; ids: string[] }): Promise<void> {
+  async function keep(device: string, seq: number, caseId: string, info: { caseId: string; t: string; h: string; ids: string[]; at: number }): Promise<void> {
+    if (seq >= (lastSeq.get(device) ?? 0)) lastSeq.set(device, seq);
     (seen?.get(device) ?? seen?.set(device, new Map()).get(device))?.set(seq, caseId);
     try { await seqs.put(device, seq, info); } catch { log({ ev: "state-write-failed", device, seq }); }
   }
@@ -212,6 +224,11 @@ export function createGateway(config: Config, options: Options = {}): Gateway {
       return await withLock(`${device}`, async () => {
         const info = await seqs.get(device, seq);
         if (!info) return fail("That entry is not known.");
+        // Only the active case takes a void too. One exception: the device's own last entry from the previous case, within 10 s of its store.
+        if ((await activeOf(device)) !== info.caseId) {
+          const own = lastSeq.get(device) === seq && info.at !== undefined && nowMs() - info.at >= 0 && nowMs() - info.at <= LAST_VOID_MS;
+          if (!own) { log({ ev: "undo", device, seq, case: info.caseId, ok: false, closed: true }); return fail(CASE_CLOSED); }
+        }
         const standing = async () => {
           const record = await app.record(info.caseId);
           const cancelled = new Set(record.entries.flatMap((item) => (item.voids ? [item.voids] : [])));
@@ -239,13 +256,15 @@ export function createGateway(config: Config, options: Options = {}): Gateway {
     const device = session.device as string;
     const seqOk = typeof msg.seq === "number" && Number.isSafeInteger(msg.seq) && msg.seq >= 1;
     switch (msg.type) {
-      case "cases": {
-        try { const json = (await app.cases()) as { cases?: unknown } | null; send({ type: "cases", cases: json?.cases ?? [] }); } catch (error) { send({ type: "error", for: "cases", error: error instanceof AppError ? error.message : "The cases could not be read just now." }); }
-        return;
-      }
       case "menu": {
-        if (typeof msg.caseId !== "string" || !CASE_ID.test(msg.caseId)) { send({ type: "error", for: "menu", error: "That case is not known." }); return; }
-        try { send({ type: "menu", menu: await app.menu(msg.caseId) }); } catch (error) { send({ type: "error", for: "menu", error: error instanceof AppError ? error.message : "The menu could not be read just now." }); }
+        // The knob never picks a case: whatever caseId it names, the answer is the menu of the OT's active case, or "no_case".
+        try {
+          const id = await activeOf(device);
+          const menu = id === null ? null : await app.menu(id);
+          const live = [...sessions].find((s) => s.socket === socket);
+          if (live) live.last = id;
+          send(menu ? { type: "menu", menu } : { type: "no_case" });
+        } catch (error) { send({ type: "error", for: "menu", error: error instanceof AppError ? error.message : "The menu could not be read just now." }); }
         return;
       }
       case "entry": {
@@ -264,14 +283,32 @@ export function createGateway(config: Config, options: Options = {}): Gateway {
     }
   }
 
+  /** The connected knobs and the case each was last told about (undefined: nothing yet). The follower compares it with the OT's active case. */
+  type Live = { socket: WebSocket; device: string; last: string | null | undefined };
+  const sessions = new Set<Live>();
+  /** Tell one knob where its OT stands now: a menu for the active case, or no_case. Does nothing when the knob was told already (unless `force`). A read that fails leaves it for the next round. */
+  async function follow(live: Live, force = false): Promise<void> {
+    try {
+      const id = await activeOf(live.device);
+      if (!force && live.last === id) return;
+      const menu = id === null ? null : await app.menu(id);
+      if (live.socket.readyState !== live.socket.OPEN) return;
+      live.last = id;
+      live.socket.send(JSON.stringify(menu ? { type: "menu", menu } : { type: "no_case" }));
+      log({ ev: "active", device: live.device, case: id });
+    } catch { /* the app is not reachable: the next round tries again */ }
+  }
+  let follower: ReturnType<typeof setInterval> | null = null;
+
   function onConnection(socket: WebSocket, ip: string): void {
     const session = { device: null as string | null };
+    let live: Live | null = null;
     const send = (value: Record<string, unknown>) => { if (socket.readyState === socket.OPEN) socket.send(JSON.stringify(value)); };
     const helloTimer = setTimeout(() => socket.close(4001, "hello needed"), HELLO_WITHIN_MS);
     let alive = true;
     const pinger = setInterval(() => { if (!alive) { socket.terminate(); return; } alive = false; try { socket.ping(); } catch { /* closing */ } }, 30000);
     socket.on("pong", () => { alive = true; });
-    socket.on("close", () => { clearTimeout(helloTimer); clearInterval(pinger); });
+    socket.on("close", () => { clearTimeout(helloTimer); clearInterval(pinger); if (live) sessions.delete(live); });
     socket.on("error", () => { /* the close event follows */ });
 
     let chain: Promise<unknown> = Promise.resolve();
@@ -290,7 +327,7 @@ export function createGateway(config: Config, options: Options = {}): Gateway {
           if (msg.type !== "hello") { socket.close(4401, "refused"); return; }
           const name = msg.device;
           // Own keys only: "constructor" or "__proto__" is a name that passes the pattern but is no device.
-          const stored = typeof name === "string" && DEVICE_NAME.test(name) && Object.hasOwn(config.devices, name) ? config.devices[name] : undefined;
+          const stored = typeof name === "string" && DEVICE_NAME.test(name) && Object.hasOwn(config.devices, name) ? config.devices[name]!.tokenHash : undefined;
           if (typeof name !== "string" || !tokenMatches(msg.token, stored)) {
             const flood = failedHello(`${ip}|${typeof name === "string" ? name.slice(0, 40) : ""}`);
             if (!flood) log({ ev: "hello", ok: false });
@@ -301,6 +338,9 @@ export function createGateway(config: Config, options: Options = {}): Gateway {
           session.device = name;
           log({ ev: "hello", device: name, ok: true, fw: typeof msg.fw === "string" ? msg.fw.slice(0, 32) : undefined });
           send({ type: "welcome", now: now().toISOString() });
+          live = { socket, device: name, last: undefined };
+          sessions.add(live);
+          void follow(live, true); // the knob learns its OT's active case at once
           return;
         }
         if (!allowed(session.device)) {
@@ -333,9 +373,12 @@ export function createGateway(config: Config, options: Options = {}): Gateway {
       wss.on("connection", (socket, req) => { try { onConnection(socket, req.socket.remoteAddress ?? "unknown"); } catch { log({ ev: "error", where: "connection" }); socket.terminate(); } });
       wss.on("error", () => log({ ev: "error", where: "server" }));
       await new Promise<void>((resolve, reject) => { server!.once("error", reject); server!.listen(config.port, config.host, () => resolve()); });
+      follower = setInterval(() => { for (const live of [...sessions]) void follow(live); }, options.activePollMs ?? 5000);
       return { port: (server.address() as AddressInfo).port };
     },
     async stop() {
+      if (follower) { clearInterval(follower); follower = null; }
+      sessions.clear();
       for (const client of wss?.clients ?? []) client.terminate();
       await new Promise<void>((resolve) => (wss ? wss.close(() => resolve()) : resolve()));
       await new Promise<void>((resolve) => (server ? server.close(() => resolve()) : resolve()));

@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { randomBytes } from "node:crypto";
 
 /** What is kept per seq: the case, the entry time `t` and a hash `h` of the body that was sent (so a reused seq is told from a resend), and the ids written. */
-export type SeqInfo = { caseId: string; ids: string[]; t?: string; h?: string };
+export type SeqInfo = { caseId: string; ids: string[]; t?: string; h?: string; /** Epoch ms of the store (for the 10 s void of a closed case). */ at?: number };
 const KEEP = 2000;
 
 /** seq -> { caseId, ids } per device, one JSON file per device in the state directory (written whole, then renamed). Holds ids and case ids only. */
@@ -24,7 +24,7 @@ export function createSeqStore(dir: string, warn: (line: Record<string, unknown>
         if (!parsed || typeof parsed !== "object" || !parsed.seqs || typeof parsed.seqs !== "object" || Array.isArray(parsed.seqs)) throw new Error("shape");
         for (const [key, value] of Object.entries(parsed.seqs as Record<string, SeqInfo>)) {
           if (value && typeof value.caseId === "string" && Array.isArray(value.ids)) {
-            map.set(Number(key), { caseId: value.caseId, ids: value.ids.filter((id) => typeof id === "string"), ...(typeof value.t === "string" ? { t: value.t } : {}), ...(typeof value.h === "string" ? { h: value.h } : {}) });
+            map.set(Number(key), { caseId: value.caseId, ids: value.ids.filter((id) => typeof id === "string"), ...(typeof value.t === "string" ? { t: value.t } : {}), ...(typeof value.h === "string" ? { h: value.h } : {}), ...(typeof value.at === "number" && Number.isFinite(value.at) ? { at: value.at } : {}) });
           }
         }
       } catch {

@@ -10,6 +10,8 @@ export type FakeApp = {
   entries: (caseId: string) => Entry[];
   posts: Record<string, unknown>[];
   gets: string[];
+  /** The active case of an OT (null: none), as the app's active route keeps it. */
+  setActive(ot: string, caseId: string | null): void;
   setDown(down: boolean): void;
   /** Every reply waits this long (ms). */
   setDelay(ms: number): void;
@@ -23,6 +25,7 @@ export type FakeApp = {
 
 export async function startFakeApp(cases: { id: string; label: string }[]): Promise<FakeApp> {
   const records = new Map<string, Entry[]>();
+  const active = new Map<string, string | null>();
   const posts: Record<string, unknown>[] = [];
   const gets: string[] = [];
   let down = false;
@@ -39,6 +42,12 @@ export async function startFakeApp(cases: { id: string; label: string }[]): Prom
     if (req.method === "GET") {
       gets.push(url.pathname + url.search);
       if (url.pathname === "/api/anaes-record/cases") { send(200, { cases }); return; }
+      if (url.pathname === "/api/anaes-record/active") {
+        const ot = url.searchParams.get("ot") ?? "";
+        if (!ot) { send(400, { error: "Give the OT to read." }); return; }
+        send(200, { ot, caseId: active.get(ot) ?? null });
+        return;
+      }
       if (url.pathname === "/api/anaes-record/knob-menu") {
         const c = url.searchParams.get("caseId") ?? "";
         if (!known(c)) { send(404, { error: "That case is not known." }); return; }
@@ -101,6 +110,7 @@ export async function startFakeApp(cases: { id: string; label: string }[]): Prom
     url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
     entries: (c) => records.get(c) ?? [],
     posts, gets,
+    setActive: (ot, caseId) => { active.set(ot, caseId); },
     setDown: (value) => { down = value; },
     setDelay: (ms) => { delay = ms; },
     wipe: (c) => { records.set(c, []); },

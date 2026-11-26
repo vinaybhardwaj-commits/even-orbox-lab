@@ -5,6 +5,10 @@ import { TOKEN_HASH } from "./token.js";
 /** A device name as it appears in `from` and `by`: at most 16 characters. */
 export const DEVICE_NAME = /^[a-z0-9-]{1,16}$/;
 
+export type DeviceConfig = { tokenHash: string; ot: string | null };
+/** An OT name as the app keeps it (the same shape as the app's active-case store). */
+export const OT_NAME = /^[A-Za-z0-9][A-Za-z0-9_-]{0,15}$/;
+
 export type Config = {
   host: string;
   port: number;
@@ -13,8 +17,8 @@ export type Config = {
   /** Plain ws, for local tests only: refused unless `host` is a loopback address. */
   plainWs: boolean;
   appBaseUrl: string;
-  /** device name -> "sha256:<hex>" of its token. */
-  devices: Record<string, string>;
+  /** device name -> { tokenHash: "sha256:<hex>" of its token, ot: the OT the knob is bound to, or null = never an active case }. */
+  devices: Record<string, DeviceConfig>;
   stateDir: string;
   maxPerSecond: number;
 };
@@ -49,11 +53,18 @@ export function parseConfig(raw: unknown, baseDir: string): Config {
   if (typeof raw.app_base_url !== "string" || !/^https?:\/\/[^\s]+$/.test(raw.app_base_url)) throw new ConfigError("app_base_url must be an http(s) URL.");
   if (typeof raw.state_dir !== "string" || !raw.state_dir) throw new ConfigError("state_dir is required.");
   if (!isObject(raw.devices) || Object.keys(raw.devices).length === 0) throw new ConfigError("devices must list at least one device.");
-  const devices: Record<string, string> = Object.create(null) as Record<string, string>;
-  for (const [name, hash] of Object.entries(raw.devices)) {
+  const devices: Record<string, DeviceConfig> = Object.create(null) as Record<string, DeviceConfig>;
+  for (const [name, value] of Object.entries(raw.devices)) {
     if (!DEVICE_NAME.test(name)) throw new ConfigError("A device name is 1 to 16 characters of a-z, 0-9 and -.");
+    // The old form (name -> "sha256:<hex>") is read as { tokenHash, ot: null }: such a knob is bound to no OT and never has an active case.
+    const hash = isObject(value) ? value.tokenHash : value;
     if (typeof hash !== "string" || !TOKEN_HASH.test(hash)) throw new ConfigError("A device is given as a tokenHash (sha256:<64 hex>), never a plain token.");
-    devices[name] = hash;
+    let ot: string | null = null;
+    if (isObject(value) && value.ot !== undefined && value.ot !== null) {
+      if (typeof value.ot !== "string" || !OT_NAME.test(value.ot)) throw new ConfigError("A device's ot is an OT name of 1 to 16 characters (a-z, A-Z, 0-9, _ and -), or null.");
+      ot = value.ot;
+    }
+    devices[name] = { tokenHash: hash, ot };
   }
   const rate = raw.max_messages_per_second;
   if (rate !== undefined && (typeof rate !== "number" || !Number.isInteger(rate) || rate < 1 || rate > 100)) throw new ConfigError("max_messages_per_second must be 1 to 100.");

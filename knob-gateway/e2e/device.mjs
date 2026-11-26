@@ -1,5 +1,6 @@
 // End-to-end check: a headless knob device against the real gateway (wss, test CA) and the real app (record API).
-// Env: GW_URL, CA_FILE, TOKEN_FILE, APP_URL, CASE_ID, RESTART (path of gw-restart.sh; needs GW_PIDFILE and KNOB_GATEWAY_CONFIG in the env).
+// The device "e2e" is bound to the OT in OT (default OT3); the test app's active case for that OT is set here through the app's POST /api/anaes-record/active (test app only).
+// Env: GW_URL, CA_FILE, TOKEN_FILE, APP_URL, CASE_ID, OT, RESTART (path of gw-restart.sh; needs GW_PIDFILE and KNOB_GATEWAY_CONFIG in the env).
 // No patient data: case ids only. Exit code 0 when every check passes.
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -17,6 +18,7 @@ const APP = env("APP_URL", "http://127.0.0.1:43145");
 const CASE = env("CASE_ID", "open-maxfac-hyled");
 const RESTART = env("RESTART", path.join(ROOT, "knob-gateway/e2e/gw-restart.sh"));
 const DEVICE = "e2e";
+const OT = env("OT", "OT3");
 const FROM = (seq) => `knob:${DEVICE}:${seq}`;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -40,6 +42,10 @@ async function getRecord() {
 const voided = (rec) => new Set(rec.entries.filter((e) => e.voids).map((e) => e.voids));
 const standing = (rec) => { const v = voided(rec); return rec.entries.filter((e) => !e.voids && !v.has(e.id)); };
 const byFrom = (rec, from) => rec.entries.filter((e) => e.from === from && !e.voids);
+async function setActive(caseId) {
+  const res = await fetch(`${APP}/api/anaes-record/active`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ ot: OT, caseId }) });
+  if (!res.ok) throw new Error(`active: ${res.status} ${await res.text()}`);
+}
 async function appSetup(card, data) {
   const res = await fetch(`${APP}/api/anaes-record`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ caseId: CASE, action: "setup", card, data, by: "E2E setup" }) });
   if (!res.ok) throw new Error(`setup ${card}: ${res.status} ${await res.text()}`);
@@ -58,6 +64,8 @@ class Dev {
     this.ws = ws;
     ws.send(JSON.stringify({ type: "hello", device: DEVICE, token: TOKEN, fw: "e2e" }));
     await this.next((f) => f.type === "welcome");
+    // the gateway tells the knob its OT's active case at once: a menu, or no_case
+    this.first = await this.next((f) => f.type === "menu" || f.type === "no_case");
   }
   poke() { this.waiters.splice(0).forEach((w) => w()); }
   async next(match, ms = 8000) {
@@ -73,7 +81,7 @@ class Dev {
   send(m) { this.ws.send(JSON.stringify(m)); }
   async entry(seq, caseId, t, body) { this.send({ type: "entry", seq, caseId, t, body }); return this.next((f) => f.type === "ack" && f.seq === seq); }
   async undo(seq) { this.send({ type: "undo", seq }); return this.next((f) => f.type === "undone" && f.seq === seq); }
-  async menu(caseId = CASE) { this.send({ type: "menu", caseId }); return (await this.next((f) => f.type === "menu" || f.type === "error")).menu; }
+  async menu(caseId = CASE) { this.send({ type: "menu", caseId }); const f = await this.next((f) => f.type === "menu" || f.type === "no_case" || f.type === "error"); return f.type === "menu" ? f.menu : f; }
   close() { try { this.ws.close(); } catch {} }
 }
 
@@ -93,7 +101,7 @@ let seq = 0;
 // Plays one golden sequence on the REAL menu, like the firmware: effects go to the gateway, acks and menu re-fetches go back in.
 async function play(sc, label) {
   const menu = await dev.menu();
-  let state = N.initial(menu, { cases: [], tzMin: 330, seq });
+  let state = N.initial(menu, { tzMin: 330, seq });
   const now = Date.now();
   const effects = [];
   const apply = async (input) => {
@@ -126,7 +134,9 @@ async function play(sc, label) {
 
 try {
   step("1. connect (wss, test CA) and read the real menu");
+  await setActive(CASE);
   await dev.connect();
+  check(dev.first.type === "menu" && dev.first.menu.caseId === CASE, "after welcome the gateway pushes the menu of the OT's active case", dev.first.type);
   const menu0 = await dev.menu();
   check(menu0.caseId === CASE, "menu is for the case", menu0.caseId);
   check(menu0.v === 2 && Array.isArray(menu0.home) && menu0.home.length === 9 && menu0.home.every((n) => n.kind === "section" && n.icon), "real menu has the nine-section home ring", menu0.home?.length);
@@ -270,6 +280,33 @@ try {
   for (const q of queue.slice(0, 5)) { const a = await dev.entry(q.seq, q.caseId, q.t, q.body); check(a.ok === true && a.dup === true, `second replay of ${q.seq} is dup`, a); await sleep(120); }
   check((await getRecord()).entries.length === recPost.entries.length, "second replay wrote nothing");
   console.log(`   record GETs so far ${recordGets}: ${recPost.entries.length} entries, ${standing(recPost).length} standing`);
+
+  step("9. the OR Box changes the active case: no_case, case_closed, the 10 s void exception, and the push back");
+  const noCaseFrame = async (ms = 15000) => dev.next((f) => f.type === "no_case", ms);
+  const menuFrame = async (ms = 15000) => dev.next((f) => f.type === "menu", ms);
+  const w1 = await dev.entry(1100, CASE, nextT(), { entry: { group: "event", entry: "induction" } });
+  check(w1.ok === true, "an entry is stored while the case is active", w1);
+  await setActive(null);
+  check((await noCaseFrame()).type === "no_case", "no_case is pushed when the OT's active case is cleared");
+  const closed = await dev.entry(1101, CASE, nextT(), { entry: { group: "event", entry: "induction" } });
+  check(closed.ok === false && closed.error === "case_closed", "an entry for the closed case is refused case_closed", closed);
+  check(byFrom(await getRecord(), FROM(1101)).length === 0, "the refused entry was not written");
+  const lastVoid = await dev.undo(1100);
+  check(lastVoid.ok === true, "the void of the device's own last entry within 10 s of its store is allowed", lastVoid);
+  // an older entry cannot be undone once the case is closed
+  const oldUndo = await dev.undo(1001);
+  check(oldUndo.ok === false && oldUndo.error === "case_closed", "an older entry of the closed case cannot be undone", oldUndo);
+  await setActive(CASE);
+  check((await menuFrame()).menu.caseId === CASE, "the menu is pushed when the active case is set again");
+  const w2 = await dev.entry(1102, CASE, nextT(), { entry: { group: "event", entry: "induction" } });
+  check(w2.ok === true, "an entry is stored again", w2);
+  await setActive(null);
+  await noCaseFrame();
+  await sleep(10500);
+  const late = await dev.undo(1102);
+  check(late.ok === false && late.error === "case_closed", "the void exception ends after 10 s", late);
+  await setActive(CASE);
+  await menuFrame();
 
   const final = await getRecord();
   console.log(`\nFINAL record: ${final.entries.length} entries, ${standing(final).length} standing, ${voided(final).size} cancelled; record GETs ${recordGets}`);

@@ -7,6 +7,8 @@ import { ENTRIES, FLUID_QUICK, INFUSION_RATES, MORE_LINES, MORE_SURGICAL, nameCa
 import type { AdjustNode, EntryNode, KnobBody, ListNode, Menu, Node, SectionNode } from "./types";
 
 const T0 = "2000-01-01T00:00:00Z";
+/** The prefix of a demo menu's case id. A colon is not allowed in a real case id, so the gateway refuses it. */
+export const DEMO_PREFIX = "demo:";
 const SENTINEL = 987654321;
 const bodyOf = (list: Body[]): KnobBody => (list.length === 1 ? { entry: list[0] } : { entries: list });
 const listOf = (body: KnobBody): Body[] => ("entries" in body ? body.entries : [body.entry]);
@@ -75,7 +77,8 @@ function totalNode(record: AnaesRecord, entry: "estimated_blood_loss" | "urine_o
 const list = (id: string, label: string, children: Node[]): ListNode => ({ kind: "list", id, label, children });
 const section = (id: string, label: string, icon: string, children: Node[], direct?: true): SectionNode => ({ kind: "section", id, label, icon, children, ...(direct ? { direct } : {}) });
 
-export function buildMenu(caseId: string, caseLabel: string, record: AnaesRecord): Menu {
+/** `demo`: the menu of an offline demo (a baked fixture). Its caseId is prefixed "demo:" and the menu says demo: true; the gateway refuses such a case id, so a demo menu can never store. */
+export function buildMenu(caseId: string, caseLabel: string, record: AnaesRecord, opts: { demo?: boolean } = {}): Menu {
   // Events, most common first: Induction, Airway in, Incision, Airway out (Extubation), then the rest (Tourniquet). The members, groups and labels come from eventsRow (bodies.ts), as on the page.
   const KNOB_ORDER = ["induction", "airway-in", "incision", "airway-out", "tourniquet"];
   const events: Node[] = eventsRow(record)
@@ -87,7 +90,7 @@ export function buildMenu(caseId: string, caseLabel: string, record: AnaesRecord
   // This is the only place the order is set; nav.ts shows the menu as it comes.
   const home: SectionNode[] = [
     section("drugs", "Drugs", "pill", trayOf({ record }).items.filter(usable).map(drugNode)),
-    section("case", "Case", "clipboard-list", [{ kind: "last" }, { kind: "case" }]),
+    section("case", "Case", "clipboard-list", [{ kind: "case" }, { kind: "last" }]),
     section("blood", "Blood", "droplet", ENTRIES.blood.map((entry) => entryNode(`blood:${entry}`, `${cap(nameWords(entry))} 1 unit`, bloodBody(entry, 1)))),
     section("problem", "Problem", "alert-triangle", PROBLEMS.map((pick) => entryNode(`problem:${pick}`, cap(pick), problemBody(pick)))),
     section("position", "Position", "bed", POSITIONS.map((entry) => entryNode(`position:${entry}`, cap(nameWords(entry)), eventBody(entry, "position")))),
@@ -102,5 +105,5 @@ export function buildMenu(caseId: string, caseLabel: string, record: AnaesRecord
       ]),
     ]),
   ];
-  return { v: 2, vocab_version: VOCAB_VERSION, caseId, case: { label: caseLabel }, offsets: OFFSETS_MIN, ...(record.signed ? { signed: true as const } : {}), home };
+  return { v: 2, vocab_version: VOCAB_VERSION, ...(opts.demo ? { demo: true as const } : {}), caseId: opts.demo ? `${DEMO_PREFIX}${caseId}` : caseId, case: { label: caseLabel }, offsets: OFFSETS_MIN, ...(record.signed ? { signed: true as const } : {}), home };
 }

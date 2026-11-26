@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { createAppClient } from "../src/app-client.js";
-import { DEVICE, login, plainConfig, startGateway } from "./helpers.js";
+import { DEVICE, login, OT, plainConfig, startGateway } from "./helpers.js";
 
 const url = process.env.KNOB_GW_APP_URL;
 const caseId = process.env.KNOB_GW_CASE ?? "sim-lap-chole";
@@ -11,6 +11,9 @@ const caseId = process.env.KNOB_GW_CASE ?? "sim-lap-chole";
 describe("integration against the app", { skip: !url }, () => {
   it("add, pair, duplicate, undo, replay-after-undo, wrong case and the allow-list on the real record route", async () => {
     const app = createAppClient(url!);
+    // the OR Box sets the active case of the knob's OT on the real app (a test server)
+    const set = await fetch(`${url}/api/anaes-record/active`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ ot: OT, caseId }) });
+    assert.equal(set.status, 200);
     const { gateway, port } = await startGateway(plainConfig(url!));
     const d = await login(port);
     const run = Date.now() % 1_000_000_000; // a fresh seq range each run, so reruns on the same store do not collide

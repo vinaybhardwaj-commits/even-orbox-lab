@@ -2,6 +2,8 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { HOLD_MS, initial, screen, step, type Effect, type Input, type State } from "@/lib/knob/nav";
+import { buildMenu } from "@/lib/knob/menu";
+import { emptyRecord } from "@/lib/anaes-record/model";
 import { directTransport, type KnobTransport } from "@/lib/knob/transport";
 import { AlertTriangle, Bed, ClipboardList, Droplet, FlaskConical, Flag, GlassWater, Pill, Waves, type LucideIcon } from "lucide-react";
 
@@ -12,7 +14,7 @@ type Log = { at: string; text: string };
 /** The Tabler icon names of the menu (menu.ts), drawn here with the nearest lucide icon; the firmware draws its own bitmaps. */
 const ICONS: Record<string, LucideIcon> = { "pill": Pill, "clipboard-list": ClipboardList, "droplet": Droplet, "alert-triangle": AlertTriangle, "bed": Bed, "bottle": GlassWater, "flask": FlaskConical, "ripple": Waves, "flag": Flag };
 
-export default function KnobSim({ caseId, transport, now, refreshMs }: { caseId: string; transport: string; now: string; refreshMs: string }) {
+export default function KnobSim({ caseId, ot, transport, now, refreshMs }: { caseId: string; ot: string; transport: string; now: string; refreshMs: string }) {
   const direct = transport === "direct";
   const [size, setSize] = useState<240 | 360>(240);
   const [state, setState] = useState<State | null>(null);
@@ -50,10 +52,6 @@ export default function KnobSim({ caseId, transport, now, refreshMs }: { caseId:
         dispatchRef.current({ type: "undo_ack", seq: effect.undo, ok: ack.ok, ...(ack.error ? { error: ack.error } : {}) });
         refreshRef.current();
       });
-    } else {
-      note(`switch to ${effect.switch_case}`);
-      const rid = ++reqId.current;
-      void tp.menu(effect.switch_case).then((menu) => { if (rid !== reqId.current) return; dispatchRef.current({ type: "menu", menu }); const url = new URL(window.location.href); url.searchParams.set("caseId", effect.switch_case); window.history.replaceState(null, "", url); }).catch((e: Error) => setError(e.message));
     }
   }, [tp, clock, note]);
 
@@ -69,35 +67,54 @@ export default function KnobSim({ caseId, transport, now, refreshMs }: { caseId:
   useEffect(() => {
     refreshRef.current = () => {
       const held = stateRef.current;
-      if (!tp || !held || held.mode.kind === "loading") return;
+      if (!tp || !held) return;
       const id = held.menu.caseId;
       const rid = ++reqId.current;
       // A reply that is not the newest request's, or is for another case than the one on screen, is dropped (nav.ts firmware rule 1).
-      void tp.menu(id).then((menu) => { if (rid === reqId.current && stateRef.current?.menu.caseId === id && stateRef.current.mode.kind !== "loading") dispatchRef.current({ type: "menu", menu }); }).catch(() => undefined);
+      void tp.menu(id).then((menu) => { if (rid === reqId.current && stateRef.current?.menu.caseId === id) dispatchRef.current({ type: "menu", menu }); }).catch(() => undefined);
     };
   }, [tp]);
   useEffect(() => { const id = window.setInterval(() => refreshRef.current(), Number(refreshMs) >= 200 ? Number(refreshMs) : 30000); return () => window.clearInterval(id); }, [refreshMs]);
 
-  // Load the cases and the menu of the case.
+  // Load the menu: the active case of ?ot= (followed every 5 s: a menu for the case, or "no active case"), or the fixed ?caseId=.
   useEffect(() => {
     if (!tp) return;
     let alive = true;
+    const seqStart = () => { const held = Number(window.localStorage.getItem(SEQ_KEY)); return Number.isFinite(held) && held > 0 ? held : Math.floor(Date.now() / 1000); };
+    const follow = async () => {
+      const a = await tp.active(ot);
+      if (!alive) return;
+      const held = stateRef.current;
+      if (!a.caseId) { if (held) dispatchRef.current({ type: "no_case" }); return; }
+      if (held && !held.noCase && held.menu.caseId === a.caseId) return;
+      const menu = await tp.menu(a.caseId);
+      if (!alive) return;
+      if (!held) { const first = initial(menu, { seq: seqStart() }); stateRef.current = first; setState(first); } else dispatchRef.current({ type: "menu", menu });
+    };
     (async () => {
       try {
-        const cases = await tp.cases();
-        const id = caseId || cases[0]?.id;
-        if (!id) { setError("There are no cases."); return; }
-        const menu = await tp.menu(id);
-        if (!alive) return;
-        // The counter of the device survives a reload (as the firmware's counter survives a restart), so a new entry never repeats an old `from`.
-        const held = Number(window.localStorage.getItem(SEQ_KEY));
-        const first = initial(menu, { cases, seq: Number.isFinite(held) && held > 0 ? held : Math.floor(Date.now() / 1000) });
-        stateRef.current = first;
-        setState(first);
+        if (ot) {
+          const a = await tp.active(ot);
+          if (!alive) return;
+          // No active case at the start: a placeholder menu (the demo fixture, never storable) with "No active case" on top.
+          const menu = a.caseId ? await tp.menu(a.caseId) : buildMenu("none", "No active case", emptyRecord("none"), { demo: true });
+          if (!alive) return;
+          let first = initial(menu, { seq: seqStart() });
+          if (!a.caseId) first = step(first, { type: "no_case" }, clock()).state;
+          stateRef.current = first;
+          setState(first);
+        } else if (caseId) {
+          const menu = await tp.menu(caseId);
+          if (!alive) return;
+          const first = initial(menu, { seq: seqStart() });
+          stateRef.current = first;
+          setState(first);
+        } else setError("Give ?ot= or ?caseId=.");
       } catch (e) { if (alive) setError((e as Error).message); }
     })();
-    return () => { alive = false; };
-  }, [tp, caseId]);
+    const id = ot ? window.setInterval(() => { follow().catch(() => undefined); }, 5000) : 0;
+    return () => { alive = false; if (id) window.clearInterval(id); };
+  }, [tp, caseId, ot, clock]);
 
   // Tick: the result screen times out.
   useEffect(() => { const id = window.setInterval(() => dispatchRef.current({ type: "tick" }), 250); return () => window.clearInterval(id); }, []);
@@ -210,7 +227,7 @@ export default function KnobSim({ caseId, transport, now, refreshMs }: { caseId:
             </div>
             {view.buttons.length > 0 && (
               <div style={{ display: "flex", flexWrap: "wrap", justifyContent: "center", gap: 4 * k, marginTop: 4 * k }}>
-                {view.buttons.map((b) => <div key={b.id} data-button={b.id} style={{ fontSize: 11 * k, fontWeight: 700, padding: `${4 * k}px ${10 * k}px`, borderRadius: 999, background: b.id === "save" || b.id === "switch" ? "#16a34a" : b.id === "undo" || b.id === "cancel" ? "#b91c1c" : "#475569", color: "#fff", cursor: "pointer", whiteSpace: "nowrap" }}>{b.label}</div>)}
+                {view.buttons.map((b) => <div key={b.id} data-button={b.id} style={{ fontSize: 11 * k, fontWeight: 700, padding: `${4 * k}px ${10 * k}px`, borderRadius: 999, background: b.id === "save" ? "#16a34a" : b.id === "undo" || b.id === "cancel" ? "#b91c1c" : "#475569", color: "#fff", cursor: "pointer", whiteSpace: "nowrap" }}>{b.label}</div>)}
               </div>
             )}
             <div data-knob-hint style={{ marginTop: "auto", fontSize: 9 * k, lineHeight: 1.15, color: "#94a3b8", textAlign: "center", maxWidth: "58%", paddingBottom: 6 * k }}>{view.hint}</div>
@@ -218,7 +235,7 @@ export default function KnobSim({ caseId, transport, now, refreshMs }: { caseId:
         )}
       </div>
       <div data-knob-press onPointerDown={onKnobDown} onPointerUp={onKnobUp} onPointerLeave={() => { if (knobBtn.current) { window.clearTimeout(knobBtn.current.timer); knobBtn.current = null; } }} style={{ userSelect: "none", touchAction: "none", cursor: "pointer" }} className="rounded-full border border-zinc-500 bg-white px-5 py-2 text-xs font-semibold">Knob press (tap: press, hold 1 s: hold)</div>
-      <p data-gesture-hint className="max-w-md text-center text-xs text-zinc-600">Knob: wheel or arrow keys turn, Enter presses, hold Enter 1 s to hold. Touch: click an item or button to tap, drag 40 px or more to swipe (right: back, left or right on Menu: previous or next section, up or down: page or step), press still 1 s on the screen to open the time (never undoes). Undo, hold and press of the knob come only from Enter or the Knob press control. A swipe never saves, undoes or switches case.</p>
+      <p data-gesture-hint className="max-w-md text-center text-xs text-zinc-600">Knob: wheel or arrow keys turn, Enter presses, hold Enter 1 s to hold. Touch: click an item or button to tap, drag 40 px or more to swipe (right: back, left or right on Menu: previous or next section, up or down: page or step), press still 1 s on the screen to open the time (never undoes). Undo, hold and press of the knob come only from Enter or the Knob press control. A swipe never saves or undoes. The knob never switches case: the OR Box sets the active case of the OT.</p>
       <ul data-knob-log className="w-full max-w-md text-xs text-zinc-700">{log.map((row, i) => <li key={i}><span className="font-mono">{row.at}</span> {row.text}</li>)}</ul>
     </main>
   );

@@ -41,17 +41,15 @@ function run(state, inputs, now = NOW) {
   }
   return { state, effects };
 }
-const fresh = (menu = GENERAL) => N.initial(menu, { cases: CASES });
+const fresh = (menu = GENERAL) => N.initial(menu);
 const idxOf = (menu, id) => menu.home.findIndex((n) => n.id === id);
 /** The turns that take Home from index 0 to the section (shortest way round the ring). */
 const goTo = (menu, id) => { const n = menu.home.length, i = idxOf(menu, id); return i <= n - i ? T(i) : B(n - i); };
 /** The turns that take Home from where the cursor is to the section. */
 const goFrom = (state, id) => { const n = state.menu.home.length, d = (((idxOf(state.menu, id) - state.mode.i) % n) + n) % n; return d <= n - d ? T(d) : B(n - d); };
 /** The inputs that open "Last 5 entries" / "Switch case" from Home (Case section, then its first / second row). */
-const toLastFrom = (state) => [...goFrom(state, "case"), P, P];
-const toCaseFrom = (state) => [...goFrom(state, "case"), P, ...T(1), P];
-const toLast = (menu = GENERAL) => [...goTo(menu, "case"), P, P];
-const toCase = (menu = GENERAL) => [...goTo(menu, "case"), P, ...T(1), P];
+const toLastFrom = (state) => [...goFrom(state, "case"), P, ...T(1), P];
+const toLast = (menu = GENERAL) => [...goTo(menu, "case"), P, ...T(1), P];
 /** A node of the menu by id, searched through every section and list. */
 const findNode = (menu, id) => { const walk = (nodes) => { for (const n of nodes) { if (n.id === id) return n; const hit = n.children ? walk(n.children) : undefined; if (hit) return hit; } return undefined; }; return walk(menu.home); };
 const SECTIONS = ["drugs", "case", "blood", "problem", "position", "fluids", "urine", "bloodloss", "events"];
@@ -105,7 +103,7 @@ test("menu v2: Home is exactly nine sections in a fixed order, each with its ico
   assert.equal(ev.children.at(-1).id, "more");
   assert.equal(ev.children.at(-1).label, "More");
   assert.ok(ev.children.at(-1).children.length > 5);
-  assert.deepEqual(GENERAL.home[1].children.map((c) => c.kind), ["last", "case"]);
+  assert.deepEqual(GENERAL.home[1].children.map((c) => c.kind), ["case", "last"]);
   assert.equal(GENERAL.home[0].children[0].id, "drug:glycopyrrolate");
   assert.equal(GENERAL.home[0].children.length, 11);
   assert.equal(GENERAL.home[6].direct, true); assert.equal(GENERAL.home[7].direct, true);
@@ -224,19 +222,25 @@ test("Result: any way out lands on the section just used (store, undo, timeout, 
   const refusedUndo = N.step(N.step(r.state, H, NOW + 100).state, { type: "undo_ack", seq: 1, ok: false, error: "no" }, NOW + 200).state;
   assert.deepEqual(N.step(refusedUndo, P, NOW + 300).state.mode, { kind: "home", i: 5 });
   // leaving Last or Case also lands on the Case section; a new case starts again at Drugs
-  assert.deepEqual(run(fresh(), [...toLast(), H]).state.mode, { kind: "list", path: ["case"], i: 1 });
-  assert.deepEqual(run(fresh(), [...toCase(), H]).state.mode, { kind: "list", path: ["case"], i: 2 });
+  assert.deepEqual(run(fresh(), [...toLast(), H]).state.mode, { kind: "list", path: ["case"], i: 2 });
 });
 
-test("Case section: Last 5 entries and Switch case behave as before", () => {
+test("Case section: a read-only active-case row, then Last 5 entries; no Switch case", () => {
   const s = run(fresh(), [...goTo(GENERAL, "case"), P]).state;
-  assert.deepEqual(N.screen(s).items.map((x) => x.text), ["‹ Back", "Last 5 entries", "Switch case"]);
+  assert.deepEqual(N.screen(s).items.map((x) => x.text), ["‹ Back", LABEL, "Last 5 entries"]);
   assert.equal(N.screen(s).title, "Case");
-  assert.equal(N.step(s, P, NOW).state.mode.kind, "last");
-  assert.equal(N.step(N.step(s, turn(1), NOW).state, P, NOW).state.mode.kind, "case");
-  assert.equal(N.step(s, tap(1), NOW).state.mode.kind, "last");
-  assert.equal(N.step(s, tap(2), NOW).state.mode.kind, "case");
-  assert.equal(N.step(N.step(s, tap(2), NOW).state, P, NOW).effect, undefined); // a press only asks
+  // opening the section puts the cursor on the first row: the case row, read only
+  assert.equal(s.mode.i, 1);
+  const row = N.step(s, P, NOW);
+  assert.equal(row.effect, undefined); assert.deepEqual(row.state, s);
+  assert.equal(N.step(s, tap(1), NOW).state.mode.kind, "list"); assert.equal(N.step(s, tap(1), NOW).effect, undefined);
+  assert.equal(N.step(s, H, NOW).state.mode.kind, "list");
+  assert.equal(N.step(s, TH, NOW).state.mode.kind, "list");
+  assert.equal(N.step(s, tap(2), NOW).state.mode.kind, "last");
+  assert.equal(N.step(N.step(s, turn(1), NOW).state, P, NOW).state.mode.kind, "last");
+  // nothing in the whole menu is a switch
+  assert.ok(!JSON.stringify(GENERAL).includes("Switch"));
+  assert.ok(!N.screen(s).items.some((x) => /switch/i.test(x.text)));
 });
 
 test("undo is one move: hold on the Result; Last then press, press also undoes", () => {
@@ -349,29 +353,6 @@ test("tap selects and presses", () => {
   assert.equal(N.step(inList, { type: "tap", index: 99 }, NOW).effect, undefined);
 });
 
-test("Case: a second press on 'Switch to <label>?' switches; the header keeps the case label", () => {
-  const s = fresh();
-  const inCase = run(s, goTo(GENERAL, "case")).state;
-  assert.equal(inCase.mode.i, 1);
-  const open = run(inCase, [P, ...T(1), P]).state;
-  assert.equal(open.mode.kind, "case");
-  assert.equal(N.screen(open).header, LABEL);
-  const pick = run(open, [...T(1), P]);
-  assert.equal(pick.effects.length, 0);
-  assert.equal(N.screen(pick.state).items[1].text, "Switch to OT other, knee case?");
-  assert.equal(run(pick.state, T(1)).state.mode.confirm, null);
-  const go = run(pick.state, [P]);
-  assert.deepEqual(go.effects, [{ switch_case: "other" }]);
-  assert.equal(go.state.mode.kind, "loading");
-  assert.equal(run(go.state, [P, P]).effects.length, 0);
-  const next = N.step(go.state, { type: "menu", menu: buildMenu("other", "OT other, knee case", M.emptyRecord("other")) }, NOW).state;
-  assert.equal(next.mode.kind, "home");
-  assert.equal(N.screen(next).header, "OT other, knee case");
-  assert.equal(next.sec, 0);
-  assert.equal(run(next, [P, P, P]).effects[0].store.caseId, "other");
-  assert.deepEqual(run(open, [P, P]).state.mode, { kind: "home", i: 1 });
-});
-
 test("Last shows the latest 5 standing entries; the CancelConfirm undo cancels one", () => {
   let s = fresh();
   for (let k = 0; k < 7; k++) s = run(run(s, [P, P, P], NOW + k * 20000).state, T(1), NOW + k * 20000 + 1).state;
@@ -482,8 +463,7 @@ test("G2 swipe right: Back one level; Result, Last, Case go to Home on the secti
   assert.equal(N.step(N.step(conf, sw("right"), NOW).state, sw("right"), NOW).state.mode.i, 0);
   assert.equal(N.step(N.step(run(s, [...goTo(GENERAL, "position"), P, ...T(1), H]).state, sw("right"), NOW).state, sw("right"), NOW).state.mode.i, 4);
   assert.equal(N.step({ ...s, mode: { kind: "home", i: 7 } }, sw("right"), NOW).state.mode.i, 8); // on Home it is the next section
-  assert.deepEqual(N.step({ ...s, mode: { kind: "last", i: 0 } }, sw("right"), NOW).state.mode, { kind: "list", path: ["case"], i: 1 }); // F2
-  assert.deepEqual(N.step({ ...s, mode: { kind: "case", i: 1, confirm: 1 } }, sw("right"), NOW).state.mode, { kind: "list", path: ["case"], i: 2 });
+  assert.deepEqual(N.step({ ...s, mode: { kind: "last", i: 0 } }, sw("right"), NOW).state.mode, { kind: "list", path: ["case"], i: 2 }); // F2
   for (const mode of [{ kind: "result", result: "saved", line: "x", clock: "10:00", entrySeq: 1, until_ms: NOW + 9000 }]) {
     const r = N.step({ ...s, mode }, sw("right"), NOW);
     assert.deepEqual(r.state.mode, { kind: "home", i: 0 });
@@ -519,11 +499,11 @@ test("G4 swipe up/down: one section on Home, a page of 5 in lists, one step on C
   assert.equal(N.step(sel.state, SAVE, NOW).effect.store.t_offset_min, 5);
 });
 
-test("G0: a swipe never stores, undoes, cancels or switches a case (500 swipe-only sequences, and 500 mixed ones checked at every swipe)", () => {
+test("G0: a swipe never stores, undoes or cancels (500 swipe-only sequences, and 500 mixed ones checked at every swipe)", () => {
   let seed = 12345;
   const rnd = (n) => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed % n; };
   const dirs = ["left", "right", "up", "down"];
-  const others = [btn("step:-50"), btn("step:50"), btn("step:100"), btn("step:250"), turn(1), turn(-1), P, H, TH, tap(0), tap(1), tap(2), tap(3), btn("save"), btn("back"), btn("cancel"), btn("keep"), btn("switch"), btn("undo"), { type: "tick" }];
+  const others = [btn("step:-50"), btn("step:50"), btn("step:100"), btn("step:250"), turn(1), turn(-1), P, H, TH, tap(0), tap(1), tap(2), tap(3), btn("save"), btn("back"), btn("cancel"), btn("keep"), btn("undo"), { type: "tick" }];
   for (let k = 0; k < 500; k++) {
     let st = fresh(k % 2 ? REGIONAL : GENERAL);
     for (let j = 0; j < 30; j++) {
@@ -544,11 +524,9 @@ test("G0: a swipe never stores, undoes, cancels or switches a case (500 swipe-on
       const r = N.step(st, input, NOW + j * 500);
       if (swipe) {
         assert.equal(r.effect, undefined, `swipe emitted an effect (mixed ${k}/${j})`);
-        assert.equal(r.state.mode.kind === "loading", st.mode.kind === "loading");
         assert.ok(r.state.done.every((d, i) => d.undone === st.done[i].undone));
       }
       st = r.state;
-      if (r.effect && "switch_case" in r.effect) st = N.step(st, { type: "menu", menu: buildMenu(r.effect.switch_case, LABEL, M.emptyRecord(r.effect.switch_case)) }, NOW).state;
     }
   }
 });
@@ -566,14 +544,6 @@ test("step buttons on a loss total: change the value only, clamp, nearest option
   assert.equal(run(plus.state, [SAVE]).effects[0].store.body.entry.volume_ml, 350);
   // not on a drug dose
   assert.deepEqual(N.screen(run(fresh(), [P, P]).state).buttons.map((b) => b.id), ["save", "back"]);
-});
-
-test("Case by touch: tap asks, the Switch button switches; a swipe never does", () => {
-  const open = run(fresh(), toCase()).state;
-  const asked = N.step(open, tap(1), NOW).state;
-  assert.equal(N.screen(asked).items[1].text, "Switch to OT other, knee case?");
-  assert.equal(N.step(asked, sw("up"), NOW).effect, undefined);
-  assert.deepEqual(N.step(asked, btn("switch"), NOW).effect, { switch_case: "other" });
 });
 
 // ---- A5 ---------------------------------------------------------------------------------------------------------------------------
@@ -624,14 +594,14 @@ test("A9 F1 a press or hold on a vanished Confirm whose list is also gone goes t
   assert.equal(N.step(gone2, P, NOW).state.mode.kind, "home");
 });
 
-test("A9 F2 swipe right or a knob hold from Last 5 entries or Switch case returns to the Case list on that item", () => {
-  const last = run(fresh(), toLast()).state, cs = run(fresh(), toCase()).state;
-  for (const [st, i] of [[last, 1], [cs, 2]]) for (const input of [sw("right"), H]) {
+test("A9 F2 swipe right or a knob hold from Last 5 entries returns to the Case list on that item", () => {
+  const last = run(fresh(), toLast()).state;
+  for (const [st, i] of [[last, 2]]) for (const input of [sw("right"), H]) {
     const r = N.step(st, input, NOW);
     assert.equal(r.effect, undefined);
     assert.deepEqual([r.state.mode.kind, r.state.mode.path, r.state.mode.i], ["list", ["case"], i], JSON.stringify(input));
   }
-  assert.equal(N.step(cs, TH, NOW).state.mode.kind, "case"); // touchHold still does nothing here
+  assert.equal(N.step(last, TH, NOW).state.mode.kind, "last"); // touchHold still does nothing here
 });
 
 test("A9 F3 swipe up/down on Home moves exactly one section (up = previous, down = next), wraps, never stores", () => {
@@ -734,9 +704,10 @@ test("A5.1 a new menu does not end the Result or the undo window; the cursor sta
   const confAfter = N.step(conf, { type: "menu", menu: buildMenu("fixture", LABEL, { ...generalRecord(), entries: [loss(250), { ...loss(300), id: "l2", t: "2026-11-25T10:05:00Z" }] }) }, NOW).state;
   assert.equal(confAfter.mode.kind, "confirm");
   assert.equal(N.screen(confAfter).value, "Estimated blood loss, 350 mL");
-  // a menu for another case is ignored unless that case is being switched to (see B2)
+  // a menu for another case is a case change (see A10): the Result and its window stay
   const other = buildMenu("other", "OT other, knee case", M.emptyRecord("other"));
-  assert.equal(N.step(r.state, { type: "menu", menu: other }, NOW + 1).state.menu.caseId, "fixture");
+  const chg = N.step(r.state, { type: "menu", menu: other }, NOW + 1).state;
+  assert.equal(chg.menu.caseId, "other"); assert.equal(chg.mode.kind, "result"); assert.equal(chg.mode.until_ms, r.state.mode.until_ms);
 });
 
 test("A5.2 hold after 10 s does not undo, without a tick in between; any input after 10 s only leaves the Result", () => {
@@ -887,10 +858,10 @@ test("A6 Last shows only the case on screen; a signed record says so on Home; a 
   // Last: an entry stored in one case is not listed after a switch to another
   const r = stored();
   const other = buildMenu("other", "OT other, knee case", M.emptyRecord("other"));
-  const sw2 = N.step({ ...N.step(r.state, P, NOW + 11000).state, mode: { kind: "loading", caseId: "other" } }, { type: "menu", menu: other }, NOW + 12000).state;
+  const sw2 = N.step(N.step(r.state, P, NOW + 11000).state, { type: "menu", menu: other }, NOW + 12000).state;
   assert.equal(N.screen(run(sw2, toLast(other)).state).items[0].text, "None yet");
   // ... and the entry is back when the first case is shown again (an undo still reaches it by seq)
-  const back = N.step({ ...sw2, mode: { kind: "loading", caseId: "fixture" } }, { type: "menu", menu: GENERAL }, NOW + 13000).state;
+  const back = N.step(sw2, { type: "menu", menu: GENERAL }, NOW + 13000).state;
   assert.ok(N.screen(run(back, toLast()).state).items[0].text.includes("Fentanyl"));
   // signed
   const signed = buildMenu("fixture", LABEL, { ...generalRecord(), signed: { name: "Dr X", at: "2026-11-25T11:00:00Z" } });
@@ -909,7 +880,7 @@ test("A6 Last shows only the case on screen; a signed record says so on Home; a 
 
 // ---- A7 ---------------------------------------------------------------------------------------------------------------------------
 
-test("B1 touchHold opens Offset on an entry or a Confirm exactly where hold does; it never undoes, cancels, switches case or closes anything", () => {
+test("B1 touchHold opens Offset on an entry or a Confirm exactly where hold does; it never undoes, cancels or closes anything", () => {
   const r = stored();
   // on a Result: no undo (hold undoes), nothing changes
   const x = N.step(r.state, TH, NOW + 2000);
@@ -923,12 +894,6 @@ test("B1 touchHold opens Offset on an entry or a Confirm exactly where hold does
   assert.equal(cancelScreen.mode.kind, "cancel");
   assert.equal(N.step(cancelScreen, TH, NOW).effect, undefined);
   assert.equal(N.step(cancelScreen, TH, NOW).state.mode.kind, "cancel");
-  // Case: touchHold neither switches nor leaves
-  const caseScreen = run(fresh(), toCase()).state;
-  assert.equal(N.step(caseScreen, TH, NOW).state.mode.kind, "case");
-  const asking = N.step(caseScreen, tap(1), NOW).state;
-  assert.equal(N.step(asking, TH, NOW).effect, undefined);
-  assert.equal(N.step(asking, TH, NOW).state.mode.kind, "case");
   // it opens Offset on an entry (list row) and on a Confirm, like hold; inside Offset it does nothing
   const inList = run(fresh(), [...goTo(GENERAL, "position"), P, ...T(1)]).state;
   const offA = N.step(inList, TH, NOW).state, offB = N.step(inList, H, NOW).state;
@@ -945,7 +910,7 @@ test("B1 touchHold opens Offset on an entry or a Confirm exactly where hold does
 test("B1 fuzz: touchHold never emits an effect, in any state (3000 random inputs, 20 sequences)", () => {
   let seed = 777;
   const rnd = (n) => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed % n; };
-  const pool = [turn(1), turn(-1), P, H, TH, tap(0), tap(1), tap(2), tap(3), sw("left"), sw("right"), sw("up"), sw("down"), SAVE, btn("back"), btn("cancel"), btn("keep"), btn("switch"), btn("undo"), { type: "tick" }];
+  const pool = [turn(1), turn(-1), P, H, TH, tap(0), tap(1), tap(2), tap(3), sw("left"), sw("right"), sw("up"), sw("down"), SAVE, btn("back"), btn("cancel"), btn("keep"), btn("undo"), { type: "tick" }, { type: "no_case" }];
   let seen = 0;
   for (let k = 0; k < 20; k++) {
     let st = fresh(k % 2 ? REGIONAL : GENERAL);
@@ -961,44 +926,149 @@ test("B1 fuzz: touchHold never emits an effect, in any state (3000 random inputs
       } else {
         const r = N.step(st, pool[rnd(pool.length)], now);
         st = r.state;
-        if (r.effect && "switch_case" in r.effect) st = N.step(st, { type: "menu", menu: buildMenu(r.effect.switch_case, LABEL, M.emptyRecord(r.effect.switch_case)) }, now).state;
       }
     }
   }
   assert.ok(seen > 500);
 });
 
-test("B2 a menu for another case is ignored unless that case's switch is in progress; stale replies cannot move the knob", () => {
-  const A = GENERAL, Bm = buildMenu("other", "OT other, knee case", M.emptyRecord("other"));
-  // idle on A: a menu for B is ignored (same state object back, no mode change)
-  const idle = fresh(A);
-  const ign = N.step(idle, { type: "menu", menu: Bm }, NOW);
-  assert.equal(ign.state.menu.caseId, "fixture");
-  assert.equal(ign.state.mode.kind, "home");
-  assert.equal(ign.effect, undefined);
-  // in a Result on A: also ignored, the window stays
+// ---- A10: bound to an OT; the OR Box sets the active case -----------------------------------------------------------------------
+
+const OTHER_LABEL = "OT other, knee case";
+const OTHERM = () => buildMenu("other", OTHER_LABEL, M.emptyRecord("other"));
+const menuIn = (state, menu, now = NOW) => N.step(state, { type: "menu", menu }, now);
+
+test("A10 no_case: Home says No active case; nothing opens into anything that stores; turning still works; the Case section reads", () => {
+  const n = N.step(fresh(), { type: "no_case" }, NOW).state;
+  assert.equal(N.screen(n).title, "No active case");
+  assert.equal(N.screen(n).header, "");
+  // no section but Case opens; no direct total opens a Confirm
+  for (let k = 0; k < 9; k++) {
+    const at = { ...n, mode: { kind: "home", i: k } };
+    const r = N.step(at, P, NOW);
+    assert.equal(r.effect, undefined);
+    assert.equal(r.state.mode.kind, k === 1 ? "list" : "home", `section ${k}`);
+    assert.equal(N.step(at, tap(k), NOW).state.mode.kind, k === 1 ? "list" : "home");
+  }
+  assert.equal(N.step(n, turn(1), NOW).state.mode.i, 1);
+  // the Case section: "No active case" row, Last 5 entries (read only)
+  const c = run(n, [turn(1), P]).state;
+  assert.deepEqual(N.screen(c).items.map((x) => x.text), ["‹ Back", "No active case", "Last 5 entries"]);
+  // nothing stores, whatever is pressed (fuzz, 3000 inputs)
+  let seed = 4242;
+  const rnd = (m) => { seed = (seed * 1103515245 + 12345) & 0x7fffffff; return seed % m; };
+  const pool = [turn(1), turn(-1), P, H, TH, tap(0), tap(1), tap(2), tap(3), sw("left"), sw("right"), sw("up"), sw("down"), SAVE, btn("back"), btn("cancel"), btn("keep"), btn("undo"), btn("step:50"), { type: "tick" }];
+  let st = n;
+  for (let k = 0; k < 3000; k++) { const r = N.step(st, pool[rnd(pool.length)], NOW + k * 700); assert.equal(r.effect, undefined, `effect at ${k}`); st = r.state; }
+  // a menu for a case brings the knob back
+  const back = menuIn(n, GENERAL).state;
+  assert.equal(back.noCase, undefined);
+  assert.equal(N.screen(back).title, "Menu");
+  assert.equal(run(back, [P, ...T(2), P, P]).effects.length, 1);
+});
+
+test("A10 no_case while a Confirm, Offset or deep list is open: dropped, a notice, then Home; a Result keeps its undo", () => {
+  const conf = run(fresh(), [P, ...T(2), P]).state;
+  for (const open of [conf, N.step(conf, H, NOW).state, run(fresh(), [P, ...T(1)]).state]) {
+    const r = N.step(open, { type: "no_case" }, NOW);
+    assert.equal(r.effect, undefined);
+    assert.equal(r.state.mode.kind, "notice");
+    assert.equal(r.state.noCase, true);
+    assert.equal(N.step(r.state, P, NOW + 100).effect, undefined);
+    assert.equal(N.step(r.state, P, NOW + 100).state.mode.kind, "home");
+  }
   const r = stored();
-  assert.equal(N.step(r.state, { type: "menu", menu: Bm }, NOW + 1).state.mode.kind, "result");
-  // a stale A menu while B is current is ignored
-  const onB = N.step({ ...idle, mode: { kind: "loading", caseId: "other" } }, { type: "menu", menu: Bm }, NOW).state;
-  assert.equal(onB.menu.caseId, "other");
-  assert.equal(onB.mode.kind, "home");
-  const stale = N.step(onB, { type: "menu", menu: A }, NOW + 1).state;
-  assert.equal(stale.menu.caseId, "other");
-  // a stale A menu while loading B does not end the switch, and the B menu does
-  const toB = run(fresh(A), [...toCase(A), ...T(1), P, P]);
-  assert.deepEqual(toB.effects, [{ switch_case: "other" }]);
-  assert.equal(toB.state.mode.kind, "loading");
-  const staleA = N.step(toB.state, { type: "menu", menu: A }, NOW + 5);
-  assert.equal(staleA.state.mode.kind, "loading");
-  assert.equal(staleA.state.menu.caseId, "fixture");
-  const done = N.step(staleA.state, { type: "menu", menu: Bm }, NOW + 6).state;
-  assert.equal(done.mode.kind, "home");
-  assert.equal(done.menu.caseId, "other");
-  // and a store after the stale menu goes to B's record, never A's
-  const r2 = run(done, [P, P, P]);
-  assert.equal(r2.effects.length, 1);
-  assert.ok(r2.effects.every((e) => !e.store || e.store.caseId === "other"));
+  const n = N.step(r.state, { type: "no_case" }, NOW + 1000).state;
+  assert.equal(n.mode.kind, "result");
+  assert.deepEqual(N.step(n, H, NOW + 2000).effect, { undo: 1 });
+});
+
+test("A10 a menu for another case during a Confirm: dropped, 'Case changed' for 3 s, then Home on the same section; nothing is stored for the old case", () => {
+  const conf = run(fresh(), [...goTo(GENERAL, "fluids"), P, P]).state; // Confirm in Fluids
+  assert.equal(conf.mode.kind, "confirm");
+  const ch = menuIn(conf, OTHERM(), NOW + 1000);
+  assert.equal(ch.effect, undefined);
+  assert.equal(ch.state.mode.kind, "notice");
+  assert.equal(N.screen(ch.state).title, "Case changed");
+  assert.equal(ch.state.menu.caseId, "other");
+  // the old Confirm cannot be saved: Save, press, hold, tap, button and tick before 3 s do nothing that stores
+  for (const input of [SAVE, P, H, TH, tap(0), tap(1), btn("save"), { type: "tick" }, turn(1)]) {
+    const x = N.step(ch.state, input, NOW + 1500);
+    assert.equal(x.effect, undefined, JSON.stringify(input));
+  }
+  // the tick keeps the notice for 3 s, then Home on the same section
+  assert.equal(N.step(ch.state, { type: "tick" }, NOW + 3999).state.mode.kind, "notice");
+  assert.deepEqual(N.step(ch.state, { type: "tick" }, NOW + 4000).state.mode, { kind: "home", i: ch.state.sec });
+  assert.equal(ch.state.sec, idxOf(GENERAL, "fluids"));
+  // any input leaves the notice at once for Home on that section (and stores nothing)
+  const leave = N.step(ch.state, P, NOW + 1200);
+  assert.deepEqual(leave.state.mode, { kind: "home", i: idxOf(GENERAL, "fluids") });
+  // after the change, new entries go to the new case only
+  const next = run(leave.state, [P, P, P]);
+  assert.ok(next.effects.every((e) => e.store.caseId === "other"));
+  // the same for an Offset
+  const off = N.step(run(fresh(), [P, ...T(2), P]).state, H, NOW).state;
+  assert.equal(off.mode.kind, "offset");
+  const ch2 = menuIn(off, OTHERM(), NOW + 100);
+  assert.equal(ch2.state.mode.kind, "notice");
+  assert.equal(run(ch2.state, [P, P, SAVE]).effects.length, 0);
+});
+
+test("A10 a case change during a Result and after it: the undo of the last entry still reaches its own entry; Last shows the new case only", () => {
+  const r = stored();
+  const ch = menuIn(r.state, OTHERM(), NOW + 1000).state;
+  assert.equal(ch.mode.kind, "result");
+  assert.equal(ch.mode.until_ms, r.state.mode.until_ms);
+  assert.deepEqual(N.step(ch, H, NOW + 2000).effect, { undo: 1 });
+  // the undo is sent by seq: the effect holds nothing of the new case
+  assert.equal(JSON.stringify(N.step(ch, H, NOW + 2000).effect).includes("other"), false);
+  // an undo ack for the old entry changes nothing in the new case's list
+  const undone = N.step(N.step(ch, H, NOW + 2000).state, { type: "undo_ack", seq: 1, ok: true }, NOW + 2100).state;
+  assert.equal(undone.menu.caseId, "other");
+  assert.equal(undone.done.find((d) => d.seq === 1).undone, true);
+  // later (after the window) it is Last 5 of the new case: empty
+  const later = N.step(ch, P, NOW + 20000).state;
+  assert.equal(N.screen(run(later, toLast(OTHERM())).state).items[0].text, "None yet");
+  // an entry stored in the new case carries the new case id
+  assert.equal(run(later, [P, P, P]).effects[0].store.caseId, "other");
+});
+
+test("A10 a menu for another case on Home or in a list keeps the section; same-case menus are not a case change", () => {
+  const inList = run(fresh(), [...goTo(GENERAL, "position"), P]).state;
+  const ch = menuIn(inList, buildMenu("other", OTHER_LABEL, M.emptyRecord("other"))).state;
+  assert.equal(ch.menu.caseId, "other");
+  assert.equal(ch.mode.kind, "list");
+  const same = menuIn(run(fresh(), [P, ...T(2), P]).state, GENERAL);
+  assert.equal(same.state.mode.kind, "confirm"); // the same case: Confirm stays
+});
+
+test("A10 an entry the gateway refused as case_closed is kept, not re-sent, and Last 5 shows 'Not sent: case closed'", () => {
+  const r = stored();
+  const sq = r.effects[0].store.seq;
+  const acked = N.step(r.state, { type: "ack", seq: sq, ok: false, error: "case_closed" }, NOW + 100).state;
+  assert.equal(acked.done[0].status, "closed");
+  assert.equal(acked.mode.kind, "result");
+  assert.equal(acked.mode.result, "refused");
+  assert.equal(N.screen(acked).value.includes("Not sent: case closed"), true);
+  // it stays on the knob (even after the case changed) and Last 5 lists it with the words
+  const ch = menuIn(acked, OTHERM(), NOW + 200).state;
+  const lastScr = N.screen(run({ ...ch, mode: { kind: "home", i: 0 } }, toLast(OTHERM())).state);
+  assert.ok(lastScr.items[0].text.endsWith("Not sent: case closed"), lastScr.items[0].text);
+  // an ordinary refusal does not show in Last
+  const refused = N.step(r.state, { type: "ack", seq: sq, ok: false, error: "no" }, NOW + 100).state;
+  assert.equal(N.screen(run({ ...refused, mode: { kind: "home", i: 0 } }, toLast()).state).items[0].text, "None yet");
+  // the closed entry cannot be cancelled (nothing was stored)
+  const cancelTry = N.step(run({ ...ch, mode: { kind: "home", i: 0 } }, toLast(OTHERM())).state, P, NOW);
+  assert.equal(cancelTry.state.mode.kind, "last");
+  assert.equal(cancelTry.effect, undefined);
+});
+
+test("A10 the baked demo menu says demo: true and carries a demo: case id", () => {
+  const demo = buildMenu("x1", "Demo case", M.emptyRecord("x1"), { demo: true });
+  assert.equal(demo.demo, true);
+  assert.ok(demo.caseId.startsWith("demo:"));
+  assert.equal(GENERAL.demo, undefined);
+  assert.equal("demo" in GENERAL, false);
 });
 
 test("F1 an open Confirm keeps the node it was opened with; a vanished item says so and cannot be saved", () => {
@@ -1045,9 +1115,9 @@ test("write golden.json", () => {
   const sequences = GOLDEN.map((g) => ({ name: g.name, menu: g.menu, inputs: g.inputs.map(word), store: { body: g.body, t_offset_min: g.t_offset_min }, ...measure(g.inputs) }));
   const undo = { name: "undo the entry just stored (hold on the Result within 10 s)", menu: "general", inputs: [...[P, ...T(2), P, P].map(word), "hold"], undo: 1, moves: 1, detents: 0, note: "moves and detents count the hold alone; the first inputs store the entry" };
   writeFileSync(new URL("./golden.json", import.meta.url), JSON.stringify({
-    v: 3,
-    note: "Replay on initial(menus[menu], {tzMin:330}); play the inputs in order; the store effect must carry the body and t_offset_min. moves: a run of turns is one move, each press/hold/tap is one; detents: single turn steps.",
-    menus: { general: GENERAL, regional: REGIONAL }, sequences: [...sequences, undo],
+    v: 4,
+    note: "These menus are for the offline demo only: demo: true and a demo: case id, which the gateway refuses (a demo menu never stores for real). Replay on initial(menus[menu], {tzMin:330}); play the inputs in order; the store effect must carry the body and t_offset_min. moves: a run of turns is one move, each press/hold/tap is one; detents: single turn steps.",
+    menus: { general: buildMenu("fixture", LABEL, generalRecord(), { demo: true }), regional: buildMenu("fixture", LABEL, regionalRecord(), { demo: true }) }, sequences: [...sequences, undo],
     touch: { note: "Touch path: tap:N is a tap on the item whose screen().items[].index is N at that moment; swipe:left|right|up|down; button:save|undo|... is a tap on a screen().buttons id. moves: each tap, swipe or button is one move.", sequences: [...TOUCH.map((g) => ({ name: g.name, menu: g.menu, inputs: g.inputs.map(wordT), store: { body: g.body, t_offset_min: 0 }, moves: measureT(g.inputs), detents: 0 })), { name: "undo by touch: Undo, then Undo - sure? within 3 s", menu: "general", inputs: ["tap:0", "tap:3", "button:save", "button:undo", "button:undo"], undo: 1, moves: 2, note: "moves count the two Undo taps" }, { name: "touchHold on a Result: no undo, no effect, the Result stays", menu: "general", inputs: ["tap:0", "tap:3", "button:save", "touchHold"], store_then_no_effect: true, note: "touchHold only opens Offset on an entry or a Confirm; undo is two taps on the Undo button, or the knob's hold" }, { name: "touchHold on a Confirm opens Offset (like the knob hold)", menu: "general", inputs: ["tap:0", "tap:3", "touchHold"], mode_after: "offset" }] },
   }, null, 1));
 });
