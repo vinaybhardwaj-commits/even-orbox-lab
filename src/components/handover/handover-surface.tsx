@@ -288,8 +288,10 @@ function HandoverInner({ pack, basePack, api, recordOn, onRecord, wide, now, onS
   }, [flowMode, dockPct, scale, columns, facts.course.length]);
   const dockPx = Math.round((dockPct / 100) * rootH);
   const flowH = Math.max(120, rootH - dockPx);
-  // The "More to the right" cue has a strip of its own under the columns while it shows: it never lies on text.
-  const cueH = more || notice ? 22 : 0;
+  // The "More to the right" cue has a strip of its own under the columns: it never lies on text. The strip is always kept while
+  // the page runs sideways, so the columns' height never depends on the scroll position (a strip that came and went at the right
+  // edge changed the height, the PAC column's width with it, and the edge moved back and forth on every scroll).
+  const cueH = 22;
   const colH = Math.max(170, flowH - cueH - 12);
   // An entry that changes a column that is off screen says so for 3 s.
   const watched = useRef<{ rev: number; given: string; airway: string | null; plan: string; block: string } | null>(null);
@@ -395,7 +397,7 @@ function HandoverInner({ pack, basePack, api, recordOn, onRecord, wide, now, onS
         <div ref={rootRef} data-handover data-record-flow data-case={caseId} data-now={Math.round(at)} data-cursor-now={Math.round(cursor)} tabIndex={-1} onKeyDown={onKey} className="relative box-border h-full w-full overflow-hidden bg-zinc-100 text-zinc-900 outline-none">
           {/* A scrollbar that is always drawn (not the overlay one that hides until it is used): the page runs sideways. */}
           <style>{"[data-flow]::-webkit-scrollbar{height:12px}[data-flow]::-webkit-scrollbar-track{background:#d4d4d8}[data-flow]::-webkit-scrollbar-thumb{background:#71717a;border-radius:6px;border:2px solid #d4d4d8}"}</style>
-          <div ref={flowRef} data-flow className="flex gap-1 overflow-x-auto overflow-y-hidden p-1" style={{ height: flowH - cueH }}>
+          <div ref={flowRef} data-flow className="flex gap-1 overflow-x-auto overflow-y-hidden p-1" style={{ height: flowH - cueH, overscrollBehaviorX: "contain" }}>
             <div data-col="timeline" className="flex h-full shrink-0 flex-col gap-1" style={{ width: "calc(100% - 8px)" }}>
               <PatientBar pack={pack} facts={facts} />
               {warning.length > 0 && <WatchStrip lines={warning} />}
