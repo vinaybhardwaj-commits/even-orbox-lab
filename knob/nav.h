@@ -1,4 +1,4 @@
-// C++ port of src/lib/knob/nav.ts (t4 demo/knob @ 40c4202), rule for rule. Pure logic, no I/O.
+// C++ port of src/lib/knob/nav.ts (t4 demo/knob-tree @ daa5271, nine-section Home), rule for rule. Pure logic, no I/O.
 // Function and rule order follow the TypeScript file so the two can be diffed by eye. ref/nav.ts is the reference.
 // Differences forced by C++: the state is mutated in place (TS builds new objects); times are int64 ms; the menu is a pointer owned by the host.
 #pragma once
@@ -47,6 +47,7 @@ struct State {
   int reqCounter = 0;              // last switch request id issued
   std::vector<Done> done;          // newest first
   Mode mode;
+  int sec = 0;                     // the Home section last entered; Home returns to it after a store, an undo, a Result timeout, or leaving Last or Case
 };
 
 struct Input {
@@ -77,15 +78,15 @@ static const std::vector<Node> &listAt(const Menu &menu, const std::vector<Strin
   const std::vector<Node> *nodes = &menu.home;
   for (const String &id : path) {
     const Node *next = nullptr;
-    for (const Node &n : *nodes) if (n.kind == Node::LIST && n.id == id) { next = &n; break; }
+    for (const Node &n : *nodes) if ((n.kind == Node::LIST || n.kind == Node::SECTION) && n.id == id) { next = &n; break; }
     if (!next) return EMPTY_NODES;
     nodes = &next->children;
   }
   return *nodes;
 }
 static String nodeText(const Node &n) {
-  if (n.kind == Node::LAST) return "Last entries";
-  if (n.kind == Node::CASE) return "Case";
+  if (n.kind == Node::LAST) return "Last 5 entries";
+  if (n.kind == Node::CASE) return "Switch case";
   if (n.kind == Node::LIST) return n.label + " \xE2\x80\xBA";  // ›
   return n.label;
 }
@@ -166,11 +167,16 @@ static Effect effStore(State &s, const Pending &p, int offsetMin, int64_t now) {
   Effect e; e.kind = Effect::STORE; e.caseId = s.menu->caseId; e.body = p.body; e.t_offset_min = offsetMin; e.seq = seq; e.line = p.line;
   return e;
 }
-static Effect goHome(State &s, int i = 0) { Mode m; m.kind = Mode::HOME; m.i = i; s.mode = m; return NOEFF; }
+/** Home with the cursor on the section last used (or on `i`), clamped to the menu. */
+static Effect goHome(State &s, int i = -1) {
+  int n = (int)s.menu->home.size();
+  if (i < 0) i = s.sec;
+  Mode m; m.kind = Mode::HOME; m.i = max(0, min(i, n - 1)); s.mode = m; return NOEFF;
+}
 static Effect toMode(State &s, const Mode &m) { s.mode = m; return NOEFF; }
 
 static int indexOfList(const std::vector<Node> &v, const String &id) {
-  for (size_t k = 0; k < v.size(); k++) if (v[k].kind == Node::LIST && v[k].id == id) return (int)k;
+  for (size_t k = 0; k < v.size(); k++) if ((v[k].kind == Node::LIST || v[k].kind == Node::SECTION) && v[k].id == id) return (int)k;
   return -1;
 }
 static int indexOfNodeId(const std::vector<Node> &v, const String &id) {
@@ -185,6 +191,9 @@ static Effect backFrom(State &s, const std::vector<String> &path) {
   return goHome(s, at > 0 ? at : 0);
 }
 static Effect backFromConfirm(State &s, const Mode &m) {
+  if (m.path.size() == 1) {  // a total opened straight from Home goes straight back to Home
+    for (size_t k = 0; k < s.menu->home.size(); k++) if (s.menu->home[k].id == m.path[0] && s.menu->home[k].direct) return goHome(s, (int)k);
+  }
   int at = indexOfNodeId(listAt(*s.menu, m.path), m.id);
   if (!m.path.empty()) { Mode n; n.kind = Mode::LIST; n.path = m.path; n.i = at + 1; return toMode(s, n); }
   return goHome(s, at > 0 ? at : 0);
@@ -198,6 +207,12 @@ static Effect pressItem(State &s, const Item &item, const std::vector<String> *p
   const Node *node = item.node;
   if (!node) return NOEFF;
   Mode m;
+  if (node->kind == Node::SECTION) {
+    s.sec = s.mode.i;
+    const Node *only = (node->direct && !node->children.empty()) ? &node->children[0] : nullptr;
+    if (only && only->kind == Node::ADJUST) { m.kind = Mode::CONFIRM; m.path = {node->id}; m.id = only->id; m.option = only->index; m.offsetMin = 0; m.held = std::make_shared<Node>(*only); return toMode(s, m); }
+    m.kind = Mode::LIST; m.path = {node->id}; m.i = node->children.empty() ? 0 : 1; return toMode(s, m);
+  }
   if (node->kind == Node::LIST) { m.kind = Mode::LIST; m.path = p; m.path.push_back(node->id); m.i = node->children.empty() ? 0 : 1; return toMode(s, m); }
   if (node->kind == Node::ENTRY) {
     if (touch) { m.kind = Mode::CONFIRM; m.path = p; m.id = node->id; m.option = 0; m.offsetMin = 0; m.held = std::make_shared<Node>(*node); return toMode(s, m); }
@@ -228,7 +243,7 @@ static Effect refresh(State &s, const Menu *menu) {
   const Menu *old = s.menu;
   s.menu = menu;
   Mode &m = s.mode;
-  if (m.kind == Mode::LOADING) return goHome(s);  // reached only for the awaited case (see step)
+  if (m.kind == Mode::LOADING) { s.sec = 0; return goHome(s, 0); }  // reached only for the awaited case (see step)
   if (menu->caseId != old->caseId) return goHome(s);
   if (m.kind == Mode::HOME) {
     int at = -1;
@@ -256,7 +271,7 @@ static Effect refresh(State &s, const Menu *menu) {
 
 static Effect undoSeq(State &s, int seq) {
   for (Done &d : s.done) if (d.seq == seq) d.undone = true;
-  goHome(s, 0);
+  goHome(s);
   Effect e; e.kind = Effect::UNDO; e.seq = seq; return e;
 }
 
@@ -270,15 +285,13 @@ static Effect swipe(State &s, const String &dir) {
     if (m.kind == Mode::CONFIRM) return backFromConfirm(s, Mode(m));
     if (m.kind == Mode::OFFSET) { Mode b = *m.back; return toMode(s, b); }
     if (m.kind == Mode::CANCEL) { Mode n; n.kind = Mode::LAST; n.i = 0; return toMode(s, n); }
-    if (m.kind == Mode::HOME || m.kind == Mode::RESULT || m.kind == Mode::LAST || m.kind == Mode::CASE) return goHome(s);
+    if (m.kind == Mode::HOME) return s.menu->home.empty() ? NOEFF : goHome(s, wrap(m.i + 1, (int)s.menu->home.size()));  // next section
+    if (m.kind == Mode::RESULT || m.kind == Mode::LAST || m.kind == Mode::CASE) return goHome(s);
     return NOEFF;
   }
   if (dir == "left") {
     if (m.kind != Mode::HOME) return NOEFF;
-    int n = (int)s.menu->home.size(), c = -1;
-    for (int k = 0; k < n; k++) if (s.menu->home[k].kind == Node::CASE) { c = k; break; }
-    if (c < 0) return NOEFF;
-    return goHome(s, m.i < c ? n - 1 : m.i == c ? 0 : m.i - 1);
+    return s.menu->home.empty() ? NOEFF : goHome(s, wrap(m.i - 1, (int)s.menu->home.size()));  // previous section
   }
   if (m.kind == Mode::CONFIRM) {
     const Node *node = heldNode(s, m);
@@ -486,16 +499,19 @@ static Effect step(State &s, const Input &in, int64_t now) {
 
 // ---- the screen -------------------------------------------------------------------------------------------------------------------
 struct ScreenItem { int index; String text; bool selected; };
+struct ScreenSection { int index; String label, icon; bool selected; bool hasTotal; double total; };
 struct ScreenButton { String id, label; };
 struct Screen {
-  String header, title, hint, value;
+  String header, title, hint, value, icon;  // icon: the section icon (Tabler name) shown small at the top of a list
+  std::vector<ScreenSection> sections;  // Home only: the icon ring
   bool hasValue = false;
   std::vector<ScreenItem> items;
   int selected = 0;
   std::vector<ScreenButton> buttons;
   int ring = 0;  // 0 none, 1 green, 2 amber, 3 red
   String key() const {
-    String k = header + "|" + title + "|" + hint + "|" + value + "|" + selected + "|" + ring;
+    String k = header + "|" + icon + "|" + title + "|" + hint + "|" + value + "|" + selected + "|" + ring;
+    for (auto &x : sections) k += "|s:" + String(x.index) + (x.selected ? "*" : "") + x.icon + (x.hasTotal ? String(x.total) : String(""));
     for (auto &i : items) k += "|" + String(i.index) + (i.selected ? "*" : "") + i.text;
     for (auto &b : buttons) k += "|b:" + b.id + b.label;
     return k;
@@ -524,12 +540,23 @@ static Screen screen(const State &s) {
       else if (node->kind == Node::ADJUST) hint = "press: set amount";
       else hint = "press: open";
       String title = "Menu";
+      if (m.kind == Mode::LIST && !m.path.empty()) for (const Node &n : s.menu->home) if (n.id == m.path[0]) { sc.icon = n.icon; break; }
       if (m.kind == Mode::HOME) title = s.menu->signedRec ? "Record signed" : "Menu";
       else {
         std::vector<String> parent(m.path.begin(), m.path.end() - 1);
-        for (const Node &n : listAt(*s.menu, parent)) if (n.kind == Node::LIST && n.id == m.path.back()) { title = n.label; break; }
+        for (const Node &n : listAt(*s.menu, parent)) if ((n.kind == Node::LIST || n.kind == Node::SECTION) && n.id == m.path.back()) { title = n.label; break; }
       }
-      sc.title = title; sc.items = windowOf(all, m.i); sc.selected = m.i; sc.hint = hint; return sc;
+      sc.title = title; sc.items = windowOf(all, m.i); sc.selected = m.i; sc.hint = hint;
+      if (m.kind == Mode::HOME) {
+        auto total = [](const Node &n, double &v, String &unit) { if (!n.direct || n.children.empty() || n.children[0].kind != Node::ADJUST) return false; const Node &c = n.children[0]; v = c.options[c.index]; unit = c.unit_label; return true; };
+        for (size_t k = 0; k < s.menu->home.size(); k++) {
+          const Node &n = s.menu->home[k]; double v = 0; String u;
+          bool has = total(n, v, u);
+          sc.sections.push_back({(int)k, n.label, n.icon, (int)k == m.i, has, v});
+          if (has && (int)k == m.i) { sc.value = String("so far ") + fmtNum(v) + " " + u; sc.hasValue = true; }
+        }
+      }
+      return sc;
     }
     case Mode::CONFIRM: {
       const Node *node = heldNode(s, m);

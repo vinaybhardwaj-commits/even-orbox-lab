@@ -13,7 +13,7 @@
 //  3. Answer an undo with { type: "undo_ack", seq, ok, error? }. A refusal (for example a signed record) puts the entry back in Last and shows a red "Not undone" Result
 //     with the server's plain line; the entry stands.
 
-import type { AdjustNode, CaseItem, EntryNode, KnobBody, ListNode, Menu, Node } from "./types";
+import type { AdjustNode, CaseItem, EntryNode, KnobBody, ListNode, Menu, Node, SectionNode } from "./types";
 
 export const RESULT_MS = 10000;
 export const HOLD_MS = 1000;
@@ -58,10 +58,11 @@ export type Mode =
   /** A new case was asked for; nothing is stored until its menu arrives. */
   | { kind: "loading"; caseId: string };
 
-export type State = { menu: Menu; cases: CaseItem[]; tzMin: number; seq: number; done: Done[]; mode: Mode };
+/** `sec`: the Home section last entered (the cursor returns to it after a store, an undo, a Result timeout, or leaving Last or Case). */
+export type State = { menu: Menu; cases: CaseItem[]; tzMin: number; seq: number; done: Done[]; mode: Mode; sec: number };
 
 export const initial = (menu: Menu, opts: { cases?: CaseItem[]; tzMin?: number; seq?: number } = {}): State =>
-  ({ menu, cases: opts.cases ?? [], tzMin: opts.tzMin ?? 330, seq: opts.seq ?? 0, done: [], mode: { kind: "home", i: 0 } });
+  ({ menu, cases: opts.cases ?? [], tzMin: opts.tzMin ?? 330, seq: opts.seq ?? 0, done: [], mode: { kind: "home", i: 0 }, sec: 0 });
 
 // ---- the items of a screen ----------------------------------------------------------------------------------------------------
 
@@ -71,13 +72,13 @@ const BACK: Item = { text: "‹ Back", back: true };
 function listAt(menu: Menu, path: string[]): Node[] {
   let nodes: Node[] = menu.home;
   for (const id of path) {
-    const next = nodes.find((n): n is ListNode => n.kind === "list" && n.id === id);
+    const next = nodes.find((n): n is ListNode | SectionNode => (n.kind === "list" || n.kind === "section") && n.id === id);
     if (!next) return [];
     nodes = next.children;
   }
   return nodes;
 }
-const nodeText = (node: Node): string => (node.kind === "last" ? "Last entries" : node.kind === "case" ? "Case" : node.kind === "list" ? `${node.label} ›` : node.label);
+const nodeText = (node: Node): string => (node.kind === "last" ? "Last 5 entries" : node.kind === "case" ? "Switch case" : node.kind === "list" ? `${node.label} ›` : node.label);
 const asItems = (nodes: Node[]): Item[] => nodes.map((node) => ({ text: nodeText(node), node }));
 
 /** Last: the entries of the case on screen that stand (not undone, not refused). */
@@ -109,7 +110,8 @@ function itemsOf(state: State): Item[] | null {
 
 type Out = { state: State; effect?: Effect };
 const to = (state: State, mode: Mode, effect?: Effect): Out => ({ state: { ...state, mode }, ...(effect ? { effect } : {}) });
-const home = (state: State, i = 0): Out => to(state, { kind: "home", i });
+/** Home with the cursor on the section last used (or on `i`). */
+const home = (state: State, i = state.sec): Out => to(state, { kind: "home", i: Math.max(0, Math.min(i, state.menu.home.length - 1)) });
 const out = (state: State): Out => ({ state });
 export const ARM_MS = 3000;
 const PAGE = 5;
@@ -130,11 +132,13 @@ function store(state: State, pending: Pending, offsetMin: number, now: number): 
 function backFrom(state: State, path: string[]): Out {
   if (!path.length) return home(state);
   const parent = path.slice(0, -1);
-  const at = listAt(state.menu, parent).findIndex((n) => n.kind === "list" && n.id === path[path.length - 1]);
+  const at = listAt(state.menu, parent).findIndex((n) => (n.kind === "list" || n.kind === "section") && n.id === path[path.length - 1]);
   return parent.length ? to(state, { kind: "list", path: parent, i: at + 1 }) : home(state, Math.max(at, 0));
 }
 /** Back from a Confirm: the list (or Home) it was opened from, with its row selected. */
 function backFromConfirm(state: State, m: Extract<Mode, { kind: "confirm" }>): Out {
+  const sec = state.menu.home.findIndex((n) => n.id === m.path[0] && n.direct);
+  if (sec >= 0 && m.path.length === 1) return home(state, sec); // a total opened straight from Home goes straight back to Home
   const at = listAt(state.menu, m.path).findIndex((n) => (n as { id?: string }).id === m.id);
   return m.path.length ? to(state, { kind: "list", path: m.path, i: at + 1 }) : home(state, Math.max(at, 0));
 }
@@ -144,6 +148,13 @@ function pressItem(state: State, item: Item, path: string[] | null, now: number,
   if (item.back) return backFrom(state, path ?? []);
   const node = item.node;
   if (!node) return out(state);
+  if (node.kind === "section") {
+    const at = (state.mode as { i: number }).i;
+    const entered: State = { ...state, sec: at };
+    const only = node.direct ? node.children[0] : undefined;
+    if (only && only.kind === "adjust") return to(entered, { kind: "confirm", path: [node.id], id: only.id, option: only.index, offsetMin: 0, node: only });
+    return to(entered, { kind: "list", path: [node.id], i: node.children.length ? 1 : 0 });
+  }
   if (node.kind === "list") return to(state, { kind: "list", path: [...(path ?? []), node.id], i: node.children.length ? 1 : 0 });
   if (node.kind === "entry") return touch ? to(state, { kind: "confirm", path: path ?? [], id: node.id, option: 0, offsetMin: 0, node }) : store(state, { label: node.label, line: node.line, body: node.body }, 0, now);
   if (node.kind === "adjust") return to(state, { kind: "confirm", path: path ?? [], id: node.id, option: node.index, offsetMin: 0, node });
@@ -173,7 +184,7 @@ function refresh(state: State, menu: Menu): Out {
   const next: State = { ...state, menu };
   const m = state.mode;
   // Another case's menu is the end of a switch only while that switch is in progress; any other time (a late reply for the old or the new case) it is ignored.
-  if (m.kind === "loading") return menu.caseId === m.caseId ? home(next) : out(state);
+  if (m.kind === "loading") return menu.caseId === m.caseId ? home({ ...next, sec: 0 }, 0) : out(state);
   if (menu.caseId !== old.caseId) return out(state);
   if (m.kind === "home") {
     const key = old.home[m.i] ? keyOf(old.home[m.i]) : null;
@@ -192,7 +203,7 @@ function refresh(state: State, menu: Menu): Out {
   return to(next, m);
 }
 
-const undoSeq = (state: State, seq: number): Out => to({ ...state, done: state.done.map((d) => (d.seq === seq ? { ...d, undone: true } : d)) }, { kind: "home", i: 0 }, { undo: seq });
+const undoSeq = (state: State, seq: number): Out => to({ ...state, done: state.done.map((d) => (d.seq === seq ? { ...d, undone: true } : d)) }, { kind: "home", i: Math.max(0, Math.min(state.sec, state.menu.home.length - 1)) }, { undo: seq });
 
 /** The node a Confirm shows: an adjust node (amount) or an entry node (tapped). */
 function confirmNode(menu: Menu, path: string[], id: string): AdjustNode | EntryNode | undefined {
@@ -211,15 +222,13 @@ function swipe(state: State, dir: "left" | "right" | "up" | "down"): Out {
     if (m.kind === "confirm") return backFromConfirm(state, m);
     if (m.kind === "offset") return to(state, m.back);
     if (m.kind === "cancel") return to(state, { kind: "last", i: 0 });
-    if (m.kind === "home" || m.kind === "result" || m.kind === "last" || m.kind === "case") return home(state);
+    if (m.kind === "home") return state.menu.home.length ? home(state, wrap(m.i + 1, state.menu.home.length)) : out(state); // next section
+    if (m.kind === "result" || m.kind === "last" || m.kind === "case") return home(state);
     return out(state);
   }
   if (dir === "left") {
     if (m.kind !== "home") return out(state);
-    const n = state.menu.home.length;
-    const c = state.menu.home.findIndex((x) => x.kind === "case");
-    if (c < 0) return out(state);
-    return home(state, m.i < c ? n - 1 : m.i === c ? 0 : m.i - 1);
+    return state.menu.home.length ? home(state, wrap(m.i - 1, state.menu.home.length)) : out(state); // previous section
   }
   if (m.kind === "confirm") {
     const node = m.node;
@@ -344,11 +353,15 @@ export function step(state: State, input: Input, now_ms: number): Out {
 // ---- the screen -------------------------------------------------------------------------------------------------------------------
 
 export type ScreenItem = { index: number; text: string; selected: boolean };
+/** A Home section for the icon ring. `total`: the current running total of a loss section (mL), shown in the centre as "so far N mL" while it is selected. */
+export type ScreenSection = { index: number; label: string; icon: string; selected: boolean; total?: number };
 export type ScreenButton = { id: Extract<Input, { type: "button" }>["id"]; label: string };
 export type Screen = {
   /** The case label: on every screen. */
   header: string;
   title: string;
+  /** Home only: every section of the ring, in order, for the icon ring. */
+  sections?: ScreenSection[];
   /** A window of at most 5 items around the selected one. `index` is the absolute index (use it for `tap`). */
   items: ScreenItem[];
   selected: number;
@@ -374,7 +387,14 @@ export function screen(state: State): Screen {
       const all = itemsOf(state) ?? [];
       const node = all[m.i]?.node;
       const hint = state.menu.signed && m.kind === "home" ? "entries are refused" : !node ? "press: back" : node.kind === "entry" ? "press: store · hold: time" : node.kind === "adjust" ? "press: set amount" : "press: open";
-      const title = m.kind === "home" ? (state.menu.signed ? "Record signed" : "Menu") : (listAt(state.menu, m.path.slice(0, -1)).find((n) => n.kind === "list" && n.id === m.path[m.path.length - 1]) as ListNode | undefined)?.label ?? "Menu";
+      const title = m.kind === "home" ? (state.menu.signed ? "Record signed" : "Menu") : (listAt(state.menu, m.path.slice(0, -1)).find((n) => (n.kind === "list" || n.kind === "section") && n.id === m.path[m.path.length - 1]) as ListNode | SectionNode | undefined)?.label ?? "Menu";
+      if (m.kind === "home") {
+        const total = (s: SectionNode) => { const c = s.direct ? s.children[0] : undefined; return c && c.kind === "adjust" ? { value: c.options[c.index], unit: c.unit_label } : undefined; };
+        const sections: ScreenSection[] = state.menu.home.map((s, k) => ({ index: k, label: s.label, icon: s.icon, selected: k === m.i, ...(total(s) ? { total: total(s)!.value } : {}) }));
+        const here = state.menu.home[m.i];
+        const t = here ? total(here) : undefined;
+        return { ...base, title, items: windowOf(all, m.i), selected: m.i, hint, sections, ...(t ? { value: `so far ${t.value} ${t.unit}` } : {}) };
+      }
       return { ...base, title, items: windowOf(all, m.i), selected: m.i, hint };
     }
     case "confirm": {

@@ -15,8 +15,12 @@
 #include "queue.h"
 #include "golden.h"
 #include "panel_st77961_elecrow.h"
+#include "fixture.h"
 
-#define FW_VERSION "knob-fw2b 0.1"
+LV_FONT_DECLARE(ui_icons28);  // Tabler icons (nine section glyphs), 28 px, falls back to Montserrat 16 for text
+LV_FONT_DECLARE(ui_icons64);  // the same glyphs, 64 px
+
+#define FW_VERSION "knob-fw-tree 0.1"
 #define PIN_LED 48
 #define PIN_POWER_LIGHT 40  // HIGH = off
 #define PIN_BACKLIGHT 46
@@ -185,6 +189,10 @@ static void ledTick() {
 // ---- UI (LVGL 9, round layout), drawn from nav::screen() ----
 struct Rect { int x, y, w, h; };
 static lv_obj_t *uiStatus, *uiRing, *uiHeader, *uiTitle, *uiHint, *uiValue, *uiRow[5], *uiRowL[5], *uiBtn[6], *uiBtnL[6];
+static const int MAXSEC = 12;
+static lv_obj_t *uiSec[MAXSEC], *uiSecL[MAXSEC], *uiBigIcon, *uiHomeName, *uiHomeSub;  // Home: the icon ring and its centre
+static int nSec = 0, homeSel = 0;
+static Rect secR[MAXSEC];
 static const lv_font_t *fRow, *fSmall, *fBig;
 static Rect rowR[5], btnR[6], valR;
 static int nRows = 0, nBtns = 0, rowItem[5];
@@ -232,6 +240,16 @@ static bool isStep(const String &id) { return id.startsWith("step:"); }
 
 static void layoutFor(const nav::Screen &s) {
   float W = SW, H = SH;
+  if (!s.sections.empty()) {  // Home: the icon ring; no rows and no buttons
+    nRows = 0; nBtns = 0; nSec = min((int)s.sections.size(), MAXSEC); homeSel = s.selected;
+    float k = SW / 360.0f; int D = (int)(44 * k), R = (int)(140 * k), c = SW / 2;
+    for (int i = 0; i < nSec; i++) {
+      float a = -1.5707963f + 6.2831853f * i / nSec;
+      secR[i] = {c + (int)lroundf(R * cosf(a)) - D / 2, c + (int)lroundf(R * sinf(a)) - D / 2, D, D};
+    }
+    return;
+  }
+  nSec = 0;
   nRows = min((int)s.items.size(), 5);
   float rh = (s.buttons.empty() ? 0.105f : 0.085f) * H;
   for (int k = 0; k < nRows; k++) {
@@ -274,6 +292,18 @@ static lv_obj_t *uiBox(lv_obj_t *s, lv_obj_t **lbl, int r) {
   return o;
 }
 
+/** Tabler icon name -> its code point in ui_icons28/64 (private use area), as a UTF-8 string. */
+static String iconUtf8(const String &name) {
+  static const struct { const char *n; uint16_t cp; } T[] = {
+    {"pill", 0xEC44}, {"clipboard-list", 0xEA6D}, {"droplet", 0xEA97}, {"alert-triangle", 0xEA06}, {"bed", 0xEB5C},
+    {"bottle", 0xEF0B}, {"flask", 0xEBD2}, {"ripple", 0xED82}, {"flag", 0xEAA6}};
+  uint16_t cp = 0;
+  for (auto &t : T) if (name == t.n) cp = t.cp;
+  if (!cp) return String("");
+  char b[4] = {(char)(0xE0 | (cp >> 12)), (char)(0x80 | ((cp >> 6) & 0x3F)), (char)(0x80 | (cp & 0x3F)), 0};
+  return String(b);
+}
+
 static void uiBuild() {
   bool big = SW > 300;
   fRow = big ? &lv_font_montserrat_20 : &lv_font_montserrat_16;
@@ -297,6 +327,17 @@ static void uiBuild() {
   for (int k = 0; k < 5; k++) { uiRow[k] = uiBox(s, &uiRowL[k], 12); lv_obj_set_style_text_font(uiRowL[k], fRow, 0); }
   for (int k = 0; k < 6; k++) { uiBtn[k] = uiBox(s, &uiBtnL[k], 10); lv_obj_set_style_text_font(uiBtnL[k], fSmall, 0); lv_obj_set_style_text_color(uiBtnL[k], lv_color_white(), 0); }
   uiValue = lv_label_create(s); lv_label_set_long_mode(uiValue, LV_LABEL_LONG_WRAP); uiLabel(uiValue, fBig, 0xFFFFFF, SW * 0.72f);
+  // Home: nine icons on a ring, the selected one on a filled blue circle; the centre shows a large icon, the section name and, for a total, "so far N mL".
+  for (int k = 0; k < MAXSEC; k++) {
+    uiSec[k] = uiBox(s, &uiSecL[k], LV_RADIUS_CIRCLE);
+    lv_label_set_long_mode(uiSecL[k], LV_LABEL_LONG_CLIP);
+    lv_obj_set_style_text_font(uiSecL[k], &ui_icons28, 0);
+    lv_obj_add_flag(uiSec[k], LV_OBJ_FLAG_HIDDEN);
+  }
+  uiBigIcon = lv_label_create(s); lv_obj_set_style_text_font(uiBigIcon, &ui_icons64, 0); lv_obj_set_style_text_color(uiBigIcon, lv_color_white(), 0);
+  lv_obj_set_style_text_align(uiBigIcon, LV_TEXT_ALIGN_CENTER, 0); lv_obj_set_width(uiBigIcon, SW * 0.4f); lv_obj_add_flag(uiBigIcon, LV_OBJ_FLAG_HIDDEN);
+  uiHomeName = lv_label_create(s); lv_label_set_long_mode(uiHomeName, LV_LABEL_LONG_DOT); uiLabel(uiHomeName, &lv_font_montserrat_26, 0xFFFFFF, SW * 0.6f); lv_obj_add_flag(uiHomeName, LV_OBJ_FLAG_HIDDEN);
+  uiHomeSub = lv_label_create(s); lv_label_set_long_mode(uiHomeSub, LV_LABEL_LONG_DOT); uiLabel(uiHomeSub, fSmall, 0x9AA0A6, SW * 0.5f); lv_obj_add_flag(uiHomeSub, LV_OBJ_FLAG_HIDDEN);
 }
 
 static uint32_t btnColour(const String &id) {
@@ -308,10 +349,48 @@ static uint32_t btnColour(const String &id) {
   return 0x3A3A3A;  // keep
 }
 
+static void uiRenderHome(const nav::Screen &s) {
+  lv_obj_add_flag(uiHeader, LV_OBJ_FLAG_HIDDEN); lv_obj_add_flag(uiTitle, LV_OBJ_FLAG_HIDDEN); lv_obj_add_flag(uiHint, LV_OBJ_FLAG_HIDDEN); lv_obj_add_flag(uiValue, LV_OBJ_FLAG_HIDDEN);
+  for (int k = 0; k < 5; k++) lv_obj_add_flag(uiRow[k], LV_OBJ_FLAG_HIDDEN);
+  for (int k = 0; k < 6; k++) lv_obj_add_flag(uiBtn[k], LV_OBJ_FLAG_HIDDEN);
+  lv_obj_set_style_border_opa(uiRing, LV_OPA_TRANSP, 0);
+  float k = SW / 360.0f; int c = SW / 2;
+  const nav::ScreenSection *sel = nullptr;
+  for (int i = 0; i < MAXSEC; i++) {
+    if (i >= nSec) { lv_obj_add_flag(uiSec[i], LV_OBJ_FLAG_HIDDEN); continue; }
+    const nav::ScreenSection &x = s.sections[i];
+    lv_obj_remove_flag(uiSec[i], LV_OBJ_FLAG_HIDDEN);
+    lv_obj_set_size(uiSec[i], secR[i].w, secR[i].h); lv_obj_set_pos(uiSec[i], secR[i].x, secR[i].y);
+    lv_obj_set_style_bg_color(uiSec[i], lv_color_hex(x.selected ? 0x2B5FA8 : 0x1C1C1C), 0);
+    lv_obj_set_style_text_color(uiSecL[i], lv_color_hex(x.selected ? 0xFFFFFF : 0x9AA0A6), 0);
+    lv_obj_set_width(uiSecL[i], secR[i].w);
+    lv_label_set_text(uiSecL[i], iconUtf8(x.icon).c_str());
+    lv_obj_center(uiSecL[i]);
+    if (x.selected) sel = &x;
+  }
+  if (sel) {
+    lv_obj_remove_flag(uiBigIcon, LV_OBJ_FLAG_HIDDEN); lv_obj_remove_flag(uiHomeName, LV_OBJ_FLAG_HIDDEN);
+    lv_label_set_text(uiBigIcon, iconUtf8(sel->icon).c_str());
+    lv_obj_align(uiBigIcon, LV_ALIGN_TOP_MID, 0, c - (int)(62 * k));
+    lv_label_set_text(uiHomeName, asciiFy(sel->label).c_str());
+    lv_obj_align(uiHomeName, LV_ALIGN_TOP_MID, 0, c + (int)(18 * k));
+    String sub = s.hasValue ? s.value : (s.hint == "entries are refused" ? String("record signed: entries refused") : String(""));
+    if (sub.length()) { lv_obj_remove_flag(uiHomeSub, LV_OBJ_FLAG_HIDDEN); lv_label_set_text(uiHomeSub, asciiFy(sub).c_str()); lv_obj_align(uiHomeSub, LV_ALIGN_TOP_MID, 0, c + (int)(56 * k)); }
+    else lv_obj_add_flag(uiHomeSub, LV_OBJ_FLAG_HIDDEN);
+  }
+  Serial.printf("UI: Home drawn, %d sections, selected %d \"%s\" icon=%s%s%s\n", nSec, s.selected, sel ? sel->label.c_str() : "-", sel ? sel->icon.c_str() : "-", s.hasValue ? " sub=" : "", s.hasValue ? s.value.c_str() : "");
+}
+
 static void uiRender(const nav::Screen &s) {
   layoutFor(s);
+  if (!s.sections.empty()) { uiRenderHome(s); return; }
+  for (int k = 0; k < MAXSEC; k++) lv_obj_add_flag(uiSec[k], LV_OBJ_FLAG_HIDDEN);
+  lv_obj_add_flag(uiBigIcon, LV_OBJ_FLAG_HIDDEN); lv_obj_add_flag(uiHomeName, LV_OBJ_FLAG_HIDDEN); lv_obj_add_flag(uiHomeSub, LV_OBJ_FLAG_HIDDEN);
+  lv_obj_remove_flag(uiHeader, LV_OBJ_FLAG_HIDDEN); lv_obj_remove_flag(uiTitle, LV_OBJ_FLAG_HIDDEN); lv_obj_remove_flag(uiHint, LV_OBJ_FLAG_HIDDEN);
   lv_label_set_text(uiHeader, asciiFy(s.header).c_str());
-  lv_label_set_text(uiTitle, asciiFy(s.title).c_str());
+  { String ic = iconUtf8(s.icon);  // lists: the section icon and name, small, at the top
+    lv_obj_set_style_text_font(uiTitle, ic.length() ? &ui_icons28 : fSmall, 0);
+    String tt = ic.length() ? ic + " " + asciiFy(s.title) : asciiFy(s.title); lv_label_set_text(uiTitle, tt.c_str()); }
   lv_label_set_text(uiHint, asciiFy(s.hint).c_str());
   uint32_t fbc = s.ring == 1 ? 0x00C853 : s.ring == 2 ? 0xFFB300 : s.ring == 3 ? 0xFF1744 : 0;
   lv_obj_set_style_border_color(uiRing, lv_color_hex(fbc), 0);
@@ -350,6 +429,15 @@ static void uiRender(const nav::Screen &s) {
 /** Map a touch point to a nav input: a button, a row (tap on its absolute item index) or a bare tap (index -1). */
 static nav::Input touchToInput(int x, int y) {
   nav::Input in; in.type = nav::Input::TAP; in.index = -1;
+  if (nSec) {  // Home: a tap on an icon opens that section; a tap on the centre opens the selected one
+    for (int k = 0; k < nSec; k++) {
+      int cx = secR[k].x + secR[k].w / 2, cy = secR[k].y + secR[k].h / 2, r = secR[k].w * 3 / 4;
+      if ((x - cx) * (x - cx) + (y - cy) * (y - cy) <= r * r) { in.index = k; return in; }
+    }
+    int c = SW / 2, rc = SW * 22 / 100;
+    if ((x - c) * (x - c) + (y - c) * (y - c) <= rc * rc) in.index = homeSel;
+    return in;
+  }
   for (int k = 0; k < nBtns; k++)
     if (x >= btnR[k].x && x < btnR[k].x + btnR[k].w && y >= btnR[k].y && y < btnR[k].y + btnR[k].h) { in.type = nav::Input::BUTTON; in.s = btnId[k]; return in; }
   for (int k = 0; k < nRows; k++)
@@ -495,6 +583,8 @@ static void selftest() {
 static void printView() {
   nav::Screen sc = nav::screen(ns);
   Serial.printf("SCREEN header=\"%s\" title=\"%s\" ring=%d\n", sc.header.c_str(), sc.title.c_str(), sc.ring);
+  for (auto &x : sc.sections) Serial.printf("  %c section %d %s (%s)%s\n", x.selected ? '>' : ' ', x.index, x.label.c_str(), x.icon.c_str(), x.hasTotal ? (String(" total ") + nav::fmtNum(x.total)).c_str() : "");
+  if (!sc.icon.isEmpty()) Serial.printf("  icon: %s\n", sc.icon.c_str());
   for (auto &i : sc.items) Serial.printf("  %c [%d] %s\n", i.selected ? '>' : ' ', i.index, i.text.c_str());
   if (sc.hasValue) Serial.printf("  value: %s\n", sc.value.c_str());
   for (auto &b : sc.buttons) Serial.printf("  button %s: %s\n", b.id.c_str(), b.label.c_str());
@@ -522,7 +612,7 @@ static void menuCmd(const String &rest) {
     Serial.printf("menu: %s (%u bytes) case=\"%s\" nodes=%u\n", ok ? "installed" : "PARSE FAILED, kept the old menu", (unsigned)menuBuf.length(), ns.menu->caseLabel.c_str(), (unsigned)ns.menu->home.size());
     menuBuf = "";
   } else if (rest == "clear") { LittleFS.remove("/menu.json"); Serial.println("menu: stored menu removed, restarting"); delay(150); ESP.restart(); }
-  else Serial.printf("menu: case=\"%s\" id=%s nodes=%u (%s)\n", ns.menu->caseLabel.c_str(), ns.menu->caseId.c_str(), (unsigned)ns.menu->home.size(), LittleFS.exists("/menu.json") ? "from /menu.json" : "embedded golden fixture");
+  else Serial.printf("menu: case=\"%s\" id=%s nodes=%u (%s)\n", ns.menu->caseLabel.c_str(), ns.menu->caseId.c_str(), (unsigned)ns.menu->home.size(), LittleFS.exists("/menu.json") ? "from /menu.json" : "baked fixture.json");
 }
 
 static void runCmd(String line) {
@@ -670,7 +760,8 @@ void setup() {
   // menu: the stored one from `menu load` if present, else the embedded golden "general" fixture
   bool mok = false; const char *msrc = "embedded golden fixture";
   if (qok && LittleFS.exists("/menu.json")) { File f = LittleFS.open("/menu.json"); String js = f.readString(); f.close(); mok = loadMenu(js.c_str(), menus[0]); if (mok) msrc = "/menu.json"; }
-  if (!mok) { JsonDocument d; if (!deserializeJson(d, GOLDEN_JSON, DeserializationOption::NestingLimit(32))) mok = loadMenuVar(d["menus"]["general"], menus[0]); }
+  if (!mok) { mok = loadMenu(FIXTURE_JSON, menus[0]); if (mok) msrc = "baked fixture.json"; }
+  if (!mok) { JsonDocument d; if (!deserializeJson(d, GOLDEN_JSON, DeserializationOption::NestingLimit(32))) mok = loadMenuVar(d["menus"]["general"], menus[0]); msrc = "embedded golden fixture"; }
   Serial.printf("queue %s, menu %s from %s (%u home nodes, case \"%s\")\n", qok ? "ok" : "FAILED", mok ? "ok" : "FAILED", msrc, (unsigned)menus[0].home.size(), menus[0].caseLabel.c_str());
   ns = nav::initial(&menus[0], {{menus[0].caseId, menus[0].caseLabel}}, 0, (int)Q.seq());
 

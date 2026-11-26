@@ -5,8 +5,9 @@
 #include <vector>
 
 struct Node {
-  enum Kind { LIST, ENTRY, ADJUST, LAST, CASE } kind = LIST;
-  String id, label, line, body, field, unit_label, line_template;
+  enum Kind { LIST, ENTRY, ADJUST, LAST, CASE, SECTION } kind = LIST;
+  String id, label, line, body, field, unit_label, line_template, icon;  // icon: Tabler icon name (SECTION only)
+  bool direct = false;             // SECTION: one adjust node; a press on Home opens its Confirm at once (the loss totals)
   std::vector<double> options;
   int index = 0;
   std::vector<Node> children;
@@ -21,7 +22,7 @@ struct Menu {
 };
 
 static bool parseNode(JsonVariantConst jv, Node &n, int depth = 0) {
-  if (depth > 4 || !jv.is<JsonObjectConst>()) return false;
+  if (depth > 6 || !jv.is<JsonObjectConst>()) return false;
   JsonObjectConst o = jv.as<JsonObjectConst>();
   const char *k = o["kind"] | "";
   if (!strcmp(k, "list")) n.kind = Node::LIST;
@@ -29,6 +30,7 @@ static bool parseNode(JsonVariantConst jv, Node &n, int depth = 0) {
   else if (!strcmp(k, "adjust")) n.kind = Node::ADJUST;
   else if (!strcmp(k, "last")) n.kind = Node::LAST;
   else if (!strcmp(k, "case")) n.kind = Node::CASE;
+  else if (!strcmp(k, "section")) n.kind = Node::SECTION;
   else return false;
   n.id = (const char *)(o["id"] | "");
   n.label = (const char *)(o["label"] | "");
@@ -37,6 +39,8 @@ static bool parseNode(JsonVariantConst jv, Node &n, int depth = 0) {
   n.field = (const char *)(o["field"] | "");
   n.unit_label = (const char *)(o["unit_label"] | "");
   n.line_template = (const char *)(o["line_template"] | "");
+  n.icon = (const char *)(o["icon"] | "");
+  n.direct = o["direct"] | false;
   n.index = o["index"] | 0;
   for (JsonVariantConst v : o["options"].as<JsonArrayConst>()) n.options.push_back(v.as<double>());
   for (JsonVariantConst c : o["children"].as<JsonArrayConst>()) {
@@ -61,7 +65,9 @@ static bool loadMenuVar(JsonVariantConst d, Menu &m) {
     Node n;
     if (parseNode(c, n)) m.home.push_back(n);
   }
-  return m.v == 1 && m.home.size() > 0;
+  if (m.v != 2 || m.home.empty()) return false;  // menu v2: Home is a list of sections
+  for (const Node &n : m.home) if (n.kind != Node::SECTION) return false;
+  return true;
 }
 static bool loadMenu(const char *json, Menu &m) {
   JsonDocument d;

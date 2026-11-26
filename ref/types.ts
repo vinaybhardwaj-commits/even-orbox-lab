@@ -9,7 +9,9 @@ export type EntryNode = { kind: "entry"; id: string; label: string; line: string
 export type AdjustNode = { kind: "adjust"; id: string; label: string; body: KnobBody; field: "dose" | "volume_ml" | "units"; options: number[]; index: number; unit_label: string; line_template: string };
 export type LastNode = { kind: "last" };
 export type CaseNode = { kind: "case" };
-export type Node = ListNode | EntryNode | AdjustNode | LastNode | CaseNode;
+/** A Home section: an icon (a Tabler icon name) and the nodes inside it. `direct`: the section holds one adjust node and a press or tap on Home opens its Confirm at once (the loss totals). */
+export type SectionNode = { kind: "section"; id: string; label: string; icon: string; children: Node[]; direct?: true };
+export type Node = ListNode | EntryNode | AdjustNode | LastNode | CaseNode | SectionNode;
 
-export type Menu = { v: 1; vocab_version: number; caseId: string; case: { label: string }; offsets: number[]; /** The record is signed: every store is refused until it is reopened. Home says so. */ signed?: true; home: Node[] };
+export type Menu = { v: 2; vocab_version: number; caseId: string; case: { label: string }; offsets: number[]; /** The record is signed: every store is refused until it is reopened. Home says so. */ signed?: true; /** Exactly nine sections, in ring order (index 0 = Drugs). */ home: SectionNode[] };
 export type CaseItem = { id: string; label: string };
