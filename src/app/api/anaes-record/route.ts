@@ -115,6 +115,15 @@ export async function POST(request: Request) {
     if (body.action === "add" && isKnobAdd(body)) {
       if (!hostAllowed(request.headers.get("host"))) return reply("That request is not allowed from there.", 403);
       if (!otShaped(body.ot) || (await activeOf(body.ot)) !== body.caseId) return reply("case_closed", 409);
+      // A knob entry is stored once: its `from` (knob:<device>:<seq>) may not already be on this case's record (cancelled or not), nor twice in this request.
+      const seen = new Set((await readRecord(body.caseId)).entries.flatMap((entry) => (entry.from?.toLowerCase().startsWith("knob:") ? [entry.from.trim().toLowerCase()] : [])));
+      for (const item of Array.isArray(body.entries) ? body.entries : [body.entry]) {
+        const raw = (item as { from?: unknown } | null)?.from;
+        if (typeof raw !== "string" || !raw.trim().toLowerCase().startsWith("knob:")) continue;
+        const key = raw.trim().slice(0, 60).toLowerCase();
+        if (seen.has(key)) return reply("That knob entry is already in the record.", 409);
+        seen.add(key);
+      }
     }
     const voidKind = body.action === "void" ? await knobVoidKind(body) : null;
     if (voidKind === "marked") {

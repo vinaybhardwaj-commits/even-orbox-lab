@@ -20,7 +20,15 @@ async function answer(ot: string) {
 
 /** GET ?ot=: the active case of this OT, as { ot, caseId | null, label? }. */
 export async function GET(request: Request) {
-  const ot = new URL(request.url).searchParams.get("ot") ?? "";
+  const params = new URL(request.url).searchParams;
+  // ?list=1: every OT that has a knob, each with its active case: { knobs: [{ ot, knob, caseId | null, label? }] } (for a case whose OT is not known from its id).
+  if (params.has("list")) {
+    try {
+      const knobs = await Promise.all(Object.keys(await knobDevices()).sort().map(async (key) => (await (await answer(key)).json()) as unknown));
+      return NextResponse.json({ knobs }, { headers: NO_STORE });
+    } catch { return reply("The knobs could not be read just now. Please try again.", 500); }
+  }
+  const ot = params.get("ot") ?? "";
   if (!otShaped(ot)) return reply("Give the OT to read.", 400);
   try { return await answer(ot); } catch { return reply("The active case could not be read just now. Please try again.", 500); }
 }
@@ -34,6 +42,8 @@ export async function POST(request: Request) {
   if (origin !== null) { let same = false; try { same = new URL(origin).host === request.headers.get("host"); } catch { /* not a URL */ } if (!same) return reply("That request is not allowed from there.", 403); }
   let body: { ot?: unknown; caseId?: unknown };
   try { body = (await request.json()) as typeof body; } catch { return reply("The request could not be read.", 400); }
+  // Only an object is a body: null, a number, a string or a list is a 400 (checked before the OT is read).
+  if (!body || typeof body !== "object" || Array.isArray(body)) return reply("Give the OT and the case.", 400);
   if (!otShaped(body.ot)) return reply("Give the OT.", 400);
   if (!allowedOts().includes(body.ot)) return reply("That OT is not on the list.", 400);
   if (body.caseId !== null && typeof body.caseId !== "string") return reply("Give a case id, or null for no active case.", 400);

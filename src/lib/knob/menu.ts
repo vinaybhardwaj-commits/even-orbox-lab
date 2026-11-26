@@ -78,10 +78,10 @@ const list = (id: string, label: string, children: Node[]): ListNode => ({ kind:
 const section = (id: string, label: string, icon: string, children: Node[], direct?: true): SectionNode => ({ kind: "section", id, label, icon, children, ...(direct ? { direct } : {}) });
 
 /** `demo`: the menu of an offline demo (a baked fixture). Its caseId is prefixed "demo:" and the menu says demo: true; the gateway refuses such a case id, so a demo menu can never store. */
-export function buildMenu(caseId: string, caseLabel: string, record: AnaesRecord, opts: { demo?: boolean } = {}): Menu {
+export function buildMenu(caseId: string, caseLabel: string, record: AnaesRecord, opts: { demo?: boolean; tech?: Parameters<typeof eventsRow>[1] & Parameters<typeof trayOf>[0]["tech"] } = {}): Menu {
   // Events, most common first: Induction, Airway in, Incision, Airway out (Extubation), then the rest (Tourniquet). The members, groups and labels come from eventsRow (bodies.ts), as on the page.
   const KNOB_ORDER = ["induction", "airway-in", "incision", "airway-out", "tourniquet"];
-  const events: Node[] = eventsRow(record)
+  const events: Node[] = eventsRow(record, opts.tech)
     .sort((a, b) => KNOB_ORDER.indexOf(a.id) - KNOB_ORDER.indexOf(b.id))
     .map((item): Node => item.body
       ? entryNode(`event:${item.id}`, item.label, item.body)
@@ -89,7 +89,7 @@ export function buildMenu(caseId: string, caseLabel: string, record: AnaesRecord
   // HOME RING, fixed order (index 0 = Drugs; the ring wraps; a turn to the right goes down this list). Every Home entry is a section with an icon (Tabler icon name).
   // This is the only place the order is set; nav.ts shows the menu as it comes.
   const home: SectionNode[] = [
-    section("drugs", "Drugs", "pill", trayOf({ record }).items.filter(usable).map(drugNode)),
+    section("drugs", "Drugs", "pill", trayOf({ record, ...(opts.tech ? { tech: opts.tech } : {}) }).items.filter(usable).map(drugNode)),
     section("case", "Case", "clipboard-list", [{ kind: "case" }, { kind: "last" }]),
     section("blood", "Blood", "droplet", ENTRIES.blood.map((entry) => entryNode(`blood:${entry}`, `${cap(nameWords(entry))} 1 unit`, bloodBody(entry, 1)))),
     section("problem", "Problem", "alert-triangle", PROBLEMS.map((pick) => entryNode(`problem:${pick}`, cap(pick), problemBody(pick)))),
