@@ -3,7 +3,7 @@
 Run inside tools/logger_guard.sh. Secrets are never printed by firmware."""
 import sys, time, serial
 secs = float(sys.argv[1]); cmds = sys.argv[2:]
-s = serial.Serial(); import os; s.port = os.environ.get('KNOB_PORT', '/dev/ttyACM0'); s.baudrate = 115200; s.dtr = False; s.rts = False; s.timeout = 0.1
+s = serial.Serial(); import os; s.port = os.environ.get('KNOB_PORT', '/dev/serial/by-id/usb-Espressif_USB_JTAG_serial_debug_unit_44:BD:8D:71:D5:9C-if00'); s.baudrate = 115200; s.dtr = False; s.rts = False; s.timeout = 0.1
 s.open()
 end = time.time() + secs; nxt = time.time() + 0.5; buf = b''
 while time.time() < end:

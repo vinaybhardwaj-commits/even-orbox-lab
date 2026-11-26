@@ -242,7 +242,7 @@ static void layoutFor(const nav::Screen &s) {
   float W = SW, H = SH;
   if (!s.sections.empty()) {  // Home: the icon ring; no rows and no buttons
     nRows = 0; nBtns = 0; nSec = min((int)s.sections.size(), MAXSEC); homeSel = s.selected;
-    float k = SW / 360.0f; int D = (int)(44 * k), R = (int)(140 * k), c = SW / 2;
+    float k = SW / 360.0f; int D = (int)(42 * k), R = (int)(134 * k), c = SW / 2;
     for (int i = 0; i < nSec; i++) {
       float a = -1.5707963f + 6.2831853f * i / nSec;
       secR[i] = {c + (int)lroundf(R * cosf(a)) - D / 2, c + (int)lroundf(R * sinf(a)) - D / 2, D, D};
@@ -321,7 +321,7 @@ static void uiBuild() {
   lv_obj_align(uiHeader, LV_ALIGN_TOP_MID, 0, SH * 0.092f);
   uiTitle = lv_label_create(s); lv_label_set_long_mode(uiTitle, LV_LABEL_LONG_SCROLL_CIRCULAR); uiLabel(uiTitle, fSmall, 0xE8EAED, SW * 0.5f);
   lv_obj_align(uiTitle, LV_ALIGN_TOP_MID, 0, SH * 0.165f);
-  uiStatus = lv_label_create(s); uiLabel(uiStatus, fSmall, 0x9AA0A6, SW * 0.4f); lv_obj_align(uiStatus, LV_ALIGN_TOP_MID, 0, SH * 0.018f);
+  uiStatus = lv_label_create(s); uiLabel(uiStatus, fSmall, 0x9AA0A6, SW * 0.4f); lv_obj_align(uiStatus, LV_ALIGN_TOP_MID, 0, SH * 0.012f);
   uiHint = lv_label_create(s); lv_label_set_long_mode(uiHint, LV_LABEL_LONG_SCROLL_CIRCULAR); uiLabel(uiHint, fSmall, 0x9AA0A6, SW * 0.5f);
   lv_obj_align(uiHint, LV_ALIGN_BOTTOM_MID, 0, -(int)(SH * 0.085f));
   for (int k = 0; k < 5; k++) { uiRow[k] = uiBox(s, &uiRowL[k], 12); lv_obj_set_style_text_font(uiRowL[k], fRow, 0); }

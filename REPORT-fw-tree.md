@@ -24,3 +24,8 @@ Tabler Icons (MIT) webfont tabler-icons.ttf from npm @tabler/icons-webfont 3.53.
 - On the 1.28 panel (240 px) the ring is scaled but the 28 px glyph is not; not tested.
 - Result still ignores swipe left/up/down (as in daa5271, open issue 2 of REPORT-tree-a).
 - ser.py now takes KNOB_PORT (default ACM0 as before); tools/flash.sh still flashes ttyACM0, so use arduino-cli with -p /dev/ttyACM1 inside tools/logger_guard.sh. bvt_logger.py (pid 3140884) was stopped and continued around each flash and serial session (state Ss after).
+
+## Re-port to demo/knob-tree 9643a66 (A9, A9b)
+Sonnet 5.5 (claude-sonnet-5-5). nav.h now follows daa5271..9643a66: Offset follows menu refresh (refreshedMode, Offset.src, offsetGone/offsetBack), vanished Confirm falls back to the nearest list level, swipe right / knob hold from Last and Switch case go to the Case list, Home swipe up/down moves one section, a press on a list entry opens Confirm (nothing stores from a list), move cap 6. ref/ and golden_data.h re-copied from 9643a66.
+Device (flashed to ACM1, by-id MAC 44:BD:8D:71:D5:9C): knob 11/11, touch 13/13, extra rules 24/24 (new: F1, F2, F3, F4, B1, A9b), fuzz 500 sequences (3265 swipes) 0 violations. Build 1707931 bytes flash (10%), 54040 bytes RAM (16%). Device left on Home (Drugs).
+Also: tools/flash.sh and tools/ser.py now find the knob by the by-id MAC path (KNOB_MAC / KNOB_PORT override). Home ring is R 134 px with 42 px circles and the status label sits at 1.2% of the height, so the label (ends about y 23) cannot touch the top icon (starts about y 25). Not looked at on the glass.

@@ -1,4 +1,4 @@
-// C++ port of src/lib/knob/nav.ts (t4 demo/knob-tree @ daa5271, nine-section Home), rule for rule. Pure logic, no I/O.
+// C++ port of src/lib/knob/nav.ts (t4 demo/knob-tree @ 9643a66, nine-section Home), rule for rule. Pure logic, no I/O.
 // Function and rule order follow the TypeScript file so the two can be diffed by eye. ref/nav.ts is the reference.
 // Differences forced by C++: the state is mutated in place (TS builds new objects); times are int64 ms; the menu is a pointer owned by the host.
 #pragma once
@@ -25,6 +25,7 @@ struct Mode {
   int option = 0, offsetMin = 0;   // confirm
   Pending pending;                 // offset
   std::shared_ptr<Mode> back;      // offset
+  bool hasSrc = false; std::vector<String> srcPath; String srcId;  // offset opened from a list row: the list path and row id, checked against the menu before anything is stored
   int result = 1;                  // result: 0 saved 1 queued 2 refused
   String line, clock;              // result
   int entrySeq = 0;                // result
@@ -74,6 +75,17 @@ static State initial(const Menu *menu, const std::vector<CaseItem> &cases = {}, 
 
 // ---- helpers ------------------------------------------------------------------------------------------------------------
 static const std::vector<Node> EMPTY_NODES;
+/** True when every id of the path still names a list or section of the menu. */
+static bool pathExists(const Menu &menu, const std::vector<String> &path) {
+  const std::vector<Node> *nodes = &menu.home;
+  for (const String &id : path) {
+    const Node *next = nullptr;
+    for (const Node &n : *nodes) if ((n.kind == Node::LIST || n.kind == Node::SECTION) && n.id == id) { next = &n; break; }
+    if (!next) return false;
+    nodes = &next->children;
+  }
+  return true;
+}
 static const std::vector<Node> &listAt(const Menu &menu, const std::vector<String> &path) {
   const std::vector<Node> *nodes = &menu.home;
   for (const String &id : path) {
@@ -194,9 +206,16 @@ static Effect backFromConfirm(State &s, const Mode &m) {
   if (m.path.size() == 1) {  // a total opened straight from Home goes straight back to Home
     for (size_t k = 0; k < s.menu->home.size(); k++) if (s.menu->home[k].id == m.path[0] && s.menu->home[k].direct) return goHome(s, (int)k);
   }
-  int at = indexOfNodeId(listAt(*s.menu, m.path), m.id);
-  if (!m.path.empty()) { Mode n; n.kind = Mode::LIST; n.path = m.path; n.i = at + 1; return toMode(s, n); }
-  return goHome(s, at > 0 ? at : 0);
+  if (m.path.empty()) { int at = indexOfNodeId(listAt(*s.menu, m.path), m.id); return goHome(s, at > 0 ? at : 0); }
+  // The list it came from may be gone too: go to the nearest level that still exists, else Home on the section.
+  for (int k = (int)m.path.size(); k >= 1; k--) {
+    std::vector<String> prefix(m.path.begin(), m.path.begin() + k);
+    if (!pathExists(*s.menu, prefix)) continue;
+    const std::vector<Node> &nodes = listAt(*s.menu, prefix);
+    int at = k == (int)m.path.size() ? indexOfNodeId(nodes, m.id) : -1;
+    Mode n; n.kind = Mode::LIST; n.path = prefix; n.i = at >= 0 ? at + 1 : nodes.empty() ? 0 : 1; return toMode(s, n);
+  }
+  return goHome(s);
 }
 
 /** `touch`: the item was tapped. An entry then opens Confirm; the knob's press stores it at once. */
@@ -215,9 +234,8 @@ static Effect pressItem(State &s, const Item &item, const std::vector<String> *p
   }
   if (node->kind == Node::LIST) { m.kind = Mode::LIST; m.path = p; m.path.push_back(node->id); m.i = node->children.empty() ? 0 : 1; return toMode(s, m); }
   if (node->kind == Node::ENTRY) {
-    if (touch) { m.kind = Mode::CONFIRM; m.path = p; m.id = node->id; m.option = 0; m.offsetMin = 0; m.held = std::make_shared<Node>(*node); return toMode(s, m); }
-    Pending pd; pd.label = node->label; pd.line = node->line; pd.body = node->body;
-    return effStore(s, pd, 0, now);
+    (void)touch; (void)now;  // a press or a tap on an entry always opens its Confirm; nothing stores from a list
+    m.kind = Mode::CONFIRM; m.path = p; m.id = node->id; m.option = 0; m.offsetMin = 0; m.held = std::make_shared<Node>(*node); return toMode(s, m);
   }
   if (node->kind == Node::ADJUST) { m.kind = Mode::CONFIRM; m.path = p; m.id = node->id; m.option = node->index; m.offsetMin = 0; m.held = std::make_shared<Node>(*node); return toMode(s, m); }
   if (node->kind == Node::LAST) { m.kind = Mode::LAST; m.i = 0; return toMode(s, m); }
@@ -238,13 +256,10 @@ static Effect undoAck(State &s, const Input &in, int64_t now) {
   return toMode(s, m);
 }
 
-/** A new menu (firmware rule 1): replaces the menu, keeps the mode and the cursor's item. */
-static Effect refresh(State &s, const Menu *menu) {
-  const Menu *old = s.menu;
-  s.menu = menu;
-  Mode &m = s.mode;
-  if (m.kind == Mode::LOADING) { s.sec = 0; return goHome(s, 0); }  // reached only for the awaited case (see step)
-  if (menu->caseId != old->caseId) return goHome(s);
+/** The mode after a menu refresh: Home and lists keep the cursor on the same item id; an open Confirm keeps its node and is marked gone when the item
+ *  is no longer in the menu (nothing can be saved); a list that is gone falls back to Home on the section used. */
+static Mode refreshedMode(const Menu *old, const Menu *menu, const Mode &mode, int sec) {
+  Mode m = mode;
   if (m.kind == Mode::HOME) {
     int at = -1;
     if (m.i >= 0 && m.i < (int)old->home.size()) {
@@ -252,21 +267,67 @@ static Effect refresh(State &s, const Menu *menu) {
       for (size_t k = 0; k < menu->home.size(); k++) if (keyOf(menu->home[k]) == key) { at = (int)k; break; }
     }
     int lim = (int)menu->home.size() - 1;
-    return goHome(s, at >= 0 ? at : max(0, min(m.i, lim)));
+    m.i = at >= 0 ? at : max(0, min(m.i, lim));
+    return m;
   }
   if (m.kind == Mode::LIST) {
     const std::vector<Node> &before = listAt(*old, m.path), &after = listAt(*menu, m.path);
-    if (after.empty() && !before.empty()) return goHome(s);
+    if (after.empty() && !before.empty()) { Mode h; h.kind = Mode::HOME; h.i = max(0, min(sec, (int)menu->home.size() - 1)); return h; }
     int at = -1;
     if (m.i > 0 && m.i - 1 < (int)before.size()) {
       String key = keyOf(before[m.i - 1]);
       for (size_t k = 0; k < after.size(); k++) if (keyOf(after[k]) == key) { at = (int)k; break; }
     }
     m.i = m.i == 0 ? 0 : at >= 0 ? at + 1 : max(0, min(m.i, (int)after.size()));
-    return NOEFF;
+    return m;
   }
-  if (m.kind == Mode::CONFIRM) { if (!confirmNode(*menu, m.path, m.id)) m.gone = true; return NOEFF; }  // keeps its own node (m.held); gone = cannot save
+  if (m.kind == Mode::CONFIRM) { if (!confirmNode(*menu, m.path, m.id)) m.gone = true; return m; }  // keeps its own node (m.held)
+  return m;
+}
+
+/** A new menu (firmware rule 1): replaces the menu, keeps the mode and the cursor's item. An Offset is a layer over the screen it came from: that screen is refreshed the same way. */
+static Effect refresh(State &s, const Menu *menu) {
+  const Menu *old = s.menu;
+  s.menu = menu;
+  Mode &m = s.mode;
+  if (m.kind == Mode::LOADING) { s.sec = 0; return goHome(s, 0); }  // reached only for the awaited case (see step)
+  if (menu->caseId != old->caseId) return goHome(s);
+  if (m.kind == Mode::OFFSET) { if (m.back) m.back = std::make_shared<Mode>(refreshedMode(old, menu, *m.back, s.sec)); return NOEFF; }
+  s.mode = refreshedMode(old, menu, m, s.sec);
   return NOEFF;
+}
+
+/** Back from Last 5 entries or Switch case: the Case list, with the cursor on the item just left. */
+static Effect backToCase(State &s, Mode::Kind kind) {
+  Node::Kind want = kind == Mode::LAST ? Node::LAST : Node::CASE;
+  for (size_t k = 0; k < s.menu->home.size(); k++) {
+    const std::vector<Node> &ch = s.menu->home[k].children;
+    for (size_t j = 0; j < ch.size(); j++) if (ch[j].kind == want) {
+      s.sec = (int)k;
+      Mode n; n.kind = Mode::LIST; n.path = {s.menu->home[k].id}; n.i = (int)j + 1; return toMode(s, n);
+    }
+  }
+  return goHome(s);
+}
+
+/** An Offset over a Confirm whose item vanished, or opened from a list row that vanished, cannot store. */
+static bool offsetGone(const State &s, const Mode &m) {
+  if (m.back && m.back->kind == Mode::CONFIRM && m.back->gone) return true;
+  if (!m.hasSrc) return false;
+  for (const Node &n : listAt(*s.menu, m.srcPath)) if (n.id == m.srcId && n.kind != Node::LAST && n.kind != Node::CASE) return false;
+  return true;
+}
+/** Where an Offset over a vanished item returns: the Confirm it came from (marked gone), or the nearest list level that still exists, else Home on the section. */
+static Effect offsetBack(State &s, const Mode &m) {
+  if (!m.hasSrc || (m.back && m.back->kind == Mode::CONFIRM)) { Mode b = *m.back; return toMode(s, b); }
+  for (int k = (int)m.srcPath.size(); k >= 1; k--) {
+    std::vector<String> prefix(m.srcPath.begin(), m.srcPath.begin() + k);
+    if (!pathExists(*s.menu, prefix)) continue;
+    int len = (int)listAt(*s.menu, prefix).size();
+    int want = (k == (int)m.srcPath.size() && m.back && m.back->kind == Mode::LIST) ? m.back->i : 1;
+    Mode n; n.kind = Mode::LIST; n.path = prefix; n.i = len ? min(max(want, 1), len) : 0; return toMode(s, n);
+  }
+  return goHome(s);
 }
 
 static Effect undoSeq(State &s, int seq) {
@@ -286,7 +347,8 @@ static Effect swipe(State &s, const String &dir) {
     if (m.kind == Mode::OFFSET) { Mode b = *m.back; return toMode(s, b); }
     if (m.kind == Mode::CANCEL) { Mode n; n.kind = Mode::LAST; n.i = 0; return toMode(s, n); }
     if (m.kind == Mode::HOME) return s.menu->home.empty() ? NOEFF : goHome(s, wrap(m.i + 1, (int)s.menu->home.size()));  // next section
-    if (m.kind == Mode::RESULT || m.kind == Mode::LAST || m.kind == Mode::CASE) return goHome(s);
+    if (m.kind == Mode::LAST || m.kind == Mode::CASE) return backToCase(s, m.kind);
+    if (m.kind == Mode::RESULT) return goHome(s);
     return NOEFF;
   }
   if (dir == "left") {
@@ -299,7 +361,8 @@ static Effect swipe(State &s, const String &dir) {
     return NOEFF;
   }
   if (m.kind == Mode::OFFSET) { m.i = wrap(m.i + sign, (int)items.size()); return NOEFF; }
-  if (m.kind == Mode::HOME || m.kind == Mode::LIST || m.kind == Mode::LAST || m.kind == Mode::CASE) {
+  if (m.kind == Mode::HOME) { if (items.empty()) return NOEFF; m.i = wrap(m.i - sign, (int)items.size()); return NOEFF; }  // one section: up = previous, down = next
+  if (m.kind == Mode::LIST || m.kind == Mode::LAST || m.kind == Mode::CASE) {
     if (items.empty()) return NOEFF;
     m.i = wrap(m.i + sign * PAGE, (int)items.size());
     if (m.kind == Mode::CASE) m.confirm = -1;
@@ -324,7 +387,7 @@ static Effect button(State &s, const String &id, int64_t now) {
       return NOEFF;
     }
   } else if (m.kind == Mode::OFFSET) {
-    if (id == "save") return effStore(s, m.pending, m.i < (int)s.menu->offsets.size() ? s.menu->offsets[m.i] : 0, now);
+    if (id == "save") { if (offsetGone(s, m)) { Mode c = m; return offsetBack(s, c); } return effStore(s, m.pending, m.i < (int)s.menu->offsets.size() ? s.menu->offsets[m.i] : 0, now); }
   } else if (m.kind == Mode::RESULT) {
     if (id == "undo" && m.result != 2) {
       if (m.arm && now < m.arm) return undoSeq(s, m.entrySeq);
@@ -389,7 +452,7 @@ static Effect step(State &s, const Input &in, int64_t now) {
       std::vector<Item> its; itemsOf(s, its);
       if (m.i < (int)its.size() && its[m.i].node && its[m.i].node->kind == Node::ENTRY) {
         const Node &n = *its[m.i].node;
-        Mode o; o.kind = Mode::OFFSET; o.pending.label = n.label; o.pending.line = n.line; o.pending.body = n.body; o.i = 0; o.back = std::make_shared<Mode>(m);
+        Mode o; o.kind = Mode::OFFSET; o.pending.label = n.label; o.pending.line = n.line; o.pending.body = n.body; o.i = 0; o.back = std::make_shared<Mode>(m); o.hasSrc = true; o.srcPath = m.kind == Mode::LIST ? m.path : std::vector<String>(); o.srcId = n.id;
         return toMode(s, o);
       }
     }
@@ -464,7 +527,7 @@ static Effect step(State &s, const Input &in, int64_t now) {
   if (in.type == Input::PRESS) {
     if (m.kind == Mode::HOME) return i < (int)items.size() ? pressItem(s, items[i], nullptr, now, false) : NOEFF;
     if (m.kind == Mode::LIST) { std::vector<String> path = m.path; return i < (int)items.size() ? pressItem(s, items[i], &path, now, false) : NOEFF; }
-    if (m.kind == Mode::OFFSET) return effStore(s, m.pending, i < (int)s.menu->offsets.size() ? s.menu->offsets[i] : 0, now);
+    if (m.kind == Mode::OFFSET) { if (offsetGone(s, m)) { Mode c = m; return offsetBack(s, c); } return effStore(s, m.pending, i < (int)s.menu->offsets.size() ? s.menu->offsets[i] : 0, now); }
     if (m.kind == Mode::LAST) {
       auto st = standing(s);
       if (i < (int)st.size()) { Mode n; n.kind = Mode::CANCEL; n.seq = st[i]->seq; return toMode(s, n); }
@@ -487,12 +550,12 @@ static Effect step(State &s, const Input &in, int64_t now) {
     if (m.kind == Mode::HOME || m.kind == Mode::LIST) {
       if (i < (int)items.size() && items[i].node && items[i].node->kind == Node::ENTRY) {
         const Node &n = *items[i].node;
-        Mode o; o.kind = Mode::OFFSET; o.pending.label = n.label; o.pending.line = n.line; o.pending.body = n.body; o.i = 0; o.back = std::make_shared<Mode>(m);
+        Mode o; o.kind = Mode::OFFSET; o.pending.label = n.label; o.pending.line = n.line; o.pending.body = n.body; o.i = 0; o.back = std::make_shared<Mode>(m); o.hasSrc = true; o.srcPath = m.kind == Mode::LIST ? m.path : std::vector<String>(); o.srcId = n.id;
         return toMode(s, o);
       }
       return NOEFF;
     }
-    if (m.kind == Mode::LAST || m.kind == Mode::CASE) return goHome(s);
+    if (m.kind == Mode::LAST || m.kind == Mode::CASE) return backToCase(s, m.kind);
   }
   return NOEFF;
 }

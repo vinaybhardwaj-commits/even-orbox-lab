@@ -1,1 +1,1 @@
-demo/knob-tree @ daa5271, read-only copy 2026-11-26 (nav.ts, types.ts, menu.ts, golden.json v3)
+demo/knob-tree @ 9643a66, read-only copy 2026-11-26 (nav.ts, types.ts, menu.ts, golden.json v3)
