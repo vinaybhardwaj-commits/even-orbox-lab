@@ -26,6 +26,8 @@ export type Intervention = {
   volume_ml?: number;
   units?: number;
   site?: string;
+  /** A drug entry: the route it was given by, when it was logged (iv, intrathecal, epidural, perineural, ...). */
+  route?: string;
   text?: string;
   source: InterventionSource;
   /** Heard: the transcript line id. Record: the record field name. */
@@ -66,7 +68,7 @@ export function parseInterventions(value: string | null, t0: string): Interventi
     out.push({
       id, t: row.t as string, t_rel_ms: at - start, group: row.group, entry,
       name: str(row.name), dose: num(row.dose), unit: str(row.unit), volume_ml: num(row.volume_ml), units: num(row.units),
-      site: str(row.site), text: str(row.text), source: isSource(row.source) ? row.source : "log", ref: str(row.ref), status, mode: str(row.mode),
+      site: str(row.site), route: str(row.route)?.toLowerCase(), text: str(row.text), source: isSource(row.source) ? row.source : "log", ref: str(row.ref), status, mode: str(row.mode),
     });
   }
   return out.sort((a, b) => a.t_rel_ms - b.t_rel_ms);

@@ -109,10 +109,12 @@ export function CloseoutTab({ ctx }: { ctx: RecCtx }) {
       setOrderEdits({ ...Object.fromEntries(Object.keys(c.orders ?? {}).map((key) => [key, ""])), ...body.usual }); setSay("Filled with your usual set. Check it and save the orders.");
     } catch { setSay("The usual set could not be read. Please try again."); }
   };
+  // The numb-limb default is kept in "my usual" only when the anaesthetist edited or retyped it.
+  const usualOrders = orders.other === NUMB_LIMB_ORDER && orderEdits.other === undefined ? Object.fromEntries(Object.entries(orders).filter(([key]) => key !== "other")) : orders;
   const keepUsual = async () => {
     if (!signer.trim()) { setSay("Type the name of the anaesthetist first."); return; }
     try {
-      const response = await fetch("/api/anaes-record", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "usual_save", name: signer.trim(), orders }) });
+      const response = await fetch("/api/anaes-record", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ action: "usual_save", name: signer.trim(), orders: usualOrders }) });
       const body = (await response.json()) as { error?: string };
       setSay(response.ok ? `Kept as the usual set of ${signer.trim()}.` : body.error ?? "That could not be kept.");
     } catch { setSay("That could not be kept. Please try again."); }

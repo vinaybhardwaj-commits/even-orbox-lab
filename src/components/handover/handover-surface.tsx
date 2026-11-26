@@ -136,6 +136,8 @@ function HandoverInner({ pack, basePack, api, recordOn, onRecord, wide, now, onS
   const at = useDeferredValue(cursor);
   const facts = useMemo(() => handoverFacts(pack, at, { saved: savedNote, cvp: cvpAt !== null, cvpAt, extras, draft: showDraft }), [pack, at, savedNote, cvpAt, extras, showDraft]);
   const clock = useCallback((t: number) => roomClock(pack, t) ?? `${Math.floor(t / 60000)} min`, [pack]);
+  // An ISO time of the record as the case clock shows it (the same helper as every entry time).
+  const planClock = useCallback((iso: string) => clock(Date.parse(iso) - Date.parse(pack.manifest.clock.t0)), [clock, pack.manifest.clock.t0]);
   const monitor = useMemo(() => monitorAt(samples, cursor), [samples, cursor]);
   const oldNumbers = useMemo(() => oldAt(samples, cursor, monitor), [samples, cursor, monitor]);
   const recordLines = useMemo(() => lineWords(api.record), [api.record]);
@@ -294,7 +296,7 @@ function HandoverInner({ pack, basePack, api, recordOn, onRecord, wide, now, onS
   const noticeTimer = useRef(0);
   useEffect(() => {
     if (!api.ready) return;
-    const now = { rev: api.record.rev, given: JSON.stringify([given.rows, given.last, given.lines, given.position]), airway: recordAirway, plan: JSON.stringify(recordPlan(api.record)), block: JSON.stringify(blockV.rows) };
+    const now = { rev: api.record.rev, given: JSON.stringify([given.rows, given.last, given.lines, given.position]), airway: recordAirway, plan: JSON.stringify(recordPlan(api.record, planClock)), block: JSON.stringify(blockV.rows) };
     const before = watched.current;
     watched.current = now;
     const flow = flowRef.current;
@@ -318,7 +320,7 @@ function HandoverInner({ pack, basePack, api, recordOn, onRecord, wide, now, onS
   }, [recordOn, pack, basePack, domain, savedNote, cvpAt, extras, showDraft, recordLines]);
   const proposals = useMemo(() => (closeView ? { times: closeView.times, totals: proposeTotals(closeView.given) } : { times: { anaes_start: null, anaes_end: null, surgery_start: null, surgery_end: null }, totals: { crystalloid: { value: null, text: "", source: "" }, red_cells: { value: null, text: "", source: "" }, plasma: { value: null, text: "", source: "" }, platelets: { value: null, text: "", source: "" }, urine: { value: null, text: "", source: "" }, loss: { value: null, text: "", source: "" } } }), [closeView]);
   const heard = useMemo(() => basePack.events.filter((event) => event.kind === "drugs/fluids" || event.kind === "haemostasis/blood loss").map((event) => ({ id: event.id, t: event.t_start, kind: event.kind as "drugs/fluids" | "haemostasis/blood loss", text: event.label })), [basePack.events]);
-  const plan = useMemo(() => recordPlan(api.record), [api.record]);
+  const plan = useMemo(() => recordPlan(api.record, planClock), [api.record, planClock]);
   const recCtx: RecCtx = { caseId, t0: pack.manifest.clock.t0, cursor, clock, api, record: api.record, facts, given, detected: monitorsHeld.names, etco2Detected: monitorsHeld.etco2, planned, before, touch: !wide, domain: { from: domain.from, to: domain.to, left: domain.left }, proposals, heard, tech };
   if (recordOn && !wide) {
     const value = (key: "hr" | "spo2" | "etco2") => {
@@ -382,7 +384,7 @@ function HandoverInner({ pack, basePack, api, recordOn, onRecord, wide, now, onS
       {showAround && <AroundColumn around={around} clock={clock} maxH={h} />}
     </>
   );
-  const summaryEl = <Summary technique={techSentence} facts={facts} given={given} clock={clock} mapNow={(() => { const m = monitorAt(samples, at); return m.map ?? m.cuff?.map ?? null; })()} date={opDate} />;
+  const summaryEl = <Summary technique={techSentence} techniqueAdds={!tech.breathing} facts={facts} given={given} clock={clock} mapNow={(() => { const m = monitorAt(samples, at); return m.map ?? m.cuff?.map ?? null; })()} date={opDate} />;
   const planEl = (part: "both" | "plan" | "scores") => <Plan part={part} facts={facts} ordersInWard={showWard} lines={lines} closed={closed} draftLine={draftLine} onDraft={setDraftLine} onAdd={(value) => { setLines((held) => [...held, value]); setDraftLine(""); }} ended={ended} recordPlan={plan} />;
 
   if (flowMode) {
@@ -509,14 +511,15 @@ function withClock<T>(value: T, clock: (t: number) => string): T {
 }
 
 /** The facts the model reads, in the four parts of the spoken handover: no name, no series, no text written in the record, times as clock text. */
-function modelFacts(facts: HandoverFacts, given: GivenView, clock: (t: number) => string, mapNow: number | null, date: string | null, technique: string | null) {
+function modelFacts(facts: HandoverFacts, given: GivenView, clock: (t: number) => string, mapNow: number | null, date: string | null, technique: string | null, techniqueAdds: boolean) {
   const { z1, z2, z3, z4, z7, z8 } = facts;
   const after = facts.course.length > 0;
   const row = (id: string) => given.rows.find((item) => item.id === id)?.value ?? null;
   return withClock({
     order_of_sentences: SUMMARY_ORDER,
     patient_and_operation: { operation: z1.operation, age_years: z1.age, sex: z1.sex, operation_day: date, stage: z1.stage, now_at: z1.nowAt, minutes_on_table: z1.minutes },
-    airway_and_breathing: technique !== null ? { technique_and_block: technique, airway_before_surgery: z2.airway } : {
+    airway_and_breathing: technique !== null && !techniqueAdds ? { technique_and_block: technique, airway_before_surgery: z2.airway } : {
+      ...(technique !== null ? { technique_and_block: technique } : {}),
       airway_before_surgery: z2.airway,
       off_the_ventilator_since: z3?.off?.sinceClock,
       // After theatre no ventilator value is stated.
@@ -540,10 +543,10 @@ function useSettled<T>(value: T, ms: number): T {
   return settled;
 }
 
-function Summary({ facts, given, clock, mapNow, date, technique }: { facts: HandoverFacts; given: GivenView; clock: (t: number) => string; mapNow: number | null; date: string | null; technique: string | null }) {
+function Summary({ facts, given, clock, mapNow, date, technique, techniqueAdds }: { techniqueAdds: boolean; facts: HandoverFacts; given: GivenView; clock: (t: number) => string; mapNow: number | null; date: string | null; technique: string | null }) {
   const [reader, setReader] = useState<"anaesthetist" | "intensivist">("anaesthetist");
   const [got, setGot] = useState<{ key: string; sentences: string[] } | null>(null);
-  const hold = useMemo(() => JSON.stringify(modelFacts(facts, given, clock, mapNow, date, technique)), [facts, given, clock, mapNow, date, technique]);
+  const hold = useMemo(() => JSON.stringify(modelFacts(facts, given, clock, mapNow, date, technique, techniqueAdds)), [facts, given, clock, mapNow, date, technique, techniqueAdds]);
   const key = `${facts.caseId}.${reader}.${hold}`;
   // The model is asked once the cursor has stood still for a moment: scrubbing never sends a request for each step.
   const request = useMemo(() => ({ key, hold, reader }), [key]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -561,7 +564,7 @@ function Summary({ facts, given, clock, mapNow, date, technique }: { facts: Hand
   }, [asked, facts.caseId, askable]);
   const held = askable && got?.key === key ? got.sentences : [];
   // The spoken handover: the model text for exactly these facts; until it comes, or with no model, the same four parts built by rule.
-  const byRule = useMemo(() => ruleSummary(facts, clock, given, { mapNow, date, technique }), [facts, clock, given, mapNow, date, technique]);
+  const byRule = useMemo(() => ruleSummary(facts, clock, given, { mapNow, date, technique, techniqueAdds }), [facts, clock, given, mapNow, date, technique, techniqueAdds]);
   const fired = facts.z7.lines.map((item) => item.line);
   const sentences = isSummaryText(held) && refusal(held, fired) === null ? held : isSummaryText(byRule) ? byRule : [];
   if (!sentences.length) return null;

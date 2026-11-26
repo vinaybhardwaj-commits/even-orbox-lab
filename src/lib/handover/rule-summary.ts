@@ -29,7 +29,7 @@ function fit(parts: string[]): string | null {
   return null;
 }
 
-export type SummaryContext = { /** The mean pressure on the monitor at the cursor. */ mapNow?: number | null; /** The day of the operation, "11 Nov". */ date?: string | null; /** A case that is not general: its technique and block as one clause ("Spinal at 17:05, block to T8, Bromage 3"); it takes the place of the ventilator sentence. */ technique?: string | null };
+export type SummaryContext = { /** The mean pressure on the monitor at the cursor. */ mapNow?: number | null; /** The day of the operation, "11 Nov". */ date?: string | null; /** A case that is not general: its technique and block as one clause ("Spinal at 17:05, block to T8, Bromage 3"); it takes the place of the ventilator sentence, or is added to it when `techniqueAdds` (the ventilator ran). */ technique?: string | null; techniqueAdds?: boolean };
 
 /**
  * The summary with no model, as a doctor says it. In theatre:
@@ -61,14 +61,17 @@ export function ruleSummary(facts: HandoverFacts, clock: (t: number) => string, 
   out.push(first ?? "A patient in theatre.");
 
   // 2. Airway and breathing.
-  if (context.technique) out.push(fit([context.technique]));
-  else if (z3?.off) out.push(fit([`Off the ventilator since ${z3.off.sinceClock}`]));
+  // A technique clause takes the place of the ventilator sentence when no ventilator ran; when one did, it joins the ventilator sentence.
+  const lead = context.technique && context.techniqueAdds ? [context.technique] : [];
+  if (context.technique && !context.techniqueAdds) out.push(fit([context.technique]));
+  else if (z3?.off) out.push(fit([...lead, `Off the ventilator since ${z3.off.sinceClock}`]));
   else if (z3?.tiles.length) {
     const mode = tile("Mode");
     const fio2 = tile("FiO₂");
     const etco2 = tile("EtCO₂");
-    out.push(fit([`On the ventilator${mode ? `, ${mode}` : ""}`, fio2 ? `FiO₂ ${fio2.replace(/\s*%$/, "")} %` : "", etco2 ? `EtCO₂ ${etco2.replace(/\s*mmHg$/, "")}` : ""].filter(Boolean)));
-  } else if (z2.airway) out.push(fit([`Airway before surgery ${plain(z2.airway)}`]));
+    out.push(fit([...lead, `On the ventilator${mode ? `, ${mode}` : ""}`, fio2 ? `FiO₂ ${fio2.replace(/\s*%$/, "")} %` : "", etco2 ? `EtCO₂ ${etco2.replace(/\s*mmHg$/, "")}` : ""].filter(Boolean)));
+  } else if (context.technique) out.push(fit([context.technique]));
+  else if (z2.airway) out.push(fit([`Airway before surgery ${plain(z2.airway)}`]));
 
   // 3. Circulation, blood loss and what was given.
   const loss = given?.rows.find((item) => item.id === "blood-loss")?.range ?? row("blood-loss");

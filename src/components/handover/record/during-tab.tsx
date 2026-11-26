@@ -103,7 +103,7 @@ export function DuringTab({ ctx, offset, setOffset }: { ctx: RecCtx; offset: num
   const event = (entry: string, group: string = "event", extra: Record<string, unknown> = {}) => save({ group, entry, ...extra });
 
   // A stop stores neither a dose nor a unit: `dose` is given for a bolus, a start and a rate change only.
-  const drugEntry = (item: { name: string; unit: string; entry?: string }, mode: string, dose?: number) => ({ group: "drug", entry: item.entry ?? drugClass(item.name), name: nameWords(item.name), ...(dose !== undefined ? { dose, unit: item.unit } : {}), mode });
+  const drugEntry = (item: { name: string; unit: string; entry?: string; route?: string }, mode: string, dose?: number) => ({ group: "drug", entry: item.entry ?? drugClass(item.name), name: nameWords(item.name), ...(item.route ? { route: item.route } : {}), ...(dose !== undefined ? { dose, unit: item.unit } : {}), mode });
   const giveTray = (item: TrayItem, dose = item.dose, fromForm = false) => save([drugEntry(item, "bolus", dose), ...(item.also ? [drugEntry(item.also, "bolus", item.also.dose)] : [])], null, fromForm);
 
   // The pack's events of kind drugs/fluids and haemostasis/blood loss within 2 minutes before the entry time.

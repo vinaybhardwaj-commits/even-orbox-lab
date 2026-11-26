@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { RecordError } from "@/lib/anaes-record/model";
+import { readNoteContext } from "@/lib/read-case";
 import { knownCaseId, readRecord, readUsual, writeRecord, writeUsual } from "@/lib/anaes-record/store";
 import type { Action } from "@/lib/anaes-record/apply";
 
@@ -63,6 +64,13 @@ export async function POST(request: Request) {
   if (typeof body.caseId !== "string" || !body.caseId || typeof body.action !== "string") return reply("Give the case and what to do.", 400);
   try {
     if (!(await knownCaseId(body.caseId))) return reply("That case is not known.", 404);
+    // The case window for a close-out time comes from the case itself; a window sent by the client is dropped.
+    delete body.window;
+    if (body.action === "closeout" && body.part === "block") {
+      const found = await readNoteContext(body.caseId).catch(() => null);
+      const start = found ? Date.parse(found.manifest.clock.t0) : NaN;
+      if (Number.isFinite(start)) body.window = { from: start - 3600000, to: start + found!.manifest.clock.duration_ms + 12 * 3600000 };
+    }
     const done = await writeRecord(body.caseId, body as unknown as Action);
     return NextResponse.json(done, { headers: { "cache-control": "no-store" } });
   } catch (error) { return fail(error); }

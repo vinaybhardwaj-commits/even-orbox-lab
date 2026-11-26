@@ -4,7 +4,7 @@
 import type { CasePack } from "@/lib/case-types";
 import type { Intervention, InterventionGroup } from "@/lib/handover/interventions";
 import { entryKey, LOG_PREFIX } from "@/lib/handover/interventions";
-import { ENTRIES, ENTRY_GROUPS, DRUG_UNITS, saneTray, unitLabel, type TrayItem } from "./vocab";
+import { ENTRIES, ENTRY_GROUPS, DRUG_UNITS, ROUTES, saneTray, unitLabel, type TrayItem } from "./vocab";
 import { blockWords, DERMATOMES, HEIGHT_METHODS, isBlockEntry, isDermatome, LIMBS, localOnlyNames } from "./technique";
 
 /** The prefix of the id of an item that comes from the record: the page tells a logged item by it. */
@@ -23,6 +23,8 @@ export type RecEntry = {
   volume_ml?: number;
   units?: number;
   site?: string;
+  /** A drug: the route it was given by (iv, intrathecal, epidural, perineural, ...), when the page knew it. */
+  route?: string;
   text?: string;
   mode?: string;
   status?: "started" | "completed";
@@ -138,6 +140,8 @@ export function cleanEntry(raw: unknown): Omit<RecEntry, "id" | "made_at" | "by"
   if (group === "loss" && out.volume_ml === undefined) throw new RecordError("This needs a figure in mL.");
   const site = str(body.site, 60);
   if (site) out.site = site;
+  const route = str(body.route, 20)?.toLowerCase();
+  if (route && group === "drug" && (ROUTES as readonly string[]).includes(route)) out.route = route;
   const text = str(body.text, 500);
   if (text) out.text = text;
   if (group === "note" && !text) throw new RecordError("A note needs words.");
@@ -162,7 +166,7 @@ const whole = (value: unknown, low: number, high: number): number | undefined =>
 
 /** The fields of the block entries, checked on the server. A bad value is a plain 400. The words of the entry are written by the page's own code, never taken from the body. */
 function cleanBlockEntry(body: Record<string, unknown>, entry: string, out: Omit<RecEntry, "id" | "made_at" | "by">): void {
-  delete out.text; delete out.name; delete out.dose; delete out.unit; delete out.volume_ml; delete out.units; delete out.site; delete out.mode; delete out.status;
+  delete out.text; delete out.name; delete out.dose; delete out.unit; delete out.volume_ml; delete out.units; delete out.site; delete out.route; delete out.mode; delete out.status;
   const dermatome = (value: unknown, side: string) => {
     const level = typeof value === "string" ? value.trim().toUpperCase() : "";
     if (!isDermatome(level)) throw new RecordError(`The ${side} level must be a dermatome from ${DERMATOMES[0]} to ${DERMATOMES[DERMATOMES.length - 1]}.`);
@@ -201,7 +205,7 @@ export function toIntervention(entry: RecEntry, t0: string): Intervention | null
   if (!Number.isFinite(start) || !Number.isFinite(at)) return null;
   return {
     id: `${LOG_PREFIX}${entry.id}`, t: entry.t, t_rel_ms: at - start, group: entry.group, entry: entry.entry,
-    name: entry.name, dose: entry.dose, unit: entry.unit, volume_ml: entry.volume_ml, units: entry.units, site: entry.site, text: entry.group === "event" && isBlockEntry(entry.entry) ? blockWords(entry) || entry.text : entry.text,
+    name: entry.name, dose: entry.dose, unit: entry.unit, volume_ml: entry.volume_ml, units: entry.units, site: entry.site, route: entry.route, text: entry.group === "event" && isBlockEntry(entry.entry) ? blockWords(entry) || entry.text : entry.text,
     source: "log", status: entry.status, mode: entry.mode,
   };
 }

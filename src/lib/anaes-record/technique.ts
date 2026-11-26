@@ -52,7 +52,17 @@ export function labelOf(names: string[]): string {
 /** Only local infiltration among the techniques of a record (what the sign rule reads: it holds no pack). */
 export const localOnlyNames = (names: string[]): boolean => names.length > 0 && names.every((name) => name === "local infiltration");
 
-export function techniqueOf(pack: Pick<CasePack, "interventions" | "meta" | "physio">, record: Pick<AnaesRecord, "setup"> | null): TechniqueView {
+/** The entries of an airway that was secured or taken out (a device, intubation, LMA, extubation). */
+const AIRWAY_EVENTS = new Set(["lma in", "lma out", "intubation", "extubation"]);
+/** True when the log, the pack or the airway card holds an airway device, an intubation, an LMA or an extubation. */
+function airwaySecured(pack: Pick<CasePack, "interventions">, record: Pick<AnaesRecord, "setup" | "entries"> | null): boolean {
+  const card = record?.setup.airway?.data.type;
+  if (card === "laryngeal mask" || card === "tracheal tube") return true;
+  if (record && standing(record).some((item) => item.group === "airway" && AIRWAY_EVENTS.has(entryKey(item.entry)))) return true;
+  return (pack.interventions ?? []).some((item) => item.group === "airway" && AIRWAY_EVENTS.has(entryKey(item.entry)));
+}
+
+export function techniqueOf(pack: Pick<CasePack, "interventions" | "meta" | "physio">, record: Pick<AnaesRecord, "setup" | "entries"> | null): TechniqueView {
   const list = (value: unknown): string[] => (Array.isArray(value) ? value.filter((item): item is string => typeof item === "string") : []);
   const setupNames = list(record?.setup.technique?.data.techniques).filter((name) => name in MODE_OF);
   const packNames = [...new Set((pack.interventions ?? []).filter((item) => item.group === "technique").flatMap((item) => PACK_ITEMS[entryKey(item.entry)] ?? []))];
@@ -69,7 +79,8 @@ export function techniqueOf(pack: Pick<CasePack, "interventions" | "meta" | "phy
   return {
     source: named?.source ?? (unnamed ? "inferred" : null), names,
     general, neuraxial: modes.has("neuraxial"), block: modes.has("block"), sedation: modes.has("sedation"), localOnly, unnamed, standbyWhole: standby,
-    breathing: notGeneral && !localOnly && (standby || !hasVentilator(pack.physio)),
+    // Spontaneous breathing is said only when the machine stood by the whole case, or nothing shows the patient was ventilated: no airway device, intubation, LMA or extubation, no EtCO2, no ventilator value.
+    breathing: notGeneral && !localOnly && (standby || (!airwaySecured(pack, record) && !hasVentilator(pack.physio) && !pack.physio.some((sample) => sample.etco2 != null))),
     noVentLane: notGeneral && standby,
     label: unnamed ? "No ventilation recorded" : labelOf(names),
   };
@@ -132,8 +143,9 @@ export function lastEntry(record: Pick<AnaesRecord, "entries"> | null, t0: strin
 export const heightLevel = (entry: { left?: string; right?: string }) => (entry.left && entry.left === entry.right ? entry.left : `left ${entry.left ?? "?"}, right ${entry.right ?? "?"}`);
 
 /** An injection of local anaesthetic into the neuraxis or round a nerve: the first one of the interventions up to the cursor. */
-function injectionOf(items: Intervention[], cursor: number, route: (name: string) => string | undefined): Intervention | undefined {
-  return items.filter((item) => item.group === "drug" && entryKey(item.entry) === "local anaesthetic" && item.name && item.t_rel_ms <= cursor && ["intrathecal", "epidural", "perineural"].includes(route(item.name) ?? ""))
+function injectionOf(items: Intervention[], cursor: number, route: (name: string) => string | undefined, routes: string[]): Intervention | undefined {
+  // The route the entry was logged with; the drug's vocabulary route only when the entry has none.
+  return items.filter((item) => item.group === "drug" && entryKey(item.entry) === "local anaesthetic" && item.name && item.t_rel_ms <= cursor && routes.includes(item.route ?? route(item.name) ?? ""))
     .sort((a, b) => a.t_rel_ms - b.t_rel_ms)[0];
 }
 
@@ -159,8 +171,10 @@ export function blockView(ctx: BlockContext): BlockView {
   const rows: BlockRow[] = [];
   const card = (key: string) => text(record?.setup.technique?.data[key]);
   const at = (entry: RecEntry) => ctx.clock(Date.parse(entry.t) - Date.parse(ctx.t0));
-  const injection = injectionOf(ctx.items, ctx.cursor, ctx.route);
-  const injected = (fallback: string) => {
+  // A spinal or epidural is dated by a local anaesthetic given into the neuraxis, a nerve block by one given round a nerve; never the other way.
+  const neuraxialInj = injectionOf(ctx.items, ctx.cursor, ctx.route, ["intrathecal", "epidural"]);
+  const perineuralInj = injectionOf(ctx.items, ctx.cursor, ctx.route, ["perineural"]);
+  const injected = (fallback: string, injection: Intervention | undefined) => {
     const dose = injection ? `${ctx.nameWords(injection.name ?? "")}${injection.dose !== undefined ? ` ${injection.dose} ${ctx.unitLabel(injection.unit ?? "mg")}` : ""}` : fallback;
     return injection ? `${ctx.clock(injection.t_rel_ms)}${dose ? `, ${dose}` : ""}` : dose ? `Time not logged, ${dose}` : "Not logged yet";
   };
@@ -177,7 +191,7 @@ export function blockView(ctx: BlockContext): BlockView {
     const level = [spinal && card("spinal.level") ? `spinal ${card("spinal.level")}` : "", epidural && card("epidural.level") ? `epidural ${card("epidural.level")}` : ""].filter(Boolean).join(", ");
     if (level) rows.push({ id: "level", label: "Level", value: level });
     const drug = [spinal ? [card("spinal.drug"), card("spinal.conc") ? `${card("spinal.conc")} %` : "", card("spinal.volume") ? `${card("spinal.volume")} mL` : ""].filter(Boolean).join(" ") : "", epidural ? card("epidural.drug") : ""].filter(Boolean).map(words).join("; ");
-    rows.push({ id: "injected", label: "Injected", value: injected(drug) });
+    rows.push({ id: "injected", label: "Injected", value: injected(drug, neuraxialInj) });
     rows.push({ id: "height", label: "Block height", value: height ? `${heightLevel(height)}, ${height.method} at ${at(height)}` : "Not checked yet" });
     rows.push({ id: "bromage", label: "Bromage", value: bromage?.score !== undefined ? `${bromage.score} at ${at(bromage)}` : "Not scored yet" });
   }
@@ -187,7 +201,7 @@ export function blockView(ctx: BlockContext): BlockView {
     const guide = card("nerve block.guide");
     if (guide) rows.push({ id: "guidance", label: "Guided by", value: guide });
     const dose = [card("nerve block.drug"), card("nerve block.conc") ? `${card("nerve block.conc")} %` : "", card("nerve block.volume") ? `${card("nerve block.volume")} mL per side` : ""].filter(Boolean).map(words).join(" ");
-    if (!tech.neuraxial) rows.push({ id: "injected", label: "Injected", value: injected(dose) });
+    if (!tech.neuraxial) rows.push({ id: "injected", label: "Injected", value: injected(dose, perineuralInj) });
     else if (dose) rows.push({ id: "block-drug", label: "Block drug", value: dose });
     const check = lastEntry(record, ctx.t0, ctx.cursor, "block_check");
     rows.push({ id: "check", label: "Block check", value: check ? `${blockWords(check)} at ${at(check)}` : "Not checked yet" });
@@ -203,16 +217,16 @@ export function blockView(ctx: BlockContext): BlockView {
   if (tech.unnamed) sentence = "No ventilation recorded";
   else if (tech.neuraxial || tech.block || tech.sedation || tech.names.includes("local infiltration")) {
     const parts: string[] = [];
-    const when = injection ? ` at ${ctx.clock(injection.t_rel_ms)}` : "";
+    const whenOf = (injection: Intervention | undefined) => (injection ? ` at ${ctx.clock(injection.t_rel_ms)}` : "");
     if (tech.neuraxial) {
-      parts.push(`${labelOf(tech.names.filter((name) => name === "spinal" || name === "epidural"))}${when}`);
-      parts.push(heightShown ? `block to ${heightLevel(heightShown)}` : "block height not checked yet");
+      parts.push(`${labelOf(tech.names.filter((name) => name === "spinal" || name === "epidural"))}${whenOf(neuraxialInj)}`);
+      parts.push(heightShown ? `block to ${heightLevel(heightShown)}` : "block height not recorded");
       if (bromageShown !== undefined) parts.push(`Bromage ${bromageShown}${ctx.ended && closeBlock?.bromage !== undefined ? " at handover" : ""}`);
     }
     if (tech.block) {
       const name = card("nerve block.name");
       const side = card("nerve block.side");
-      parts.push(`${cap(`${side ? `${side} ` : ""}${name ? `${words(name)} block` : "nerve block"}`)}${tech.neuraxial ? "" : when}`);
+      parts.push(`${cap(`${side ? `${side} ` : ""}${name ? `${words(name)} block` : "nerve block"}`)}${tech.neuraxial ? "" : whenOf(perineuralInj)}`);
       const check = lastEntry(record, ctx.t0, ctx.cursor, "block_check");
       parts.push(check ? `${check.limb ?? "limb"} ${check.sensory ? "numb" : "not numb"}, motor ${check.motor ? "blocked" : "free"}` : "block not checked yet");
     }
@@ -223,8 +237,10 @@ export function blockView(ctx: BlockContext): BlockView {
   return { rows, sentence };
 }
 
-/** True when a nerve block of this name is a block of a limb. A block of the trunk, the head or the eye is not (a name that is not given counts as a limb block). */
-export const limbBlock = (name: string): boolean => !/\b(tap|transversus|erector|quadratus|rectus sheath|paravertebral|pecs?|serratus|scalp|ilioinguinal|iliohypogastric|stellate|retrobulbar|peribulbar|sub-?tenon|glossopharyngeal|laryngeal|caudal|intercostal|penile|pudendal)\b/i.test(name);
+/** The blocks of a limb that get "Protect the numb limb". Any other block (trunk, head, unknown) gets no default. */
+const LIMB_BLOCKS = ["interscalene", "supraclavicular", "infraclavicular", "axillary", "brachial plexus", "wrist", "digital", "femoral", "fascia iliaca", "adductor canal", "saphenous", "lumbar plexus", "sciatic", "popliteal", "ankle", "ipack", "genicular"];
+/** True when a nerve block of this name is a known block of a limb ("_" and "-" read as spaces, case ignored). */
+export const limbBlock = (name: string): boolean => { const plain = ` ${name.replace(/[_-]+/g, " ").toLowerCase().replace(/\s+/g, " ").trim()} `; return LIMB_BLOCKS.some((known) => plain.includes(` ${known} `)); };
 
 /** The default recovery order of a limb block. */
 export const NUMB_LIMB_ORDER = "Protect the numb limb";

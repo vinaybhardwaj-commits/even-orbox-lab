@@ -9,7 +9,7 @@ export type Action =
   | { action: "void"; id?: unknown; ids?: unknown; by?: string }
   | { action: "setup"; card: string; data: unknown; by?: string }
   | { action: "tray_add"; item: unknown }
-  | { action: "closeout"; part: string; data: unknown; by?: string }
+  | { action: "closeout"; part: string; data: unknown; by?: string; /** Set by the route from the case manifest, never taken from a client: the times (ms) the last sensory check may fall in. */ window?: { from: number; to: number } }
   | { action: "sign"; name: string }
   | { action: "reopen" }
   | { action: "startover" };
@@ -59,8 +59,10 @@ function checkAirway(data: Record<string, unknown>): void {
   if (!Number.isFinite(n) || n < 0 || n > 60) throw new RecordError("The oxygen flow must be 0 to 60 L/min.");
 }
 
+const ISO_WITH_OFFSET = /^\d{4}-\d\d-\d\dT\d\d:\d\d(:\d\d(\.\d{1,3})?)?(Z|[+-]\d\d:\d\d)$/;
+
 /** The block at handover: each value is optional, and checked when it is given. A bad value is a plain 400. */
-function cleanCloseBlock(data: Record<string, unknown>): NonNullable<Closeout["block"]> {
+function cleanCloseBlock(data: Record<string, unknown>, window?: { from: number; to: number }): NonNullable<Closeout["block"]> {
   const out: NonNullable<Closeout["block"]> = {};
   const given = (key: string) => data[key] !== undefined && data[key] !== null && data[key] !== "";
   for (const side of ["left", "right"] as const) {
@@ -69,6 +71,7 @@ function cleanCloseBlock(data: Record<string, unknown>): NonNullable<Closeout["b
     if (!isDermatome(level)) throw new RecordError(`The ${side} level must be a dermatome from ${DERMATOMES[0]} to ${DERMATOMES[DERMATOMES.length - 1]}.`);
     out[side] = level;
   }
+  if ((out.left === undefined) !== (out.right === undefined)) throw new RecordError("A block height needs both sides, left and right.");
   if (given("method")) {
     const method = typeof data.method === "string" ? data.method.trim().toLowerCase() : "";
     if (!(HEIGHT_METHODS as readonly string[]).includes(method)) throw new RecordError("The method of the block height is cold or pinprick.");
@@ -79,8 +82,11 @@ function cleanCloseBlock(data: Record<string, unknown>): NonNullable<Closeout["b
     out.bromage = data.bromage;
   }
   if (given("sensory_t")) {
-    if (typeof data.sensory_t !== "string" || data.sensory_t.length > 40 || !Number.isFinite(Date.parse(data.sensory_t))) throw new RecordError("The time of the last sensory check needs a clock time.");
-    out.sensory_t = data.sensory_t;
+    // An ISO time with an offset ("2026-11-14T19:10:00+05:30" or "...Z"), inside the case window: the case start less an hour to the case end plus twelve hours.
+    const at = typeof data.sensory_t === "string" && data.sensory_t.length <= 40 && ISO_WITH_OFFSET.test(data.sensory_t) ? Date.parse(data.sensory_t) : NaN;
+    if (!Number.isFinite(at)) throw new RecordError("The time of the last sensory check needs a date and clock time with its offset, like 2026-11-14T19:10:00+05:30.");
+    if (!window || at < window.from || at > window.to) throw new RecordError("The time of the last sensory check must fall within the case, from an hour before it to twelve hours after it.");
+    out.sensory_t = data.sensory_t as string;
   }
   if (given("urine")) {
     if (data.urine !== "passed" && data.urine !== "catheter") throw new RecordError("Urine is passed or catheter.");
@@ -259,7 +265,7 @@ export function apply(record: AnaesRecord, input: Action, now: Date, newId: () =
         closeout.orders = data;
       }
       else if (input.part === "block") {
-        closeout.block = cleanCloseBlock(data);
+        closeout.block = cleanCloseBlock(data, input.window);
       }
       else if (input.part === "transfer") {
         const to = data.to === "ICU" ? "ICU" : data.to === "Recovery" ? "Recovery" : null;
