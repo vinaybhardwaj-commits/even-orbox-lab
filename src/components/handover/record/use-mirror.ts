@@ -69,9 +69,10 @@ export function useKnobMirror(caseId: string, ot: string | null, onShow?: (view:
     let fade: ReturnType<typeof setTimeout> | undefined;
     let poll: ReturnType<typeof setInterval> | undefined;
     let lastSeq = -1;
+    let lastPlace = "";
     let es: EventSource | null = null;
     let menuAt = 0;
-    const drop = () => { cursorRef.current = null; lastSeq = -1; clearTimeout(fade); set(null, false); };
+    const drop = () => { cursorRef.current = null; lastSeq = -1; lastPlace = ""; clearTimeout(fade); set(null, false); };
     const loadMenu = async () => {
       menuAt = Date.now();
       try {
@@ -92,7 +93,11 @@ export function useKnobMirror(caseId: string, ot: string | null, onShow?: (view:
       if (c.item && !indexRef.current.has(c.item) && Date.now() - menuAt > 4000) void loadMenu();
       clearTimeout(fade);
       const next = buildView(c, indexRef.current, viewRef.current);
-      set(next, true);
+      // A keep-alive resend (same place, new seq) keeps the mirror up but never moves the dock (Follow acts only on a real move).
+      const place = JSON.stringify([c.device, c.screen, c.section, c.path, c.item, c.value, c.unit, c.offsetMin]);
+      const moved = place !== lastPlace;
+      lastPlace = place;
+      set(next, moved);
       if (next?.mode === "fade") fade = setTimeout(() => { if (viewRef.current?.mode === "fade") set(null, false); }, FADE_MS);
     };
     const pollOnce = async () => {
