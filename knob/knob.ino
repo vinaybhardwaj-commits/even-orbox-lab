@@ -57,7 +57,7 @@ using G146 = LGFXT<lgfx::Panel_ST77961_Elecrow, 360, 360, false, true>;   // 1.4
 static G128 g128;
 static G146 g146;
 static lgfx::LGFX_Device *gfx = nullptr;
-static uint32_t circleUntil = 0;
+static uint32_t circleUntil = 0, loopMaxGap = 0, loopLast = 0, gapNoteAt = 0;
 static int panelKind = 128, SW = 240, SH = 240;
 static const char *panelSrc = "default";
 
@@ -672,6 +672,7 @@ static void runCmd(String line) {
     else {
       Serial.printf("net: mode=%s link=%d welcomed=%d clock=%s queue=%d unknown=%d undo_ops=%u acked=%u refused=%u retried=%u menus=%u dropped=%u\n", net::modeName(), net::linkUp, net::welcomed, net::synced ? "synced" : "unsynced", Q.length(), net::unknownCount, (unsigned)net::undoOps.size(), (unsigned)net::cAcked, (unsigned)net::cRefused, (unsigned)net::cRetried, (unsigned)net::cMenus, (unsigned)net::cMenusDropped);
       Serial.printf("net: case=%s nocase=%d device=%s gw=%s last=\"%s\"\n", ns.menu->caseId.c_str(), (int)ns.noCase, cfg.isKey("name") ? "set" : "unset", cfg.isKey("gw_url_1") ? "set" : "unset", net::lastNote.c_str());
+      Serial.printf("loop: max gap %u ms since the last status\n", (unsigned)loopMaxGap); loopMaxGap = 0;
       if (net::synced) Serial.printf("net: time now %s\n", net::isoOf(nowMs()).c_str());
     }
   } else if (c == "netlog") { File f = LittleFS.open("/log.txt", "r"); if (f) { Serial.print(f.readString()); f.close(); } else Serial.println("(no log)"); }
@@ -812,6 +813,8 @@ void setup() {
 
 void loop() {
   uint32_t now = millis();
+  if (loopLast) { uint32_t gap = now - loopLast; if (gap > loopMaxGap) loopMaxGap = gap; if (gap > 200 && now - gapNoteAt > 1000) { gapNoteAt = now; Serial.printf("loop gap %u ms\n", (unsigned)gap); } }
+  loopLast = now;
   serialPoll();
   touchPoll(now);
   Ev e;

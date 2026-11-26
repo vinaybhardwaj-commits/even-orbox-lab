@@ -75,3 +75,10 @@ FW2b network code was already in 156b239 (NVS network list with per-network gate
 - fmtNum prints %.7g (0.2, not 0.200000002980232).
 - nav::demoStore(e): feed() writes nothing to the queue for a demo: store. A rule checks it.
 - tools/host/run.sh: knob 11/11, touch 13/13, extra rules 32/32, swipe fuzz 500 sequences 0 violations. App 1721651 bytes, globals 54008. Images in Air ~/knob-flash/fw-n4b/.
+
+## N4b addendum: frozen UI fix
+- NTP wait and build-time fallback removed. SNTP runs in the background only; TLS checks no dates, the gateway welcome sets the clock.
+- All WebSocket work (TCP connect, TLS handshake, loop, send, disconnect) now runs in a FreeRTOS task "ws" (core 0, 16 KB). Main loop only drains an event queue (wsPump) and pushes frames to a tx queue. Nothing in the main loop blocks on the network.
+- DNS not used (gateway host is an IP); WiFi.begin/scan are async.
+- loop gap tracker: serial prints "loop gap N ms" when over 200 ms (rate-limited 1 s); `net status` prints "loop: max gap N ms". Device number needs a flash (not done).
+- Host checks unchanged: golden 11/11, touch 13/13, extras 32/32, fuzz clean, Offset differential 120/120.
