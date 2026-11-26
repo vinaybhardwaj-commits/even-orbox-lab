@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 import { RecordError } from "@/lib/anaes-record/model";
 import { knownCaseId, readRecord, readUsual, writeRecord, writeUsual } from "@/lib/anaes-record/store";
 import type { Action } from "@/lib/anaes-record/apply";
-import { activeOf, hostAllowed, otShaped } from "@/lib/knob/active";
+import { activeOf, allowedOts, hostAllowed, otShaped } from "@/lib/knob/active";
 import { cleanEntry } from "@/lib/anaes-record/model";
 
 export const dynamic = "force-dynamic";
@@ -51,8 +51,8 @@ export async function GET(request: Request) {
 }
 
 const KNOB_FROM = /^knob:([a-z0-9-]{1,16}):(\d{1,16})$/;
-/** A `by` that looks like a knob ("Knob g", "Knobg", with zero-width marks or NBSP): such a write is treated as a knob write even with no knob `from`. */
-const knobLikeBy = (by: unknown): boolean => typeof by === "string" && by.toLowerCase().replace(/[^a-z0-9]/g, "").startsWith("knob");
+/** The `by` of a knob, exactly as the gateway writes it: "Knob <device-name>". Tested after Unicode NFKC and with format characters (zero-width marks and the like) removed, so full-width letters, NBSP and a zero-width space do not hide it. A person's name that only starts with "Knob" ("Knobloch", "knobby") is not a knob. */
+const knobLikeBy = (by: unknown): boolean => typeof by === "string" && /^knob\s[a-z0-9-]{1,16}$/i.test(by.normalize("NFKC").replace(/\p{Cf}/gu, "").trim());
 /** An add is a knob add when any entry's `from`, after the app's own cleaning (trimmed), starts with knob: (the raw text is tested too), or when its `by` looks like a knob. */
 function isKnobAdd(body: Record<string, unknown>): boolean {
   if (knobLikeBy(body.by)) return true;
@@ -64,12 +64,17 @@ function isKnobAdd(body: Record<string, unknown>): boolean {
     try { return String((cleanEntry(item) as { from?: unknown }).from ?? "").toLowerCase().startsWith("knob:"); } catch { return false; }
   });
 }
-/** A void is a knob void when any target entry in the record has a `from` that starts with knob: (the entry decides, not the spelling of `by`), or when its `by` looks like a knob or it carries an `ot`. */
-async function isKnobVoid(body: Record<string, unknown>): Promise<boolean> {
-  if (knobLikeBy(body.by) || body.ot !== undefined) return true;
+/** "marked": the caller says it is a knob (`by` in the knob form, or an `ot`). "entry": a target entry has a knob `from` (the entry decides, not the spelling of `by`); a tablet cancelling it sends neither mark. */
+async function knobVoidKind(body: Record<string, unknown>): Promise<"marked" | "entry" | null> {
+  if (knobLikeBy(body.by) || body.ot !== undefined) return "marked";
   const ids = Array.isArray(body.ids) ? body.ids : [body.id];
   const record = await readRecord(String(body.caseId));
-  return record.entries.some((e) => ids.includes(e.id) && typeof e.from === "string" && e.from.trim().toLowerCase().startsWith("knob:"));
+  return record.entries.some((e) => ids.includes(e.id) && typeof e.from === "string" && e.from.trim().toLowerCase().startsWith("knob:")) ? "entry" : null;
+}
+/** True when the case is the active case of any OT on the list. */
+async function activeSomewhere(caseId: string): Promise<boolean> {
+  for (const ot of allowedOts()) if ((await activeOf(ot)) === caseId) return true;
+  return false;
 }
 /** Every target is an entry of this device (`from` knob:<device>:<seq>), made less than 10 s ago, and the device's newest entry in this record. */
 async function ownLastWithin10s(body: Record<string, unknown>): Promise<boolean> {
@@ -103,12 +108,16 @@ export async function POST(request: Request) {
       if (!hostAllowed(request.headers.get("host"))) return reply("That request is not allowed from there.", 403);
       if (!otShaped(body.ot) || (await activeOf(body.ot)) !== body.caseId) return reply("case_closed", 409);
     }
-    if (body.action === "void" && (await isKnobVoid(body))) {
+    const voidKind = body.action === "void" ? await knobVoidKind(body) : null;
+    if (voidKind === "marked") {
       if (!hostAllowed(request.headers.get("host"))) return reply("That request is not allowed from there.", 403);
       if (!otShaped(body.ot) || (await activeOf(body.ot)) !== body.caseId) {
         // The one exception, as in the gateway: the device's own last entry, within 10 s of its store (read from the record, not asserted by the caller).
         if (!(await ownLastWithin10s(body))) return reply("case_closed", 409);
       }
+    } else if (voidKind === "entry") {
+      // A tablet cancelling a knob entry (no mark): accepted on a case that is active in some OT; on a closed case only the knob exception applies.
+      if (!(await activeSomewhere(body.caseId)) && !(await ownLastWithin10s(body))) return reply("case_closed", 409);
     }
     const done = await writeRecord(body.caseId, body as unknown as Action);
     return NextResponse.json(done, { headers: { "cache-control": "no-store" } });

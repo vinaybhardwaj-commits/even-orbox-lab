@@ -76,7 +76,7 @@ test("A10c 3: a knob void needs the case to be active, except the device's own n
 
 test("A10c-F3: an add whose `by` looks like a knob but has no knob `from` gets the knob check", async () => {
   await setActive("OT3", X);
-  for (const by of ["Knob g", "Knobg", "Knob_g", "​Knob g", "KNOB G"]) {
+  for (const by of ["Knob g", "KNOB G", "\u200bKnob g", "Kno\u200db g", "KNOB\u00a0G", "\uff2bnob g"]) {
     assert.equal((await add({ caseId: Y, by, entry: ev() })).status, 409, JSON.stringify(by));
     assert.equal((await add({ caseId: Y, by, ot: "OT3", entry: ev() })).status, 409, `ot ${JSON.stringify(by)}`);
   }
@@ -98,4 +98,28 @@ test("A10c-F2: a void is a knob void because the target entry has a knob `from`,
   const plain = await (await add({ caseId: X, by: "Dr A", entry: ev() })).json();
   await setActive("OT3", Y);
   assert.equal((await post(rec, "http://127.0.0.1:43145/api/anaes-record", { action: "void", caseId: X, by: "Dr A", ids: [plain.ids[0]] })).status, 200);
+});
+
+test("A10e B1: a tablet may cancel a knob entry on an active case (no by mark, no ot); on a closed case it stays refused", async () => {
+  await setActive("OT3", X);
+  const id = async (n) => { const r = await add({ caseId: X, ot: "OT3", by: "Knob tb", entry: ev(`knob:tb:${n}`) }); assert.equal(r.status, 200); return (await r.json()).ids[0]; };
+  const [a, b] = [await id(1), await id(2)];
+  const tablet = (ids, by) => post(rec, "http://127.0.0.1:43145/api/anaes-record", { action: "void", caseId: X, ...(by ? { by } : {}), ids });
+  assert.equal((await tablet([a], "Dr A")).status, 200, "older entry, by a person");
+  assert.equal((await tablet([b])).status, 200, "newest entry, no by");
+  const c = await id(3), d = await id(4);
+  await setActive("OT3", Y);
+  assert.equal((await tablet([c], "Dr A")).status, 409, "closed case, not the newest");
+  assert.equal((await tablet([d], "Dr A")).status, 409, "closed case, a person is not the device");
+  assert.equal((await tablet([d])).status, 409, "closed case, no by");
+});
+
+test("A10e B2: only the exact knob `by` form is a knob; ordinary names are tablet adds", async () => {
+  await setActive("OT3", X);
+  for (const by of ["Knobloch", "Knoblauch A", "knobby", "K. Nobel", "Dr Knobel", "Knobg", "Knob_g", "K-n-o-b"]) {
+    assert.equal((await add({ caseId: Y, by, entry: ev() })).status, 200, JSON.stringify(by));
+  }
+  for (const by of ["Knob g", "knob g", "KNOB G", "​Knob g", "K‍nob g", "Ｋｎｏｂ g", "Knob g", " Knob g "]) {
+    assert.equal((await add({ caseId: Y, by, entry: ev() })).status, 409, JSON.stringify(by));
+  }
 });
