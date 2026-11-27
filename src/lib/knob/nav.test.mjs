@@ -1,9 +1,9 @@
 // Tests of nav.ts and menu.ts. Run: node --test src/lib/knob/nav.test.mjs
-// Writes src/lib/knob/golden.json: the fixture menus and the golden input sequences (with moves and detents), for the firmware to replay.
+// Compares src/lib/knob/golden.json (writes it only when KNOB_WRITE_GOLDEN=1): the fixture menus and the golden input sequences (with moves and detents), for the firmware to replay.
 // Cost metric: a "move" is one gesture: a run of consecutive turns is one move, each press, hold or tap is one move. A "detent" is one turn step.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { createJiti } from "jiti";
 
 const jiti = createJiti(import.meta.url, { alias: { "@": `${process.cwd()}/src` }, interopDefault: true });
@@ -55,18 +55,18 @@ const findNode = (menu, id) => { const walk = (nodes) => { for (const n of nodes
 const SECTIONS = ["drugs", "case", "blood", "problem", "position", "fluids", "urine", "bloodloss", "events"];
 const ICONS = ["pill", "clipboard-list", "droplet", "alert-triangle", "bed", "bottle", "flask", "ripple", "flag"];
 
-const FENT = (dose) => ({ entry: { group: "drug", entry: "opioid", name: "fentanyl", dose, unit: "mcg", mode: "bolus" } });
-const PAIR = { entries: [{ group: "drug", entry: "reversal", name: "neostigmine", dose: 2.5, unit: "mg", mode: "bolus" }, { group: "drug", entry: "anticholinergic", name: "glycopyrrolate", dose: 0.5, unit: "mg", mode: "bolus" }] };
-const DEX = (extra) => ({ entry: { group: "drug", entry: "other", name: "dexmedetomidine", ...extra } });
+const FENT = (dose) => ({ entry: { group: "drug", entry: "opioid", name: "fentanyl", route: "iv", dose, unit: "mcg", mode: "bolus" } });
+const PAIR = { entries: [{ group: "drug", entry: "reversal", name: "neostigmine", route: "iv", dose: 2.5, unit: "mg", mode: "bolus" }, { group: "drug", entry: "anticholinergic", name: "glycopyrrolate", route: "iv", dose: 0.5, unit: "mg", mode: "bolus" }] };
+const DEX = (extra) => ({ entry: { group: "drug", entry: "other", name: "dexmedetomidine", route: "iv", ...extra } });
 
 // The 10 golden entries (design section 3). menu: which fixture menu the sequence is played on.
 const GOLDEN = [
   { name: "tray drug at its tray dose (Fentanyl 100 mcg)", menu: "general", inputs: [P, ...T(2), P, P], body: FENT(100), t_offset_min: 0 },
   { name: "tray drug at another dose (Fentanyl 50 mcg)", menu: "general", inputs: [P, ...T(2), P, ...B(2), P], body: FENT(50), t_offset_min: 0 },
-  { name: "neostigmine with glycopyrrolate (pair)", menu: "general", inputs: [P, ...T(8), P, P], body: PAIR, t_offset_min: 0 },
+  { name: "neostigmine with glycopyrrolate (pair)", menu: "general", inputs: [P, ...B(5), P, P], body: PAIR, t_offset_min: 0 },
   { name: "Event: Induction", menu: "general", inputs: [...B(1), P, P, P], body: { entry: { group: "event", entry: "induction" } }, t_offset_min: 0 },
-  { name: "Infusion start at 0.2 mcg/kg/h (dexmedetomidine, regional tray)", menu: "regional", inputs: [P, ...T(7), P, ...T(1), P, P], body: DEX({ dose: 0.2, unit: "mcg_kg_h", mode: "infusion_start" }), t_offset_min: 0 },
-  { name: "Infusion stop (dexmedetomidine, regional tray)", menu: "regional", inputs: [P, ...T(7), P, P, P], body: DEX({ mode: "stop" }), t_offset_min: 0 },
+  { name: "Infusion start at 0.2 mcg/kg/h (dexmedetomidine, regional tray)", menu: "regional", inputs: [P, ...B(2), P, ...T(1), P, P], body: DEX({ dose: 0.2, unit: "mcg_kg_h", mode: "infusion_start" }), t_offset_min: 0 },
+  { name: "Infusion stop (dexmedetomidine, regional tray)", menu: "regional", inputs: [P, ...B(2), P, P, P], body: DEX({ mode: "stop" }), t_offset_min: 0 },
   { name: "Fluid: first quick chip", menu: "general", inputs: [...B(4), P, P, P], body: { entry: { group: "fluid", entry: "crystalloid", name: "ringer lactate", volume_ml: 500, status: "completed" } }, t_offset_min: 0 },
   { name: "Blood loss total, 100 mL above the last (250 -> 350)", menu: "general", inputs: [...B(2), P, ...T(2), P], body: { entry: { group: "loss", entry: "estimated_blood_loss", volume_ml: 350 } }, t_offset_min: 0 },
   { name: "Position: lithotomy", menu: "general", inputs: [...T(4), P, ...T(1), P, P], body: { entry: { group: "position", entry: "lithotomy" } }, t_offset_min: 0 },
@@ -105,7 +105,7 @@ test("menu v2: Home is exactly nine sections in a fixed order, each with its ico
   assert.ok(ev.children.at(-1).children.length > 5);
   assert.deepEqual(GENERAL.home[1].children.map((c) => c.kind), ["case", "last"]);
   assert.equal(GENERAL.home[0].children[0].id, "drug:glycopyrrolate");
-  assert.equal(GENERAL.home[0].children.length, 11);
+  assert.equal(GENERAL.home[0].children.length, 17);
   assert.equal(GENERAL.home[6].direct, true); assert.equal(GENERAL.home[7].direct, true);
   assert.equal(GENERAL.home[6].children[0].kind, "adjust"); assert.equal(GENERAL.home[7].children[0].kind, "adjust");
   // the ring: index 0 = Drugs; a turn to the right goes down the list and wraps
@@ -397,10 +397,10 @@ const measureT = (inputs) => { let moves = 0, prev = false; for (const i of inpu
 const TOUCH = [
   { name: GOLDEN[0].name, menu: "general", inputs: [tap(0), tap(3), SAVE], body: GOLDEN[0].body },
   { name: GOLDEN[1].name, menu: "general", inputs: [tap(0), tap(3), sw("down"), sw("down"), SAVE], body: GOLDEN[1].body },
-  { name: GOLDEN[2].name, menu: "general", inputs: [tap(0), sw("up"), sw("up"), tap(9), SAVE], body: GOLDEN[2].body },
+  { name: GOLDEN[2].name, menu: "general", inputs: [tap(0), sw("down"), tap(14), SAVE], body: GOLDEN[2].body },
   { name: GOLDEN[3].name, menu: "general", inputs: [sw("left"), tap(8), tap(1), SAVE], body: GOLDEN[3].body },
-  { name: GOLDEN[4].name, menu: "regional", inputs: [tap(0), sw("up"), tap(8), tap(2), SAVE], body: GOLDEN[4].body },
-  { name: GOLDEN[5].name, menu: "regional", inputs: [tap(0), sw("up"), tap(8), tap(1), SAVE], body: GOLDEN[5].body },
+  { name: GOLDEN[4].name, menu: "regional", inputs: [tap(0), sw("up"), tap(10), tap(2), SAVE], body: GOLDEN[4].body },
+  { name: GOLDEN[5].name, menu: "regional", inputs: [tap(0), sw("up"), tap(10), tap(1), SAVE], body: GOLDEN[5].body },
   { name: GOLDEN[6].name, menu: "general", inputs: [sw("down"), tap(5), tap(1), SAVE], body: GOLDEN[6].body },
   { name: GOLDEN[7].name, menu: "general", inputs: [sw("left"), tap(7), btn("step:100"), SAVE], body: GOLDEN[7].body },
   { name: GOLDEN[8].name, menu: "general", inputs: [sw("down"), tap(4), tap(2), SAVE], body: GOLDEN[8].body },
@@ -553,7 +553,7 @@ const sealed = (state) => ({ ...state, mode: { kind: "home", i: 0 } });
 
 test("A9 B1 a menu refresh updates the screen an Offset returns to: its list gone (no crash), its Confirm gone (cannot store)", () => {
   // list gone: regional -> general while Offset is open over the dexmedetomidine list
-  const off = run(fresh(REGIONAL), [P, ...T(7), P, ...T(2), H]).state;
+  const off = run(fresh(REGIONAL), [P, ...T(9), P, ...T(2), H]).state;
   assert.equal(off.mode.kind, "offset");
   const refreshed = N.step(off, { type: "menu", menu: GENERAL }, NOW).state;
   assert.equal(refreshed.mode.kind, "offset");
@@ -563,7 +563,7 @@ test("A9 B1 a menu refresh updates the screen an Offset returns to: its list gon
   assert.doesNotThrow(() => run(refreshed, [H, P]));
   assert.equal(run(refreshed, [H, P]).effects.length, 0);
   // Confirm gone: the Offset over it cannot store, and the Confirm it returns to is "gone"
-  const conf = run(fresh(REGIONAL), [P, ...T(7), P, ...T(1), P]).state; // Start at 0.2 (Confirm)
+  const conf = run(fresh(REGIONAL), [P, ...T(9), P, ...T(1), P]).state; // Start at 0.2 (Confirm)
   assert.equal(conf.mode.kind, "confirm");
   const off2 = N.step(conf, TH, NOW).state;
   assert.equal(off2.mode.kind, "offset");
@@ -581,7 +581,7 @@ test("A9 B1 a menu refresh updates the screen an Offset returns to: its list gon
 });
 
 test("A9 F1 a press or hold on a vanished Confirm whose list is also gone goes to the nearest level that exists, never an empty list", () => {
-  const conf = run(fresh(REGIONAL), [P, ...T(7), P, ...T(1), P]).state; // Start at, path [drugs, drug:dexmedetomidine]
+  const conf = run(fresh(REGIONAL), [P, ...T(9), P, ...T(1), P]).state; // Start at, path [drugs, drug:dexmedetomidine]
   const gone = N.step(conf, { type: "menu", menu: GENERAL }, NOW).state;
   assert.equal(gone.mode.gone, true);
   for (const input of [P, H, btn("back")]) {
@@ -633,14 +633,14 @@ test("A9 F4 a press on any entry row opens its Confirm; nothing stores from a li
   check(REGIONAL, "drugs");
   assert.ok(rows > 20);
   // an infusion list (Stop) and a nested list (Events > More) too
-  const stop = run(fresh(REGIONAL), [P, ...T(7), P, P]);
+  const stop = run(fresh(REGIONAL), [P, ...T(9), P, P]);
   assert.equal(stop.effects.length, 0); assert.equal(stop.state.mode.kind, "confirm");
   assert.equal(run(stop.state, [P]).effects.length, 1);
 });
 
 test("A9b an Offset opened from a list row whose entry vanishes cannot store; press or Save returns to the nearest list level, or Home on the section", () => {
   // the row is gone but its list stays: regional drugs with the dexmedetomidine Start row, menu refreshed without that row
-  const inDex = run(fresh(REGIONAL), [P, ...T(7), P, ...T(1)]).state; // on "Start at 0.2" in the dex list
+  const inDex = run(fresh(REGIONAL), [P, ...T(9), P, ...T(1)]).state; // on "Start at 0.2" in the dex list
   const off = N.step(inDex, H, NOW).state;
   assert.equal(off.mode.kind, "offset");
   const noRow = { ...REGIONAL, home: REGIONAL.home.map((n) => (n.id !== "drugs" ? n : { ...n, children: n.children.map((c) => (c.id === "drug:dexmedetomidine" ? { ...c, children: c.children.filter((x) => x.id !== "drug:dexmedetomidine:start:0.2") } : c)) })) };
@@ -1110,14 +1110,17 @@ test("F2 'Cancel entry' is only the void of a stored entry; leaving a screen is 
   assert.equal(N.step(cancelScreen, btn("cancel"), NOW).effect.undo, 1);
 });
 
-test("write golden.json", () => {
+test("golden.json: compare to the fixture; write it only with KNOB_WRITE_GOLDEN=1", () => {
   const word = (i) => (i.type === "turn" ? `turn${i.dir > 0 ? "+" : "-"}` : i.type);
   const sequences = GOLDEN.map((g) => ({ name: g.name, menu: g.menu, inputs: g.inputs.map(word), store: { body: g.body, t_offset_min: g.t_offset_min }, ...measure(g.inputs) }));
   const undo = { name: "undo the entry just stored (hold on the Result within 10 s)", menu: "general", inputs: [...[P, ...T(2), P, P].map(word), "hold"], undo: 1, moves: 1, detents: 0, note: "moves and detents count the hold alone; the first inputs store the entry" };
-  writeFileSync(new URL("./golden.json", import.meta.url), JSON.stringify({
+  const golden = JSON.stringify({
     v: 4,
     note: "These menus are for the offline demo only: demo: true and a demo: case id, which the gateway refuses (a demo menu never stores for real). Replay on initial(menus[menu], {tzMin:330}); play the inputs in order; the store effect must carry the body and t_offset_min. moves: a run of turns is one move, each press/hold/tap is one; detents: single turn steps.",
     menus: { general: buildMenu("fixture", LABEL, generalRecord(), { demo: true }), regional: buildMenu("fixture", LABEL, regionalRecord(), { demo: true }) }, sequences: [...sequences, undo],
     touch: { note: "Touch path: tap:N is a tap on the item whose screen().items[].index is N at that moment; swipe:left|right|up|down; button:save|undo|... is a tap on a screen().buttons id. moves: each tap, swipe or button is one move.", sequences: [...TOUCH.map((g) => ({ name: g.name, menu: g.menu, inputs: g.inputs.map(wordT), store: { body: g.body, t_offset_min: 0 }, moves: measureT(g.inputs), detents: 0 })), { name: "undo by touch: Undo, then Undo - sure? within 3 s", menu: "general", inputs: ["tap:0", "tap:3", "button:save", "button:undo", "button:undo"], undo: 1, moves: 2, note: "moves count the two Undo taps" }, { name: "touchHold on a Result: no undo, no effect, the Result stays", menu: "general", inputs: ["tap:0", "tap:3", "button:save", "touchHold"], store_then_no_effect: true, note: "touchHold only opens Offset on an entry or a Confirm; undo is two taps on the Undo button, or the knob's hold" }, { name: "touchHold on a Confirm opens Offset (like the knob hold)", menu: "general", inputs: ["tap:0", "tap:3", "touchHold"], mode_after: "offset" }] },
-  }, null, 1));
+  }, null, 1);
+  const file = new URL("./golden.json", import.meta.url);
+  if (process.env.KNOB_WRITE_GOLDEN === "1") writeFileSync(file, golden);
+  else assert.equal(readFileSync(file, "utf8"), golden, "golden.json is stale: regenerate with KNOB_WRITE_GOLDEN=1 node --test src/lib/knob/nav.test.mjs");
 });
