@@ -40,6 +40,9 @@ struct MutexLock { SemaphoreHandle_t h = nullptr; void lock() { if (h) xSemaphor
 static wsq::EvRing<16, MutexLock> rxr;
 static QueueHandle_t txq = nullptr, ctlq = nullptr;
 static TaskHandle_t wsTask = nullptr;
+// K1 cursor: one "latest cursor" slot (malloc'd JSON). The main loop replaces it, the ws task takes and sends it if the socket is up. Never queued, never stored.
+static SemaphoreHandle_t curMu = nullptr;
+static char *curSlot = nullptr;
 struct Ctl { uint8_t op; int port; char host[96]; char path[160]; char *ca; };   // op 1 start (replaces any running client), 2 stop, 3 reconnect with the same parameters
 static bool wsWant = false, wsStopPending = false;   // main loop only
 static int helloTries = 0;
@@ -334,7 +337,8 @@ static void wsPost(uint8_t type, const uint8_t *p, size_t n) {
   char *d = rxr.push(e);
   if (d) free(d);
 }
-static void wsFlushTx() { WsTx t; while (txq && xQueueReceive(txq, &t, 0) == pdTRUE) free(t.data); }
+static void cursorClear() { if (!curMu) return; xSemaphoreTake(curMu, portMAX_DELAY); free(curSlot); curSlot = nullptr; xSemaphoreGive(curMu); }
+static void wsFlushTx() { WsTx t; while (txq && xQueueReceive(txq, &t, 0) == pdTRUE) free(t.data); cursorClear(); }
 static void wsEvent(WStype_t type, uint8_t *payload, size_t length) {
   switch (type) {
     case WStype_CONNECTED: wsFails = 0; wsFlushTx(); wsPost(1, nullptr, 0); break;   // nothing queued for an older socket may precede hello
@@ -366,13 +370,16 @@ static void wsTaskFn(void *) {
       wsc.loop();
       WsTx t;
       while (xQueueReceive(txq, &t, 0) == pdTRUE) { if (wsc.isConnected()) { String j(t.data); wsc.sendTXT(j); } free(t.data); }
+      char *cj = nullptr;   // K1: the latest cursor, if any; dropped when the socket is down
+      if (curMu && xSemaphoreTake(curMu, 0) == pdTRUE) { cj = curSlot; curSlot = nullptr; xSemaphoreGive(curMu); }
+      if (cj) { if (wsc.isConnected()) { String j(cj); wsc.sendTXT(j); } free(cj); }
     }
     vTaskDelay(pdMS_TO_TICKS(running ? 2 : 20));
   }
 }
 static void wsEnsureTask() {
   if (wsTask) return;
-  rxr.lk.h = xSemaphoreCreateMutex();
+  rxr.lk.h = xSemaphoreCreateMutex(); curMu = xSemaphoreCreateMutex();
   txq = xQueueCreate(8, sizeof(WsTx)); ctlq = xQueueCreate(4, sizeof(Ctl));
   xTaskCreatePinnedToCore(wsTaskFn, "ws", 16384, nullptr, 1, &wsTask, 0);
 }
@@ -540,6 +547,17 @@ static void begin() {
   loadUndoOps(); markOldUnknown();
   int m = cfg.getInt("net", 0);
   mode = OFF; setMode(m == 1 ? SERIAL_BR : m == 2 ? WIFI_WSS : OFF, false);
+}
+
+/** K1: true when a cursor may be sent: Wi-Fi mode, welcomed link, ws task running. (Serial bridge mode never carries cursors.) */
+static bool cursorReady() { return mode == WIFI_WSS && welcomed && linkUp && wsTask && curMu; }
+/** K1: replace the latest-cursor slot. Never blocks (a busy mutex returns false; the caller tries again next loop). Not queued, not stored. */
+static bool cursorPost(const char *json) {
+  if (!curMu || xSemaphoreTake(curMu, 0) != pdTRUE) return false;
+  char *d = strdup(json);
+  if (d) { free(curSlot); curSlot = d; }
+  xSemaphoreGive(curMu);
+  return d != nullptr;
 }
 
 /** True while the knob holds a welcomed link to the gateway (the status icon is white wifi; otherwise red wifi-off). */

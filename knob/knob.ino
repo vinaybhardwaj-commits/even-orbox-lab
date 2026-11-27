@@ -12,6 +12,7 @@
 #include "driver/gpio.h"
 #include "menu.h"
 #include "nav.h"
+#include "cursor.h"
 #include "queue.h"
 #include "golden.h"
 #include "panel_st77961_elecrow.h"
@@ -811,6 +812,18 @@ void setup() {
   Serial.printf("READY touchID=0x%02X queue=%d seq=%u (type help)\n", touchId, Q.length(), (unsigned)Q.seq());
 }
 
+// K1: send the knob's cursor to the gateway (coalesced to 100 ms, keep-alive 5 s off Home). Posts into net's single latest slot; never touches the queue.
+static cursor::Tracker curTr;
+static void cursorTick(uint32_t now) {
+  std::string cid = ns.menu ? std::string(ns.menu->caseId.c_str()) : std::string();
+  if (!net::cursorReady() || !cursor::eligibleCase(cid)) { curTr.drop(); return; }
+  curTr.up();
+  curTr.observe(cursor::fromNav(ns));
+  if (!curTr.due(now)) return;
+  std::string js = cursor::buildJson(curTr.nextSeq(), cid, curTr.cur);
+  if (net::cursorPost(js.c_str())) curTr.commit(now);
+}
+
 void loop() {
   uint32_t now = millis();
   if (loopLast) { uint32_t gap = now - loopLast; if (gap > loopMaxGap) loopMaxGap = gap; if (gap > 200 && now - gapNoteAt > 1000) { gapNoteAt = now; Serial.printf("loop gap %u ms\n", (unsigned)gap); } }
@@ -824,6 +837,7 @@ void loop() {
   String k = curScreen.key();
   if (k != lastKey) { lastKey = k; uiRender(curScreen); }
   net::tick();
+  cursorTick(now);
   static uint32_t stAt = 0; static int stLast = -1;
   if (now - stAt > 500) { stAt = now; int up = net::linked() ? 1 : 0; if (up != stLast) { stLast = up; lv_label_set_text(uiStatus, up ? "\xEE\xAD\x92" : "\xEE\xB3\xBA"); lv_obj_set_style_text_color(uiStatus, lv_color_hex(up ? 0xFFFFFF : 0xFF4444), 0); } }
   if (circleUntil && now > circleUntil) { circleUntil = 0; lv_obj_invalidate(lv_screen_active()); }
