@@ -8,7 +8,7 @@ import { Btn } from "./ui";
 
 type Active = { ot: string; caseId: string | null; label?: string; knob: string | null };
 type Reading = { items: Active[]; status: Status };
-type Status = { lastEntryAt: string | null } | null;
+type Status = { device?: string | null; gateway?: { linked: boolean; lastSeenAt: string | null } | null; lastEntryAt: string | null } | null;
 
 /** The OT of a case from its pack id ("ot3-20261111-case2" is OT3); null when the id names none. */
 export const otOfCase = (caseId: string): string | null => { const m = /^ot(\d{1,2})[-_]/i.exec(caseId); return m ? `OT${Number(m[1])}` : null; };
@@ -16,10 +16,19 @@ export const otOfCase = (caseId: string): string | null => { const m = /^ot(\d{1
 export const knobName = (device: string): string => { const m = /^knob(\d+)$/i.exec(device); return m ? `Knob ${m[1]}` : device;};
 const clockOf = (iso: string): string => new Date(iso).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", hour12: false });
 
-/** "Linked, seen 5 s ago" style words from the newest knob entry: "Last knob entry 14:02", or "No knob entry yet". */
+const clockOk = (iso: string | null | undefined): iso is string => Boolean(iso) && Number.isFinite(Date.parse(iso as string));
+
+/** The words of the status line. With the gateway's answer: "Knob 1 linked · last entry 14:02", "Knob 1 not linked · last seen 14:02" or "Knob 1 not linked".
+ *  Without it: "Last knob entry 14:02" from the newest knob entry, or "No knob entry yet". */
 export function statusWords(status: Status): string {
-  if (!status?.lastEntryAt || !Number.isFinite(Date.parse(status.lastEntryAt))) return "No knob entry yet";
-  return `Last knob entry ${clockOf(status.lastEntryAt)}`;
+  const gw = status?.gateway;
+  if (gw && typeof gw.linked === "boolean" && status?.device) {
+    const name = knobName(status.device);
+    if (gw.linked) return `${name} linked${clockOk(status.lastEntryAt) ? ` · last entry ${clockOf(status.lastEntryAt)}` : ""}`;
+    return `${name} not linked${clockOk(gw.lastSeenAt) ? ` · last seen ${clockOf(gw.lastSeenAt)}` : ""}`;
+  }
+  if (!clockOk(status?.lastEntryAt)) return "No knob entry yet";
+  return `Last knob entry ${clockOf(status!.lastEntryAt!)}`;
 }
 
 export function KnobControl({ caseId, signedAt, touch, onHeld }: { caseId: string; signedAt: string | null; touch: boolean; /** Tells the dock which OT's knob this case holds (null: none), for the mirror. */ onHeld?: (ot: string | null) => void }) {
@@ -91,7 +100,13 @@ export function KnobControl({ caseId, signedAt, touch, onHeld }: { caseId: strin
   if (own && !items[0]?.knob) return <p data-rec-knob="none" className={`${size} text-zinc-600`}>No knob in {own}</p>;
   const offered = items.filter((item) => item.knob);
   if (!offered.length) return null;
-  const line = <span data-rec-knob-status className="text-zinc-600">{error || statusWords(status)}</span>;
+  const linked = !error && status?.gateway && typeof status.gateway.linked === "boolean" && status.device ? status.gateway.linked : null;
+  const line = (
+    <span data-rec-knob-status data-rec-knob-linked={linked === null ? undefined : String(linked)} className="inline-flex items-center gap-1.5 text-zinc-600">
+      {linked !== null && <span aria-hidden data-rec-knob-dot className={`inline-block size-2 rounded-full ${linked ? "bg-emerald-600" : "bg-zinc-400"}`} />}
+      {error || statusWords(status)}
+    </span>
+  );
   if (held) {
     return (
       <div data-rec-knob="here" className={`flex flex-wrap items-center gap-x-2 gap-y-1 ${size}`}>
