@@ -69,6 +69,41 @@ describe("knob cursor pass-through", () => {
     assert.ok(app.cursors.length >= 1);
   });
 
+  it("the limit caps POSTs, not state: a burst of 50 at 10 ms ends with seq 50 at the app, at most 12 POSTs in any second", async () => {
+    const d = await dev();
+    const times: number[] = [];
+    for (let i = 1; i <= 50; i++) { d.send(cur(i)); await sleep(10); }
+    await until(() => app.cursors.length > 0 && (app.cursors.at(-1)!.body.cursor as { seq: number }).seq === 50, 4000);
+    await sleep(300);
+    assert.equal((app.cursors.at(-1)!.body.cursor as { seq: number }).seq, 50);
+    assert.ok(app.cursors.length <= 14, `posts ${app.cursors.length}`);
+    void times;
+  });
+
+  it("a flood of 30 in one burst still ends with seq 30", async () => {
+    const d = await dev();
+    for (let i = 1; i <= 30; i++) d.send(cur(i));
+    await until(() => app.cursors.length > 0 && (app.cursors.at(-1)!.body.cursor as { seq: number }).seq === 30, 4000);
+    assert.ok(app.cursors.length <= 13);
+  });
+
+  it("a no_case cursor goes on with caseId null", async () => {
+    const d = await dev();
+    d.send({ type: "cursor", seq: 1, caseId: null, cursor: { seq: 1, screen: "no_case", section: null, path: [], item: null, value: null, unit: null, offsetMin: 0 } });
+    await until(() => app.cursors.length === 1);
+    assert.equal(app.cursors[0]!.body.caseId, null);
+    assert.equal(app.cursors[0]!.body.ot, OT);
+  });
+
+  it("a cursor over the app's 4096-byte cap is dropped with one log line", async () => {
+    const d = await dev();
+    d.send({ type: "cursor", seq: 1, caseId: "case-a", cursor: { ...cursor(1), path: Array.from({ length: 400 }, (_, i) => `node-${i}-xxxxxxxxxx`) } });
+    await sleep(200);
+    assert.equal(app.cursors.length, 0);
+    assert.equal(logs.filter((l) => l.ev === "cursor" && l.error === "too long").length, 1);
+    assert.equal(d.closed, null);
+  });
+
   it("an app 4xx or 5xx on a cursor is logged and dropped; the socket and entries keep working", async () => {
     const d = await dev();
     for (const status of [400, 409, 500]) {

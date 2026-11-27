@@ -89,37 +89,42 @@ export function createGateway(config: Config, options: Options = {}): Gateway {
   /** Per device: the last message of any kind (ISO) and the firmware named in the last hello. Memory only. */
   const seenAt = new Map<string, { at: string; fw: string | null }>();
   const touch = (device: string, fw?: string | null) => { const held = seenAt.get(device); seenAt.set(device, { at: now().toISOString(), fw: fw === undefined ? held?.fw ?? null : fw }); };
-  /** Cursor pass-through: at most 12 per second per device (own limit), latest wins while a POST is in flight. Never queued past one, never retried. */
+  /** Cursor pass-through. The limit caps POSTs (at most 12 per second per device, own limit, apart from entries), never the information: every valid cursor replaces the pending slot (latest wins) and the newest is sent as soon as nothing is in flight and the rate allows. */
   const CURSOR_PER_SECOND = 12;
-  const cursorStamps = new Map<string, number[]>();
-  const cursorFlight = new Map<string, { pending: Record<string, unknown> | null }>();
-  const cursorAllowed = (device: string): boolean => {
-    const t = Date.now();
-    const recent = (cursorStamps.get(device) ?? []).filter((at) => t - at < 1000);
-    if (recent.length >= CURSOR_PER_SECOND) { cursorStamps.set(device, recent); return false; }
-    recent.push(t);
-    cursorStamps.set(device, recent);
-    return true;
-  };
+  const CURSOR_MAX_BYTES = 4096;
+  type CursorLane = { inflight: boolean; pending: string | null; sent: number[]; timer: ReturnType<typeof setTimeout> | null };
+  const cursorLanes = new Map<string, CursorLane>();
+  function pumpCursor(device: string, lane: CursorLane): void {
+    if (lane.inflight || lane.pending === null || lane.timer) return;
+    const t = nowMs();
+    lane.sent = lane.sent.filter((at) => t - at < 1000);
+    if (lane.sent.length >= CURSOR_PER_SECOND) {
+      const wait = Math.max(5, lane.sent[0]! + 1000 - t);
+      lane.timer = setTimeout(() => { lane.timer = null; pumpCursor(device, lane); }, wait);
+      lane.timer.unref?.();
+      return;
+    }
+    const json = lane.pending;
+    lane.pending = null;
+    lane.inflight = true;
+    lane.sent.push(t);
+    void app.cursor(json).catch(() => ({ ok: false, status: 0 })).then((result) => {
+      if (!result.ok) log({ ev: "cursor", device, ok: false, status: result.status });
+      lane.inflight = false;
+      pumpCursor(device, lane);
+    });
+  }
   function forwardCursor(device: string, msg: Record<string, unknown>): void {
     const ot = config.devices[device]?.ot ?? null;
-    if (ot === null || typeof msg.caseId !== "string" || !CASE_ID.test(msg.caseId) || !isObject(msg.cursor)) return;
-    const body = { ot, device, caseId: msg.caseId, cursor: msg.cursor, at: now().toISOString() };
-    const flight = cursorFlight.get(device);
-    if (flight) { flight.pending = body; return; }
-    const state: { pending: Record<string, unknown> | null } = { pending: null };
-    cursorFlight.set(device, state);
-    void (async () => {
-      let next: Record<string, unknown> | null = body;
-      while (next) {
-        const sent = next as Parameters<AppClient["cursor"]>[0];
-        const result = await app.cursor(sent).catch(() => ({ ok: false, status: 0 }));
-        if (!result.ok) log({ ev: "cursor", device, ok: false, status: result.status });
-        next = state.pending;
-        state.pending = null;
-      }
-      cursorFlight.delete(device);
-    })();
+    if (ot === null || !isObject(msg.cursor)) return;
+    // A case id is the active case's id, or null on the no-case screen (the app takes null only there).
+    if (msg.caseId !== null && (typeof msg.caseId !== "string" || !CASE_ID.test(msg.caseId))) return;
+    const json = JSON.stringify({ ot, device, caseId: msg.caseId, cursor: msg.cursor, at: now().toISOString() });
+    if (Buffer.byteLength(json, "utf8") > CURSOR_MAX_BYTES) { log({ ev: "cursor", device, ok: false, error: "too long" }); return; }
+    let lane = cursorLanes.get(device);
+    if (!lane) { lane = { inflight: false, pending: null, sent: [], timer: null }; cursorLanes.set(device, lane); }
+    lane.pending = json;
+    pumpCursor(device, lane);
   }
   /** The active case of the OT the device is bound to (null: none, or a device with no OT). Read from the app each time: nothing is cached for a write. */
   const activeOf = async (device: string): Promise<string | null> => { const ot = config.devices[device]?.ot ?? null; return ot === null ? null : app.active(ot); };
@@ -396,9 +401,9 @@ export function createGateway(config: Config, options: Options = {}): Gateway {
           return;
         }
         touch(session.device);
-        // A cursor has its own limit and no reply: extras are dropped silently and never use up the entry limit.
+        // A cursor has its own limit (on POSTs, not on state) and no reply, and never uses up the entry limit.
         if (msg.type === "cursor") {
-          if (typeof msg.seq === "number" && Number.isSafeInteger(msg.seq) && cursorAllowed(session.device)) forwardCursor(session.device, msg);
+          if (typeof msg.seq === "number" && Number.isSafeInteger(msg.seq)) forwardCursor(session.device, msg);
           return;
         }
         if (!allowed(session.device)) {
@@ -436,6 +441,7 @@ export function createGateway(config: Config, options: Options = {}): Gateway {
     },
     async stop() {
       if (follower) { clearInterval(follower); follower = null; }
+      for (const lane of cursorLanes.values()) { if (lane.timer) clearTimeout(lane.timer); lane.timer = null; lane.pending = null; }
       sessions.clear();
       for (const client of wss?.clients ?? []) client.terminate();
       await new Promise<void>((resolve) => (wss ? wss.close(() => resolve()) : resolve()));
