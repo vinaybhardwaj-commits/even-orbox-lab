@@ -816,12 +816,14 @@ void setup() {
 static cursor::Tracker curTr;
 static void cursorTick(uint32_t now) {
   std::string cid = ns.menu ? std::string(ns.menu->caseId.c_str()) : std::string();
-  if (!net::cursorReady() || !cursor::eligibleCase(cid)) { curTr.drop(); return; }
+  cursor::Cur cc = cursor::fromNav(ns);
+  if (!net::cursorReady() || (cc.screen != "no_case" && !cursor::eligibleCase(cid))) { curTr.drop(); return; }   // no_case goes out with caseId null
   curTr.up();
-  curTr.observe(cursor::fromNav(ns));
+  curTr.observe(cc);
   if (!curTr.due(now)) return;
-  std::string js = cursor::buildJson(curTr.nextSeq(), cid, curTr.cur);
-  if (net::cursorPost(js.c_str())) curTr.commit(now);
+  uint64_t sq = curTr.nextSeq((uint64_t)nowMs());   // unix ms (the welcome set the clock): keeps rising across reboots
+  std::string js = cursor::buildJson(sq, cid, curTr.cur);
+  if (net::cursorPost(js.c_str())) curTr.commit(now, sq);
 }
 
 void loop() {

@@ -6,7 +6,13 @@
 namespace cursor {
 
 static inline std::string S(const String &s) { return std::string(s.c_str()); }
-static inline std::string idOf(const Node &n) { return S(n.id.length() ? n.id : nav::keyOf(n)); }
+static inline std::string idOf(const Node &n) { return S(n.id); }   // menu ids only: the Case and Last rows have none, so their item is null
+/** The section the Home cursor last entered (any screen except no_case carries a section). */
+static inline void curSection(Cur &c, const nav::State &s) {
+  if (s.menu->home.empty()) return;
+  int k = s.sec >= 0 && s.sec < (int)s.menu->home.size() ? s.sec : 0;
+  c.hasSection = true; c.section = idOf(s.menu->home[k]);
+}
 
 static inline void fill(Cur &c, const nav::State &s, const nav::Mode &m, const String &itemId) {   // path, section, item, value, unit of a list or confirm position
   for (const String &p : m.path) c.path.push_back(S(p));
@@ -15,7 +21,7 @@ static inline void fill(Cur &c, const nav::State &s, const nav::Mode &m, const S
   if (m.kind == nav::Mode::CONFIRM && !m.gone) {
     const Node *n = nav::heldNode(s, m);
     if (n && n->kind == Node::ADJUST && m.option >= 0 && m.option < (int)n->options.size()) {
-      c.hasValue = true; c.value = n->options[m.option];
+      c.hasValue = true; c.value = (n->exact.size() == n->options.size()) ? n->exact[m.option] : n->options[m.option];   // exactly the number in the menu
       if (n->unit_label.length()) { c.hasUnit = true; c.unit = S(n->unit_label); }
     }
   }
@@ -48,13 +54,13 @@ static inline Cur fromNav(const nav::State &s) {
       c.offsetMin = (m.i >= 0 && m.i < (int)s.menu->offsets.size()) ? s.menu->offsets[m.i] : 0;
       break;
     }
-    case nav::Mode::RESULT: c.screen = "saved"; break;
+    case nav::Mode::RESULT: c.screen = "saved"; curSection(c, s); break;
     case nav::Mode::LAST: case nav::Mode::CANCEL: {   // the Case section's "Last entries" list
       c.screen = "list"; String sec = nav::caseSection(*s.menu);
       if (sec.length()) { c.hasSection = true; c.section = S(sec); c.path.push_back(S(sec)); }
       break;
     }
-    case nav::Mode::NOTICE: c.screen = m.text == "No active case" ? "no_case" : "home"; break;
+    case nav::Mode::NOTICE: c.screen = m.text == "No active case" ? "no_case" : "home"; if (c.screen == "home") curSection(c, s); break;
   }
   return c;
 }

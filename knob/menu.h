@@ -9,6 +9,7 @@ struct Node {
   String id, label, line, body, field, unit_label, line_template, icon;  // icon: Tabler icon name (SECTION only)
   bool direct = false;             // SECTION: one adjust node; a press on Home opens its Confirm at once (the loss totals)
   std::vector<double> options;
+  std::vector<double> exact;       // the same options read from their JSON text (ArduinoJson keeps 0.2 as a float: as<double>() gives 0.2000000029); only the cursor message uses these
   int index = 0;
   std::vector<Node> children;
 };
@@ -43,7 +44,7 @@ static bool parseNode(JsonVariantConst jv, Node &n, int depth = 0) {
   n.icon = (const char *)(o["icon"] | "");
   n.direct = o["direct"] | false;
   n.index = o["index"] | 0;
-  for (JsonVariantConst v : o["options"].as<JsonArrayConst>()) n.options.push_back(v.as<double>());
+  for (JsonVariantConst v : o["options"].as<JsonArrayConst>()) { n.options.push_back(v.as<double>()); String t; serializeJson(v, t); n.exact.push_back(atof(t.c_str())); }
   for (JsonVariantConst c : o["children"].as<JsonArrayConst>()) {
     Node ch;
     if (parseNode(c, ch, depth + 1)) n.children.push_back(ch);

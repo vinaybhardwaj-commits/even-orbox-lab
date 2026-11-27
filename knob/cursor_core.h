@@ -5,6 +5,7 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <math.h>
+#include <stdlib.h>
 #include <string>
 #include <vector>
 
@@ -35,15 +36,16 @@ static inline void jstr(std::string &o, const std::string &s) {
 }
 static inline void jnum(std::string &o, double v) {
   char b[40];
-  if (v == floor(v) && fabs(v) < 1e15) snprintf(b, sizeof b, "%lld", (long long)v); else snprintf(b, sizeof b, "%.7g", v);   // same format as nav fmtNum
+  if (v == floor(v) && fabs(v) < 1e15) { snprintf(b, sizeof b, "%lld", (long long)v); o += b; return; }
+  for (int p = 15; p <= 17; p++) { snprintf(b, sizeof b, "%.*g", p, v); if (strtod(b, nullptr) == v) break; }   // shortest text that reads back as exactly the menu's double (the app compares with ==)
   o += b;
 }
 
 /** {"type":"cursor","seq":N,"caseId":"...","cursor":{"seq":N,"screen":...,"section":...,"path":[...],"item":...,"value":...,"unit":...,"offsetMin":N}} */
-static inline std::string buildJson(uint32_t seq, const std::string &caseId, const Cur &c) {
-  std::string o = "{\"type\":\"cursor\",\"seq\":" + std::to_string(seq) + ",\"caseId\":";
-  jstr(o, caseId);
-  o += ",\"cursor\":{\"seq\":" + std::to_string(seq) + ",\"screen\":"; jstr(o, c.screen);
+static inline std::string buildJson(uint64_t seq, const std::string &caseId, const Cur &c) {
+  std::string o = "{\"type\":\"cursor\",\"seq\":" + std::to_string((unsigned long long)seq) + ",\"caseId\":";
+  if (c.screen == "no_case") o += "null"; else jstr(o, caseId);   // no active case: caseId null (the app takes null only with no_case; a stale id would get 409)
+  o += ",\"cursor\":{\"seq\":" + std::to_string((unsigned long long)seq) + ",\"screen\":"; jstr(o, c.screen);
   o += ",\"section\":"; if (c.hasSection) jstr(o, c.section); else o += "null";
   o += ",\"path\":[";
   for (size_t i = 0; i < c.path.size(); i++) { if (i) o += ','; jstr(o, c.path[i]); }
@@ -62,7 +64,7 @@ static inline bool eligibleCase(const std::string &caseId) { return !caseId.empt
 struct Tracker {
   static const uint32_t COALESCE_MS = 100, KEEPALIVE_MS = 5000;
   Cur cur; bool have = false, dirty = false, everSent = false, resync = false;
-  uint32_t lastSent = 0, seq = 0;
+  uint32_t lastSent = 0; uint64_t seq = 0;   // seq: unix ms at the send (or last+1), so it keeps rising across reboots
   void observe(const Cur &c) { if (!have || !(c == cur)) { cur = c; have = true; dirty = true; } }
   void drop() { dirty = false; resync = true; }                                   // socket down: forget the pending send, resend the current state when it is back
   void up() { if (resync) { resync = false; if (have) dirty = true; } }
@@ -72,8 +74,8 @@ struct Tracker {
     if (everSent && cur.screen != "home" && (uint32_t)(now - lastSent) >= KEEPALIVE_MS) return true;
     return false;
   }
-  uint32_t nextSeq() const { return seq + 1; }
-  void commit(uint32_t now) { seq++; lastSent = now; everSent = true; dirty = false; }
+  uint64_t nextSeq(uint64_t floor = 0) const { return seq + 1 > floor ? seq + 1 : floor; }
+  void commit(uint32_t now, uint64_t used) { seq = used; lastSent = now; everSent = true; dirty = false; }
 };
 
 }  // namespace cursor
