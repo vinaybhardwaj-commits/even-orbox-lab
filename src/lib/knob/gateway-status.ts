@@ -5,7 +5,7 @@ import https from "node:https";
 // Env: ORBOX_KNOB_GW_STATUS (an https: URL) and ORBOX_KNOB_GW_CA (path of the CA cert that signed the gateway). Anything wrong reads as null.
 
 export type GatewayDevice = { linked: boolean; lastSeenAt: string | null };
-export type StatusFetcher = (url: string, ca: string | undefined) => Promise<string>;
+export type StatusFetcher = (url: string, ca: string) => Promise<string>;
 
 const TIMEOUT_MS = 1500;
 const MAX_BODY = 16 * 1024;
@@ -29,10 +29,10 @@ export const httpsFetch: StatusFetcher = (url, ca) => new Promise<string>((resol
 });
 
 const caCache = new Map<string, string | null>();
-function readCa(path: string): string | undefined | null {
-  if (!path) return undefined;
+function readCa(path: string): string | null {
+  if (!path) return null;
   if (!caCache.has(path)) { try { caCache.set(path, readFileSync(path, "utf8")); } catch { caCache.set(path, null); } }
-  return caCache.get(path);
+  return caCache.get(path) ?? null;
 }
 
 type Devices = Record<string, unknown>;
@@ -51,8 +51,9 @@ function parse(body: string): Devices | null {
 }
 
 async function load(url: string, caPath: string, fetcher: StatusFetcher): Promise<Devices | null> {
+  // No CA path, or a CA file that cannot be read: never fall back to the system roots (or NODE_EXTRA_CA_CERTS).
   const ca = readCa(caPath);
-  if (ca === null) return null; // a CA file that cannot be read: do not fall back to the system roots
+  if (!ca) return null;
   try { return parse(await fetcher(url, ca)); } catch { return null; }
 }
 

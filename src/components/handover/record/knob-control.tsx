@@ -102,7 +102,7 @@ export function KnobControl({ caseId, signedAt, touch, onHeld }: { caseId: strin
   if (!offered.length) return null;
   const linked = !error && status?.gateway && typeof status.gateway.linked === "boolean" && status.device ? status.gateway.linked : null;
   const line = (
-    <span data-rec-knob-status data-rec-knob-linked={linked === null ? undefined : String(linked)} className="inline-flex items-center gap-1.5 text-zinc-600">
+    <span data-rec-knob-status data-rec-knob-linked={linked === null ? undefined : String(linked)} className={linked === null ? "text-zinc-600" : "inline-flex items-center gap-1.5 text-zinc-600"}>
       {linked !== null && <span aria-hidden data-rec-knob-dot className={`inline-block size-2 rounded-full ${linked ? "bg-emerald-600" : "bg-zinc-400"}`} />}
       {error || statusWords(status)}
     </span>

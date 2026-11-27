@@ -52,9 +52,30 @@ test("http URL, unset, junk URL: null and the fetch is never called", async () =
   assert.equal(calls, 0);
 });
 
-test("timeout: null within about 1.5 s", async () => {
+test("timeout: null within about 1.5 s", { timeout: 5000 }, async () => {
   env(url, join(dir, "a.crt"));
   reply = () => {}; // never answers
+  const t = Date.now();
+  assert.equal(await G.gatewayDevice("knob1"), null);
+  assert.ok(Date.now() - t < 2500, `took ${Date.now() - t} ms`);
+});
+
+test("no CA path or an unreadable CA: the fetch is never called (no fall back to the system roots)", async () => {
+  let calls = 0; const f = async () => { calls++; return JSON.stringify({ devices: { knob1: { linked: true, lastSeenAt: null } } }); };
+  env("https://gw.test/status", ""); assert.equal(await G.gatewayDevice("knob1", f), null);
+  env("https://gw.test/status", "   "); assert.equal(await G.gatewayDevice("knob1", f), null);
+  env("https://gw.test/status", join(dir, "nope.crt")); assert.equal(await G.gatewayDevice("knob1", f), null);
+  assert.equal(calls, 0);
+});
+
+test("slow-drip body: cut by the overall 1.5 s timer, not the idle timeout", { timeout: 8000 }, async () => {
+  env(url, join(dir, "a.crt"));
+  reply = (res) => {
+    res.writeHead(200, { "content-type": "application/json" });
+    res.write('{"devices":{"knob1":{"linked":true,"lastSeenAt":null}}');
+    let n = 0;
+    const iv = setInterval(() => { if (res.destroyed || n++ > 50) { clearInterval(iv); if (!res.destroyed) res.end("}"); return; } res.write(" "); }, 100);
+  };
   const t = Date.now();
   assert.equal(await G.gatewayDevice("knob1"), null);
   assert.ok(Date.now() - t < 2500, `took ${Date.now() - t} ms`);
@@ -83,7 +104,7 @@ test("a bad lastSeenAt reads as null", async () => {
 });
 
 test("cache: one fetch within 2 s, a new one after", async () => {
-  env("https://gw.test/status", "");
+  env("https://gw.test/status", join(dir, "a.crt"));
   let calls = 0, t = 1_000_000;
   const f = async () => { calls++; return JSON.stringify({ devices: { knob1: { linked: calls > 1, lastSeenAt: null } } }); };
   const now = () => t;
