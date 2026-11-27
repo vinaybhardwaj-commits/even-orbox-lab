@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { createServer as createHttp, type Server as HttpServer } from "node:http";
+import { createServer as createHttp, type IncomingMessage, type Server as HttpServer, type ServerResponse } from "node:http";
 import { createServer as createHttps } from "node:https";
 import type { AddressInfo } from "node:net";
 import { WebSocketServer, type RawData, type WebSocket } from "ws";
@@ -86,6 +86,41 @@ export function createGateway(config: Config, options: Options = {}): Gateway {
   /** The last seq stored per device (memory only: it serves the 10 s void of the previous case). */
   const lastSeq = new Map<string, number>();
   const nowMs = () => now().getTime();
+  /** Per device: the last message of any kind (ISO) and the firmware named in the last hello. Memory only. */
+  const seenAt = new Map<string, { at: string; fw: string | null }>();
+  const touch = (device: string, fw?: string | null) => { const held = seenAt.get(device); seenAt.set(device, { at: now().toISOString(), fw: fw === undefined ? held?.fw ?? null : fw }); };
+  /** Cursor pass-through: at most 12 per second per device (own limit), latest wins while a POST is in flight. Never queued past one, never retried. */
+  const CURSOR_PER_SECOND = 12;
+  const cursorStamps = new Map<string, number[]>();
+  const cursorFlight = new Map<string, { pending: Record<string, unknown> | null }>();
+  const cursorAllowed = (device: string): boolean => {
+    const t = Date.now();
+    const recent = (cursorStamps.get(device) ?? []).filter((at) => t - at < 1000);
+    if (recent.length >= CURSOR_PER_SECOND) { cursorStamps.set(device, recent); return false; }
+    recent.push(t);
+    cursorStamps.set(device, recent);
+    return true;
+  };
+  function forwardCursor(device: string, msg: Record<string, unknown>): void {
+    const ot = config.devices[device]?.ot ?? null;
+    if (ot === null || typeof msg.caseId !== "string" || !CASE_ID.test(msg.caseId) || !isObject(msg.cursor)) return;
+    const body = { ot, device, caseId: msg.caseId, cursor: msg.cursor, at: now().toISOString() };
+    const flight = cursorFlight.get(device);
+    if (flight) { flight.pending = body; return; }
+    const state: { pending: Record<string, unknown> | null } = { pending: null };
+    cursorFlight.set(device, state);
+    void (async () => {
+      let next: Record<string, unknown> | null = body;
+      while (next) {
+        const sent = next as Parameters<AppClient["cursor"]>[0];
+        const result = await app.cursor(sent).catch(() => ({ ok: false, status: 0 }));
+        if (!result.ok) log({ ev: "cursor", device, ok: false, status: result.status });
+        next = state.pending;
+        state.pending = null;
+      }
+      cursorFlight.delete(device);
+    })();
+  }
   /** The active case of the OT the device is bound to (null: none, or a device with no OT). Read from the app each time: nothing is cached for a write. */
   const activeOf = async (device: string): Promise<string | null> => { const ot = config.devices[device]?.ot ?? null; return ot === null ? null : app.active(ot); };
   
@@ -113,6 +148,21 @@ export function createGateway(config: Config, options: Options = {}): Gateway {
     recent.push(t);
     failures.set(key, recent);
     return recent.length > 10;
+  };
+
+  /** GET /status: who is linked now. No tokens, hashes, addresses or case data. */
+  const statusBody = () => {
+    const linked = new Set([...sessions].map((s) => s.device));
+    const devices: Record<string, { linked: boolean; lastSeenAt: string | null; fw: string | null }> = {};
+    for (const name of Object.keys(config.devices)) { const held = seenAt.get(name); devices[name] = { linked: linked.has(name), lastSeenAt: held?.at ?? null, fw: held?.fw ?? null }; }
+    return { devices, now: now().toISOString() };
+  };
+  const onRequest = (req: IncomingMessage, res: ServerResponse) => {
+    if (req.method === "GET" && (req.url ?? "").split("?")[0] === "/status") {
+      res.statusCode = 200; res.setHeader("content-type", "application/json"); res.setHeader("cache-control", "no-store"); res.end(JSON.stringify(statusBody()));
+      return;
+    }
+    res.statusCode = 404; res.end();
   };
 
   let server: HttpServer | null = null;
@@ -337,11 +387,18 @@ export function createGateway(config: Config, options: Options = {}): Gateway {
           }
           clearTimeout(helloTimer);
           session.device = name;
+          touch(name, typeof msg.fw === "string" ? msg.fw.slice(0, 32) : null);
           log({ ev: "hello", device: name, ok: true, fw: typeof msg.fw === "string" ? msg.fw.slice(0, 32) : undefined });
           send({ type: "welcome", now: now().toISOString() });
           live = { socket, device: name, last: undefined };
           sessions.add(live);
           void follow(live, true); // the knob learns its OT's active case at once
+          return;
+        }
+        touch(session.device);
+        // A cursor has its own limit and no reply: extras are dropped silently and never use up the entry limit.
+        if (msg.type === "cursor") {
+          if (typeof msg.seq === "number" && Number.isSafeInteger(msg.seq) && cursorAllowed(session.device)) forwardCursor(session.device, msg);
           return;
         }
         if (!allowed(session.device)) {
@@ -365,9 +422,9 @@ export function createGateway(config: Config, options: Options = {}): Gateway {
     async start() {
       if (!config.tls && !(config.plainWs && isLoopback(config.host))) throw new Error("Plain ws is for local tests only: it must bind a loopback address.");
       if (config.tls) {
-        server = createHttps({ cert: readFileSync(config.tls.certFile), key: readFileSync(config.tls.keyFile), minVersion: "TLSv1.2" }, (_req, res) => { res.statusCode = 404; res.end(); });
+        server = createHttps({ cert: readFileSync(config.tls.certFile), key: readFileSync(config.tls.keyFile), minVersion: "TLSv1.2" }, onRequest);
       } else {
-        server = createHttp((_req, res) => { res.statusCode = 404; res.end(); });
+        server = createHttp(onRequest);
       }
       void seenSeqs().catch(() => undefined); // build the index now; a failure is retried by the first entry
       wss = new WebSocketServer({ server, maxPayload: MAX_FRAME });
