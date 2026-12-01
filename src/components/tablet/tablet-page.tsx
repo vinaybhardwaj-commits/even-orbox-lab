@@ -29,7 +29,8 @@ function Big({ kind = "plain", className = "", ...rest }: { kind?: keyof typeof 
   return <button type="button" {...rest} className={`${tone.base} ${tone[kind]} disabled:opacity-40 ${className}`} />;
 }
 
-const clockOf = (iso: string) => { const m = /T(\d\d:\d\d)/.exec(iso); return m ? m[1] : iso; };
+const clockOf = (iso: string) => { const d = new Date(iso); return Number.isNaN(d.getTime()) ? iso : d.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", hourCycle: "h23" }); };
+const SANS = "[font-family:system-ui,Roboto,'Segoe_UI',sans-serif]";
 const newestFirst = (entries: RecEntry[]) => entries.map((entry, i) => ({ entry, i })).sort((a, b) => Date.parse(b.entry.t) - Date.parse(a.entry.t) || b.i - a.i).map((x) => x.entry);
 const plainError = async (res: Response) => { try { const j = (await res.json()) as { error?: string }; if (j.error) return j.error === "case_closed" ? "That case is no longer active for this OT. Nothing was stored." : j.error; } catch { /* no body */ } return "The server refused it. Nothing was stored."; };
 
@@ -47,6 +48,7 @@ export function TabletPage({ ot, device: rawDevice }: { ot: string; device?: str
   const [left, setLeft] = useState(0);
   const [offline, setOffline] = useState(false);
   const caseRef = useRef<string | null>(null);
+  const inflight = useRef(false);
   const sheetRef = useRef<Sheet | null>(null);
   useEffect(() => { sheetRef.current = sheet; }, [sheet]);
 
@@ -66,8 +68,12 @@ export function TabletPage({ ot, device: rawDevice }: { ot: string; device?: str
         fetch(`/api/anaes-record?caseId=${encodeURIComponent(caseId)}`, { cache: "no-store" }),
       ]);
       if (caseRef.current !== caseId) return;
-      if (m.ok) setMenu((await m.json()) as Menu);
-      if (r.ok) setRecord(((await r.json()) as { record: AnaesRecord }).record);
+      const menuJson = m.ok ? ((await m.json()) as Menu) : null;
+      if (caseRef.current !== caseId) return;
+      const recJson = r.ok ? ((await r.json()) as { record: AnaesRecord }) : null;
+      if (caseRef.current !== caseId) return;
+      if (menuJson) setMenu(menuJson);
+      if (recJson) setRecord(recJson.record);
     } catch { /* the next poll tries again */ }
   }, []);
 
@@ -129,7 +135,8 @@ export function TabletPage({ ot, device: rawDevice }: { ot: string; device?: str
   };
 
   const confirm = async (s: Extract<Sheet, { kind: "confirm" }>) => {
-    if (busy) return;
+    if (inflight.current || menu?.signed) return;
+    inflight.current = true;
     setBusy(true); setError("");
     try {
       // The case may have changed since the sheet opened: ask again, right before the write.
@@ -151,12 +158,13 @@ export function TabletPage({ ot, device: rawDevice }: { ot: string; device?: str
       setSheet(null);
       setUndo({ caseId: s.caseId, ids: done.ids, line: lineOfBody(body), until: Date.now() + UNDO_MS });
       void readCase(s.caseId);
-    } finally { setBusy(false); }
+    } finally { inflight.current = false; setBusy(false); }
   };
 
   const doUndo = async () => {
-    if (!undo || busy) return;
+    if (!undo || inflight.current) return;
     const u = undo;
+    inflight.current = true;
     setBusy(true); setError("");
     try {
       const res = await fetch("/api/anaes-record", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(voidRequest(u.caseId, device, u.ids)) });
@@ -164,7 +172,7 @@ export function TabletPage({ ot, device: rawDevice }: { ot: string; device?: str
       setRecord(((await res.json()) as { record: AnaesRecord }).record);
       setUndo(null); setNotice(`Cancelled: ${u.line}.`);
     } catch { setError("No answer from the server. Check Last 5 before you try again."); }
-    finally { setBusy(false); }
+    finally { inflight.current = false; setBusy(false); }
   };
 
   // ---- screens ----
@@ -177,7 +185,7 @@ export function TabletPage({ ot, device: rawDevice }: { ot: string; device?: str
   const caseId = active.caseId;
 
   return (
-    <main data-tablet className="fixed inset-0 flex select-none flex-col font-sans gap-2 bg-black p-2 text-white [overscroll-behavior:none] landscape:flex-row">
+    <main data-tablet className={`fixed inset-0 flex select-none flex-col ${SANS} gap-2 bg-black p-2 text-white [overscroll-behavior:none] landscape:flex-row`}>
       <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-2">
         <header className="flex min-h-16 items-center gap-3 rounded-lg border-2 border-zinc-500 bg-zinc-900 px-3">
           <span className="text-2xl font-black">{ot}</span>
@@ -193,26 +201,26 @@ export function TabletPage({ ot, device: rawDevice }: { ot: string; device?: str
           {!menu && <p className="col-span-full p-3 text-xl">Loading the tray…</p>}
           {section?.children.map((node) => {
             if (node.kind === "case" || node.kind === "last" || node.kind === "section") return null;
-            return <Big key={node.id} data-tab-node={node.id} className="min-h-20" onClick={() => open(caseId, node)}>{node.label}{node.kind === "list" ? " ›" : ""}</Big>;
+            return <Big key={node.id} data-tab-node={node.id} className="min-h-20" disabled={!!menu?.signed} onClick={() => open(caseId, node)}>{node.label}{node.kind === "list" ? " ›" : ""}</Big>;
           })}
         </div>
         {undo && (
           <div data-tab-undo className="flex min-h-20 items-center gap-3 rounded-lg border-2 border-emerald-300 bg-emerald-950 px-3">
             <span className="min-w-0 flex-1 text-xl font-semibold">Stored: {undo.line}</span>
-            <Big kind="warn" disabled={busy} onClick={() => void doUndo()}>Undo ({left})</Big>
+            <Big kind="warn" disabled={busy || !!menu?.signed} onClick={() => void doUndo()}>Undo ({left})</Big>
           </div>
         )}
         {notice && <p data-tab-notice role="status" className="rounded-lg border-2 border-sky-300 bg-sky-950 p-3 text-xl font-semibold">{notice}</p>}
         {error && <p data-tab-error role="alert" className="rounded-lg border-2 border-red-300 bg-red-950 p-3 text-xl font-semibold">{error}</p>}
       </div>
-      <aside data-tab-last className="flex shrink-0 flex-col gap-1 rounded-lg border-2 border-zinc-600 bg-zinc-950 p-2 landscape:w-[34%] portrait:max-h-[24%] portrait:overflow-hidden">
+      <aside data-tab-last className="flex shrink-0 flex-col gap-1 rounded-lg border-2 border-zinc-600 bg-zinc-950 p-2 landscape:w-[34%] portrait:max-h-[27%] portrait:overflow-hidden">
         <h2 className="text-lg font-bold uppercase tracking-wide text-zinc-300">Last 5</h2>
         {last.length === 0 && <p className="text-lg text-zinc-300">No entries yet.</p>}
         <ul className="flex flex-col divide-y divide-zinc-700">
           {last.map((entry) => (
             <li key={entry.id} data-tab-entry={entry.id} className="flex items-center gap-2 py-1 text-lg">
               <span className="w-14 shrink-0 font-mono text-zinc-300">{clockOf(entry.t)}</span>
-              <span className="min-w-0 flex-1 break-words font-semibold">{entryLine(entry, entry.t)}</span>
+              <span className="line-clamp-1 min-w-0 flex-1 break-words font-semibold">{entryLine(entry, entry.t)}</span>
               {entry.from?.startsWith("tab:") && <span data-tab-mine className="shrink-0 rounded border-2 border-zinc-300 px-1 text-sm font-bold uppercase">tablet</span>}
               {entry.from?.startsWith("knob:") && <span className="shrink-0 rounded border-2 border-zinc-500 px-1 text-sm font-bold uppercase">knob</span>}
             </li>
@@ -222,7 +230,7 @@ export function TabletPage({ ot, device: rawDevice }: { ot: string; device?: str
       {sheet?.kind === "list" && (
         <Sheet title={sheet.node.label}>
           <div className="grid min-h-0 flex-1 auto-rows-min grid-cols-1 content-start gap-2 overflow-y-auto landscape:grid-cols-2">
-            {sheet.node.children.map((child) => (child.kind === "entry" || child.kind === "adjust" || child.kind === "list") ? <Big key={child.id} data-tab-node={child.id} className="min-h-20" onClick={() => open(sheet.caseId, child)}>{child.label}{child.kind === "list" ? " ›" : ""}</Big> : null)}
+            {sheet.node.children.map((child) => (child.kind === "entry" || child.kind === "adjust" || child.kind === "list") ? <Big key={child.id} data-tab-node={child.id} className="min-h-20" disabled={!!menu?.signed} onClick={() => open(sheet.caseId, child)}>{child.label}{child.kind === "list" ? " ›" : ""}</Big> : null)}
           </div>
           <Big kind="quiet" onClick={() => setSheet(null)}>Close</Big>
         </Sheet>
@@ -243,7 +251,7 @@ export function TabletPage({ ot, device: rawDevice }: { ot: string; device?: str
             )}
             <div className="mt-auto grid grid-cols-2 gap-2">
               <Big kind="quiet" className="min-h-24" disabled={busy} onClick={() => setSheet(null)}>Cancel</Big>
-              <Big kind="go" data-tab-confirm className="min-h-24 text-2xl" disabled={busy} onClick={() => void confirm(s)}>Confirm</Big>
+              <Big kind="go" data-tab-confirm className="min-h-24 text-2xl" disabled={busy || !!menu?.signed} onClick={() => void confirm(s)}>Confirm</Big>
             </div>
           </Sheet>
         );
@@ -254,7 +262,7 @@ export function TabletPage({ ot, device: rawDevice }: { ot: string; device?: str
 
 function Sheet({ title, children }: { title: string; children: React.ReactNode }) {
   return (
-    <div data-tab-sheet className="fixed inset-0 z-10 flex font-sans flex-col justify-end bg-black/70">
+    <div data-tab-sheet className={`fixed inset-0 z-10 flex ${SANS} flex-col justify-end bg-black/70`}>
       <div role="dialog" aria-label={title} className="flex max-h-[85%] min-h-[40%] flex-col gap-3 rounded-t-2xl border-2 border-zinc-300 bg-zinc-900 p-3">
         <h2 className="text-lg font-bold uppercase tracking-wide text-zinc-300">{title}</h2>
         {children}
@@ -265,7 +273,7 @@ function Sheet({ title, children }: { title: string; children: React.ReactNode }
 
 function Full({ text, small }: { text: string; small?: string }) {
   return (
-    <main data-tablet-full className="fixed inset-0 flex flex-col items-center justify-center gap-4 font-sans bg-black p-6 text-center text-white">
+    <main data-tablet-full className={`fixed inset-0 flex flex-col items-center justify-center gap-4 ${SANS} bg-black p-6 text-center text-white`}>
       <p className="text-5xl font-black">{text}</p>
       {small && <p className="text-2xl text-zinc-300">{small}</p>}
     </main>
