@@ -177,7 +177,7 @@ export function TabletPage({ ot, device: rawDevice }: { ot: string; device?: str
   const caseId = active.caseId;
 
   return (
-    <main data-tablet className="fixed inset-0 flex select-none flex-col gap-2 bg-black p-2 text-white [overscroll-behavior:none] landscape:flex-row">
+    <main data-tablet className="fixed inset-0 flex select-none flex-col font-sans gap-2 bg-black p-2 text-white [overscroll-behavior:none] landscape:flex-row">
       <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-2">
         <header className="flex min-h-16 items-center gap-3 rounded-lg border-2 border-zinc-500 bg-zinc-900 px-3">
           <span className="text-2xl font-black">{ot}</span>
@@ -254,7 +254,7 @@ export function TabletPage({ ot, device: rawDevice }: { ot: string; device?: str
 
 function Sheet({ title, children }: { title: string; children: React.ReactNode }) {
   return (
-    <div data-tab-sheet className="fixed inset-0 z-10 flex flex-col justify-end bg-black/70">
+    <div data-tab-sheet className="fixed inset-0 z-10 flex font-sans flex-col justify-end bg-black/70">
       <div role="dialog" aria-label={title} className="flex max-h-[85%] min-h-[40%] flex-col gap-3 rounded-t-2xl border-2 border-zinc-300 bg-zinc-900 p-3">
         <h2 className="text-lg font-bold uppercase tracking-wide text-zinc-300">{title}</h2>
         {children}
@@ -265,7 +265,7 @@ function Sheet({ title, children }: { title: string; children: React.ReactNode }
 
 function Full({ text, small }: { text: string; small?: string }) {
   return (
-    <main data-tablet-full className="fixed inset-0 flex flex-col items-center justify-center gap-4 bg-black p-6 text-center text-white">
+    <main data-tablet-full className="fixed inset-0 flex flex-col items-center justify-center gap-4 font-sans bg-black p-6 text-center text-white">
       <p className="text-5xl font-black">{text}</p>
       {small && <p className="text-2xl text-zinc-300">{small}</p>}
     </main>
