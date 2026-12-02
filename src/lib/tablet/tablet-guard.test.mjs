@@ -53,7 +53,6 @@ test("rule 2: the add needs `ot`, and the case must be that OT's active case (40
   for (const [name, body] of [
     ["other case", { caseId: Y, ot: "OT3", entry: ev("tab:tab1:10") }],
     ["no ot", { caseId: X, ot: undefined, entry: ev("tab:tab1:11") }],
-    ["ot with no active case", { caseId: X, ot: "OT1", entry: ev("tab:tab1:12") }],
     ["bad ot", { caseId: X, ot: "../x", entry: ev("tab:tab1:13") }],
     ["second entry", { caseId: Y, ot: "OT3", entries: [ev(), ev("tab:tab1:14")] }],
     ["leading space, capitals", { caseId: Y, ot: "OT3", entry: ev(" TAB:tab1:15") }],
@@ -63,8 +62,9 @@ test("rule 2: the add needs `ot`, and the case must be that OT's active case (40
     assert.equal(await errOf(r), "case_closed", name);
   }
   assert.equal((await add({ caseId: X, entry: ev(" tab:tab1:16") })).status, 200, "the active case takes it");
-  // a tablet `by` with no tab: from is still a tablet add
-  assert.equal((await add({ caseId: Y, entry: ev() })).status, 409, "tablet by on a closed case");
+  assert.equal((await add({ caseId: X, ot: "OT1", entry: ev("tab:tab1:12") })).status, 403, "an OT with no tablet: the bound device is checked first");
+  // a tablet `by` with no tab: from is not a tablet add (the dock names tablet-width browsers that way)
+  assert.equal((await add({ caseId: Y, entry: ev() })).status, 200, "tablet by, no tab: from, on a closed case");
   assert.equal((await post(rec, URL_, { action: "add", caseId: Y, by: "Dr A", entry: ev() })).status, 200, "a person's add is not a tablet add");
 });
 
@@ -74,7 +74,6 @@ test("rule 3: the device must be the one bound to the OT (from and by), else 403
   for (const [name, body] of [
     ["unbound from", { entry: ev("tab:tab9:1") }],
     ["unbound by", { by: "Tablet tab9", entry: ev("tab:tab1:2") }],
-    ["unbound by, no from", { by: "Tablet tab9", entry: ev() }],
     ["second entry unbound", { entries: [ev("tab:tab1:3"), ev("tab:tab9:3")] }],
     ["unreadable device", { entry: ev("tab:::4") }],
     ["bad seq", { entry: ev("tab:tab1:x") }],
@@ -109,7 +108,6 @@ test("rule 5: a body mixing knob: and tab: sources is 400", async () => {
   await setActive("OT3", X);
   assert.equal((await add({ caseId: X, entries: [ev("knob:k1:1"), ev("tab:tab1:50")] })).status, 400);
   assert.equal((await add({ caseId: X, by: "Knob k1", entry: ev("tab:tab1:51") })).status, 400);
-  assert.equal((await add({ caseId: X, by: "Tablet tab1", entry: ev("knob:k1:2") })).status, 400);
   assert.equal((await add({ caseId: X, entry: ev("tab:tab1:52") })).status, 200, "nothing of the refused ones was stored");
   const stored = (await (await rec.GET(new Request(`${URL_}?caseId=${X}`))).json()).record.entries.filter((e) => /^(knob|tab):.*:5[01]$|knob:k1:[12]$/.test(e.from ?? ""));
   assert.equal(stored.length, 0);
@@ -157,4 +155,23 @@ test("knob bodies are untouched: a knob void with `ot` still takes the knob path
   assert.equal((await post(rec, URL_, { action: "void", caseId: X, by: "Knob k1", ot: "OT3", ids: [kid] })).status, 200, "knob own newest within 10 s");
   assert.equal((await post(rec, URL_, { action: "add", caseId: Y, ot: "OT3", by: "Knob k1", entry: ev("knob:k1:2") })).status, 200);
   assert.equal((await post(rec, URL_, { action: "void", caseId: X, by: "Dr A", ids: ["nope"] })).status, 404, "a person's void is not guarded");
+});
+
+test("dock body shapes: a 'Tablet <3 chars>' by with no tab: from and no ot is not the tablet page (parity with c54ff54)", async () => {
+  await setActive("OT3", X);
+  const dockAdd = (by, caseId) => post(rec, URL_, { caseId, action: "add", by, entry: ev() });
+  assert.equal((await dockAdd("Tablet x7k", X)).status, 200, "dock add on the active case");
+  assert.equal((await dockAdd("Tablet x7k", Y)).status, 200, "dock add on a case that is not active");
+  assert.equal((await post(rec, URL_, { caseId: X, action: "add", by: "Tablet tab9", ot: "OT3", entry: ev() })).status, 200, "a tablet-form by alone, even with an ot, is no tablet add");
+  const r = await dockAdd("Tablet oam", Y);
+  const id = (await r.json()).ids[0];
+  await setActive("OT3", X);
+  assert.equal((await post(rec, URL_, { caseId: Y, action: "void", by: "Tablet oam", id })).status, 200, "dock cancel (no ot) on a case that is not active");
+  assert.equal((await post(rec, URL_, { caseId: X, action: "void", by: "Tablet oam", id: "nope" })).status, 404, "dock cancel of an unknown id is as before");
+});
+
+test("the tablet add checks the bound device before the active case (403, not 409)", async () => {
+  await setActive("OT3", Y);
+  assert.equal((await add({ caseId: X, by: "Tablet tab9", entry: ev("tab:tab9:900") })).status, 403);
+  assert.equal((await add({ caseId: X, entry: ev("tab:tab1:901") })).status, 409);
 });

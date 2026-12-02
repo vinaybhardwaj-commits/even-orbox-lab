@@ -77,6 +77,17 @@ test("device name and entry number", () => {
   assert.equal(E.fromOf("tab1", 3), "tab:tab1:3");
 });
 
+test("seq: cleared storage still starts above the highest tab:<device>:<n> of the loaded record, and the result is kept", () => {
+  const mem = new Map();
+  const s = { getItem: (k) => mem.get(k) ?? null, setItem: (k, v) => mem.set(k, v) };
+  const entries = [{ from: "tab:tab1:4" }, { from: "TAB:TAB1:7" }, { from: "tab:tab2:50" }, { from: "knob:k1:99" }, {}];
+  assert.equal(E.highestSeq("tab1", entries), 7);
+  assert.equal(E.highestSeq("tab1", []), 0);
+  assert.equal(E.nextSeq("tab1", s, 1, E.highestSeq("tab1", entries)), 8);
+  assert.equal(mem.get("orbox-tab-seq:tab1"), "8");
+  assert.equal(E.nextSeq("tab1", s, 1, 3), 9, "a counter above the record wins");
+});
+
 test("requests: the add and the void carry the ot and the tablet `by`, never a knob mark", () => {
   const add = E.addRequest("c1", "tab1", 1, node("event:induction").body, T, "OT3");
   assert.equal(add.ot, "OT3");

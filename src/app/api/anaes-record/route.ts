@@ -120,8 +120,8 @@ function tabFroms(body: Record<string, unknown>): string[] {
   }
   return out;
 }
-/** An add is a tablet add when any entry's `from` starts with tab: or its `by` is in the tablet form. */
-const isTabAdd = (body: Record<string, unknown>): boolean => tabByDevice(body.by) !== null || tabFroms(body).length > 0;
+/** An add is a tablet add only when an entry's `from` starts with tab:. A tablet-form `by` alone is not one: the dock names a 600-999 px browser "Tablet <3 chars>" and sends that as `by`. */
+const isTabAdd = (body: Record<string, unknown>): boolean => tabFroms(body).length > 0;
 /** Every target is an entry of this tablet (`from` tab:<device>:<seq>), made less than 10 s ago, and the device's newest entry in this record. */
 async function ownTabLastWithin10s(body: Record<string, unknown>, device: string): Promise<boolean> {
   const ids = Array.isArray(body.ids) ? body.ids : [body.id];
@@ -174,11 +174,12 @@ export async function POST(request: Request) {
     if (body.action === "add" && isTabAdd(body)) {
       if (isKnobAdd(body)) return reply("A request comes from a knob or from a tablet, not both.", 400);
       if (!hostAllowed(request.headers.get("host"))) return reply("That request is not allowed from there.", 403);
-      if (!otShaped(body.ot) || (await activeOf(body.ot)) !== body.caseId) return reply("case_closed", 409);
-      const bound = (await tabletDevices())[body.ot.toUpperCase()]?.toLowerCase();
+      // The bound device is checked before the active case, as for the knob.
+      const bound = otShaped(body.ot) ? (await tabletDevices())[body.ot.toUpperCase()]?.toLowerCase() : undefined;
       const byDevice = tabByDevice(body.by);
       const froms = tabFroms(body);
-      if (!bound || (byDevice !== null && byDevice !== bound) || froms.some((from) => TAB_FROM.exec(from)?.[1]?.toLowerCase() !== bound)) return reply(NOT_BOUND_TAB, 403);
+      if (otShaped(body.ot) && (!bound || (byDevice !== null && byDevice !== bound) || froms.some((from) => TAB_FROM.exec(from)?.[1]?.toLowerCase() !== bound))) return reply(NOT_BOUND_TAB, 403);
+      if (!otShaped(body.ot) || (await activeOf(body.ot)) !== body.caseId) return reply("case_closed", 409);
       const seen = new Set((await readRecord(body.caseId)).entries.flatMap((entry) => (entry.from?.trim().toLowerCase().startsWith("tab:") ? [entry.from.trim().toLowerCase()] : [])));
       for (const from of froms) {
         const key = from.slice(0, 60).toLowerCase();
@@ -186,8 +187,8 @@ export async function POST(request: Request) {
         seen.add(key);
       }
     }
-    // A tablet void ("Tablet <device>" as `by`; an `ot` with it does not make it a knob void): the OT's active case, or the device's own newest entry within 10 s.
-    const tabVoid = body.action === "void" ? tabByDevice(body.by) : null;
+    // A tablet void ("Tablet <device>" as `by` together with an `ot`; the dock never sends an `ot`, so its voids take the paths below as before): the OT's active case, or the device's own newest entry within 10 s.
+    const tabVoid = body.action === "void" && body.ot !== undefined && body.ot !== null ? tabByDevice(body.by) : null;
     if (tabVoid !== null) {
       if (!hostAllowed(request.headers.get("host"))) return reply("That request is not allowed from there.", 403);
       const devices = await tabletDevices();
@@ -206,7 +207,7 @@ export async function POST(request: Request) {
         if (!(await ownLastWithin10s(body))) return reply("case_closed", 409);
       }
     }
-    // A tablet void of a knob entry (voidKind "entry": no knob `from`, no knob `by`) is allowed on any case, as for any other entry.
+    // Any other void (voidKind "entry": no knob `from`, no knob `by`, and not a tablet void with an `ot`) is allowed on any case, as for any other entry.
     const done = await writeRecord(body.caseId, body as unknown as Action);
     return NextResponse.json(done, { headers: { "cache-control": "no-store" } });
   } catch (error) { return fail(error); }

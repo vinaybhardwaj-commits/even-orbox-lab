@@ -11,13 +11,22 @@ export const deviceOf = (raw: unknown): string => (typeof raw === "string" && /^
 export const fromOf = (device: string, seq: number) => `tab:${device}:${seq}`.slice(0, 60);
 
 type Store = Pick<Storage, "getItem" | "setItem">;
-/** The next entry number of this device: a counter kept in localStorage per device. With no usable storage, the clock. */
-export function nextSeq(device: string, storage: Store | null, now = Date.now()): number {
+/** The highest n among the `tab:<device>:<n>` entries of a record (cancelled or not), 0 when there is none. */
+export function highestSeq(device: string, entries: readonly { from?: string }[]): number {
+  let top = 0;
+  for (const e of entries) {
+    const m = /^tab:([a-z0-9-]{1,16}):(\d{1,16})$/i.exec(e.from?.trim() ?? "");
+    if (m && m[1]!.toLowerCase() === device.toLowerCase() && Number.isSafeInteger(Number(m[2]))) top = Math.max(top, Number(m[2]));
+  }
+  return top;
+}
+/** The next entry number of this device: one past the larger of the counter kept in localStorage per device and `floor` (the highest number already in the loaded record); the result is kept. With no usable storage, the clock. */
+export function nextSeq(device: string, storage: Store | null, now = Date.now(), floor = 0): number {
   try {
     if (!storage) return now;
     const key = `orbox-tab-seq:${device}`;
     const held = Number(storage.getItem(key));
-    const seq = (Number.isSafeInteger(held) && held >= 0 ? held : 0) + 1;
+    const seq = Math.max(Number.isSafeInteger(held) && held >= 0 ? held : 0, floor) + 1;
     storage.setItem(key, String(seq));
     return seq;
   } catch { return now; }

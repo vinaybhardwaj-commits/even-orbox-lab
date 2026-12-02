@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { activeEntries, type AnaesRecord, type RecEntry } from "@/lib/anaes-record/model";
 import { entryLine } from "@/lib/anaes-record/bodies";
 import type { AdjustNode, EntryNode, ListNode, Menu, Node, SectionNode } from "@/lib/knob/types";
-import { addRequest, deviceOf, lineOfBody, nextSeq, stepperOf, voidRequest, withValue, type Stepper } from "@/lib/tablet/entries";
+import { addRequest, deviceOf, highestSeq, lineOfBody, nextSeq, stepperOf, voidRequest, withValue, type Stepper } from "@/lib/tablet/entries";
 
 // One screen for the anaesthesia machine. Every button is at least 64 px high; nothing needs hover, a long press or a swipe.
 const POLL_MS = 3000;
@@ -146,7 +146,7 @@ export function TabletPage({ ot, device: rawDevice }: { ot: string; device?: str
       const body = s.step ? withValue(s.node.body, s.step.field, s.step.values[s.index]!) : s.node.body;
       let res: Response;
       try {
-        res = await fetch("/api/anaes-record", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(addRequest(s.caseId, device, nextSeq(device, typeof localStorage === "undefined" ? null : localStorage), body, undefined, ot)) });
+        res = await fetch("/api/anaes-record", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(addRequest(s.caseId, device, nextSeq(device, typeof localStorage === "undefined" ? null : localStorage, undefined, record ? highestSeq(device, record.entries) : 0), body, undefined, ot)) });
       } catch {
         // The write may or may not have landed: never send it again by itself.
         setSheet(null); setError("No answer from the server. Check Last 5 before you try again.");
