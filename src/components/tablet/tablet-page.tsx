@@ -18,7 +18,7 @@ type Sheet =
 type Undo = { caseId: string; ids: string[]; line: string; until: number };
 
 const tone = {
-  base: "min-h-16 min-w-16 rounded-lg border-2 px-3 text-xl font-bold leading-tight active:brightness-125",
+  base: "min-h-16 min-w-16 rounded-lg border-2 px-3 text-xl font-bold leading-tight [overflow-wrap:anywhere] active:brightness-125",
   plain: "border-zinc-400 bg-zinc-800 text-white",
   go: "border-emerald-300 bg-emerald-700 text-white",
   warn: "border-amber-300 bg-amber-700 text-white",
@@ -31,6 +31,11 @@ function Big({ kind = "plain", className = "", ...rest }: { kind?: keyof typeof 
 
 const clockOf = (iso: string) => { const d = new Date(iso); return Number.isNaN(d.getTime()) ? iso : d.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", hourCycle: "h23" }); };
 const SANS = "[font-family:system-ui,Roboto,'Segoe_UI',sans-serif]";
+// Touch hygiene for iPad Safari: no double-tap zoom, no callout, no tap flash, no selection.
+const TOUCH = "select-none [-webkit-touch-callout:none] [-webkit-tap-highlight-color:transparent] [touch-action:manipulation]";
+// Everything is in rem, so one font size scales the whole page with the screen: 16 px on a phone, up to 24 px on a 12.9" iPad.
+const SCALE = { fontSize: "clamp(16px, 2.1vmin, 24px)" } as const;
+const SAFE = { paddingTop: "calc(0.5rem + env(safe-area-inset-top))", paddingRight: "calc(0.5rem + env(safe-area-inset-right))", paddingBottom: "calc(0.5rem + env(safe-area-inset-bottom))", paddingLeft: "calc(0.5rem + env(safe-area-inset-left))" } as const;
 const newestFirst = (entries: RecEntry[]) => entries.map((entry, i) => ({ entry, i })).sort((a, b) => Date.parse(b.entry.t) - Date.parse(a.entry.t) || b.i - a.i).map((x) => x.entry);
 const plainError = async (res: Response) => { try { const j = (await res.json()) as { error?: string }; if (j.error) return j.error === "case_closed" ? "That case is no longer active for this OT. Nothing was stored." : j.error; } catch { /* no body */ } return "The server refused it. Nothing was stored."; };
 
@@ -185,7 +190,7 @@ export function TabletPage({ ot, device: rawDevice }: { ot: string; device?: str
   const caseId = active.caseId;
 
   return (
-    <main data-tablet className={`fixed inset-0 flex select-none flex-col ${SANS} gap-2 bg-black p-2 text-white [overscroll-behavior:none] landscape:flex-row`}>
+    <main data-tablet style={{ ...SCALE, ...SAFE }} className={`fixed inset-0 flex ${TOUCH} flex-col ${SANS} gap-2 bg-black text-white [overscroll-behavior:none] landscape:flex-row`}>
       <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-2">
         <header className="flex min-h-16 items-center gap-3 rounded-lg border-2 border-zinc-500 bg-zinc-900 px-3">
           <span className="text-2xl font-black">{ot}</span>
@@ -194,10 +199,10 @@ export function TabletPage({ ot, device: rawDevice }: { ot: string; device?: str
           <span className="font-mono text-base text-zinc-300">{device}</span>
         </header>
         {menu?.signed && <p className="rounded-lg border-2 border-amber-300 bg-amber-900 p-3 text-xl font-bold">This record is signed. Nothing can be stored until it is reopened.</p>}
-        <nav data-tab-nav className="grid grid-cols-4 gap-2">
+        <nav data-tab-nav className="grid gap-2 [grid-template-columns:repeat(auto-fit,minmax(6.5rem,1fr))]">
           {sections.map((s) => <Big key={s.id} data-tab-section={s.id} kind={s.id === section?.id ? "on" : "quiet"} onClick={() => setTab(s.id)}>{s.label}</Big>)}
         </nav>
-        <div data-tab-grid className="grid min-h-0 flex-1 auto-rows-min grid-cols-2 content-start gap-2 overflow-y-auto landscape:grid-cols-4">
+        <div data-tab-grid className="grid min-h-0 flex-1 auto-rows-min content-start gap-2 overflow-y-auto [grid-template-columns:repeat(auto-fill,minmax(9.5rem,1fr))]">
           {!menu && <p className="col-span-full p-3 text-xl">Loading the tray…</p>}
           {section?.children.map((node) => {
             if (node.kind === "case" || node.kind === "last" || node.kind === "section") return null;
@@ -213,7 +218,7 @@ export function TabletPage({ ot, device: rawDevice }: { ot: string; device?: str
         {notice && <p data-tab-notice role="status" className="rounded-lg border-2 border-sky-300 bg-sky-950 p-3 text-xl font-semibold">{notice}</p>}
         {error && <p data-tab-error role="alert" className="rounded-lg border-2 border-red-300 bg-red-950 p-3 text-xl font-semibold">{error}</p>}
       </div>
-      <aside data-tab-last className="flex shrink-0 flex-col gap-1 rounded-lg border-2 border-zinc-600 bg-zinc-950 p-2 landscape:w-[34%] portrait:max-h-[27%] portrait:overflow-hidden">
+      <aside data-tab-last className="flex shrink-0 flex-col gap-1 rounded-lg border-2 border-zinc-600 bg-zinc-950 p-2 landscape:w-[34%] portrait:max-h-[30%] portrait:overflow-hidden">
         <h2 className="text-lg font-bold uppercase tracking-wide text-zinc-300">Last 5</h2>
         {last.length === 0 && <p className="text-lg text-zinc-300">No entries yet.</p>}
         <ul className="flex flex-col divide-y divide-zinc-700">
@@ -229,7 +234,7 @@ export function TabletPage({ ot, device: rawDevice }: { ot: string; device?: str
       </aside>
       {sheet?.kind === "list" && (
         <Sheet title={sheet.node.label}>
-          <div className="grid min-h-0 flex-1 auto-rows-min grid-cols-1 content-start gap-2 overflow-y-auto landscape:grid-cols-2">
+          <div className="grid min-h-0 flex-1 auto-rows-min content-start gap-2 overflow-y-auto [grid-template-columns:repeat(auto-fill,minmax(14rem,1fr))]">
             {sheet.node.children.map((child) => (child.kind === "entry" || child.kind === "adjust" || child.kind === "list") ? <Big key={child.id} data-tab-node={child.id} className="min-h-20" disabled={!!menu?.signed} onClick={() => open(sheet.caseId, child)}>{child.label}{child.kind === "list" ? " ›" : ""}</Big> : null)}
           </div>
           <Big kind="quiet" onClick={() => setSheet(null)}>Close</Big>
@@ -262,8 +267,8 @@ export function TabletPage({ ot, device: rawDevice }: { ot: string; device?: str
 
 function Sheet({ title, children }: { title: string; children: React.ReactNode }) {
   return (
-    <div data-tab-sheet className={`fixed inset-0 z-10 flex ${SANS} flex-col justify-end bg-black/70`}>
-      <div role="dialog" aria-label={title} className="flex max-h-[85%] min-h-[40%] flex-col gap-3 rounded-t-2xl border-2 border-zinc-300 bg-zinc-900 p-3">
+    <div data-tab-sheet className={`fixed inset-0 z-10 flex ${TOUCH} ${SANS} flex-col items-center justify-end bg-black/70`}>
+      <div role="dialog" aria-label={title} style={{ paddingBottom: "calc(0.75rem + env(safe-area-inset-bottom))" }} className="flex max-h-[85%] min-h-[40%] w-full max-w-[56rem] flex-col gap-3 rounded-t-2xl border-2 border-zinc-300 bg-zinc-900 px-3 pt-3">
         <h2 className="text-lg font-bold uppercase tracking-wide text-zinc-300">{title}</h2>
         {children}
       </div>
@@ -273,7 +278,7 @@ function Sheet({ title, children }: { title: string; children: React.ReactNode }
 
 function Full({ text, small }: { text: string; small?: string }) {
   return (
-    <main data-tablet-full className={`fixed inset-0 flex flex-col items-center justify-center gap-4 ${SANS} bg-black p-6 text-center text-white`}>
+    <main data-tablet-full style={SCALE} className={`fixed inset-0 flex ${TOUCH} flex-col items-center justify-center gap-4 ${SANS} bg-black p-6 text-center text-white`}>
       <p className="text-5xl font-black">{text}</p>
       {small && <p className="text-2xl text-zinc-300">{small}</p>}
     </main>

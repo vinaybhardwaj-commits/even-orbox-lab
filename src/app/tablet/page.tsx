@@ -1,8 +1,16 @@
+import type { Metadata, Viewport } from "next";
 import { TabletPage } from "@/components/tablet/tablet-page";
 import { OT_SHAPE } from "@/lib/tablet/entries";
 
 export const dynamic = "force-dynamic";
-export const metadata = { title: "OR Box tablet" };
+export const metadata: Metadata = {
+  title: "OR Box tablet",
+  manifest: "/tablet.webmanifest",
+  icons: { apple: "/tablet-icon-180.png", icon: "/tablet-icon-180.png" },
+  appleWebApp: { capable: false, title: "OR Box", statusBarStyle: "black-translucent" },
+  other: { "apple-mobile-web-app-capable": "yes", "mobile-web-app-capable": "yes" },
+};
+export const viewport: Viewport = { width: "device-width", initialScale: 1, maximumScale: 1, userScalable: false, viewportFit: "cover", themeColor: "#000000" };
 
 const one = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v);
 
