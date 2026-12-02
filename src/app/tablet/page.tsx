@@ -7,10 +7,11 @@ export const metadata: Metadata = {
   title: "OR Box tablet",
   manifest: "/tablet.webmanifest",
   icons: { apple: "/tablet-icon-180.png", icon: "/tablet-icon-180.png" },
+  // capable:false stops Next emitting only the deprecated tag; the explicit apple-mobile-web-app-capable below is the one iOS reads.
   appleWebApp: { capable: false, title: "OR Box", statusBarStyle: "black-translucent" },
   other: { "apple-mobile-web-app-capable": "yes", "mobile-web-app-capable": "yes" },
 };
-export const viewport: Viewport = { width: "device-width", initialScale: 1, maximumScale: 1, userScalable: false, viewportFit: "cover", themeColor: "#000000" };
+export const viewport: Viewport = { width: "device-width", initialScale: 1, viewportFit: "cover", themeColor: "#000000" };
 
 const one = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v);
 

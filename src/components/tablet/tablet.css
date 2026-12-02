@@ -1,0 +1,10 @@
+/* Tablet route only (imported by tablet-page.tsx). One root size scales every rem on the page with the screen: 16 px on a Mini, about 20 px on a 12.9" Pro. */
+html:has([data-tablet], [data-tablet-full]) { font-size: clamp(16px, 2vmin, 24px); }
+/* globals.css has an unlayered `button{font:inherit}` that beats Tailwind text utilities, so tablet buttons set size and weight here. */
+[data-tablet] button { font-size: 1rem; font-weight: 700; padding-inline: 0.4rem; line-height: 1.15; }
+[data-tablet] button[data-tab-confirm] { font-size: 1.9rem; font-weight: 900; }
+[data-tablet] button[data-tab-minus], [data-tablet] button[data-tab-plus] { font-size: 3.5rem; font-weight: 900; line-height: 1; }
+[data-tablet] button { min-height: 4.5rem; }
+[data-tablet] button[data-tab-node] { min-height: 5.5rem; }
+[data-tablet] button[data-tab-confirm], [data-tablet] button[data-tab-cancel], [data-tablet] button[data-tab-minus], [data-tablet] button[data-tab-plus] { min-height: 6rem; }
+[data-tablet] button[data-tab-minus], [data-tablet] button[data-tab-plus] { min-width: 6rem; }

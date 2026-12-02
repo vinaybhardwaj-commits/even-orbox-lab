@@ -1,12 +1,13 @@
 "use client";
 
+import "./tablet.css";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { activeEntries, type AnaesRecord, type RecEntry } from "@/lib/anaes-record/model";
 import { entryLine } from "@/lib/anaes-record/bodies";
 import type { AdjustNode, EntryNode, ListNode, Menu, Node, SectionNode } from "@/lib/knob/types";
 import { addRequest, deviceOf, highestSeq, lineOfBody, nextSeq, stepperOf, voidRequest, withValue, type Stepper } from "@/lib/tablet/entries";
 
-// One screen for the anaesthesia machine. Every button is at least 64 px high; nothing needs hover, a long press or a swipe.
+// One screen for the anaesthesia machine. Every button is at least 72 px high; nothing needs hover, a long press or a swipe.
 const POLL_MS = 3000;
 const UNDO_MS = 10000;
 const SECTIONS = ["drugs", "events", "fluids", "blood", "urine", "bloodloss", "position", "problem"];
@@ -18,7 +19,7 @@ type Sheet =
 type Undo = { caseId: string; ids: string[]; line: string; until: number };
 
 const tone = {
-  base: "min-h-16 min-w-16 rounded-lg border-2 px-3 text-xl font-bold leading-tight [overflow-wrap:anywhere] active:brightness-125",
+  base: "min-h-[4.5rem] min-w-[4.5rem] rounded-lg border-2 px-3 text-xl font-bold leading-tight [overflow-wrap:anywhere] active:brightness-125",
   plain: "border-zinc-400 bg-zinc-800 text-white",
   go: "border-emerald-300 bg-emerald-700 text-white",
   warn: "border-amber-300 bg-amber-700 text-white",
@@ -33,8 +34,6 @@ const clockOf = (iso: string) => { const d = new Date(iso); return Number.isNaN(
 const SANS = "[font-family:system-ui,Roboto,'Segoe_UI',sans-serif]";
 // Touch hygiene for iPad Safari: no double-tap zoom, no callout, no tap flash, no selection.
 const TOUCH = "select-none [-webkit-touch-callout:none] [-webkit-tap-highlight-color:transparent] [touch-action:manipulation]";
-// Everything is in rem, so one font size scales the whole page with the screen: 16 px on a phone, up to 24 px on a 12.9" iPad.
-const SCALE = { fontSize: "clamp(16px, 2.1vmin, 24px)" } as const;
 const SAFE = { paddingTop: "calc(0.5rem + env(safe-area-inset-top))", paddingRight: "calc(0.5rem + env(safe-area-inset-right))", paddingBottom: "calc(0.5rem + env(safe-area-inset-bottom))", paddingLeft: "calc(0.5rem + env(safe-area-inset-left))" } as const;
 const newestFirst = (entries: RecEntry[]) => entries.map((entry, i) => ({ entry, i })).sort((a, b) => Date.parse(b.entry.t) - Date.parse(a.entry.t) || b.i - a.i).map((x) => x.entry);
 const plainError = async (res: Response) => { try { const j = (await res.json()) as { error?: string }; if (j.error) return j.error === "case_closed" ? "That case is no longer active for this OT. Nothing was stored." : j.error; } catch { /* no body */ } return "The server refused it. Nothing was stored."; };
@@ -190,7 +189,7 @@ export function TabletPage({ ot, device: rawDevice }: { ot: string; device?: str
   const caseId = active.caseId;
 
   return (
-    <main data-tablet style={{ ...SCALE, ...SAFE }} className={`fixed inset-0 flex ${TOUCH} flex-col ${SANS} gap-2 bg-black text-white [overscroll-behavior:none] landscape:flex-row`}>
+    <main data-tablet style={SAFE} className={`fixed inset-0 flex ${TOUCH} flex-col ${SANS} gap-2 bg-black text-white [overscroll-behavior:none] landscape:flex-row`}>
       <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-2">
         <header className="flex min-h-16 items-center gap-3 rounded-lg border-2 border-zinc-500 bg-zinc-900 px-3">
           <span className="text-2xl font-black">{ot}</span>
@@ -199,10 +198,10 @@ export function TabletPage({ ot, device: rawDevice }: { ot: string; device?: str
           <span className="font-mono text-base text-zinc-300">{device}</span>
         </header>
         {menu?.signed && <p className="rounded-lg border-2 border-amber-300 bg-amber-900 p-3 text-xl font-bold">This record is signed. Nothing can be stored until it is reopened.</p>}
-        <nav data-tab-nav className="grid gap-2 [grid-template-columns:repeat(auto-fit,minmax(6.5rem,1fr))]">
+        <nav data-tab-nav className="grid gap-2 [grid-template-columns:repeat(auto-fit,minmax(7.5rem,1fr))]">
           {sections.map((s) => <Big key={s.id} data-tab-section={s.id} kind={s.id === section?.id ? "on" : "quiet"} onClick={() => setTab(s.id)}>{s.label}</Big>)}
         </nav>
-        <div data-tab-grid className="grid min-h-0 flex-1 auto-rows-min content-start gap-2 overflow-y-auto [grid-template-columns:repeat(auto-fill,minmax(9.5rem,1fr))]">
+        <div data-tab-grid className="grid min-h-0 flex-1 auto-rows-min content-start gap-2 overflow-y-auto [grid-template-columns:repeat(auto-fill,minmax(12rem,1fr))]">
           {!menu && <p className="col-span-full p-3 text-xl">Loading the tray…</p>}
           {section?.children.map((node) => {
             if (node.kind === "case" || node.kind === "last" || node.kind === "section") return null;
@@ -218,7 +217,7 @@ export function TabletPage({ ot, device: rawDevice }: { ot: string; device?: str
         {notice && <p data-tab-notice role="status" className="rounded-lg border-2 border-sky-300 bg-sky-950 p-3 text-xl font-semibold">{notice}</p>}
         {error && <p data-tab-error role="alert" className="rounded-lg border-2 border-red-300 bg-red-950 p-3 text-xl font-semibold">{error}</p>}
       </div>
-      <aside data-tab-last className="flex shrink-0 flex-col gap-1 rounded-lg border-2 border-zinc-600 bg-zinc-950 p-2 landscape:w-[34%] portrait:max-h-[30%] portrait:overflow-hidden">
+      <aside data-tab-last className="flex shrink-0 flex-col gap-1 rounded-lg border-2 border-zinc-600 bg-zinc-950 p-2 landscape:w-[30%] portrait:max-h-[30%] portrait:overflow-hidden">
         <h2 className="text-lg font-bold uppercase tracking-wide text-zinc-300">Last 5</h2>
         {last.length === 0 && <p className="text-lg text-zinc-300">No entries yet.</p>}
         <ul className="flex flex-col divide-y divide-zinc-700">
@@ -234,7 +233,7 @@ export function TabletPage({ ot, device: rawDevice }: { ot: string; device?: str
       </aside>
       {sheet?.kind === "list" && (
         <Sheet title={sheet.node.label}>
-          <div className="grid min-h-0 flex-1 auto-rows-min content-start gap-2 overflow-y-auto [grid-template-columns:repeat(auto-fill,minmax(14rem,1fr))]">
+          <div className="grid min-h-0 flex-1 auto-rows-min content-start gap-2 overflow-y-auto [grid-template-columns:repeat(auto-fill,minmax(13rem,1fr))]">
             {sheet.node.children.map((child) => (child.kind === "entry" || child.kind === "adjust" || child.kind === "list") ? <Big key={child.id} data-tab-node={child.id} className="min-h-20" disabled={!!menu?.signed} onClick={() => open(sheet.caseId, child)}>{child.label}{child.kind === "list" ? " ›" : ""}</Big> : null)}
           </div>
           <Big kind="quiet" onClick={() => setSheet(null)}>Close</Big>
@@ -249,14 +248,14 @@ export function TabletPage({ ot, device: rawDevice }: { ot: string; device?: str
             <p data-tab-line className="text-3xl font-black leading-tight">{lineOfBody(body)}</p>
             {s.step && (
               <div data-tab-stepper className="flex items-center gap-3">
-                <Big aria-label="Less" data-tab-minus className="min-h-24 min-w-24 text-5xl" disabled={s.index <= 0} onClick={() => set(s.index - 1)}>−</Big>
+                <Big aria-label="Less" data-tab-minus className="min-h-24 min-w-24" disabled={s.index <= 0} onClick={() => set(s.index - 1)}>−</Big>
                 <div className="flex-1 text-center"><span data-tab-value className="text-5xl font-black">{s.step.values[s.index]}</span> <span className="text-2xl font-semibold">{s.step.unit}</span></div>
-                <Big aria-label="More" data-tab-plus className="min-h-24 min-w-24 text-5xl" disabled={s.index >= s.step.values.length - 1} onClick={() => set(s.index + 1)}>+</Big>
+                <Big aria-label="More" data-tab-plus className="min-h-24 min-w-24" disabled={s.index >= s.step.values.length - 1} onClick={() => set(s.index + 1)}>+</Big>
               </div>
             )}
             <div className="mt-auto grid grid-cols-2 gap-2">
-              <Big kind="quiet" className="min-h-24" disabled={busy} onClick={() => setSheet(null)}>Cancel</Big>
-              <Big kind="go" data-tab-confirm className="min-h-24 text-2xl" disabled={busy || !!menu?.signed} onClick={() => void confirm(s)}>Confirm</Big>
+              <Big kind="quiet" data-tab-cancel className="min-h-24" disabled={busy} onClick={() => setSheet(null)}>Cancel</Big>
+              <Big kind="go" data-tab-confirm className="min-h-24" disabled={busy || !!menu?.signed} onClick={() => void confirm(s)}>Confirm</Big>
             </div>
           </Sheet>
         );
@@ -278,7 +277,7 @@ function Sheet({ title, children }: { title: string; children: React.ReactNode }
 
 function Full({ text, small }: { text: string; small?: string }) {
   return (
-    <main data-tablet-full style={SCALE} className={`fixed inset-0 flex ${TOUCH} flex-col items-center justify-center gap-4 ${SANS} bg-black p-6 text-center text-white`}>
+    <main data-tablet-full className={`fixed inset-0 flex ${TOUCH} flex-col items-center justify-center gap-4 ${SANS} bg-black p-6 text-center text-white`}>
       <p className="text-5xl font-black">{text}</p>
       {small && <p className="text-2xl text-zinc-300">{small}</p>}
     </main>
