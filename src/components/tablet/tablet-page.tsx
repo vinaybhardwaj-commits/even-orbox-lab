@@ -146,7 +146,7 @@ export function TabletPage({ ot, device: rawDevice }: { ot: string; device?: str
       const body = s.step ? withValue(s.node.body, s.step.field, s.step.values[s.index]!) : s.node.body;
       let res: Response;
       try {
-        res = await fetch("/api/anaes-record", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(addRequest(s.caseId, device, nextSeq(device, typeof localStorage === "undefined" ? null : localStorage), body)) });
+        res = await fetch("/api/anaes-record", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(addRequest(s.caseId, device, nextSeq(device, typeof localStorage === "undefined" ? null : localStorage), body, undefined, ot)) });
       } catch {
         // The write may or may not have landed: never send it again by itself.
         setSheet(null); setError("No answer from the server. Check Last 5 before you try again.");
@@ -167,7 +167,7 @@ export function TabletPage({ ot, device: rawDevice }: { ot: string; device?: str
     inflight.current = true;
     setBusy(true); setError("");
     try {
-      const res = await fetch("/api/anaes-record", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(voidRequest(u.caseId, device, u.ids)) });
+      const res = await fetch("/api/anaes-record", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(voidRequest(u.caseId, device, u.ids, ot)) });
       if (!res.ok) { setError(await plainError(res)); return; }
       setRecord(((await res.json()) as { record: AnaesRecord }).record);
       setUndo(null); setNotice(`Cancelled: ${u.line}.`);

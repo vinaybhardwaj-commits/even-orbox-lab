@@ -6,6 +6,7 @@ import type { Action } from "@/lib/anaes-record/apply";
 import { activeOf, hostAllowed, otShaped } from "@/lib/knob/active";
 import { cleanEntry } from "@/lib/anaes-record/model";
 import { knobDevices } from "./active/knobs";
+import { tabletDevices } from "./active/tablets";
 
 export const dynamic = "force-dynamic";
 
@@ -66,7 +67,7 @@ function isKnobAdd(body: Record<string, unknown>): boolean {
     try { return String((cleanEntry(item) as { from?: unknown }).from ?? "").toLowerCase().startsWith("knob:"); } catch { return false; }
   });
 }
-/** "marked": the caller says it is a knob (`by` in the knob form, or an `ot`). "entry": a target entry has a knob `from` (the entry decides, not the spelling of `by`); a tablet cancelling it sends neither mark. */
+/** "marked": the caller says it is a knob (`by` in the knob form, or an `ot`). "entry": a target entry has a knob `from` (the entry decides, not the spelling of `by`); the dock cancelling it sends neither mark. */
 async function knobVoidKind(body: Record<string, unknown>): Promise<"marked" | "entry" | null> {
   if (knobLikeBy(body.by) || body.ot !== undefined) return "marked";
   const ids = Array.isArray(body.ids) ? body.ids : [body.id];
@@ -98,6 +99,35 @@ async function ownLastWithin10s(body: Record<string, unknown>): Promise<boolean>
   if (!device || !ids.length || ids.some((id) => typeof id !== "string")) return false;
   const record = await readRecord(String(body.caseId));
   const seqOf = (from: unknown) => { const m = typeof from === "string" ? KNOB_FROM.exec(from) : null; return m && m[1] === device ? Number(m[2]) : null; };
+  const mine = record.entries.flatMap((e) => (!e.voids && seqOf(e.from) !== null ? [{ e, seq: seqOf(e.from)! }] : []));
+  const newest = Math.max(-1, ...mine.map((m) => m.seq));
+  return ids.every((id) => { const hit = mine.find((m) => m.e.id === id); return !!hit && hit.seq === newest && Date.now() - Date.parse(hit.e.made_at) <= 10000 && Date.now() - Date.parse(hit.e.made_at) >= -1000; });
+}
+
+const TAB_FROM = /^tab:([a-z0-9-]{1,16}):(\d{1,16})$/i;
+const NOT_BOUND_TAB = "That tablet is not set up for this operating room, so nothing was stored.";
+/** The device in a tablet-form `by` ("Tablet <device>", after NFKC and with format characters removed), lower case; null when `by` is not that form. */
+const tabByDevice = (by: unknown): string | null => (typeof by === "string" ? /^tablet\s([a-z0-9-]{1,16})$/i.exec(by.normalize("NFKC").replace(/\p{Cf}/gu, "").trim())?.[1]?.toLowerCase() ?? null : null);
+/** The `from` of each entry of an add that starts with tab: (raw, trimmed, or after the app's own cleaning); the cleaned text when it can be had. */
+function tabFroms(body: Record<string, unknown>): string[] {
+  const out: string[] = [];
+  for (const item of Array.isArray(body.entries) ? body.entries : [body.entry]) {
+    const raw = (item as { from?: unknown } | null)?.from;
+    if (typeof raw !== "string") continue;
+    let cleaned: string | null = null;
+    try { const from = (cleanEntry(item) as { from?: unknown }).from; if (typeof from === "string") cleaned = from; } catch { /* the write refuses it later */ }
+    if (raw.trim().toLowerCase().startsWith("tab:") || cleaned?.toLowerCase().startsWith("tab:")) out.push((cleaned ?? raw).trim());
+  }
+  return out;
+}
+/** An add is a tablet add when any entry's `from` starts with tab: or its `by` is in the tablet form. */
+const isTabAdd = (body: Record<string, unknown>): boolean => tabByDevice(body.by) !== null || tabFroms(body).length > 0;
+/** Every target is an entry of this tablet (`from` tab:<device>:<seq>), made less than 10 s ago, and the device's newest entry in this record. */
+async function ownTabLastWithin10s(body: Record<string, unknown>, device: string): Promise<boolean> {
+  const ids = Array.isArray(body.ids) ? body.ids : [body.id];
+  if (!ids.length || ids.some((id) => typeof id !== "string")) return false;
+  const record = await readRecord(String(body.caseId));
+  const seqOf = (from: unknown) => { const m = typeof from === "string" ? TAB_FROM.exec(from.trim()) : null; return m && m[1]!.toLowerCase() === device ? Number(m[2]) : null; };
   const mine = record.entries.flatMap((e) => (!e.voids && seqOf(e.from) !== null ? [{ e, seq: seqOf(e.from)! }] : []));
   const newest = Math.max(-1, ...mine.map((m) => m.seq));
   return ids.every((id) => { const hit = mine.find((m) => m.e.id === id); return !!hit && hit.seq === newest && Date.now() - Date.parse(hit.e.made_at) <= 10000 && Date.now() - Date.parse(hit.e.made_at) >= -1000; });
@@ -140,7 +170,34 @@ export async function POST(request: Request) {
         seen.add(key);
       }
     }
-    const voidKind = body.action === "void" ? await knobVoidKind(body) : null;
+    // A tablet add (the OR Box tablet page): the same guards as the knob's, with the tablet setting. A body of both kinds is refused.
+    if (body.action === "add" && isTabAdd(body)) {
+      if (isKnobAdd(body)) return reply("A request comes from a knob or from a tablet, not both.", 400);
+      if (!hostAllowed(request.headers.get("host"))) return reply("That request is not allowed from there.", 403);
+      if (!otShaped(body.ot) || (await activeOf(body.ot)) !== body.caseId) return reply("case_closed", 409);
+      const bound = (await tabletDevices())[body.ot.toUpperCase()]?.toLowerCase();
+      const byDevice = tabByDevice(body.by);
+      const froms = tabFroms(body);
+      if (!bound || (byDevice !== null && byDevice !== bound) || froms.some((from) => TAB_FROM.exec(from)?.[1]?.toLowerCase() !== bound)) return reply(NOT_BOUND_TAB, 403);
+      const seen = new Set((await readRecord(body.caseId)).entries.flatMap((entry) => (entry.from?.trim().toLowerCase().startsWith("tab:") ? [entry.from.trim().toLowerCase()] : [])));
+      for (const from of froms) {
+        const key = from.slice(0, 60).toLowerCase();
+        if (seen.has(key)) return reply("That tablet entry is already in the record.", 409);
+        seen.add(key);
+      }
+    }
+    // A tablet void ("Tablet <device>" as `by`; an `ot` with it does not make it a knob void): the OT's active case, or the device's own newest entry within 10 s.
+    const tabVoid = body.action === "void" ? tabByDevice(body.by) : null;
+    if (tabVoid !== null) {
+      if (!hostAllowed(request.headers.get("host"))) return reply("That request is not allowed from there.", 403);
+      const devices = await tabletDevices();
+      const bound = otShaped(body.ot) ? [devices[body.ot.toUpperCase()]?.toLowerCase()] : Object.values(devices).map((device) => device.toLowerCase());
+      if (!bound.includes(tabVoid)) return reply(NOT_BOUND_TAB, 403);
+      if (!otShaped(body.ot) || (await activeOf(body.ot)) !== body.caseId) {
+        if (!(await ownTabLastWithin10s(body, tabVoid))) return reply("case_closed", 409);
+      }
+    }
+    const voidKind = body.action === "void" && tabVoid === null ? await knobVoidKind(body) : null;
     if (voidKind === "marked") {
       if (!hostAllowed(request.headers.get("host"))) return reply("That request is not allowed from there.", 403);
       if (!(await namesBoundDevice(body))) return reply(NOT_BOUND, 403);

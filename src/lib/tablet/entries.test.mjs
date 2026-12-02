@@ -77,12 +77,15 @@ test("device name and entry number", () => {
   assert.equal(E.fromOf("tab1", 3), "tab:tab1:3");
 });
 
-test("requests: no ot, no knob mark, so the server's knob guards never see them", () => {
-  const add = E.addRequest("c1", "tab1", 1, node("event:induction").body, T);
-  assert.equal("ot" in add, false);
+test("requests: the add and the void carry the ot and the tablet `by`, never a knob mark", () => {
+  const add = E.addRequest("c1", "tab1", 1, node("event:induction").body, T, "OT3");
+  assert.equal(add.ot, "OT3");
   assert.ok(add.entries.every((e) => e.from.startsWith("tab:")));
+  assert.equal(add.by, "Tablet tab1");
   assert.equal(/^knob\s/i.test(add.by), false);
-  const v = E.voidRequest("c1", "tab1", ["a"]);
-  assert.deepEqual(Object.keys(v).sort(), ["action", "by", "caseId", "ids"]);
+  const v = E.voidRequest("c1", "tab1", ["a"], "OT3");
+  assert.deepEqual(Object.keys(v).sort(), ["action", "by", "caseId", "ids", "ot"]);
+  assert.equal(v.ot, "OT3");
   assert.equal(/^knob\s/i.test(v.by), false);
+  assert.equal("ot" in E.voidRequest("c1", "tab1", ["a"]), false);
 });

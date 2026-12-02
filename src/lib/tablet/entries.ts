@@ -53,9 +53,9 @@ export const lineOfBody = (body: KnobBody): string => listOf(body).map((entry) =
 /** The time of a tablet entry: the wall clock, to the second, in UTC (the knob sends its clock the same way). */
 export const stamp = (now = new Date()) => now.toISOString().replace(/\.\d{3}Z$/, "Z");
 
-/** The add request the page sends: the dock's shape ({ caseId, action: "add", entries }) with `t` and `from` on every entry. No `ot`: see the report. */
-export function addRequest(caseId: string, device: string, seq: number, body: KnobBody, t = stamp()): Record<string, unknown> {
-  return { caseId, action: "add", by: `Tablet ${device}`, entries: listOf(body).map((entry) => ({ t, ...entry, from: fromOf(device, seq) })) };
+/** The add request the page sends: the dock's shape ({ caseId, action: "add", entries }) with `t` and `from` on every entry, and the `ot` the server checks against the OT's active case. */
+export function addRequest(caseId: string, device: string, seq: number, body: KnobBody, t = stamp(), ot?: string): Record<string, unknown> {
+  return { caseId, action: "add", by: `Tablet ${device}`, ...(ot ? { ot } : {}), entries: listOf(body).map((entry) => ({ t, ...entry, from: fromOf(device, seq) })) };
 }
-/** The void request: the existing action, the ids the server gave back. No `ot` and no knob `by`, so the server treats it as any person's cancel. */
-export const voidRequest = (caseId: string, device: string, ids: string[]): Record<string, unknown> => ({ caseId, action: "void", ids, by: `Tablet ${device}` });
+/** The void request: the existing action, the ids the server gave back, the tablet's `by` and its `ot`. The server routes it by the tablet `by`, never as a knob void. */
+export const voidRequest = (caseId: string, device: string, ids: string[], ot?: string): Record<string, unknown> => ({ caseId, action: "void", ids, by: `Tablet ${device}`, ...(ot ? { ot } : {}) });
