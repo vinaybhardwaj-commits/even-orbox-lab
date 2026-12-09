@@ -20,6 +20,8 @@ export type CaseManifest = {
   video?: VideoSpec;
   overlays?: string[];
   note_agent?: { case: string; sheet: string };
+  /** `film.full` (one object or a list): whole tapes, placed in the case. `at_rel_ms` and the clock fields are descriptive. */
+  film?: { at_rel_ms?: number; full?: unknown; [key: string]: unknown };
 };
 
 /** ot_note: a fact from the written EMR file. heard: cites a transcript line (`cite`). film: a film event. monitor: a monitor or alarm event. none: cites nothing (generated orders, typed words), shown with no mark. surgeon: a sentence whose text the surgeon edited (no longer the note's or the room's words). */
@@ -215,6 +217,8 @@ export type CaptionTrack = {
   source: string;
   model: string | null;
   cues: CaptionCue[];
+  /** Cues of the full films (captions.json `full`), in case time. A clip cue wins where both cover an instant (see captionAt). */
+  full?: CaptionCue[];
 };
 
 export type TimelineSentence = {
@@ -392,6 +396,8 @@ export type CasePack = {
   media: {
     fieldProxy: { available: boolean; url: string } | null;
     fieldClips: FieldMediaClip[];
+    /** Whole tapes declared by manifest `film.full`, each at its true span of the case. Absent or empty: the pack has clips only. */
+    fieldFull?: import("@/lib/film-full").FullFilm[];
   };
   availability: {
     transcript: boolean;

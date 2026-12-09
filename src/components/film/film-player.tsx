@@ -14,6 +14,7 @@ import type { CasePack, PhysioSample } from "@/lib/case-types";
 import { FilmPane } from "./film-pane";
 import { TranscriptPane, defaultSpeechView } from "./transcript-pane";
 import { playableFilmAt } from "./film-at";
+import { captionAt, hasCaptions } from "@/lib/film-full";
 
 /** Last NIBP cuff reading at or before t within 20 minutes; shown with its age, never stored. */
 function lastNibp(physio: PhysioSample[], t: number) {
@@ -70,9 +71,9 @@ export function FilmPlayer({
   const onDriving = useCallback((driving: boolean) => { videoClock.current = driving; }, []);
   const videoHold = useRef(false);
   const onHold = useCallback((hold: boolean) => { videoHold.current = hold; }, []);
-  const captionsAvailable = !timelineOnly && Boolean(pack.captions?.cues.length) && playableFilmAt(pack, playhead, failedUrl) !== null;
+  const captionsAvailable = !timelineOnly && hasCaptions(pack) && playableFilmAt(pack, playhead, failedUrl) !== null;
   const currentCaption = captionsOn && captionsAvailable
-    ? pack.captions?.cues.find((cue) => playhead >= cue.t_start && playhead < cue.t_end)?.text ?? null
+    ? captionAt(pack, playhead)
     : null;
 
   useEffect(() => {

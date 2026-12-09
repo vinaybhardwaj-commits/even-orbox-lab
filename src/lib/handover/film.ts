@@ -1,6 +1,7 @@
 import type { CasePack } from "@/lib/case-types";
 import { roomClock } from "@/lib/milestones";
 import { filmBars } from "@/lib/handover/timeline";
+import { captionAt, fullFilms } from "@/lib/film-full";
 
 /** One clip of the film as the panel plays it: the file and the case time it starts and ends at. */
 export type FilmClip = { url: string; t_start: number; t_end: number };
@@ -9,12 +10,14 @@ export type FilmClip = { url: string; t_start: number; t_end: number };
  * The picture the film panel shows for a cursor time. ONE function: a live feed later replaces `filmPictureAt` and nothing else.
  * - `fresh`: the cursor stands inside a clip; `at` is the cursor and `seconds` the second of the file.
  * - `old`: the cursor stands where no film exists; the picture is the last frame of the last clip that ended before the cursor (`at` is its time).
+ * - `before`: the pack has a full film and the cursor stands before the first one starts (the camera was not recording); `startsAt` is where it starts, `clip` is that film.
  * - `none`: no film at or before the cursor (before the first film of the case).
  * Nothing from after the cursor is ever returned.
  */
 export type FilmPicture =
   | { state: "fresh"; url: string; seconds: number; at: number; clip: FilmClip; phase: string | null; caption: string | null }
   | { state: "old"; url: string; seconds: number; at: number; clip: FilmClip; phase: string | null; caption: null; ageMs: number }
+  | { state: "before"; url: string; startsAt: number; clip: FilmClip }
   | { state: "none" };
 
 /** The last frame of a clip lies this far before its end. */
@@ -33,13 +36,16 @@ function phaseAt(pack: CasePack, t: number): string | null {
 
 export function filmPictureAt(pack: CasePack, cursor: number): FilmPicture {
   const clips = filmClips(pack);
-  const inside = clips.find((clip) => cursor >= clip.t_start && cursor < clip.t_end);
+  const inside = filmBars(pack).find((clip) => cursor >= clip.t_start && cursor < clip.t_end); // list order: where two films overlap the first declared wins
   if (inside) {
-    const caption = pack.captions?.cues.find((cue) => cursor >= cue.t_start && cursor < cue.t_end)?.text ?? null;
+    const caption = captionAt(pack, cursor);
     return { state: "fresh", url: inside.url, seconds: Math.max(0, (cursor - inside.t_start) / 1000), at: cursor, clip: inside, phase: phaseAt(pack, cursor), caption };
   }
   const before = clips.filter((clip) => clip.t_end <= cursor).at(-1);
-  if (!before) return { state: "none" };
+  if (!before) {
+    const first = fullFilms(pack).length ? clips[0] : null;
+    return first ? { state: "before", url: first.url, startsAt: first.t_start, clip: first } : { state: "none" };
+  }
   const at = before.t_end - LAST_FRAME_MS;
   return { state: "old", url: before.url, seconds: Math.max(0, (at - before.t_start) / 1000), at, clip: before, phase: phaseAt(pack, at), caption: null, ageMs: cursor - at };
 }
@@ -56,7 +62,7 @@ export function filmAge(ageMs: number): string {
 
 /** The line under a picture: the clock time of the picture, with its age when it is old. */
 export function filmStamp(pack: CasePack, picture: FilmPicture): string | null {
-  if (picture.state === "none") return null;
+  if (picture.state === "none" || picture.state === "before") return null;
   const clock = roomClock(pack, picture.at, picture.state === "fresh") ?? `${Math.floor(picture.at / 60000)} min`;
   return picture.state === "fresh" ? clock : `Picture from ${clock} · ${filmAge(picture.ageMs)}`;
 }

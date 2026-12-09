@@ -1,7 +1,8 @@
 import { NextResponse } from "next/server";
 import { access } from "node:fs/promises";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { CaseNotFoundError, privateCaseBase, readCase } from "@/lib/read-case";
+import { fullFilmAt } from "@/lib/film-full";
 import { MODEL_DOWN_LINE, narrateFilm, narratorReady } from "@/lib/film/narrator";
 
 export const runtime = "nodejs";
@@ -27,18 +28,24 @@ export async function POST(request: Request) {
 
   let pack;
   try { pack = await readCase(caseId); } catch (error) { return bad(error instanceof CaseNotFoundError ? "Unknown case" : "Case could not be read", error instanceof CaseNotFoundError ? 404 : 500); }
-  const clip = pack.media.fieldClips.find((item) => item.available && t >= item.t_start && t < item.t_end);
-  if (!clip) return bad("No film at this time", 404);
   const base = (await privateCaseBase(caseId)) ?? join(process.cwd(), "public", "cases", caseId);
-  const local = join(base, "media", "field", clip.filename);
-  const input = (await access(local).then(() => true, () => false)) ? local : clip.url.startsWith("https://") ? clip.url : null;
+  // A full film covering the time is the film asked about (its own seconds, the cues inside it); else the clip, as before.
+  const full = fullFilmAt(pack, t);
+  const clip = full
+    ? { id: `full-${basename(full.media)}`, local: join(base, full.media), url: full.url, t_start: full.t_start, t_end: full.t_end }
+    : (() => {
+        const found = pack.media.fieldClips.find((item) => item.available && t >= item.t_start && t < item.t_end);
+        return found ? { id: null, local: join(base, "media", "field", found.filename), url: found.url, t_start: found.t_start, t_end: found.t_end, filename: found.filename } : null;
+      })();
+  if (!clip) return bad("No film at this time", 404);
+  const input = (await access(clip.local).then(() => true, () => false)) ? clip.local : clip.url.startsWith("https://") ? clip.url : null;
   if (!input) return bad("No film at this time", 404);
-  const entry = pack.clips.find((item) => item.media_filename && item.media_filename.endsWith(clip.filename));
-  const cues = (pack.captions?.cues ?? []).filter((cue) => (entry ? cue.clip_id === entry.id : cue.t_start >= clip.t_start && cue.t_end <= clip.t_end));
+  const entry = !full && "filename" in clip ? pack.clips.find((item) => item.media_filename && item.media_filename.endsWith(clip.filename)) : undefined;
+  const cues = [...(pack.captions?.cues ?? []), ...(full ? pack.captions?.full ?? [] : [])].filter((cue) => (entry ? cue.clip_id === entry.id : cue.t_start >= clip.t_start && cue.t_end <= clip.t_end));
   const phase = pack.phases.find((item) => t >= item.t_start && t < item.t_end);
   const answer = await narrateFilm({
     packId: caseId,
-    clip: { clipId: entry?.id ?? clip.filename, input, masks: pack.video.masks ?? [], lengthS: (clip.t_end - clip.t_start) / 1000 },
+    clip: { clipId: entry?.id ?? clip.id ?? ("filename" in clip ? clip.filename : "film"), input, masks: pack.video.masks ?? [], lengthS: (clip.t_end - clip.t_start) / 1000 },
     second: (t - clip.t_start) / 1000,
     question: question.trim(),
     captions: cues.map((cue) => ({ from: (cue.t_start - clip.t_start) / 1000, to: (cue.t_end - clip.t_start) / 1000, text: cue.text })),

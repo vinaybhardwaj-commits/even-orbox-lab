@@ -371,7 +371,7 @@ function HandoverInner({ pack, basePack, api, recordOn, onRecord, wide, now, onS
     return holdsFilm ? (
       <div data-timeline-row className="flex min-h-0 flex-1 basis-0 gap-1">
         {timeline}
-        {showFilm && <FilmPanel pack={pack} picture={picture} playing={filmPlaying} playable={picture.state === "fresh" || nextClipAfter(pack, cursor) !== null} onPlay={playFilm} onTick={followFilm} onEnd={() => setFilmPlaying(false)} onOpen={onOpenFilm} />}
+        {showFilm && <FilmPanel pack={pack} picture={picture} playing={filmPlaying} playable={picture.state === "fresh" || nextClipAfter(pack, cursor) !== null} onPlay={playFilm} onTick={followFilm} onEnd={() => setFilmPlaying(false)} onOpen={onOpenFilm} onJump={setCursor} />}
       </div>
     ) : timeline;
   };

@@ -7,6 +7,7 @@ import { isAlarmEcho } from "@/lib/vent";
 import { courseOf } from "./record";
 import { entryKey, lineOf, type Intervention, type InterventionGroup } from "./interventions";
 import { isLogged } from "@/lib/anaes-record/model";
+import { coveredByFull, fullFilmAt, fullFilms } from "@/lib/film-full";
 
 // The data of the Handover timeline and of the state at the cursor. Pure functions of the pack: the screen only draws them.
 
@@ -289,18 +290,35 @@ export function aroundAt(pack: CasePack, now: number): Around {
 /** The film at a time: the file and the second in it. Null when the pack holds no film there. */
 export function filmFrameAt(pack: CasePack, now: number): { url: string; seconds: number } | null {
   if (pack.video.kind === "none") return null;
+  const full = fullFilmAt(pack, now);
+  if (full) return { url: full.url, seconds: Math.max(0, (now - full.t_start) / 1000) };
+  if (fullFilms(pack).length) return null;
   const proxy = pack.media.fieldProxy;
   if (proxy?.available) return { url: proxy.url, seconds: Math.max(0, now / 1000) };
   const clip = pack.media.fieldClips.find((item) => item.available && now >= item.t_start && now < item.t_end);
   return clip ? { url: clip.url, seconds: Math.max(0, (now - clip.t_start) / 1000) } : null;
 }
 
-/** The film clips of the pack as bars of the film lane: none when the pack holds no film. */
-export function filmBars(pack: CasePack): { t_start: number; t_end: number; url: string }[] {
+/**
+ * The film of the pack as bars of the film lane: none when the pack holds no film. A pack with full films gives one bar per full film
+ * (its true span); else one bar per clip; else a whole-case proxy as one bar.
+ */
+export function filmBars(pack: CasePack): { t_start: number; t_end: number; url: string; camera?: string }[] {
   if (pack.video.kind === "none") return [];
+  const full = fullFilms(pack);
+  if (full.length) return full.map((film) => ({ t_start: film.t_start, t_end: film.t_end, url: film.url, ...(film.camera ? { camera: film.camera } : {}) }));
   const clips = pack.media.fieldClips.filter((clip) => clip.available);
   if (clips.length) return clips.map((clip) => ({ t_start: clip.t_start, t_end: clip.t_end, url: clip.url }));
   return pack.media.fieldProxy?.available ? [{ t_start: 0, t_end: pack.manifest.clock.duration_ms, url: pack.media.fieldProxy.url }] : [];
+}
+
+/** The clips a full film covers, as marks on it (title, time). Empty when the pack has no full film: its clips are then the bars. */
+export function filmHighlights(pack: CasePack): { id: string; title: string; t_start: number; t_end: number }[] {
+  if (!fullFilms(pack).length) return [];
+  return pack.clips
+    .filter((clip) => clip.media_filename && clip.t_end > clip.t_start && coveredByFull(pack, clip.t_start, clip.t_end))
+    .map((clip) => ({ id: clip.id, title: clip.title, t_start: clip.t_start, t_end: clip.t_end }))
+    .sort((a, b) => a.t_start - b.t_start);
 }
 
 // ---- jump points -----------------------------------------------------------------------------------------------------

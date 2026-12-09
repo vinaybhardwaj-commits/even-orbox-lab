@@ -6,7 +6,8 @@ import { Button } from "@/components/ui/button";
 import type { CasePack } from "@/lib/case-types";
 import { FilmPane } from "./film-pane";
 import { FilmScrubBar, stepFilm } from "./film-scrub-bar";
-import { filmSegments, playableFilmAt } from "./film-at";
+import { captionAt, hasCaptions } from "@/lib/film-full";
+import { filmMarks, filmSegments, playableFilmAt } from "./film-at";
 
 /**
  * The film on the Case history: the picture, play and pause, the caption line and one scrub bar for the whole film. It is always
@@ -48,8 +49,8 @@ export function CaseFilm({
   const [failedUrl, setFailedUrl] = useState("");
   const onDriving = useCallback((driving: boolean) => { videoClock.current = driving; }, []);
   const onHold = useCallback((hold: boolean) => { videoHold.current = hold; }, []);
-  const captionsAvailable = Boolean(pack.captions?.cues.length) && playableFilmAt(pack, playhead, failedUrl) !== null;
-  const caption = captionsOn && captionsAvailable ? pack.captions?.cues.find((cue) => playhead >= cue.t_start && playhead < cue.t_end)?.text ?? null : null;
+  const captionsAvailable = hasCaptions(pack) && playableFilmAt(pack, playhead, failedUrl) !== null;
+  const caption = captionsOn && captionsAvailable ? captionAt(pack, playhead) : null;
 
   useEffect(() => {
     if (!playing) return;
@@ -114,7 +115,7 @@ export function CaseFilm({
             </Button>
           )}
         </div>
-        <div className="min-w-0 flex-1"><FilmScrubBar segments={segments} playhead={playhead} onSeek={onSeek} /></div>
+        <div className="min-w-0 flex-1"><FilmScrubBar segments={segments} playhead={playhead} onSeek={onSeek} marks={filmMarks(pack)} /></div>
       </div>
     </section>
   );

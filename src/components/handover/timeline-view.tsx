@@ -12,7 +12,7 @@ import { recordV2 } from "@/lib/record-v2";
 import { pacOf } from "@/lib/pac";
 import { entryKey, headOf, lineOf, sourceWord, type Intervention, type InterventionGroup } from "@/lib/handover/interventions";
 import { isLogged } from "@/lib/anaes-record/model";
-import { axisOf, channelsOf, clockTicks, monitorAt, type Axis, type Monitor, filmBars, lastAtOrBefore, spokenLines, type Domain, type GivenMark, type Jump } from "@/lib/handover/timeline";
+import { axisOf, channelsOf, clockTicks, monitorAt, type Axis, type Monitor, filmBars, filmHighlights, lastAtOrBefore, spokenLines, type Domain, type GivenMark, type Jump } from "@/lib/handover/timeline";
 import { AlarmLane } from "@/components/timeline/alarm-lane";
 import { useStamp } from "@/components/timeline/clock";
 import { valueRange, windowSamples } from "@/components/timeline/trace-window";
@@ -346,7 +346,7 @@ function HeardLane({ box, view, times }: { box: Box; view: View; times: number[]
   return <svg width={box.w} height={box.h} className="block" data-heard-lane><path d={d} stroke="#6ee7b7" strokeOpacity=".75" strokeWidth="1" fill="none" /></svg>;
 }
 
-function FilmLane({ box, view, bars, onOpen }: { box: Box; view: View; bars: ReturnType<typeof filmBars>; onOpen: (t: number) => void }) {
+function FilmLane({ box, view, bars, marks, onOpen }: { box: Box; view: View; bars: ReturnType<typeof filmBars>; marks: ReturnType<typeof filmHighlights>; onOpen: (t: number) => void }) {
   const ax = useAxis();
   const stamp = useStamp();
   const x = (t: number) => ax.x(t);
@@ -361,6 +361,15 @@ function FilmLane({ box, view, bars, onOpen }: { box: Box; view: View; bars: Ret
             onOpen(svg && svg.width > 0 ? ax.t(event.clientX - svg.left) : bar.t_start);
           }}>
             <title>{`Film ${stamp(bar.t_start)} to ${stamp(bar.t_end)}`}</title>
+          </rect>
+        );
+      })}
+      {marks.filter((mark) => mark.t_end > view.from && mark.t_start < view.to).map((mark) => {
+        const x0 = x(Math.max(mark.t_start, view.from));
+        const x1 = x(Math.min(mark.t_end, view.to));
+        return (
+          <rect key={mark.id} x={x0} y="3" width={Math.max(3, x1 - x0)} height={Math.max(4, box.h - 6)} fill="#fde047" fillOpacity=".9" stroke="#fef08a" className="cursor-pointer" data-film-highlight={mark.id} onPointerDown={(event) => event.stopPropagation()} onClick={() => onOpen(mark.t_start)}>
+            <title>{`${mark.title} · ${stamp(mark.t_start)}`}</title>
           </rect>
         );
       })}
@@ -473,6 +482,7 @@ export function TimelineView({ pack, adult = true, etco2Off = false, noVentLane 
   const TOP = PHASE_H + LABEL_H;
   const heard = useMemo(() => spokenLines(pack).map((line) => line.t_rel_ms), [pack]);
   const films = useMemo(() => filmBars(pack), [pack]);
+  const filmMarks = useMemo(() => filmHighlights(pack), [pack]);
   const record = useMemo(() => recordMarks(pack, view), [pack, view.from, view.to]); // eslint-disable-line react-hooks/exhaustive-deps
   const inView = (t: number) => t >= view.from && t <= view.to;
   const phases = useMemo(() => pack.phases.filter((phase) => phase.t_end > view.from && phase.t_start < view.to && phase.t_end - phase.t_start > 0), [pack.phases, view.from, view.to]);
@@ -515,7 +525,7 @@ export function TimelineView({ pack, adult = true, etco2Off = false, noVentLane 
     ) });
   }
   if (heard.some(inView)) lanes.push({ id: "heard", label: "Heard in the room", weight: 0.8, min: 10, draw: (box) => <HeardLane box={box} view={view} times={heard} /> });
-  if (films.some((bar) => bar.t_end > view.from && bar.t_start < view.to)) lanes.push({ id: "film", label: "Film", weight: 0.8, min: 14, draw: (box) => <FilmLane box={box} view={view} bars={films} onOpen={onFilmBar} /> });
+  if (films.some((bar) => bar.t_end > view.from && bar.t_start < view.to)) lanes.push({ id: "film", label: "Film", weight: 0.8, min: 14, draw: (box) => <FilmLane box={box} view={view} bars={films} marks={filmMarks} onOpen={onFilmBar} /> });
   // A record that holds nothing but the PAC draws no lane: the mark would thin the time line (its phase labels and ticks) for one point that the PAC block already shows.
   if (record.some((mark) => mark.id !== "pac")) lanes.push({ id: "record", label: "Record", weight: 1, min: 16, draw: (box) => <RecordLane box={box} view={view} marks={record} onSeek={onCursor} /> });
 

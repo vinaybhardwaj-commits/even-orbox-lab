@@ -49,7 +49,7 @@ export function stepFilm(segments: Segment[], ms: number, delta: number) {
  * One scrub bar for the whole film: every stretch of film in order, a break where the film has a gap, the clock time of each
  * stretch under it. Drag to scrub; the arrow keys step 5 s; the clock time of the frame is always written beside the bar.
  */
-export function FilmScrubBar({ segments, playhead, onSeek }: { segments: Segment[]; playhead: number; onSeek: (ms: number) => void }) {
+export function FilmScrubBar({ segments, playhead, onSeek, marks = [] }: { segments: Segment[]; playhead: number; onSeek: (ms: number) => void; marks?: { id: string; title: string; t_start: number; t_end: number }[] }) {
   const stamp = useStamp(true);
   const stampShort = useStamp(false);
   const ref = useRef<HTMLDivElement>(null);
@@ -92,6 +92,13 @@ export function FilmScrubBar({ segments, playhead, onSeek }: { segments: Segment
               <div data-film-segment={segment.start} className="my-2 min-w-0 bg-zinc-600" style={{ flex: `${segment.end - segment.start} 1 0` }} />
             </Fragment>
           ))}
+          {marks.map((mark) => {
+            const a = place(segments, total, mark.t_start);
+            const widthFrac = Math.max(0, mark.t_end - mark.t_start) / total;
+            return (
+              <div key={mark.id} data-film-highlight={mark.id} title={`${mark.title} · ${stampShort(mark.t_start)}`} className="absolute bottom-0 top-0 my-1 min-w-[4px] cursor-pointer bg-amber-300/90" style={{ left: calc(a.frac, a.breaks), width: calc(widthFrac, 0) }} onPointerDown={(event) => { event.stopPropagation(); onSeek(mark.t_start); }} />
+            );
+          })}
           <div data-film-cursor className="pointer-events-none absolute bottom-0 top-0 w-0.5 -translate-x-1/2 bg-sky-400" style={{ left: calc(at.frac, at.breaks) }} />
         </div>
         <div className="relative h-4" aria-hidden="true">

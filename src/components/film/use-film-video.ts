@@ -1,5 +1,6 @@
 import { useEffect, useRef } from "react";
 import type { CasePack } from "@/lib/case-types";
+import { fullFilmAt, fullFilms } from "@/lib/film-full";
 
 /** Shared by the lap and open-field panes: which clip/proxy is playing and how it drives the case clock. */
 export function useFilmVideo({
@@ -28,10 +29,14 @@ export function useFilmVideo({
   const videoRef = useRef<HTMLVideoElement>(null);
   const playheadRef = useRef(playhead);
   useEffect(() => { playheadRef.current = playhead; }, [playhead]);
-  const proxy = pack.media.fieldProxy?.available
-    ? { url: pack.media.fieldProxy.url, t_start: 0, t_end: pack.manifest.clock.duration_ms }
-    : null;
-  const scheduled = pack.media.fieldClips.find((clip) => playhead >= clip.t_start && playhead < clip.t_end);
+  // A full film plays only inside its own span (the tape placed at its true time); without one a whole-case proxy plays everywhere, else a clip.
+  const full = fullFilms(pack).length > 0;
+  const proxy = full
+    ? fullFilmAt(pack, playhead)
+    : pack.media.fieldProxy?.available
+      ? { url: pack.media.fieldProxy.url, t_start: 0, t_end: pack.manifest.clock.duration_ms }
+      : null;
+  const scheduled = full ? undefined : pack.media.fieldClips.find((clip) => playhead >= clip.t_start && playhead < clip.t_end);
   const segment = scheduled?.available ? scheduled : null;
   const media = proxy ?? segment;
   const activeMedia = media && failedUrl !== media.url ? media : null;

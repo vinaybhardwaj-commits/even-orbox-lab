@@ -1,4 +1,5 @@
 import { filmMasks } from "./film-masks";
+import { parseFullCaptions, parseFullDecls, type FullFilm } from "./film-full";
 import "server-only";
 import { plainCaseLabel } from "./case-label";
 import { alarmLabel, alarmProse, alarmProseDeep, sentenceLabel } from "./label";
@@ -534,7 +535,7 @@ export async function readCase(caseId: string): Promise<CasePack> {
   ]);
 
   const transcript = parseJsonl<TranscriptLine>(transcriptText);
-  const captions = parseCaptionTrack(derivedCaptionsText, clips)
+  const clipCaptions = parseCaptionTrack(derivedCaptionsText, clips)
     ?? parseCaptionTrack(fallbackCaptionsText, clips);
   const mediaRoot = join(base, "media", "field");
   const remoteMediaBase = remoteFieldMediaBase();
@@ -556,9 +557,26 @@ export async function readCase(caseId: string): Promise<CasePack> {
       };
     }),
   );
+  const fieldFull: FullFilm[] = await Promise.all(parseFullDecls(manifest.film).map(async (decl) => {
+    const available = await exists(join(base, decl.media));
+    const rest = decl.media.slice("media/".length).split("/").map(encodeURIComponent).join("/");
+    return {
+      media: decl.media,
+      ...(decl.camera ? { camera: decl.camera } : {}),
+      available,
+      url: isPrivate ? `/api/cases/${encodeURIComponent(caseId)}/media/${rest}` : `/cases/${caseId}/media/${rest}`,
+      t_start: decl.t_start_ms,
+      t_end: decl.t_start_ms + decl.duration_ms,
+    };
+  }));
+  // Full-film cues (captions.json `full`): from the derived file, else the pack's own; clip cues stay as they are.
+  const fullCues = [derivedCaptionsText, fallbackCaptionsText].map((text) => { try { return text ? parseFullCaptions(JSON.parse(text), fieldFull) : []; } catch { return []; } }).find((cues) => cues.length) ?? [];
+  const captions = fullCues.length
+    ? { ...(clipCaptions ?? { caseId: manifest.case_id, source: "not specified", model: null, cues: [] }), full: fullCues }
+    : clipCaptions;
   const proxyFilename = "field-proxy-720p.mp4";
   const proxyAvailable = await exists(join(base, "media", proxyFilename));
-  const mediaField = proxyAvailable || fieldClips.some((clip) => clip.available);
+  const mediaField = proxyAvailable || fieldClips.some((clip) => clip.available) || fieldFull.some((film) => film.available);
   // The raw export of the hospital record (identifiers, phone and birth-date fields) never goes to the browser.
   const { raw: _raw, ...recordWithoutRaw } = meta.record ?? {};
   void _raw;
@@ -594,6 +612,7 @@ export async function readCase(caseId: string): Promise<CasePack> {
           : `/cases/${caseId}/media/${proxyFilename}`,
       },
       fieldClips,
+      fieldFull,
     },
     availability: {
       transcript: Boolean(transcript?.length),
