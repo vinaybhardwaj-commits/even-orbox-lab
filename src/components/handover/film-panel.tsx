@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { Pause, Play } from "lucide-react";
 import type { CasePack } from "@/lib/case-types";
 import { FilmMasks } from "@/components/film/film-masks";
-import { hasCaptions } from "@/lib/film-full";
+import { cameraLabel, hasCaptions } from "@/lib/film-full";
 import { roomClock } from "@/lib/milestones";
 import { filmAge, filmClips, filmStamp, type FilmPicture } from "@/lib/handover/film";
 
@@ -99,7 +99,7 @@ export function FilmPanel({ pack, picture, playing, onPlay, onTick, onEnd, onOpe
         )}
         {picture.state === "before" && (
           <div data-film-before className="flex min-h-0 flex-1 flex-col items-center justify-center gap-1.5 text-center text-zinc-400">
-            <p data-film-starts className="text-[13px] font-semibold">{`${pack.video.kind === "lap" ? "Laparoscope" : "Light camera"} recording starts ${roomClock(pack, picture.startsAt, true) ?? `${Math.floor(picture.startsAt / 60000)} min`}`}</p>
+            <p data-film-starts className="text-[13px] font-semibold">{`${cameraLabel(pack)} recording starts ${roomClock(pack, picture.startsAt, true) ?? `${Math.floor(picture.startsAt / 60000)} min`}`}</p>
             {onJump && <button type="button" data-film-jump onClick={() => onJump(picture.startsAt)} className="rounded-sm border border-zinc-600 bg-zinc-900 px-2 py-0.5 text-[11px] font-semibold text-zinc-100 hover:bg-zinc-700">Jump to the film</button>}
           </div>
         )}

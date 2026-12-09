@@ -13,8 +13,9 @@ import { differingPulse } from "@/lib/vent";
 import type { CasePack, PhysioSample } from "@/lib/case-types";
 import { FilmPane } from "./film-pane";
 import { TranscriptPane, defaultSpeechView } from "./transcript-pane";
-import { playableFilmAt } from "./film-at";
-import { captionAt, hasCaptions } from "@/lib/film-full";
+import { filmMarks, filmSegments, playableFilmAt } from "./film-at";
+import { captionAt, fullFilms, hasCaptions } from "@/lib/film-full";
+import { FilmScrubBar } from "./film-scrub-bar";
 
 /** Last NIBP cuff reading at or before t within 20 minutes; shown with its age, never stored. */
 function lastNibp(physio: PhysioSample[], t: number) {
@@ -59,12 +60,14 @@ export function FilmPlayer({
   const stamp = useStamp(true);
   const duration = pack.manifest.clock.duration_ms;
   const timelineOnly = pack.video.kind === "none";
+  // A pack with a full film scrubs over the film (its span, its highlights), as the Case history does.
+  const tape = !timelineOnly && fullFilms(pack).length > 0;
   const playheadRef = useRef(playhead);
   playheadRef.current = playhead;
   const stopAtRef = useRef(spanEnd ?? duration);
   stopAtRef.current = spanEnd ?? duration;
   const videoClock = useRef(false);
-  const [captionsOn, setCaptionsOn] = useState(false);
+  const [captionsOn, setCaptionsOn] = useState(true);
   const speechView = speechChoice ?? defaultSpeechView(pack);
   const setSpeechView = onSpeechChoice;
   const [failedUrl, setFailedUrl] = useState("");
@@ -150,7 +153,7 @@ export function FilmPlayer({
         )}
         <span className="ml-auto font-mono text-[11px] font-semibold text-zinc-500 sm:hidden">{stamp(playhead)}</span>
       </div>
-      <input aria-label="Case time" type="range" min="0" max={duration} step="1000" value={Math.round(playhead)} onChange={(event) => onSeek(Number(event.target.value))} className="timeline-range w-full sm:flex-1" />
+      {tape ? <div className="min-w-0 sm:flex-1"><FilmScrubBar segments={filmSegments(pack)} playhead={playhead} onSeek={onSeek} marks={filmMarks(pack)} /></div> : <input aria-label="Case time" type="range" min="0" max={duration} step="1000" value={Math.round(playhead)} onChange={(event) => onSeek(Number(event.target.value))} className="timeline-range w-full sm:flex-1" />}
     </div>
   );
   return (

@@ -3,6 +3,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { cpSync, mkdtempSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createJiti } from "jiti";
@@ -42,6 +43,15 @@ test("filmBars: full film is one bar at its true span; clips only without it", (
   assert.equal(T.filmBars(without).length, 2);
   assert.equal(T.filmBars(mkPack({ fieldFull: [], clips })).length, 2);
   assert.equal(T.filmBars(mkPack({ fieldFull: [full({ available: false })], clips })).length, 2);
+  // A clip the tape does not fully cover stays a bar of its own and stays playable; covered clips are not bars.
+  const late = [...clips, { id: "c3", title: "Late", t_start: 3000000, t_end: 3050000 }, { id: "c4", title: "Straddle", t_start: START - 20000, t_end: START + 30000 }];
+  const mixed = mkPack({ fieldFull: [full()], clips: late });
+  assert.deepEqual(T.filmBars(mixed).map((b) => [b.t_start, b.t_end]), [[START, START + LEN], [3000000, 3050000], [START - 20000, START + 30000]]);
+  assert.equal(P.filmPictureAt(mixed, 3010000).state, "fresh");
+  assert.equal(P.filmPictureAt(mixed, 3010000).url, "/clip/c3.mp4");
+  assert.deepEqual(T.filmFrameAt(mixed, 3010000), { url: "/clip/c3.mp4", seconds: 10 });
+  assert.equal(P.filmPictureAt(mixed, START - 10000).url, "/clip/c4.mp4");
+  assert.equal(P.filmPictureAt(mixed, 710000).url, full().url); // under the tape the tape plays
   assert.equal(T.filmBars(mkPack({ fieldFull: [full()], kind: "none" })).length, 0);
 });
 
@@ -55,7 +65,7 @@ test("two full films: two bars, the first in the list wins where they overlap", 
 
 test("filmHighlights: clips are highlights only under a full film", () => {
   assert.deepEqual(T.filmHighlights(mkPack({ fieldFull: [full()], clips })).map((m) => [m.title, m.t_start]), [["Drilling", 700000], ["Closure", 1500000]]);
-  const late = [...clips, { id: "c3", title: "Late", t_start: 3000000, t_end: 3050000 }]; // outside the tape: not covered, not a highlight
+  const late = [...clips, { id: "c3", title: "Late", t_start: 3000000, t_end: 3050000 }]; // outside the tape: not a highlight (it is a bar of its own)
   assert.equal(T.filmHighlights(mkPack({ fieldFull: [full()], clips: late })).length, 2);
   assert.deepEqual(T.filmHighlights(mkPack({ clips })), []);
 });
@@ -87,34 +97,40 @@ test("captions: full cues in case time, clip cue wins where both cover an instan
 });
 
 test("read-case: fieldFull present and absent", async () => {
-  const src = join(process.env.HOME, "eta-data/orbox-private-cases-preview/open-maxfac-hyled");
+  // A small synthetic pack under fixtures/ (no machine data), copied so the test edits its own copy.
   const root = join(dir, "cases");
   const pack = join(root, "full-case");
-  cpSync(src, pack, { recursive: true, filter: (p) => !p.includes("/media/") });
+  cpSync(fileURLToPath(new URL("./fixtures/full-case", import.meta.url)), pack, { recursive: true });
   mkdirSync(join(pack, "media/field"), { recursive: true });
   writeFileSync(join(pack, "media/field/full.mp4"), "x");
+  writeFileSync(join(pack, "media/field/c1.mp4"), "x");
   const manifest = JSON.parse(readFileSync(join(pack, "manifest.json"), "utf8"));
-  manifest.case_id = "full-case";
   const write = (film) => writeFileSync(join(pack, "manifest.json"), JSON.stringify({ ...manifest, film }));
   process.env.ORBOX_PRIVATE_CASES_DIR = root;
   const R = await jiti.import(`${process.cwd()}/src/lib/read-case.ts`);
-  write({ at_rel_ms: 10641000, full: { media: "media/field/full.mp4", t_start_ms: 10641000, duration_ms: 2057270 } });
+  write({ at_rel_ms: 600000, full: { media: "media/field/full.mp4", t_start_ms: 600000, duration_ms: 1200000 } });
   let read = await R.readCase("full-case");
   assert.equal(read.media.fieldFull.length, 1);
-  assert.deepEqual([read.media.fieldFull[0].available, read.media.fieldFull[0].t_start, read.media.fieldFull[0].t_end], [true, 10641000, 12698270]);
+  assert.deepEqual([read.media.fieldFull[0].available, read.media.fieldFull[0].t_start, read.media.fieldFull[0].t_end], [true, 600000, 1800000]);
   assert.equal(read.media.fieldFull[0].url, "/api/cases/full-case/media/field/full.mp4");
-  write({ at_rel_ms: 10641000, full: [{ media: "media/field/full.mp4", t_start_ms: 10641000, duration_ms: 2057270 }, { media: "media/field/missing.mp4", t_start_ms: 0, duration_ms: 1000, camera: "B" }] });
+  write({ full: [{ media: "media/field/full.mp4", t_start_ms: 600000, duration_ms: 1200000 }, { media: "media/field/missing.mp4", t_start_ms: 0, duration_ms: 1000, camera: "B" }] });
   read = await R.readCase("full-case");
   assert.deepEqual(read.media.fieldFull.map((f) => f.available), [true, false]);
-  write({ at_rel_ms: 10641000 });
+  write({ at_rel_ms: 600000 });
   read = await R.readCase("full-case");
   assert.deepEqual(read.media.fieldFull, []);
-  assert.equal(read.media.fieldClips.length > 0, true); // clips stay
+  assert.equal(read.media.fieldClips.length, 1); // clips stay
   // full-film cues from captions.json
-  write({ full: { media: "media/field/full.mp4", t_start_ms: 10641000, duration_ms: 2057270 } });
+  write({ full: { media: "media/field/full.mp4", t_start_ms: 600000, duration_ms: 1200000 } });
   const caps = JSON.parse(readFileSync(join(pack, "captions.json"), "utf8"));
   writeFileSync(join(pack, "captions.json"), JSON.stringify({ ...caps, full: [{ media: "media/field/full.mp4", captions: [{ t_start_s: 1, t_end_s: 4, text: "fixture cue" }] }] }));
   read = await R.readCase("full-case");
-  assert.deepEqual(read.captions.full.map((c) => [c.t_start, c.t_end, c.text]), [[10642000, 10645000, "fixture cue"]]);
-  assert.equal(read.captions.cues.length > 0, true);
+  assert.deepEqual(read.captions.full.map((c) => [c.t_start, c.t_end, c.text]), [[601000, 604000, "fixture cue"]]);
+  assert.equal(read.captions.cues.length, 1);
+});
+
+test("cameraLabel: manifest camera, else Laparoscope / Light camera", () => {
+  assert.equal(F.cameraLabel(mkPack({ fieldFull: [full()] })), "Cam");
+  assert.equal(F.cameraLabel(mkPack({ fieldFull: [full({ camera: undefined })] })), "Light camera");
+  assert.equal(F.cameraLabel(mkPack({ fieldFull: [full({ camera: undefined })], kind: "lap" })), "Laparoscope");
 });

@@ -7,7 +7,7 @@ import { isAlarmEcho } from "@/lib/vent";
 import { courseOf } from "./record";
 import { entryKey, lineOf, type Intervention, type InterventionGroup } from "./interventions";
 import { isLogged } from "@/lib/anaes-record/model";
-import { coveredByFull, fullFilmAt, fullFilms } from "@/lib/film-full";
+import { coveredByFull, fullFilmAt, fullFilms, uncoveredClips } from "@/lib/film-full";
 
 // The data of the Handover timeline and of the state at the cursor. Pure functions of the pack: the screen only draws them.
 
@@ -292,7 +292,10 @@ export function filmFrameAt(pack: CasePack, now: number): { url: string; seconds
   if (pack.video.kind === "none") return null;
   const full = fullFilmAt(pack, now);
   if (full) return { url: full.url, seconds: Math.max(0, (now - full.t_start) / 1000) };
-  if (fullFilms(pack).length) return null;
+  if (fullFilms(pack).length) {
+    const own = uncoveredClips(pack).find((item) => now >= item.t_start && now < item.t_end);
+    return own ? { url: own.url, seconds: Math.max(0, (now - own.t_start) / 1000) } : null;
+  }
   const proxy = pack.media.fieldProxy;
   if (proxy?.available) return { url: proxy.url, seconds: Math.max(0, now / 1000) };
   const clip = pack.media.fieldClips.find((item) => item.available && now >= item.t_start && now < item.t_end);
@@ -301,12 +304,16 @@ export function filmFrameAt(pack: CasePack, now: number): { url: string; seconds
 
 /**
  * The film of the pack as bars of the film lane: none when the pack holds no film. A pack with full films gives one bar per full film
- * (its true span); else one bar per clip; else a whole-case proxy as one bar.
+ * (its true span) plus one per clip no tape covers; else one bar per clip; else a whole-case proxy as one bar.
  */
 export function filmBars(pack: CasePack): { t_start: number; t_end: number; url: string; camera?: string }[] {
   if (pack.video.kind === "none") return [];
   const full = fullFilms(pack);
-  if (full.length) return full.map((film) => ({ t_start: film.t_start, t_end: film.t_end, url: film.url, ...(film.camera ? { camera: film.camera } : {}) }));
+  if (full.length) {
+    // Clips a tape does not fully cover stay bars of their own, after the tapes (list order decides where films overlap).
+    const own = uncoveredClips(pack).map((clip) => ({ t_start: clip.t_start, t_end: clip.t_end, url: clip.url }));
+    return [...full.map((film) => ({ t_start: film.t_start, t_end: film.t_end, url: film.url, ...(film.camera ? { camera: film.camera } : {}) })), ...own];
+  }
   const clips = pack.media.fieldClips.filter((clip) => clip.available);
   if (clips.length) return clips.map((clip) => ({ t_start: clip.t_start, t_end: clip.t_end, url: clip.url }));
   return pack.media.fieldProxy?.available ? [{ t_start: 0, t_end: pack.manifest.clock.duration_ms, url: pack.media.fieldProxy.url }] : [];

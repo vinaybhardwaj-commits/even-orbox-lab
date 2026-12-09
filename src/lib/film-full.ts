@@ -33,6 +33,16 @@ export function fullFilmAt(pack: CasePack, t: number): FullFilm | null {
   return fullFilms(pack).find((film) => t >= film.t_start && t < film.t_end) ?? null;
 }
 
+/** The clips on disk that no full film covers entirely: they stay bars of their own (a second camera, a cut outside the tape) and stay playable. */
+export function uncoveredClips(pack: CasePack) {
+  return pack.media.fieldClips.filter((clip) => clip.available && clip.t_end > clip.t_start && !coveredByFull(pack, clip.t_start, clip.t_end));
+}
+
+/** One word for the camera on every surface: the manifest's `camera` of the first full film when given, else "Laparoscope" (lap) or "Light camera" (open). */
+export function cameraLabel(pack: CasePack): string {
+  return fullFilms(pack).find((film) => film.camera)?.camera ?? (pack.video.kind === "lap" ? "Laparoscope" : "Light camera");
+}
+
 /** True when a full film covers the whole stretch [a, b] of a clip: that clip is then a highlight, not a film of its own. */
 export function coveredByFull(pack: CasePack, a: number, b: number): boolean {
   return fullFilms(pack).some((film) => a >= film.t_start && b <= film.t_end);

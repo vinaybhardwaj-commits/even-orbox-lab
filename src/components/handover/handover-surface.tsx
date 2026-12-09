@@ -152,7 +152,11 @@ function HandoverInner({ pack, basePack, api, recordOn, onRecord, wide, now, onS
     if (filmPlaying) { setFilmPlaying(false); return; }
     setPlaying(false);
     if (picture.state === "fresh") {
-      if (picture.clip.t_end - cursor < 1500) followFilm(picture.clip.t_start);
+      // A short clip at its end plays again from its start; a tape (5 min or more) stays at its end.
+      if (picture.clip.t_end - cursor < 1500) {
+        if (picture.clip.t_end - picture.clip.t_start >= 300000) return;
+        followFilm(picture.clip.t_start);
+      }
     } else {
       const next = nextClipAfter(pack, cursor);
       if (!next) return;

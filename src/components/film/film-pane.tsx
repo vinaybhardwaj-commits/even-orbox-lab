@@ -3,7 +3,7 @@
 import { useRef } from "react";
 import { ScanLine } from "lucide-react";
 import { useStamp } from "@/components/timeline/clock";
-import { fullFilms } from "@/lib/film-full";
+import { cameraLabel, fullFilms } from "@/lib/film-full";
 import type { CasePack } from "@/lib/case-types";
 import { FilmMasks } from "./film-masks";
 import { useFilmVideo } from "./use-film-video";
@@ -62,7 +62,7 @@ export function FilmPane({
       )}
       {!activeMedia && fullFilms(pack).length > 0 && (
         <div data-film-starts className="absolute inset-0 grid place-items-center px-4 text-center font-mono text-xs font-bold text-zinc-300">
-          {playhead < Math.min(...fullFilms(pack).map((film) => film.t_start)) ? `${open ? "Light camera" : "Camera"} recording starts ${stamp(Math.min(...fullFilms(pack).map((film) => film.t_start)))}` : "Film ended"}
+          {playhead < Math.min(...fullFilms(pack).map((film) => film.t_start)) ? `${cameraLabel(pack)} recording starts ${stamp(Math.min(...fullFilms(pack).map((film) => film.t_start)))}` : "Film ended"}
         </div>
       )}
       {activeMedia && pack.video.masks?.length ? <FilmMasks masks={pack.video.masks} videoRef={videoRef} /> : null}

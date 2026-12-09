@@ -1,0 +1,1 @@
+{"case_id":"full-case","clock":{"t0":"2022-01-01T10:00:00+05:30","duration_ms":3600000},"flag":"simulated","procedure":"Fixture procedure","sources":[],"offsets":{},"video":{"kind":"open","label":"Open field","camera":"Fixture camera"},"film":{"at_rel_ms":600000}}

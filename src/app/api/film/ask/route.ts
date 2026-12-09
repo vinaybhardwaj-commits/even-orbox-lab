@@ -41,7 +41,7 @@ export async function POST(request: Request) {
   const input = (await access(clip.local).then(() => true, () => false)) ? clip.local : clip.url.startsWith("https://") ? clip.url : null;
   if (!input) return bad("No film at this time", 404);
   const entry = !full && "filename" in clip ? pack.clips.find((item) => item.media_filename && item.media_filename.endsWith(clip.filename)) : undefined;
-  const cues = [...(pack.captions?.cues ?? []), ...(full ? pack.captions?.full ?? [] : [])].filter((cue) => (entry ? cue.clip_id === entry.id : cue.t_start >= clip.t_start && cue.t_end <= clip.t_end));
+  const cues = [...(pack.captions?.cues ?? []), ...(full ? pack.captions?.full ?? [] : [])].filter((cue, i, all) => all.findIndex((other) => other.t_start === cue.t_start && other.text === cue.text) === i).filter((cue) => (entry ? cue.clip_id === entry.id : cue.t_start >= clip.t_start && cue.t_end <= clip.t_end));
   const phase = pack.phases.find((item) => t >= item.t_start && t < item.t_end);
   const answer = await narrateFilm({
     packId: caseId,
