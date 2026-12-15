@@ -1,0 +1,4 @@
+# ot3-link (Pi): follow ORB3 over PAN first, tailnet second. Pool servers in
+# chrony.conf are untouched. Absent peers are harmless (chrony just retries).
+server 10.77.0.1 iburst prefer minpoll 4 maxpoll 6
+server 100.125.97.127 iburst

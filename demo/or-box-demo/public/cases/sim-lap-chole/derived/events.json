@@ -1,0 +1,138 @@
+[
+  {
+    "id": "lc-timeout",
+    "t_start": 90000,
+    "t_end": 120000,
+    "kind": "process",
+    "label": "Timeout documented",
+    "note": "The de-identified note records timeout completion."
+  },
+  {
+    "id": "lc-adhesions",
+    "t_start": 0,
+    "t_end": 150000,
+    "kind": "field",
+    "label": "Dense adhesions",
+    "note": "Dense adhesions are present in the early-field span."
+  },
+  {
+    "id": "lc-off-bed",
+    "t_start": 1680000,
+    "t_end": 1920000,
+    "kind": "field",
+    "label": "Gallbladder off liver bed",
+    "note": "The gallbladder is dissected off the liver bed in this span."
+  },
+  {
+    "id": "lc-cvs-undocumented",
+    "t_start": 1920000,
+    "t_end": 1921000,
+    "kind": "documentation",
+    "label": "CVS not documented",
+    "note": "Critical View of Safety criteria C1, C2 and C3 were not documented in the supplied note."
+  },
+  {
+    "id": "lc-hypo",
+    "t_start": 1800000,
+    "t_end": 1920000,
+    "kind": "physio",
+    "label": "Transient hypotension",
+    "note": "MAP fell below 65 briefly and recovered after anaesthetic adjustment."
+  },
+  {
+    "id": "lc-stump-suture",
+    "t_start": 2340000,
+    "t_end": 2760000,
+    "kind": "field",
+    "label": "Cystic stump sutured",
+    "note": "The cystic stump was ligated with suture, not clips."
+  },
+  {
+    "id": "lc-empty-bed",
+    "t_start": 3240000,
+    "t_end": 3690000,
+    "kind": "field",
+    "label": "Empty liver bed and specimen out",
+    "note": "The late-field span shows the empty liver bed after gallbladder removal."
+  },
+  {
+    "id": "lc-drain",
+    "t_start": 3540000,
+    "t_end": 3900000,
+    "kind": "device",
+    "label": "RT drain in situ",
+    "note": "A right-sided drain is documented in situ at handover."
+  },
+  {
+    "id": "lc-door-1",
+    "t_start": 820000,
+    "t_end": 821000,
+    "kind": "door",
+    "label": "Door · entry",
+    "note": "Cyan cap entered while wound open."
+  },
+  {
+    "id": "lc-door-2",
+    "t_start": 1120000,
+    "t_end": 1121000,
+    "kind": "door",
+    "label": "Door · exit",
+    "note": "White cap exited while wound open."
+  },
+  {
+    "id": "lc-door-3",
+    "t_start": 1330000,
+    "t_end": 1331000,
+    "kind": "door",
+    "label": "Door · entry",
+    "note": "Green cap entered while wound open."
+  },
+  {
+    "id": "lc-swap-1",
+    "t_start": 1660000,
+    "t_end": 1661000,
+    "kind": "swap",
+    "label": "Sterile position swap",
+    "note": "Cyan and amber caps swapped operator-side positions while wound open."
+  },
+  {
+    "id": "lc-door-4",
+    "t_start": 1790000,
+    "t_end": 1791000,
+    "kind": "door",
+    "label": "Door · exit",
+    "note": "Green cap exited while wound open."
+  },
+  {
+    "id": "lc-door-5",
+    "t_start": 2050000,
+    "t_end": 2051000,
+    "kind": "door",
+    "label": "Door · entry",
+    "note": "Violet cap entered while wound open."
+  },
+  {
+    "id": "lc-swap-2",
+    "t_start": 2310000,
+    "t_end": 2311000,
+    "kind": "swap",
+    "label": "Sterile position swap",
+    "note": "Amber and violet caps exchanged assistant-side positions while wound open."
+  },
+  {
+    "id": "lc-door-6",
+    "t_start": 2480000,
+    "t_end": 2481000,
+    "kind": "door",
+    "label": "Door · exit",
+    "note": "Violet cap exited while wound open."
+  },
+  {
+    "id": "lc-close",
+    "t_start": 3690000,
+    "t_end": 4050000,
+    "kind": "phase",
+    "label": "Closure",
+    "note": "Counts were correct; ports were closed and the wound-open interval ended."
+  }
+]

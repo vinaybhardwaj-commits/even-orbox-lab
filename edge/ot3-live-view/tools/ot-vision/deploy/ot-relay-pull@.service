@@ -1,0 +1,47 @@
+# ot-relay-pull@.service (ORB3) — one instance per Pi camera role (head-down, head-diag): connects to the Pi relay with the shared
+# token and republishes the frames on /run/ot-vision/<role>.sock, the same socket protocol ot-cam serves, so ot-view and
+# ot-guard treat Cam B/C like a local camera. Memory only; reconnects forever.
+[Unit]
+Description=OT3 camera relay puller (%i)
+After=network-online.target tailscaled.service
+Wants=network-online.target
+
+[Service]
+Type=exec
+User=ot-vision
+Group=ot-vision
+EnvironmentFile=/etc/ot-vision/relay-pull.env
+Environment=PYTHONPATH=/usr/local/lib/ot-vision
+WorkingDirectory=/usr/local/lib/ot-vision
+LoadCredential=relay.token:/etc/ot-vision/relay.token
+ExecStart=/usr/bin/python3 -B -m ot_vision.run_relay pull --host ${OT_RELAY_HOST} --port ${OT_RELAY_PORT} --role %i --token-file cred:relay.token
+RuntimeDirectory=ot-vision
+RuntimeDirectoryMode=0750
+RuntimeDirectoryPreserve=yes
+UMask=0027
+Restart=always
+RestartSec=5s
+RestartPreventExitStatus=2
+LogLevelMax=info
+LogRateLimitIntervalSec=30s
+LogRateLimitBurst=100
+SyslogIdentifier=ot-relay-pull-%i
+
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictNamespaces=yes
+RestrictSUIDSGID=yes
+RestrictAddressFamilies=AF_UNIX AF_INET
+LockPersonality=yes
+SystemCallArchitectures=native
+CapabilityBoundingSet=
+AmbientCapabilities=
+DevicePolicy=closed
+
+[Install]
+WantedBy=multi-user.target

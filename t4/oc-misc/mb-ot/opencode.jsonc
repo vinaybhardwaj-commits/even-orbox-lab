@@ -1,0 +1,81 @@
+{
+ "$schema": "https://opencode.ai/config.json",
+ "model": "opencode-go/qwen3.8-flash",
+ "provider": {
+  "opencode": {
+   "options": {
+    "apiKey": "{file:/home/eta/.claude/secrets/opencode_zen_key}"
+   }
+  },
+  "opencode-go": {
+   "options": {
+    "apiKey": "{file:/home/eta/.claude/secrets/opencode_personal_go_key}"
+   }
+  }
+ },
+ "instructions": [
+  "/home/eta/oc/mb-ot/HANDOVER.md",
+  "/home/eta/oc/OC-PANE-BRIEF.md",
+  "/home/eta/dev/eta-lab/kit/PANE-RULES.md"
+ ],
+ "mcp": {
+  "eta-bus": {
+   "type": "local",
+   "command": [
+    "/home/eta/bin/eta-bus-mcp-tunnel.sh"
+   ],
+   "enabled": true,
+   "timeout": 60000
+  },
+  "even-jev": {
+   "type": "local",
+   "command": [
+    "ssh",
+    "mini",
+    "/Users/vinaybhardwaj/dev/even-jev-mcp/run.sh"
+   ],
+   "enabled": true
+  }
+ },
+ "permission": {
+  "edit": "allow",
+  "webfetch": "allow",
+  "external_directory": {
+   "*": "allow",
+   "/home/eta/.claude/*": "deny",
+   "/home/eta/.ssh/*": "deny",
+   "*/proc/*/environ*": "deny",
+   "*/proc/self/environ*": "deny"
+  },
+  "read": {
+   "*": "allow",
+   "/home/eta/.claude/*": "deny",
+   "/home/eta/.ssh/*": "deny",
+   "*.env": "deny",
+   "*secrets*": "deny",
+   "*/proc/*/environ*": "deny",
+   "*/proc/self/environ*": "deny"
+  },
+  "bash": {
+   "*": "allow",
+   "*secrets*": "deny",
+   "*.ssh/*": "deny",
+   "*.env*": "deny",
+   "rm *": "deny",
+   "*rm -rf*": "deny",
+   "git push --force*": "deny",
+   "git push -f*": "deny",
+   "git reset --hard*": "deny",
+   "find * -delete*": "deny",
+   "*.claude*": "deny",
+   "*/.ssh*": "deny",
+   "*secrets-archive*": "deny",
+   "opencode debug*": "deny",
+   "env": "deny",
+   "env *": "deny",
+   "printenv*": "deny",
+   "*/proc/*/environ*": "deny",
+   "*/proc/self/environ*": "deny"
+  }
+ }
+}

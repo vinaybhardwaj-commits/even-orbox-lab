@@ -1,0 +1,17 @@
+[Unit]
+Description=OT3 Mindray uMEC HL7 listener (read-only, logs raw vitals)
+After=network-online.target time-sync.target
+Wants=time-sync.target
+[Service]
+DynamicUser=yes
+StateDirectory=ot-vitals-hl7
+StateDirectoryMode=0700
+UMask=0077
+ExecStart=/usr/bin/python3 /opt/ot-vitals-hl7/hl7_listen.py
+Restart=always
+RestartSec=5
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+[Install]
+WantedBy=multi-user.target

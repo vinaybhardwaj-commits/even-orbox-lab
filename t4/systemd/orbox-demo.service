@@ -1,0 +1,14 @@
+[Unit]
+Description=OR Box demo (private, tailnet) on 43127
+After=network-online.target
+
+[Service]
+WorkingDirectory=/home/eta/srv/or-box-demo
+Environment=ORBOX_PRIVATE_CASES_DIR=/home/eta/eta-data/orbox-private-cases
+Environment=NODE_ENV=production
+ExecStart=/usr/bin/npx next start -H 100.86.4.104 -p 43127
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=default.target

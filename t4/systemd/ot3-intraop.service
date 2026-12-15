@@ -1,0 +1,21 @@
+# systemd user unit for ot3-intraop. NOT installed; copy to ~/.config/systemd/user/ when approved.
+[Unit]
+Description=OT3 intra-op page (anaesthetist log, vitals, tailnet only)
+After=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=%h/ot3-intraop
+UMask=0077
+Environment=INTRAOP_BIND=100.86.4.104
+Environment=INTRAOP_PORT=8492
+Environment=INTRAOP_DATA=/home/eta/eta-data/ot3-intraop
+Environment=INTRAOP_LIVE_URL=http://100.86.4.104:8490/api/latest
+Environment=INTRAOP_CASES=/home/eta/eta-data/ot3-table-watch/cases.jsonl
+Environment=PYTHONDONTWRITEBYTECODE=1
+ExecStart=/usr/bin/python3 -B /home/eta/ot3-intraop/server.py
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=default.target

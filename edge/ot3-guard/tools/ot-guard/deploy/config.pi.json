@@ -1,0 +1,13 @@
+{
+  "host": "pi",
+  "home": "/var/lib/ot-guard",
+  "notify_env": "/etc/ot-guard/notify.env",
+  "interval_s": 60,
+  "baseline_frames": 12,
+  "baseline_gap_s": 15,
+  "cameras": [
+    {"role": "head-down", "port": "1-1.2"},
+    {"role": "head-diag", "port": "1-1.1"}
+  ],
+  "mic": null
+}

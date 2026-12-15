@@ -1,0 +1,38 @@
+# ot-labcap@<role>.service — interim lab capture of one OT3 mic (roles: o3-mic2 o3-cam | pi-diag pi-down pi-cond).
+# Installed DISABLED; audio dirs/files are world-readable (0755/0644) so the t4 pull user can read them over ssh; the orchestrator enables it. No network access. @PYTHON@ is replaced by the installer.
+[Unit]
+Description=OT3 lab mic capture (%i)
+After=sound.target
+
+[Service]
+Type=exec
+ExecStart=@PYTHON@ -m ot_labcap --config /etc/ot-labcap/config.json --role %i
+WorkingDirectory=/usr/local/lib/ot-labcap
+Environment=PYTHONDONTWRITEBYTECODE=1
+StateDirectory=ot-labcap
+StateDirectoryMode=0755
+UMask=0022
+KillMode=mixed
+TimeoutStopSec=30s
+Restart=always
+RestartSec=10s
+Nice=5
+IOSchedulingClass=idle
+LogRateLimitIntervalSec=30s
+LogRateLimitBurst=50
+SyslogIdentifier=ot-labcap-%i
+
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+RestrictAddressFamilies=AF_UNIX
+IPAddressDeny=any
+ReadWritePaths=/var/lib/ot-labcap
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,33 @@
+# ot-frames — keeps 1 JPEG per camera per 5 s from the ot-vision sockets (never opens a camera). Installed DISABLED. Runs as ot-frames (member of ot-vision to read the 0750 sockets); the tree is ot-frames group-writable (2775/0664) and the t4 ssh user is in group ot-frames so clear.py can move files. @AFTER@ and @PYTHON@ is replaced by the installer.
+[Unit]
+Description=OT3 webcam frame archiver
+After=@AFTER@
+
+[Service]
+Type=exec
+User=ot-frames
+Group=ot-frames
+SupplementaryGroups=ot-vision
+ExecStart=@PYTHON@ -m ot_frames --config /etc/ot-frames/config.json
+WorkingDirectory=/usr/local/lib/ot-frames
+Environment=PYTHONDONTWRITEBYTECODE=1
+StateDirectory=ot-frames
+StateDirectoryMode=2775
+UMask=0002
+Restart=always
+RestartSec=10s
+Nice=10
+IOSchedulingClass=idle
+SyslogIdentifier=ot-frames
+NoNewPrivileges=yes
+PrivateTmp=no
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX
+IPAddressDeny=any
+ReadWritePaths=/var/lib/ot-frames
+
+[Install]
+WantedBy=multi-user.target

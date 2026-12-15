@@ -1,0 +1,22 @@
+{
+  "host": "orbox3",
+  "home": "/var/lib/ot-guard",
+  "notify_env": "/etc/ot-guard/notify.env",
+  "public_health": "/run/ot-vision/guard-health.json",
+  "interval_s": 60,
+  "baseline_frames": 12,
+  "baseline_gap_s": 15,
+  "cameras": [
+    {"role": "side", "source": "sock", "port": "3-8"}
+  ],
+  "mic": {
+    "role": "roof-mic",
+    "port": "3-7",
+    "tape": "/var/lib/room-recorder/tape/tape.pcm",
+    "tail_s": 60,
+    "sudo": true,
+    "ref_card": "Device_1",
+    "ref_port": "3-4",
+    "ref_s": 5
+  }
+}

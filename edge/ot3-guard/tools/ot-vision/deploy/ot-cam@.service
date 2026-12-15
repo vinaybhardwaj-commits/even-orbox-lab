@@ -1,0 +1,51 @@
+# ot-cam@.service — one instance per camera role (a = Cam A on ORB3; b/c are fed by the Pi relay later).
+# The camera is addressed by USB PORT PATH from /etc/ot-vision/%i.env (OT_CAM_PORT=3-7), never /dev/videoN.
+# Frames stay in memory: the only writes are events JSONL and health.json under /var/lib/ot-vision.
+[Unit]
+Description=OT3 vision camera owner and analysis (%i)
+
+[Service]
+Type=exec
+User=ot-vision
+Group=ot-vision
+SupplementaryGroups=video
+EnvironmentFile=/etc/ot-vision/%i.env
+Environment=OT_VISION_HOME=/var/lib/ot-vision
+Environment=TZ=Asia/Kolkata
+ExecStart=/usr/bin/python3 -I -m ot_vision.run_cam --role %i --port ${OT_CAM_PORT} --size ${OT_CAM_SIZE} --fps ${OT_CAM_FPS}
+WorkingDirectory=/usr/local/lib/ot-vision
+Environment=PYTHONPATH=/usr/local/lib/ot-vision
+StateDirectory=ot-vision
+StateDirectoryMode=0750
+RuntimeDirectory=ot-vision
+RuntimeDirectoryMode=0750
+RuntimeDirectoryPreserve=yes
+UMask=0027
+Restart=always
+# exit 6 = another ot-cam owns this USB port: restarting cannot fix it
+RestartPreventExitStatus=6
+RestartSec=5s
+LogLevelMax=info
+LogRateLimitIntervalSec=30s
+LogRateLimitBurst=200
+SyslogIdentifier=ot-cam-%i
+
+NoNewPrivileges=yes
+PrivateTmp=yes
+PrivateNetwork=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictNamespaces=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+SystemCallArchitectures=native
+CapabilityBoundingSet=
+AmbientCapabilities=
+DevicePolicy=closed
+DeviceAllow=char-video4linux rw
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,20 @@
+[Unit]
+Description=OR Box demo, frozen copy, PAC carried through the Handover and blood loss as a range, 25 Nov 2026 (d665a4d) on 43126
+After=network-online.target
+
+[Service]
+WorkingDirectory=/home/eta/srv/or-box-demo-stable-d665a4d
+Environment=ORBOX_PRIVATE_CASES_DIR=/home/eta/eta-data/orbox-private-cases-stable-20261125b-d665a4d
+Environment=NODE_ENV=production
+Environment=ORBOX_NOTE_STORE_DIR=/home/eta/.local/state/orbox-demo-stable-d665a4d/notes
+Environment=ORBOX_HANDOVER_STORE_DIR=/home/eta/.local/state/orbox-demo-stable-d665a4d/handover
+Environment=LLM_POOL_URL=http://100.86.4.104:4100/v1
+Environment=LLM_POOL_TOKEN_FILE=/home/eta/.config/llm-pool/client.token
+EnvironmentFile=-%h/.config/orbox-demo/eleven.env
+EnvironmentFile=-%h/.config/orbox-demo/jev.env
+ExecStart=/usr/bin/npx next start -H 100.86.4.104 -p 43126
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=default.target

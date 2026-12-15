@@ -1,0 +1,8 @@
+{
+  "version": "0.1.23.0",
+  "build_sha": "0123456789abcdef0123456789abcdef01234567",
+  "binaries": {
+    "room-bench": { "sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "build_id": "00112233445566778899aabbccddeeff00112233" },
+    "room-recorder": { "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "build_id": "ffeeddccbbaa99887766554433221100ffeeddcc" }
+  }
+}

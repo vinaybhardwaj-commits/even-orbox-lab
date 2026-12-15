@@ -1,0 +1,18 @@
+[
+  {
+    "id": "ta-hypo",
+    "t_start": 2460000,
+    "t_end": 2700000,
+    "kind": "physio",
+    "label": "Rule-derived hypotension",
+    "note": "ABP-derived MAP below 65 for 4 minutes."
+  },
+  {
+    "id": "ta-cold",
+    "t_start": 4200000,
+    "t_end": 5400000,
+    "kind": "physio",
+    "label": "Rule-derived hypothermia",
+    "note": "Temperature below 36.0 °C."
+  }
+]

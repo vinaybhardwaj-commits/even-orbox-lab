@@ -1,0 +1,10 @@
+{
+  "_note": "Made-up record fields for the /dev surgeon-note route only. Names are invented. Keyed by case id; * applies to every case.",
+  "*": {
+    "patient": "Test Patient",
+    "record": {
+      "pac": { "asa": 2, "anaesthesia_plan": "general anaesthesia with an oral tube", "comorbidities": ["hypertension"], "allergies": [] },
+      "ot_note": { "surgeon": "Dr Test Surgeon", "anaesthetist": "Dr Test Anaesthetist", "findings": "Findings as dictated in theatre", "specimens": "No specimen sent" }
+    }
+  }
+}

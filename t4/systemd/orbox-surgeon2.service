@@ -1,0 +1,13 @@
+[Unit]
+Description=Surgeon step-check page and answer service (43131 tailnet, 43132 password gate for the Funnel)
+After=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+ExecStart=/usr/bin/env node /home/eta/srv/surgeon2/server.mjs
+Environment=PORT=43131 HOST=100.86.4.104
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=default.target

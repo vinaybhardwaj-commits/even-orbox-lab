@@ -1,0 +1,194 @@
+# branch origin/orbox/ot3-link @ 73f7ba0b
+# files changed vs origin/main: 192; stored here: 43; identical to a file already stored elsewhere: 147; excluded: 2
+EXCLUDED-name	.bc/REPORT-fix2.md
+EXCLUDED-name	.bc/ot3-link-fix2.done
+stored-in edge/ot3-guard	apps/room-recorder-linux/.gitignore
+stored-in edge/ot3-guard	apps/room-recorder-linux/FIXTURES.md
+stored-in edge/ot3-guard	apps/room-recorder-linux/NOTES.md
+stored-in edge/ot3-guard	apps/room-recorder-linux/Package.swift
+stored-in edge/ot3-guard	apps/room-recorder-linux/Sources/ALSACapture/ALSA.swift
+stored-in edge/ot3-guard	apps/room-recorder-linux/Sources/ALSACapture/DeviceProbe.swift
+stored-in edge/ot3-guard	apps/room-recorder-linux/Sources/BenchCore/BenchClient.swift
+stored-in edge/ot3-guard	apps/room-recorder-linux/Sources/BenchCore/BenchJSON.swift
+stored-in edge/ot3-guard	apps/room-recorder-linux/Sources/BenchCore/BenchModels.swift
+stored-in edge/ot3-guard	apps/room-recorder-linux/Sources/BenchCore/CommandDecider.swift
+stored-in edge/ot3-guard	apps/room-recorder-linux/Sources/BenchCore/DeviceIdentity.swift
+stored-in edge/ot3-guard	apps/room-recorder-linux/Sources/BenchCore/HTTPTransport.swift
+stored-in edge/ot3-guard	apps/room-recorder-linux/Sources/BenchCore/InstallPollFields.swift
+stored-in edge/ot3-guard	apps/room-recorder-linux/Sources/BenchCore/PieceEncoder.swift
+stored-in edge/ot3-guard	apps/room-recorder-linux/Sources/BenchCore/PiecePlanner.swift
+stored-in edge/ot3-guard	apps/room-recorder-linux/Sources/BenchCore/PieceSpool.swift
+stored-in edge/ot3-guard	apps/room-recorder-linux/Sources/BenchCore/RoomEngine.swift
+stored-in edge/ot3-guard	apps/room-recorder-linux/Sources/BenchCore/RoomEnrolment.swift
+stored-in edge/ot3-guard	apps/room-recorder-linux/Sources/BenchCore/RoomStore.swift
+stored-in edge/ot3-guard	apps/room-recorder-linux/Sources/BenchCore/Support.swift
+stored-in edge/ot3-guard	apps/room-recorder-linux/Sources/BenchCore/TapeIndexFollower.swift
+stored-in edge/ot3-guard	apps/room-recorder-linux/Sources/BenchCore/TapePieceLane.swift
+stored-in edge/ot3-guard	apps/room-recorder-linux/Sources/CALSA/module.modulemap
+stored-in edge/ot3-guard	apps/room-recorder-linux/Sources/CALSA/shim.h
+stored-in edge/ot3-guard	apps/room-recorder-linux/Sources/CTimex/ctimex.c
+stored-in edge/ot3-guard	apps/room-recorder-linux/Sources/CTimex/include/ctimex.h
+stored-in edge/ot3-guard	apps/room-recorder-linux/Sources/CaptureCore/DeviceWait.swift
+stored-in edge/ot3-guard	apps/room-recorder-linux/Sources/CaptureCore/FrameRing.swift
+stored-in edge/ot3-guard	apps/room-recorder-linux/Sources/CaptureCore/Rollover.swift
+stored-in edge/ot3-guard	apps/room-recorder-linux/Sources/CaptureCore/RunLength.swift
+stored-in edge/ot3-guard	apps/room-recorder-linux/Sources/CaptureCore/USBPort.swift
+stored-in edge/ot3-guard	apps/room-recorder-linux/Sources/ConformanceKit/BuildProvenance.swift
+stored-in edge/ot3-guard	apps/room-recorder-linux/Sources/ConformanceKit/C9Harness.swift
+stored-in edge/ot3-guard	apps/room-recorder-linux/Sources/ConformanceKit/Cases.swift
+stored-in edge/ot3-guard	apps/room-recorder-linux/Sources/ConformanceKit/Clock.swift
+stored-in edge/ot3-guard	apps/room-recorder-linux/Sources/ConformanceKit/EncoderEnvironment.swift
+stored-in edge/ot3-guard	apps/room-recorder-linux/Sources/ConformanceKit/Fixture.swift
+stored-in edge/ot3-guard	apps/room-recorder-linux/Sources/ConformanceKit/Generator.swift
+stored-in edge/ot3-guard	apps/room-recorder-linux/Sources/ConformanceKit/IndexLog.swift
+stored-in edge/ot3-guard	apps/room-recorder-linux/Sources/ConformanceKit/IndexRecord.swift
+stored-in edge/ot3-guard	apps/room-recorder-linux/Sources/ConformanceKit/JSONValue.swift
+stored-in edge/ot3-guard	apps/room-recorder-linux/Sources/ConformanceKit/Pieces.swift
+stored-in edge/ot3-guard	apps/room-recorder-linux/Sources/ConformanceKit/RolloverFixtures.swift
+stored-in edge/ot3-guard	apps/room-recorder-linux/Sources/ConformanceKit/S3Harness.swift
+stored-in edge/ot3-guard	apps/room-recorder-linux/Sources/ConformanceKit/SHA256.swift
+stored-in edge/ot3-guard	apps/room-recorder-linux/Sources/ConformanceKit/Suite.swift
+stored-in edge/ot3-guard	apps/room-recorder-linux/Sources/ConformanceKit/TapeAdopt.swift
+stored-in edge/ot3-guard	apps/room-recorder-linux/Sources/ConformanceKit/TapeFormat.swift
+stored-in edge/ot3-guard	apps/room-recorder-linux/Sources/RecorderCore/ClockSync.swift
+stored-in edge/ot3-guard	apps/room-recorder-linux/Sources/RecorderCore/DeviceConfig.swift
+stored-in edge/ot3-guard	apps/room-recorder-linux/Sources/RecorderCore/TapeSession.swift
+stored-in edge/ot3-guard	apps/room-recorder-linux/Sources/ReleaseInfo/CompiledVersion.swift
+stored-in edge/ot3-guard	apps/room-recorder-linux/Sources/ReleaseInfo/ReleaseIdentity.swift
+stored-in edge/ot3-guard	apps/room-recorder-linux/Sources/TapeConvert/Decimator.swift
+stored-in edge/ot3-guard	apps/room-recorder-linux/Sources/TapeConvert/FIRTaps.swift
+stored-in edge/ot3-guard	apps/room-recorder-linux/Sources/TapeCore/TapeLock.swift
+stored-in edge/ot3-guard	apps/room-recorder-linux/Sources/TapeCore/TapeWriter.swift
+stored-in edge/ot3-guard	apps/room-recorder-linux/Sources/capture-probe/main.swift
+stored-in edge/ot3-guard	apps/room-recorder-linux/Sources/conformance/main.swift
+stored-in edge/ot3-guard	apps/room-recorder-linux/Sources/room-bench/ALSAVolume.swift
+stored-in edge/ot3-guard	apps/room-recorder-linux/Sources/room-bench/LinuxDevices.swift
+stored-in edge/ot3-guard	apps/room-recorder-linux/Sources/room-bench/LinuxFacts.swift
+stored-in edge/ot3-guard	apps/room-recorder-linux/Sources/room-bench/SyntheticEnumerator.swift
+stored-in edge/ot3-guard	apps/room-recorder-linux/Sources/room-bench/main.swift
+stored-in edge/ot3-guard	apps/room-recorder-linux/Sources/room-recorder/DeviceLayer.swift
+stored-in edge/ot3-guard	apps/room-recorder-linux/Sources/room-recorder/SyntheticDevices.swift
+stored-in edge/ot3-guard	apps/room-recorder-linux/Sources/room-recorder/main.swift
+stored-in edge/ot3-guard	apps/room-recorder-linux/Tests/BenchCoreTests/AutoStartTests.swift
+stored-in edge/ot3-guard	apps/room-recorder-linux/Tests/BenchCoreTests/BenchClientTests.swift
+stored-in edge/ot3-guard	apps/room-recorder-linux/Tests/BenchCoreTests/EngineTests.swift
+stored-in edge/ot3-guard	apps/room-recorder-linux/Tests/BenchCoreTests/EnrolmentTests.swift
+stored-in edge/ot3-guard	apps/room-recorder-linux/Tests/BenchCoreTests/FakeTransport.swift
+stored-in edge/ot3-guard	apps/room-recorder-linux/Tests/BenchCoreTests/Fixtures/orb2-shaped-capture-device.json
+stored-in edge/ot3-guard	apps/room-recorder-linux/Tests/BenchCoreTests/Fixtures/orb2-shaped-config.json
+stored-in edge/ot3-guard	apps/room-recorder-linux/Tests/BenchCoreTests/Fixtures/release-swap-input.json
+stored-in edge/ot3-guard	apps/room-recorder-linux/Tests/BenchCoreTests/Fixtures/release.json
+stored-in edge/ot3-guard	apps/room-recorder-linux/Tests/BenchCoreTests/O27Tests.swift
+stored-in edge/ot3-guard	apps/room-recorder-linux/Tests/BenchCoreTests/O27bTests.swift
+stored-in edge/ot3-guard	apps/room-recorder-linux/Tests/BenchCoreTests/OT3FixTests.swift
+stored-in edge/ot3-guard	apps/room-recorder-linux/Tests/BenchCoreTests/OT3Tests.swift
+stored-in edge/ot3-guard	apps/room-recorder-linux/Tests/BenchCoreTests/PieceTests.swift
+stored-in edge/ot3-guard	apps/room-recorder-linux/VERSION
+stored-in edge/ot3-guard	apps/room-recorder-linux/deploy/README.md
+stored-in edge/ot3-guard	apps/room-recorder-linux/deploy/room-bench.service
+stored-in edge/ot3-guard	apps/room-recorder-linux/deploy/room-bench@.service
+stored-in edge/ot3-guard	apps/room-recorder-linux/deploy/room-recorder-install.sh
+stored-in edge/ot3-guard	apps/room-recorder-linux/deploy/room-recorder-uninstall.sh
+stored-in edge/ot3-guard	apps/room-recorder-linux/deploy/room-recorder.service
+stored-in edge/ot3-guard	apps/room-recorder-linux/deploy/room-recorder@.service
+stored-in edge/ot3-guard	apps/room-recorder-linux/deploy/u2-acceptance-preflight.sh
+stored-in edge/ot3-guard	apps/room-recorder-linux/deploy/u2-acceptance-verify.sh
+stored-in edge/ot3-guard	apps/room-recorder-linux/spec/CONVERSION-48K-TO-16K-MONO.md
+stored-in edge/ot3-guard	apps/room-recorder-linux/spec/RECORDER-RECORDS-LINUX.md
+stored-in edge/ot3-guard	apps/room-recorder-linux/spec/U3-SERVER-SIDE.md
+stored-in edge/ot3-guard	apps/room-recorder-linux/spec/check-grounding.json
+stored-in edge/ot3-guard	apps/room-recorder-linux/spec/fir-48k-to-16k-121tap-q16.taps
+stored-in edge/ot3-guard	apps/room-recorder-linux/spec/required-fixtures.json
+stored-in edge/ot3-guard	apps/room-recorder-linux/tools/bench-stub.py
+stored-in edge/ot3-guard	apps/room-recorder-linux/tools/build.Dockerfile
+stored-in edge/ot3-guard	apps/room-recorder-linux/tools/check_tape_invariant.py
+stored-in edge/ot3-guard	apps/room-recorder-linux/tools/design_fir.py
+stored-in edge/ot3-guard	apps/room-recorder-linux/tools/fake-capture.py
+stored-in edge/ot3-guard	apps/room-recorder-linux/tools/fleet-encoder.Dockerfile
+here	apps/room-recorder-linux/tools/ot3-link/README.md
+here	apps/room-recorder-linux/tools/ot3-link/TEST-PLAN.md
+here	apps/room-recorder-linux/tools/ot3-link/common/ot3-health.service
+here	apps/room-recorder-linux/tools/ot3-link/common/ot3-health.timer
+here	apps/room-recorder-linux/tools/ot3-link/common/ot3_health.py
+here	apps/room-recorder-linux/tools/ot3-link/common/ot3_pan_dbus.py
+here	apps/room-recorder-linux/tools/ot3-link/install-orb3.sh
+here	apps/room-recorder-linux/tools/ot3-link/install-pi.sh
+here	apps/room-recorder-linux/tools/ot3-link/lib/ot3-install-lib.sh
+here	apps/room-recorder-linux/tools/ot3-link/orb3/81-ot3-btusb.rules
+here	apps/room-recorder-linux/tools/ot3-link/orb3/NetworkManager-ot3-pan0.conf
+here	apps/room-recorder-linux/tools/ot3-link/orb3/btusb-ot3.conf
+here	apps/room-recorder-linux/tools/ot3-link/orb3/chrony-ot3-link.conf
+here	apps/room-recorder-linux/tools/ot3-link/orb3/ot3-nap-prep.sh
+here	apps/room-recorder-linux/tools/ot3-link/orb3/ot3-nap.service
+here	apps/room-recorder-linux/tools/ot3-link/pair.sh
+here	apps/room-recorder-linux/tools/ot3-link/pi/chrony-ot3-link.conf
+here	apps/room-recorder-linux/tools/ot3-link/pi/ot3-link.sources
+here	apps/room-recorder-linux/tools/ot3-link/pi/ot3-pan-connect.service
+here	apps/room-recorder-linux/tools/ot3-link/pi/ot3-pan-connect.sh
+here	apps/room-recorder-linux/tools/ot3-link/pi/ot3-pan-watchdog.service
+here	apps/room-recorder-linux/tools/ot3-link/pi/ot3-pan-watchdog.sh
+here	apps/room-recorder-linux/tools/ot3-link/pi/ot3-pan-watchdog.timer
+here	apps/room-recorder-linux/tools/ot3-link/pi/wifi-5ghz-first.sh
+here	apps/room-recorder-linux/tools/ot3-link/tests/fixtures/README.md
+here	apps/room-recorder-linux/tools/ot3-link/tests/fixtures/synthetic_bt_info_connected.txt
+here	apps/room-recorder-linux/tools/ot3-link/tests/fixtures/synthetic_bt_info_missing.txt
+here	apps/room-recorder-linux/tools/ot3-link/tests/fixtures/synthetic_bt_show.txt
+here	apps/room-recorder-linux/tools/ot3-link/tests/fixtures/synthetic_ping_loss.txt
+here	apps/room-recorder-linux/tools/ot3-link/tests/fixtures/synthetic_ping_ok.txt
+here	apps/room-recorder-linux/tools/ot3-link/tests/fixtures/synthetic_sources.csv
+here	apps/room-recorder-linux/tools/ot3-link/tests/fixtures/synthetic_tracking_big_offset.csv
+here	apps/room-recorder-linux/tools/ot3-link/tests/fixtures/synthetic_tracking_ok.csv
+here	apps/room-recorder-linux/tools/ot3-link/tests/fixtures/synthetic_tracking_unsync.csv
+here	apps/room-recorder-linux/tools/ot3-link/tests/run-checks.sh
+here	apps/room-recorder-linux/tools/ot3-link/tests/test-connect.sh
+here	apps/room-recorder-linux/tools/ot3-link/tests/test-lib.sh
+here	apps/room-recorder-linux/tools/ot3-link/tests/test-pair.sh
+here	apps/room-recorder-linux/tools/ot3-link/tests/test-watchdog.sh
+here	apps/room-recorder-linux/tools/ot3-link/tests/test_ot3_health.py
+here	apps/room-recorder-linux/tools/ot3-link/tests/test_ot3_pan_dbus.py
+here	apps/room-recorder-linux/tools/ot3-link/uninstall-orb3.sh
+here	apps/room-recorder-linux/tools/ot3-link/uninstall-pi.sh
+stored-in edge/ot3-guard	apps/room-recorder-linux/tools/ot3-lock-clock-e2e.sh
+stored-in edge/ot3-guard	apps/room-recorder-linux/tools/ot3-reopen-e2e.sh
+stored-in edge/ot3-guard	apps/room-recorder-linux/tools/reference_decimator.py
+stored-in edge/ot3-guard	apps/room-recorder-linux/tools/stamp-release.sh
+stored-in edge/ot3-guard	apps/room-recorder-linux/tools/swap-bench-release.py
+stored-in edge/ot3-guard	apps/room-recorder-linux/tools/test-swap-bench-release.sh
+stored-in edge/ot3-guard	apps/room-recorder-linux/tools/u1-device-cycle.sh
+stored-in edge/ot3-guard	apps/room-recorder-linux/tools/u1-kill9.sh
+stored-in edge/ot3-guard	apps/room-recorder-linux/tools/u1-level-run.sh
+stored-in edge/ot3-guard	apps/room-recorder-linux/tools/u1-real-suite.sh
+stored-in edge/ot3-guard	apps/room-recorder-linux/tools/u1-restart-tail.sh
+stored-in edge/ot3-guard	apps/room-recorder-linux/tools/u1-step4-real-run.sh
+stored-in edge/ot3-guard	apps/room-recorder-linux/tools/u1-step5-midnight-run.sh
+stored-in edge/ot3-guard	apps/room-recorder-linux/tools/u2-boot-enum-probe.sh
+stored-in edge/ot3-guard	apps/room-recorder-linux/tools/u2-m21-probe.sh
+stored-in edge/ot3-guard	apps/room-recorder-linux/tools/u3-dry-run.sh
+stored-in edge/ot3-guard	apps/room-recorder-linux/tools/u3-enrol-abort-check.sh
+stored-in edge/ot3-guard	apps/room-recorder-linux/tools/u3-repin-dry-run.sh
+stored-in edge/ot3-guard	apps/room-recorder-linux/tools/u4/container-check.sh
+stored-in edge/ot3-guard	apps/room-recorder-linux/tools/u4/ot3-fix1-d5.sh
+stored-in edge/ot3-guard	apps/room-recorder-linux/tools/u4/systemd-ubuntu.Dockerfile
+stored-in edge/ot3-guard	apps/room-recorder-linux/tools/verify-fixtures-generate.py
+stored-in edge/ot3-guard	apps/room-recorder-linux/tools/verify_tee_regions.py
+stored-in edge/ot3-guard	apps/room-recorder-linux/verification/fleet-24.04-run.txt
+stored-in edge/ot3-guard	apps/room-recorder-linux/verification/host-26.04-run.txt
+stored-in edge/ot3-guard	apps/room-recorder-linux/verification/ldd-capture-probe.txt
+stored-in edge/ot3-guard	apps/room-recorder-linux/verification/ldd-u1-step3.txt
+stored-in edge/ot3-guard	apps/room-recorder-linux/verification/ldd.txt
+stored-in edge/ot3-guard	apps/room-recorder-linux/verification/u1-downmix-mean-vs-sum.txt
+stored-in edge/ot3-guard	apps/room-recorder-linux/verification/u1-flush-measurement.txt
+stored-in edge/ot3-guard	apps/room-recorder-linux/verification/u1-step2/dmic-clean.json
+stored-in edge/ot3-guard	apps/room-recorder-linux/verification/u1-step2/dmic-stall.json
+stored-in edge/ot3-guard	apps/room-recorder-linux/verification/u1-step2/dmic-starved.json
+stored-in edge/ot3-guard	apps/room-recorder-linux/verification/u1-step2/ramp-starved.json
+stored-in edge/ot3-guard	apps/room-recorder-linux/verification/u1-step3-kill9.txt
+stored-in edge/ot3-guard	apps/room-recorder-linux/verification/u1-step3-real-tape-suite.txt
+stored-in edge/ot3-guard	apps/room-recorder-linux/verification/u1-step4-real-tape-suite.txt
+stored-in edge/ot3-guard	apps/room-recorder-linux/verification/u1-step4-surviving-tail.txt
+stored-in edge/ot3-guard	apps/room-recorder-linux/verification/u1-step5-full-root.txt
+stored-in edge/ot3-guard	apps/room-recorder-linux/verification/u1-step5-hooks-strings.txt
+stored-in edge/ot3-guard	apps/room-recorder-linux/verification/u1-step5-midnight-run.json
+stored-in edge/ot3-guard	apps/room-recorder-linux/verification/u1-step5-midnight-tape.idx
+stored-in edge/ot3-guard	apps/room-recorder-linux/verification/u1-step5-repo-root.txt
+stored-in edge/ot3-guard	apps/room-recorder-linux/verification/u1-tm20-measurement.txt

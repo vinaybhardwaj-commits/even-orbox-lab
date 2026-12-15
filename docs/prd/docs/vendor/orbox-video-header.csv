@@ -1,0 +1,3 @@
+file,feed,timestamp_start,duration_s,width,height,fps,codec,has_audio,notes
+room.mp4,room,2026-06-15T09:04:00+05:30,14520,1280,720,25,h264,true,roof camera — REPLACE with real start time matching physio CSV
+field.mp4,field,2026-06-15T09:04:00+05:30,14520,1920,1080,30,h264,false,lap tower — REPLACE; leave this row out if no field recording

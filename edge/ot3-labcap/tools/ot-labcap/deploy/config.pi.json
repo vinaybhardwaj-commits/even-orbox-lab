@@ -1,0 +1,11 @@
+{
+  "host": "pi",
+  "root": "/var/lib/ot-labcap",
+  "cap_gb": 4,
+  "max_age_days": null,
+  "roles": {
+    "pi-diag": {"port": "1-1.1", "alsa_id": "WEBCAM"},
+    "pi-down": {"port": "1-1.2", "alsa_id": "WEBCAM_1"},
+    "pi-cond": {"port": "1-1.3", "alsa_id": "Device"}
+  }
+}

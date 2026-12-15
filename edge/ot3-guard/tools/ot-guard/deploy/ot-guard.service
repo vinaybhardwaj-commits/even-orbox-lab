@@ -1,0 +1,39 @@
+# ot-guard.service — OT3 mount watchdog. One long-running process per host (orbox3, pi).
+# Frames and audio stay in memory: the only writes are state/events/health/baseline npz under /var/lib/ot-guard.
+# Runs as root only because the roof-mic tape (room-recorder) and /dev/v4l are read directly; everything else is sandboxed.
+# @PYTHON@ is replaced by the installer (/opt/ot-guard/venv/bin/python on orbox3, /usr/bin/python3 on the pi).
+[Unit]
+Description=OT3 mount watchdog (cameras moved/fallen, roof mic fallen)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=exec
+ExecStart=@PYTHON@ -m ot_guard.main --config /etc/ot-guard/config.json run
+WorkingDirectory=/usr/local/lib/ot-guard
+Environment=PYTHONDONTWRITEBYTECODE=1
+Environment=TZ=Asia/Kolkata
+StateDirectory=ot-guard
+StateDirectoryMode=0750
+UMask=0027
+Restart=always
+RestartSec=10s
+Nice=10
+CPUWeight=20
+IOSchedulingClass=idle
+LogRateLimitIntervalSec=30s
+LogRateLimitBurst=100
+SyslogIdentifier=ot-guard
+
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+ReadWritePaths=/var/lib/ot-guard
+
+[Install]
+WantedBy=multi-user.target

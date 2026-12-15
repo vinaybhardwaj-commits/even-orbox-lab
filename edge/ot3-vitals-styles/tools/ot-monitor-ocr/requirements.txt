@@ -1,0 +1,5 @@
+numpy
+opencv-python-headless
+pillow        # only to rebuild layouts/templates.npz (ocr.build_templates); not needed at run time
+pytest
+playwright    # tests/sim only; needs a Chromium (see README)

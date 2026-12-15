@@ -1,0 +1,252 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Even OR Box — mockups v2 (the three missing cuts)</title>
+<style>
+:root{
+  --surface-0:#f4f3ee; --surface-1:#faf9f5; --surface-2:#ffffff;
+  --text-primary:#1a1a17; --text-secondary:#5f5e5a; --text-muted:#8a8983;
+  --border:rgba(0,0,0,.14); --border-strong:rgba(0,0,0,.24);
+  --bg-accent:#E6F1FB; --text-accent:#185FA5; --border-accent:#378ADD;
+  --bg-warning:#FAEEDA; --text-warning:#854F0B;
+  --bg-success:#EAF3DE; --text-success:#3B6D11;
+  --radius:8px; --font-mono:ui-monospace,SFMono-Regular,Menlo,monospace;
+}
+*{box-sizing:border-box}
+body{margin:0; background:var(--surface-0); color:var(--text-primary);
+  font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Inter,sans-serif; font-size:16px; line-height:1.55;}
+.page{max-width:1100px; margin:0 auto; padding:32px 20px 80px;}
+h1{font-size:22px; font-weight:500; margin:0 0 4px;}
+h2{font-size:17px; font-weight:500; margin:48px 0 4px;}
+.sub{font-size:13px; color:var(--text-secondary); margin:0 0 14px;}
+.card{background:var(--surface-2); border:.5px solid var(--border); border-radius:12px; overflow:hidden;}
+.hdr{display:flex; justify-content:space-between; align-items:center; padding:10px 16px; border-bottom:.5px solid var(--border); gap:8px; flex-wrap:wrap;}
+.sec{padding:12px 16px; border-bottom:.5px solid var(--border);}
+.pill{font-size:11px; padding:3px 8px; border-radius:8px; font-weight:500; white-space:nowrap;}
+.sim{background:#FAEEDA; color:#633806;}
+.lab{margin:0 0 8px; font-size:12px; font-weight:500; color:var(--text-secondary); text-transform:uppercase; letter-spacing:.04em;}
+table{width:100%; font-size:13px; border-collapse:collapse;}
+td{padding:6px 0; vertical-align:top;}
+tr+tr td{border-top:.5px solid var(--border);}
+a{color:var(--text-accent); text-decoration:none;}
+.cite{font-size:11px; font-family:var(--font-mono); background:var(--surface-1); border:.5px solid var(--border); border-radius:4px; padding:1px 6px; color:var(--text-accent); white-space:nowrap; cursor:default;}
+.cite.on{background:#E6F1FB; border-color:#378ADD;}
+.clipgrid{display:grid; grid-template-columns:repeat(3,1fr); gap:10px;}
+.clip{border:.5px solid var(--border); border-radius:8px; padding:8px;}
+.clip.active{border:2px solid var(--border-accent);}
+.poster{height:48px; background:#26215C; border-radius:4px; display:flex; align-items:center; justify-content:center; color:#CECBF6; font-size:11px; font-family:var(--font-mono);}
+.poster.hatch{background:repeating-linear-gradient(-45deg,#1a2230,#1a2230 6px,#243040 6px,#243040 12px); color:#8a97a3;}
+button{font-size:13px; padding:7px 12px; border-radius:8px; border:.5px solid var(--border-strong); background:transparent;}
+.chrome{display:flex; justify-content:space-between; align-items:center; padding:8px 12px; background:#fff; border-bottom:.5px solid var(--border); font-size:12px; gap:10px;}
+.chrome .brand{font-weight:500;}
+.seg{display:flex; border:.5px solid var(--border); border-radius:8px; overflow:hidden;}
+.seg span{padding:4px 10px; color:var(--text-secondary);}
+.seg span.on{background:#1a1a17; color:#fff;}
+.dark{background:#101418; border-radius:12px; overflow:hidden; border:.5px solid var(--border);}
+.dk-hdr{display:flex; justify-content:space-between; align-items:center; padding:8px 14px; border-bottom:1px solid #1f262e;}
+.mono{font-family:var(--font-mono);}
+.note{font-size:12px; color:var(--text-muted);}
+.rowhl td{background:#E6F1FB;}
+.split{display:grid; grid-template-columns:1.15fr .85fr; gap:1px; background:var(--border);}
+.split > *{background:var(--surface-2);}
+.gapbox{height:120px; background:repeating-linear-gradient(-45deg,#0b0e12,#0b0e12 8px,#141a22 8px,#141a22 16px); display:flex; align-items:center; justify-content:center; color:#8a97a3; font-size:12px; font-family:var(--font-mono);}
+</style>
+</head><body>
+<div class="page">
+  <h1>Even OR Box — the three missing cuts</h1>
+  <p class="sub">v2 · 31 Aug 2026 · not a redesign of v1. These are the screens the 22 Sep run-of-show has to cut between, which v1 never drew as one chrome.</p>
+
+  <h2>0 · Persistent chrome (role + case)</h2>
+  <p class="sub">Quiet. Always present. This is how Flow 5 (adapter proof) happens without a settings page.</p>
+  <div class="card">
+    <div class="chrome">
+      <span class="brand">Even OR Box</span>
+      <div class="seg" title="case">
+        <span class="on">SIM craniotomy</span>
+        <span>SIM lap chole</span>
+        <span>Track A · monitor export</span>
+      </div>
+      <div class="seg" title="role">
+        <span>Surgeon</span>
+        <span class="on">PACU</span>
+        <span>Night</span>
+      </div>
+      <span class="pill sim">SIMULATED</span>
+    </div>
+    <div class="sec" style="border:none; font-size:12px; color:var(--text-secondary);">
+      Role switcher is ACL for the demo. Case switcher is the adapter proof. Neither should look like a product tour.
+    </div>
+  </div>
+
+  <h2>1 · Flow 1 cut — PACU card, hypotension clip open in a film split</h2>
+  <p class="sub">The reduction stays. The film is a drill-in, not a new app. Watch-list row stays highlighted so the chart object is still the point.</p>
+  <div class="card">
+    <div class="chrome">
+      <span class="brand">Even OR Box</span>
+      <div class="seg"><span class="on">SIM craniotomy</span><span>SIM lap chole</span><span>Track A · monitor export</span></div>
+      <div class="seg"><span>Surgeon</span><span class="on">PACU</span><span>Night</span></div>
+      <span class="pill sim">SIMULATED</span>
+    </div>
+    <div class="hdr">
+      <div>
+        <p style="margin:0; font-size:15px; font-weight:500;">Elective supratentorial craniotomy · left</p>
+        <p style="margin:2px 0 0; font-size:13px; color:var(--text-secondary);">30 Aug · 09:04–13:06 · 4h 02m · Attested 18:42</p>
+      </div>
+      <span class="pill" style="background:var(--bg-success); color:var(--text-success);">✓ Attested · Surgeon</span>
+    </div>
+    <div class="split">
+      <div>
+        <div class="sec">
+          <p class="lab">Watch list</p>
+          <table>
+            <tr><td style="font-weight:500;">New right-hand weakness at close</td><td style="color:var(--text-secondary);">emergence · <a>t+3:51</a></td></tr>
+            <tr class="rowhl"><td style="font-weight:500;">Hypotension risk</td><td style="color:var(--text-secondary);">MAP 58 · <a>t+2:14</a> · playing</td></tr>
+            <tr><td style="font-weight:500;">Bleed watch</td><td style="color:var(--text-secondary);">controlled · <a>t+2:31</a></td></tr>
+            <tr><td style="font-weight:500;">Seizure precaution</td><td style="color:var(--text-secondary);">levetiracetam charted</td></tr>
+          </table>
+        </div>
+        <div class="sec" style="border:none;">
+          <p class="lab">Clips</p>
+          <div class="clipgrid">
+            <div class="clip active"><div class="poster">02:14:05</div><p style="margin:6px 0 0; font-size:12px; font-weight:500;">Hypotension + pressor</p></div>
+            <div class="clip"><div class="poster">02:31:44</div><p style="margin:6px 0 0; font-size:12px;">Bleed, view regained</p></div>
+            <div class="clip"><div class="poster">03:51:20</div><p style="margin:6px 0 0; font-size:12px;">Emergence neuro exam</p></div>
+          </div>
+        </div>
+      </div>
+      <div class="dark" style="border-radius:0; border:none;">
+        <div class="dk-hdr">
+          <p style="margin:0; font-size:12px; color:#c8d2dc;">Clip · hypotension + pressor</p>
+          <span class="mono" style="font-size:12px; color:#c8d2dc;">02:14:38</span>
+        </div>
+        <div style="background:#0b0e12; height:110px; display:flex; align-items:center; justify-content:center;">
+          <svg width="180" height="90" viewBox="0 0 180 90"><ellipse cx="90" cy="50" rx="60" ry="32" fill="#1a2230" stroke="#2c3a4d"/><ellipse cx="90" cy="50" rx="32" ry="18" fill="#3a2430" stroke="#6b3a4a"/><text x="90" y="14" text-anchor="middle" fill="#8a97a3" font-size="10">field · critical step</text></svg>
+        </div>
+        <div style="padding:6px 10px; background:#0d1116;">
+          <svg width="100%" height="40" viewBox="0 0 400 40" preserveAspectRatio="none">
+            <path d="M0 12 L80 11 L140 28 L180 30 L220 14 L400 12" stroke="#e05252" fill="none" stroke-width="1.5"/>
+            <rect x="130" y="4" width="70" height="32" fill="#e05252" opacity="0.12"/>
+            <text x="4" y="10" fill="#e05252" font-size="9" font-family="monospace">ABP · MAP 58</text>
+          </svg>
+        </div>
+        <div style="padding:8px 10px; background:#0d1116; border-top:1px solid #1f262e;">
+          <p class="mono" style="margin:0; font-size:11px; color:#8a97a3;">02:14:05 · <span style="color:#4fd1d9;">ANAESTHESIA</span> <span style="color:#c8d2dc;">"MAP fifty-eight."</span></p>
+          <p class="mono" style="margin:4px 0 0; font-size:11px; background:#16202b; padding:3px 6px; border-radius:3px; color:#fff;">02:14:11 · <span style="color:#e0a552;">SURGERY</span> "Seen. Treat."</p>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <h2>2 · Flow 2 cut — 02:00 composite (the money shot)</h2>
+  <p class="sub">One chrome. Assistant cites a span. Playhead is already there. This is "cites the film, not improvises." Then the refusal, same thread.</p>
+  <div class="card">
+    <div class="chrome">
+      <span class="brand">Even OR Box</span>
+      <div class="seg"><span class="on">SIM craniotomy</span><span>SIM lap chole</span><span>Track A · monitor export</span></div>
+      <div class="seg"><span>Surgeon</span><span>PACU</span><span class="on">Night</span></div>
+      <span class="pill sim">SIMULATED</span>
+    </div>
+    <div class="split" style="grid-template-columns:1.2fr .8fr;">
+      <div class="dark" style="border-radius:0; border:none;">
+        <div class="dk-hdr">
+          <p style="margin:0; font-size:12px; color:#c8d2dc;">Case film · left craniotomy</p>
+          <span class="mono" style="font-size:12px; color:#c8d2dc;">02:14:38 / 04:02:00</span>
+        </div>
+        <div style="display:grid; grid-template-columns:2fr 1fr; gap:1px; background:#1f262e;">
+          <div style="background:#0b0e12; height:120px; display:flex; align-items:center; justify-content:center;">
+            <svg width="160" height="90" viewBox="0 0 160 90"><ellipse cx="80" cy="50" rx="54" ry="28" fill="#1a2230" stroke="#2c3a4d"/><ellipse cx="80" cy="50" rx="28" ry="16" fill="#3a2430" stroke="#6b3a4a"/><text x="80" y="14" text-anchor="middle" fill="#8a97a3" font-size="9">field</text></svg>
+          </div>
+          <div style="background:#0b0e12; height:120px; display:flex; align-items:center; justify-content:center;">
+            <svg width="90" height="90" viewBox="0 0 90 90"><rect x="8" y="12" width="74" height="60" fill="#131a22" stroke="#2c3a4d"/><circle cx="45" cy="36" r="4" fill="#7bd88f"/><text x="45" y="84" text-anchor="middle" fill="#8a97a3" font-size="8">room</text></svg>
+          </div>
+        </div>
+        <div style="padding:6px 10px; background:#0d1116;">
+          <svg width="100%" height="48" viewBox="0 0 520 48" preserveAspectRatio="none">
+            <path d="M0 14 L180 12 L220 32 L260 34 L300 16 L520 14" stroke="#e05252" fill="none" stroke-width="1.5"/>
+            <rect x="200" y="4" width="80" height="40" fill="#e05252" opacity="0.14"/>
+            <line x1="240" y1="0" x2="240" y2="48" stroke="#c8d2dc" stroke-width="1"/>
+          </svg>
+        </div>
+        <div style="padding:8px 10px 12px; background:#0d1116; border-top:1px solid #1f262e;">
+          <p class="mono" style="margin:0; font-size:11px; background:#16202b; padding:4px 6px; border-radius:3px; color:#fff;">02:14:11 · <span style="color:#e0a552;">SURGERY</span> "Seen. Hold retraction — go ahead and treat."</p>
+        </div>
+      </div>
+      <div>
+        <div class="hdr" style="padding:8px 12px;">
+          <p style="margin:0; font-size:13px; font-weight:500;">Ask this case</p>
+          <span class="pill" style="background:var(--bg-accent); color:var(--text-accent);">Night viewer</span>
+        </div>
+        <div style="padding:12px;">
+          <div style="display:flex; justify-content:flex-end; margin-bottom:8px;">
+            <p style="margin:0; font-size:12px; background:var(--bg-accent); color:var(--text-accent); padding:7px 10px; border-radius:12px; max-width:95%;">What happened with the blood pressure, and when did they close?</p>
+          </div>
+          <p style="margin:0 0 8px; font-size:13px;">MAP fell to 58 for six minutes during the critical step. Anaesthesia called it, surgery paused, phenylephrine restored MAP above 70. <span class="cite on">02:14–02:20 · hypotension-1</span></p>
+          <p style="margin:0 0 12px; font-size:13px;">Closure 03:38. Emergence 03:51, new right-hand weakness onto the watch list. <span class="cite">03:38–03:55 · closure</span></p>
+          <div style="display:flex; justify-content:flex-end; margin-bottom:8px;">
+            <p style="margin:0; font-size:12px; background:var(--bg-accent); color:var(--text-accent); padding:7px 10px; border-radius:12px;">Did he get antibiotics on the ward after?</p>
+          </div>
+          <p style="margin:0; font-size:13px; color:var(--text-secondary);">Not in this film. This case record ends at PACU handover.</p>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <h2>3 · Flow 5 cut — Track A, physio only (the honest empty)</h2>
+  <p class="sub">Same player, same assistant, our hospital's monitor data. Field, room, transcript are first-class absences — hatched, not broken. Banner is PSEUDONYMIZED, not SIMULATED.</p>
+  <div class="card">
+    <div class="chrome">
+      <span class="brand">Even OR Box</span>
+      <div class="seg"><span>SIM craniotomy</span><span>SIM lap chole</span><span class="on">Track A · monitor export</span></div>
+      <div class="seg"><span>Surgeon</span><span class="on">PACU</span><span>Night</span></div>
+      <span class="pill" style="background:#E6F1FB; color:#185FA5;">PSEUDONYMIZED · Mindray</span>
+    </div>
+    <div class="hdr">
+      <div>
+        <p style="margin:0; font-size:15px; font-weight:500;">Track A · monitor export · OT-1</p>
+        <p style="margin:2px 0 0; font-size:13px; color:var(--text-secondary);">Dates shifted · no names · physio + case header only</p>
+      </div>
+      <span class="pill" style="background:var(--bg-warning); color:var(--text-warning);">Draft · sparse pack</span>
+    </div>
+    <div class="split">
+      <div>
+        <div class="sec">
+          <p class="lab">Watch list — rule-derived from physio</p>
+          <table>
+            <tr><td style="font-weight:500;">Hypotension</td><td style="color:var(--text-secondary);">MAP &lt; 65 for 8 min · <a>t+1:12</a></td></tr>
+            <tr><td style="font-weight:500;">Hypothermia</td><td style="color:var(--text-secondary);">temp 35.4 · <a>t+2:40</a></td></tr>
+          </table>
+          <p class="note" style="margin:8px 0 0;">No neuro finding, no bleed tag, no timeout — those tracks are not in this pack.</p>
+        </div>
+        <div class="sec" style="border:none;">
+          <p class="lab">Clips</p>
+          <div class="clipgrid">
+            <div class="clip"><div class="poster hatch">no field</div><p style="margin:6px 0 0; font-size:12px;">MAP dip · physio only</p></div>
+          </div>
+        </div>
+      </div>
+      <div class="dark" style="border-radius:0; border:none;">
+        <div class="dk-hdr">
+          <p style="margin:0; font-size:12px; color:#c8d2dc;">Case film · gaps are data</p>
+          <span class="mono" style="font-size:12px; color:#c8d2dc;">01:12:04</span>
+        </div>
+        <div class="gapbox">field · not in this pack</div>
+        <div class="gapbox" style="height:72px; border-top:1px solid #1f262e;">room · not in this pack</div>
+        <div style="padding:8px 10px; background:#0d1116;">
+          <svg width="100%" height="56" viewBox="0 0 400 56" preserveAspectRatio="none">
+            <path d="M0 20 L90 18 L120 40 L170 42 L210 22 L400 20" stroke="#e05252" fill="none" stroke-width="1.5"/>
+            <path d="M0 48 L400 50" stroke="#4fd1d9" fill="none" stroke-width="1"/>
+            <rect x="110" y="8" width="80" height="40" fill="#e05252" opacity="0.14"/>
+          </svg>
+        </div>
+        <div class="gapbox" style="height:40px; font-size:11px; border-top:1px solid #1f262e;">transcript · not in this pack</div>
+      </div>
+    </div>
+    <div class="sec" style="border:none; font-size:13px;">
+      Ask: "what happened with the blood pressure?" → cited MAP span from the CSV.<br>
+      Ask: "was the timeout done?" → <em>Not in this film.</em>
+    </div>
+  </div>
+
+  <p class="note" style="margin-top:36px;">v1 surfaces (standalone card, player, assistant, attest, night phone) still stand. These three are the missing cuts. Argue here, then build.</p>
+</div>
+</body></html>

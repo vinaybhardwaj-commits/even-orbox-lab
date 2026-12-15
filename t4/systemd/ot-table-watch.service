@@ -1,0 +1,12 @@
+# systemd USER unit (t4), as installed: alerts on, daily cap 6 USD, runs from the installed copy ~/ot-table-watch (deploy/install.sh).
+[Unit]
+Description=OT3 table watch (alerts on)
+
+[Service]
+WorkingDirectory=%h/ot-table-watch
+ExecStart=%h/eta-data/ot3-frames/venv/bin/python -B -m ot_table_watch --cap 6 live
+Restart=always
+RestartSec=20
+
+[Install]
+WantedBy=default.target

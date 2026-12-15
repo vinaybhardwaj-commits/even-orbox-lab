@@ -1,0 +1,8 @@
+[Unit]
+Description=OT heartbeat: one check run of the OT2/OT3 capture systems
+
+[Service]
+Type=oneshot
+Environment=PYTHONDONTWRITEBYTECODE=1
+ExecStart=/usr/bin/python3 %h/ot-heartbeat/heartbeat.py --config %h/ot-heartbeat/config.json run-once
+TimeoutStartSec=180

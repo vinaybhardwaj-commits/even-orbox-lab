@@ -1,0 +1,24 @@
+{
+  "case_label": "Lap chole",
+  "banner": "CASE PACKAGE",
+  "procedure": "Laparoscopic cholecystectomy",
+  "date": "18 Sep 2026",
+  "start": "08:02",
+  "end": "09:09",
+  "patient": "PSEUDO-LC-041",
+  "asa": "ASA 2",
+  "team": [
+    {
+      "role": "S1"
+    },
+    {
+      "role": "S2"
+    }
+  ],
+  "ebl": "25 mL",
+  "neuro": "No new finding documented",
+  "drain": "RT drain in situ",
+  "medications": [
+    "Cefazolin"
+  ]
+}

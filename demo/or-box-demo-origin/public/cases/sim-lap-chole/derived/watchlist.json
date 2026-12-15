@@ -1,0 +1,30 @@
+[
+  {
+    "id": "lc-w-adhesions",
+    "priority": 1,
+    "title": "Dense adhesions",
+    "detail": "Dense adhesions in the early field. Review the retained span.",
+    "source": "lc-early-field"
+  },
+  {
+    "id": "lc-w-off-bed",
+    "priority": 2,
+    "title": "Gallbladder off liver bed",
+    "detail": "Dissection off the liver bed is retained at T+28:00.",
+    "source": "lc-gb-off-bed"
+  },
+  {
+    "id": "lc-w-stump",
+    "priority": 3,
+    "title": "Cystic stump sutured",
+    "detail": "Stump ligated with suture, not clips. CVS criteria were not documented.",
+    "source": "lc-stump-suture"
+  },
+  {
+    "id": "lc-w-drain",
+    "priority": 4,
+    "title": "RT drain",
+    "detail": "Right-sided drain documented in situ at handover.",
+    "source": "lc-empty-bed-out"
+  }
+]

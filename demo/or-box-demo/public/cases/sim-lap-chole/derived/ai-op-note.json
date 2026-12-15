@@ -1,0 +1,296 @@
+{
+ "version": 1,
+ "built_at": "2026-11-16T10:12:29.208Z",
+ "model": "sonnet",
+ "steps_by": "model",
+ "steps": [
+  {
+   "text": "The instrument tip engaged tissue at the hepatobiliary junction.",
+   "source": "FILM",
+   "t_ms": 0
+  },
+  {
+   "text": "Report: dense adhesions here.",
+   "source": "HEARD",
+   "t_ms": 60000
+  },
+  {
+   "text": "The instrument tip isolated a small vessel or duct.",
+   "source": "FILM",
+   "t_ms": 65000
+  },
+  {
+   "text": "The instrument retracted tissue to maintain exposure.",
+   "source": "FILM",
+   "t_ms": 114000
+  },
+  {
+   "text": "Report: gallbladder is coming off the liver bed.",
+   "source": "HEARD",
+   "t_ms": 1700000
+  },
+  {
+   "text": "The instrument touched the structure and produced smoke.",
+   "source": "FILM",
+   "t_ms": 1822000
+  },
+  {
+   "text": "Plan: the cystic stump with suture",
+   "source": "HEARD",
+   "t_ms": 2420000
+  },
+  {
+   "text": "The needle holder grasped the suture and the grasper released.",
+   "source": "FILM",
+   "t_ms": 2453000
+  },
+  {
+   "text": "The instrument tip applied energy to tissue near suture.",
+   "source": "FILM",
+   "t_ms": 2485000
+  },
+  {
+   "text": "A black instrument entered from the top left, holding a new suture.",
+   "source": "FILM",
+   "t_ms": 2576000
+  },
+  {
+   "text": "Report: stump suture is secure.",
+   "source": "HEARD",
+   "t_ms": 2630000
+  },
+  {
+   "text": "The cutting instrument approached the suture.",
+   "source": "FILM",
+   "t_ms": 2658000
+  },
+  {
+   "text": "Report: gallbladder is out and the liver bed is empty.",
+   "source": "HEARD",
+   "t_ms": 3400000
+  },
+  {
+   "text": "The instrument re-entered from the right and irrigation resumed.",
+   "source": "FILM",
+   "t_ms": 3414000
+  },
+  {
+   "text": "Report: right drain is in situ.",
+   "source": "HEARD",
+   "t_ms": 3600000
+  },
+  {
+   "text": "Grasping forceps held tissue.",
+   "source": "FILM",
+   "t_ms": 3640000
+  }
+ ],
+ "left_out": 0,
+ "counts": {
+  "film": 10,
+  "heard": 4,
+  "clock": 0,
+  "booking": 1,
+  "record": 7,
+  "monitor": 2
+ },
+ "sections": [
+  {
+   "key": "procedure",
+   "title": "Procedure",
+   "lines": [
+    {
+     "text": "Laparoscopic cholecystectomy",
+     "source": "BOOKING",
+     "t_ms": null,
+     "refs": [
+      "operation",
+      "operation-name"
+     ]
+    }
+   ]
+  },
+  {
+   "key": "team",
+   "title": "Anaesthesia",
+   "lines": [
+    {
+     "text": "General anaesthesia",
+     "source": "RECORD",
+     "t_ms": 0,
+     "refs": []
+    },
+    {
+     "text": "ASA 2",
+     "source": "RECORD",
+     "t_ms": null,
+     "refs": [
+      "pac-main"
+     ]
+    },
+    {
+     "text": "Extubation",
+     "source": "RECORD",
+     "t_ms": 3840000,
+     "refs": []
+    },
+    {
+     "text": "Arterial line",
+     "source": "MONITOR",
+     "t_ms": null,
+     "refs": [
+      "lines"
+     ]
+    },
+    {
+     "text": "Drugs: atracurium 10 mg 08:42; ondansetron 4 mg 08:47; neostigmine 2.5 mg 09:02; glycopyrrolate 0.4 mg 09:02",
+     "source": "RECORD",
+     "t_ms": null,
+     "refs": []
+    }
+   ]
+  },
+  {
+   "key": "times",
+   "title": "Times",
+   "lines": [
+    {
+     "text": "Monitor on from 08:02 to 09:09, 18 Sep 2026",
+     "source": "MONITOR",
+     "t_ms": 0
+    }
+   ]
+  },
+  {
+   "key": "film",
+   "title": "Steps seen on film",
+   "lines": [
+    {
+     "text": "The instrument tip engaged tissue at the hepatobiliary junction.",
+     "source": "FILM",
+     "t_ms": 0
+    },
+    {
+     "text": "The instrument tip isolated a small vessel or duct.",
+     "source": "FILM",
+     "t_ms": 65000
+    },
+    {
+     "text": "The instrument retracted tissue to maintain exposure.",
+     "source": "FILM",
+     "t_ms": 114000
+    },
+    {
+     "text": "The instrument touched the structure and produced smoke.",
+     "source": "FILM",
+     "t_ms": 1822000
+    },
+    {
+     "text": "The needle holder grasped the suture and the grasper released.",
+     "source": "FILM",
+     "t_ms": 2453000
+    },
+    {
+     "text": "The instrument tip applied energy to tissue near suture.",
+     "source": "FILM",
+     "t_ms": 2485000
+    },
+    {
+     "text": "A black instrument entered from the top left, holding a new suture.",
+     "source": "FILM",
+     "t_ms": 2576000
+    },
+    {
+     "text": "The cutting instrument approached the suture.",
+     "source": "FILM",
+     "t_ms": 2658000
+    },
+    {
+     "text": "The instrument re-entered from the right and irrigation resumed.",
+     "source": "FILM",
+     "t_ms": 3414000
+    },
+    {
+     "text": "Grasping forceps held tissue.",
+     "source": "FILM",
+     "t_ms": 3640000
+    }
+   ]
+  },
+  {
+   "key": "room",
+   "title": "Said in the room",
+   "lines": [
+    {
+     "text": "Report: dense adhesions here.",
+     "source": "HEARD",
+     "t_ms": 60000
+    },
+    {
+     "text": "Report: gallbladder is coming off the liver bed.",
+     "source": "HEARD",
+     "t_ms": 1700000
+    },
+    {
+     "text": "Plan: the cystic stump with suture",
+     "source": "HEARD",
+     "t_ms": 2420000
+    },
+    {
+     "text": "Report: stump suture is secure.",
+     "source": "HEARD",
+     "t_ms": 2630000
+    }
+   ]
+  },
+  {
+   "key": "blood",
+   "title": "Blood loss and fluids",
+   "lines": [
+    {
+     "text": "Crystalloid 1000 mL",
+     "source": "RECORD",
+     "t_ms": null,
+     "refs": []
+    },
+    {
+     "text": "Urine 45 mL",
+     "source": "RECORD",
+     "t_ms": null,
+     "refs": []
+    }
+   ]
+  },
+  {
+   "key": "drains",
+   "title": "Drains, specimen and counts",
+   "lines": [
+    {
+     "text": "Drain: RT drain in situ",
+     "source": "RECORD",
+     "t_ms": null,
+     "refs": [
+      "drain"
+     ]
+    }
+   ]
+  }
+ ],
+ "not_recorded": [
+  "team",
+  "findings",
+  "blood loss",
+  "red cells",
+  "specimen",
+  "counts",
+  "closure",
+  "post-operative orders"
+ ],
+ "refusal": "passed on try 2 after: foreign_word: \"ductal\" comes in another order than in the input",
+ "inputs": {
+  "film": 964,
+  "heard": 8,
+  "not_film_claims": 8,
+  "claims_file": true
+ }
+}

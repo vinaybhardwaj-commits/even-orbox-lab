@@ -1,0 +1,226 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>OT3 intra-op</title>
+<style>
+:root{--bg:#0d0f12;--panel:#161a20;--line:#38414d;--ink:#f2f5f9;--dim:#a3adba;--ok:#5fd38d;--warn:#f0b24a;--bad:#ff7b7b;--mon:#6fc3ff;--vent:#c6a6ff;--sel:#22406a;--selb:#6aa3ec}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.35 -apple-system,Segoe UI,Roboto,sans-serif;-webkit-tap-highlight-color:transparent;overflow-wrap:anywhere}
+button,input{font:inherit;color:var(--ink)}
+button{min-height:56px;min-width:56px;padding:6px 16px;background:var(--panel);border:2px solid var(--line);border-radius:10px;cursor:pointer;touch-action:manipulation}
+button:active{background:#2a3340}button.sel{background:var(--sel);border-color:var(--selb)}button:disabled{opacity:.4}
+button.save{background:#1f5a38;border-color:var(--ok);font-weight:700;font-size:20px;min-width:180px}
+button.warnb{background:#5a3a14;border-color:var(--warn)}button.dangerb{background:#6a2020;border-color:var(--bad)}
+input[type=text]{min-height:56px;width:100%;padding:6px 12px;background:#0d0f12;border:2px solid var(--line);border-radius:10px}
+section{margin:10px 12px;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:10px 12px}
+h2{margin:0 0 8px;font-size:14px;letter-spacing:.08em;text-transform:uppercase;color:var(--dim);display:flex;justify-content:space-between;align-items:center}
+#hdr{display:flex;flex-wrap:wrap;gap:8px 22px;align-items:baseline}
+#hdr b{font-size:24px}#hdr .k{color:var(--dim);font-size:13px;margin-right:6px}#clock{font-size:30px;font-weight:700;font-variant-numeric:tabular-nums;margin-left:auto}
+#banner,#errbar{display:none;margin:10px 12px;padding:14px;border-radius:10px;font-weight:700;font-size:19px}
+#banner{background:#4a3410;border:2px solid var(--warn);color:#ffd48a}#errbar{background:#5a1c1c;border:2px solid var(--bad);color:#ffd0d0}
+.tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:8px}
+.t{border:1px solid var(--line);border-radius:8px;padding:6px 9px;min-height:78px}
+.t .k{font-size:13px;color:var(--dim)}.t .v{font-size:32px;font-weight:700;line-height:1.1;font-variant-numeric:tabular-nums;color:var(--mon)}
+.t.vent .v{color:var(--vent)}.t .u{font-size:13px;color:var(--dim);margin-left:4px;font-weight:400}.t .a{font-size:12px;color:var(--dim)}
+.t.old .v{color:#59626f}.t.old{border-style:dashed}.t.old .a{color:var(--warn)}
+#fc{color:var(--dim)}#fc b{border:1px solid var(--warn);color:var(--warn);border-radius:6px;padding:2px 8px;margin-right:10px;font-size:13px;letter-spacing:.06em;text-transform:uppercase}
+.row{display:flex;flex-wrap:wrap;gap:8px;margin:6px 0}.row>button{flex:0 1 auto}
+.lbl{color:var(--dim);font-size:13px;margin:10px 0 0;text-transform:uppercase;letter-spacing:.06em}
+#pad{display:grid;grid-template-columns:repeat(4,72px);gap:6px;margin:6px 0;align-content:start}#pad button{min-width:0;min-height:64px;padding:0;font-size:26px}
+.fg{display:block}.fg>#pad{margin-top:10px}
+@media(min-width:1000px){.fg{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:18px;align-items:start}.fg>#pad{margin-top:6px}}
+.bar{position:sticky;bottom:0;z-index:5;background:var(--panel);border-top:2px solid var(--line);margin:10px -12px -10px;padding:6px 12px 10px}
+.bar .lbl{margin:2px 0 0}.bar .row{margin:4px 0}
+button.q{min-height:72px;font-size:20px;padding:10px 20px;border-color:#4a6a8a}button.q.mu{background:#1b2c40}
+#conf{display:flex;visibility:hidden;height:84px;overflow:hidden;margin:6px 0 10px;padding:8px 12px;border-radius:10px;background:#143a24;border:2px solid var(--ok);font-size:20px;font-weight:700;align-items:center;gap:14px;flex-wrap:wrap}
+#conf.on{visibility:visible}#conf.undone{background:#3a2a10;border-color:var(--warn)}#conf span{flex:1;min-width:200px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+#lw{display:none;margin-top:8px;padding:8px 12px;border:2px solid var(--warn);border-radius:8px;color:#ffd48a;font-weight:700}
+#errbar button{margin-left:12px;color:#fff}
+.ev .grp{font-size:12px;color:var(--dim);border:1px solid var(--line);border-radius:6px;padding:1px 6px;text-transform:uppercase;letter-spacing:.05em}
+.t .s{font-size:12px;color:var(--dim)}
+.num{display:inline-block;min-width:160px;min-height:56px;padding:10px 14px;border:2px solid var(--line);border-radius:10px;font-size:26px;font-variant-numeric:tabular-nums;background:#0d0f12}
+.num.act{border-color:var(--selb)}.num.req:empty::before{content:"required";color:var(--bad);font-size:15px}.num:empty::before{content:"-";color:var(--dim)}
+#totals{display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:8px}
+#totals div{border:1px solid var(--line);border-radius:8px;padding:6px 10px}#totals .k{font-size:13px;color:var(--dim)}#totals .v{font-size:24px;font-weight:700}
+.ev{display:flex;gap:10px;align-items:center;padding:8px 0;border-bottom:1px solid var(--line);flex-wrap:wrap}
+.ev .tm{font-variant-numeric:tabular-nums;color:var(--dim);min-width:80px}.ev .what{flex:1;min-width:200px}.ev.vd .what{text-decoration:line-through;color:var(--dim)}
+.ev.vd .tag{color:var(--warn);font-size:13px}.ev .tag{font-size:13px;color:var(--dim)}
+@media(max-width:700px){#clock{margin-left:0}}
+</style></head><body>
+<section id="hdr"><b id="hTable">-</b><span><span class="k">On table</span><b id="hTime">-</b></span><span><span class="k">Technique</span><b id="hTech">-</b></span><span id="clock"></span></section>
+<div id="banner">Monitor data not arriving</div>
+<div id="errbar" role="alert"></div>
+<section><h2><span>Vitals</span><span id="vAge"></span></h2><div class="tiles" id="vit"></div></section>
+<section id="fc"><h2><span>Alarm forecast</span></h2><b>Experimental</b>Not yet available</section>
+<section><h2><span>Log an intervention</span><span id="sel"></span></h2>
+<div id="conf" role="status"></div><div class="lbl" id="muL">Most used</div><div class="row" id="most"></div><div class="lbl">Groups</div><div class="row" id="groups"></div><div class="row" id="entries"></div><div class="row" id="quick"></div><div id="form"></div></section>
+<section><h2><span>Running totals</span><span id="tScope"></span></h2><div id="totals"></div><div id="lw"></div></section>
+<section><h2><span>Events, newest first</span><span id="evn"></span></h2><div id="events"></div></section>
+<script>
+"use strict";
+var $=function(i){return document.getElementById(i)};
+var VOCAB=null, SK=0, ST=null, ST_FAIL=false, EVBOX=null, TOT=null, STALE_S=60, CUFF_STALE_S=900, voidKeys={}, voiding={}, busy=false, PEND=null, confTimer=null, confEv=null;
+var cur={g:null,e:null,vals:{},off:0,focus:null,saving:false,slot:null,keyBody:null,custom:false}, confirmId=null, confirmTimer=null;
+function el(tag,cls,txt,kids){var n=document.createElement(tag);if(cls)n.className=cls;if(txt!=null)n.textContent=txt;(kids||[]).forEach(function(k){n.appendChild(k)});return n}
+/* idempotency key: made in the page, kept for every retry of the same entry, so a lost reply never makes a duplicate */
+function newKey(){var a=new Uint8Array(12);crypto.getRandomValues(a);return Array.prototype.map.call(a,function(x){return (x<16?"0":"")+x.toString(16)}).join("")}
+/* The entry time never comes from this page's clock: a retry carries retry_age_s, the seconds since the first attempt on a monotonic timer; the server subtracts it. */
+function newSlot(){return {key:newKey(),first:performance.now()}}
+function retryAge(slot){var a=Math.round((performance.now()-slot.first)/1000);return a<0?0:a>900?900:a}
+/* touch guard: a touch that saves or voids is taken only if its button has stood still for STILL_MS (a redraw above it, the
+   confirmation line, the error bar or the banner did not just move it under the finger), and a one-touch save is not repeated
+   within HOLD_MS (a double tap saves once). */
+var STILL_MS=600, HOLD_MS=1500, POS={}, lastQuick=-1e9;
+function gk(b,k){b.dataset.gk=k;return b}
+function track(){var t=performance.now(),seen={};Array.prototype.forEach.call(document.querySelectorAll("button[data-gk]"),function(b){if(!b.offsetParent)return;var k=b.dataset.gk,r=b.getBoundingClientRect(),p=Math.round(r.left+scrollX)+","+Math.round(r.top+scrollY),o=POS[k];seen[k]=1;if(!o||o.p!==p)POS[k]={p:p,since:t}});
+ for(var k in POS)if(!seen[k])delete POS[k]}
+function still(b){track();var o=POS[b.dataset.gk];return !!o&&performance.now()-o.since>=STILL_MS}
+function trackLoop(){track();requestAnimationFrame(trackLoop)}
+function notTaken(why){var c=$("conf");if(c.classList.contains("on")&&confEv){var s=c.querySelector("span");if(s)s.textContent="Saved: "+sentence(confEv)+" ("+tm(confEv.ts_event)+"). "+why;return}
+ clearTimeout(confTimer);confEv=null;c.textContent="";c.className="on undone";c.appendChild(el("span",null,why));confTimer=setTimeout(function(){c.className=""},5000)}
+var MOVED="Last touch NOT saved: the buttons moved under your finger. Look and touch again.";
+/*PURE-BEGIN*/
+function nice(s){return String(s).replace(/_/g," ")}
+function cap(s){return s.charAt(0).toUpperCase()+s.slice(1)}
+var UNIT_TXT={mcg_kg_min:"mcg/kg/min",mg_h:"mg/h",ml_h:"ml/h"};
+var MODE_TXT={bolus:"bolus",infusion_start:"infusion started",rate_change:"rate changed",stop:"stopped"};
+var LINE_TXT={new_iv:"IV line in",arterial_line_in:"Arterial line in",central_line_in:"Central line in",flush_or_sample:"Line flushed or sampled",transducer_zero:"Transducer zeroed",cuff_moved:"Cuff moved"};
+/* one sentence for any event: phenylephrine 100 mcg bolus. ringer lactate 500 ml completed. Blood loss total 150 ml. */
+function sentence(e){var g=e.group,n=e.entry,x=function(k){return e[k]!=null&&e[k]!==""},u=function(s){return UNIT_TXT[s]||s},p;
+ if(g==="drug"){p=[x("name")?nice(e.name):nice(n)];if(x("dose"))p.push(e.dose+(x("unit")?" "+u(e.unit):""));if(x("mode"))p.push(MODE_TXT[e.mode]||nice(e.mode));return p.join(" ")}
+ if(g==="fluid"){p=[x("name")?nice(e.name):nice(n),e.volume_ml+" ml"];if(x("state"))p.push(e.state);return p.join(" ")}
+ if(g==="blood_product")return cap(nice(n))+" "+e.units+(e.units==1?" unit":" units");
+ if(g==="loss")return (n==="urine_output"?"Urine output total ":"Blood loss total ")+e.cumulative_ml+" ml";
+ if(g==="position")return "Position "+nice(n);
+ if(g==="technique")return "Technique "+nice(n)+(x("block_height")?", block height "+e.block_height:"");
+ if(g==="line")return (LINE_TXT[n]||cap(nice(n)))+(x("site")?", "+e.site:"");
+ if(g==="airway")return cap(nice(n))+(x("flow_l_min")?", "+e.flow_l_min+" l/min":"");
+ if(g==="note")return String(e.text==null?"":e.text);
+ return cap(nice(n))}
+var TABLE_TXT={PATIENT_ON:"Patient on table",TABLE_EMPTY:"Table empty"};
+function tableText(to,caseOpen){if(to)return TABLE_TXT[to]||cap(nice(String(to).toLowerCase()));return caseOpen?"Case open":"No open case"}
+function lossWarnText(w){return (w.entry==="urine_output"?"Urine output":"Blood loss")+" total went down from "+w.from_ml+" to "+w.to_ml}
+/* vitals in clinical order; unknown keys last under their raw name */
+function orderVitals(l){var mon=l.monitor||{},vv=(l.vent&&l.vent.vals)||{},out=[],usedM={},usedV={};
+ var ventT=(l.polled&&typeof l.polled.vent==="number")?l.polled.vent:((l.vent&&typeof l.vent.t==="number")?l.vent.t:null);
+ function isO(o){return o&&typeof o==="object"}
+ function r(x){return typeof x==="number"?String(Math.round(x)):String(x)}
+ function push(label,v,unit,t,cls,sub,stale){out.push({label:label,v:v,unit:unit||"",t:typeof t==="number"?t:null,cls:cls,sub:sub||"",stale_s:stale||60})}
+ function simple(key,label){var o=mon[key];if(isO(o)){usedM[key]=1;push(label,o.v,o.unit,o.t,"mon");return}o=vv[key];if(isO(o)){usedV[key]=1;push(label,o.v,o.unit,typeof o.t==="number"?o.t:ventT,"vent")}}
+ function pressure(pfx,label,sub,stale){var s=mon[pfx+"_sys"],d=mon[pfx+"_dia"],m=mon[pfx+"_mean"];
+  if(isO(s)&&isO(d)&&s.v!=null&&d.v!=null){usedM[pfx+"_sys"]=usedM[pfx+"_dia"]=1;var tx=r(s.v)+"/"+r(d.v);if(isO(m)&&m.v!=null){usedM[pfx+"_mean"]=1;tx+=" ("+r(m.v)+")"}push(label,tx,s.unit||"mmHg",s.t,"mon",sub,stale)}}
+ simple("hr","Heart rate");simple("spo2","SpO2");pressure("nibp","Blood pressure","cuff",CUFF_STALE_S);pressure("art","Arterial pressure","",0);
+ simple("rr","Resp rate");simple("etco2","EtCO2");simple("fio2","FiO2");simple("ppeak","Peak pressure");
+ Object.keys(mon).sort().forEach(function(k){if(!usedM[k]&&isO(mon[k]))push(k,mon[k].v,mon[k].unit,mon[k].t,"mon")});
+ Object.keys(vv).sort().forEach(function(k){var o=vv[k];if(!usedV[k]&&isO(o))push(k,o.v,o.unit,typeof o.t==="number"?o.t:ventT,"vent")});
+ return out}
+/*PURE-END*/
+function tm(s){return s?String(s).slice(11,19):"-"}
+function nowS(){return ST?ST.now_epoch+(Date.now()-SK)/1000:Date.now()/1000}
+function fetchJ(u,opt,ms){var c=new AbortController(),t=setTimeout(function(){c.abort()},ms||6000);opt=opt||{};opt.signal=c.signal;opt.cache="no-store";
+ return fetch(u,opt).then(function(r){clearTimeout(t);return r.text().then(function(b){if(!r.ok)throw new Error(b.trim()||("HTTP "+r.status));return JSON.parse(b)})},function(e){clearTimeout(t);throw new Error(e.name==="AbortError"?"no answer from the server (timeout)":"server not reachable")})}
+function showErr(m,retry,discard){var b=$("errbar");b.textContent="";if(m){b.appendChild(document.createTextNode(m));if(retry){var r=el("button","warnb","Try again");r.onclick=retry;b.appendChild(r)}if(discard){var d=el("button",null,"Discard");d.onclick=discard;b.appendChild(d)}b.style.display="block"}else b.style.display="none"}
+/* clear the error bar, but never hide an unsaved one-touch entry */
+function clearErr(){if(PEND&&!busy)showPendErr();else showErr(null)}
+function showPendErr(){showErr("NOT SAVED: "+sentence(PEND.body)+" - "+PEND.msg+". It is NOT in the log. Try again saves it once, with the time you touched it; Discard drops it.",sendPend,function(){PEND=null;showErr(null)})}
+
+/* ---------- state: header and vitals, every 2 s ---------- */
+function pollState(){fetchJ("/api/state",null,5000).then(function(s){ST=s;SK=Date.now();ST_FAIL=false;drawHeader();drawVitals()}).catch(function(){ST_FAIL=true;drawVitals()})}
+function fmtDur(sec){sec=Math.max(0,Math.floor(sec));var h=Math.floor(sec/3600),m=Math.floor(sec%3600/60);return h+" h "+(m<10?"0":"")+m+" min"}
+function drawHeader(){if(!ST)return;var c=ST.case||{},l=ST.live||{},tb=l.table&&l.table.to;
+ $("hTable").textContent=tableText(tb,c.open);
+ $("hTime").textContent=c.open&&c.patient_on?fmtDur(nowS()-Date.parse(c.patient_on)/1000):"-";
+ $("hTech").textContent=TOT&&TOT.technique?nice(TOT.technique):"-";
+ $("clock").textContent=new Date(nowS()*1000).toLocaleTimeString("en-GB",{timeZone:"Asia/Kolkata"})+" IST"}
+function drawVitals(){var l=(ST&&ST.live)||{},box=$("vit"),fresh=0,items=orderVitals(l);box.textContent="";
+ items.forEach(function(o){var t=o.t,age=t==null?null:(nowS()-t),old=age==null||age>(o.stale_s||STALE_S);if(!old)fresh++;
+  var n=el("div","t "+o.cls+(old?" old":""));n.appendChild(el("div","k",o.label));var v=el("div","v",o.v==null?"-":String(o.v));if(o.unit)v.appendChild(el("span","u",o.unit));n.appendChild(v);
+  n.appendChild(el("div","a",age==null?"age unknown":(age<90?Math.round(age)+" s ago":age<5400?Math.round(age/60)+" min ago":(age/3600).toFixed(1)+" h ago")+(old?" - old":"")));
+  if(o.sub)n.appendChild(el("div","s",o.sub));box.appendChild(n)});
+ var b=$("banner");if(ST_FAIL){b.textContent="Server not answering: values below are not updating";b.style.display="block"}else if(!l.ok||!items.length||!fresh){b.textContent="Monitor data not arriving"+(l.ok?"":" ("+(l.error||"no live source")+")");b.style.display="block"}else b.style.display="none";
+ if(!items.length)box.appendChild(el("div","a","No values"));
+ $("vAge").textContent=l.ok?"":"live source down"}
+
+/* ---------- events and totals ---------- */
+function pollLog(){fetchJ("/api/events",null).then(function(d){EVBOX=d;drawEvents()}).catch(function(){});fetchJ("/api/totals",null).then(function(d){TOT=d;drawTotals();drawHeader()}).catch(function(){})}
+function drawTotals(){var t=TOT||{},box=$("totals");box.textContent="";$("tScope").textContent=TOT?(t.case&&t.case.patient_on?"this case":"no open case: last 12 h, all cases"):"";
+ [["Crystalloid ml",t.crystalloid_ml],["Colloid ml",t.colloid_ml],["Red cells units",t.red_cells_units],["Plasma units",t.plasma_units],["Platelets units",t.platelets_units],["Blood loss ml",t.estimated_blood_loss_ml],["Urine ml",t.urine_output_ml],["Vasopressor boluses",t.vasopressor_boluses],["Position",t.last_position?nice(t.last_position):null],["Lines",(t.lines||[]).length?(t.lines||[]).map(function(x){return sentence({group:"line",entry:x.entry,site:x.site})}).join("; "):null]].forEach(function(p){
+  var d=el("div");d.appendChild(el("div","k",p[0]));d.appendChild(el("div","v",p[1]==null?"-":String(p[1])));box.appendChild(d)});
+ var w=$("lw"),ws=t.loss_warnings||[];if(ws.length){w.textContent=ws.map(lossWarnText).join(". ");w.style.display="block"}else w.style.display="none"}
+function drawEvents(){var box=$("events");box.textContent="";var evs=((EVBOX&&EVBOX.events)||[]).filter(function(e){return !e.voids}),by={};
+ (EVBOX&&EVBOX.events||[]).forEach(function(e){if(e.voids)by[e.voids]=e});
+ $("evn").textContent=evs.length+" events";if(!evs.length)box.appendChild(el("div","tag","No events yet"));
+ evs.forEach(function(e){var r=el("div","ev"+(e.voided?" vd":""));r.appendChild(el("span","tm",tm(e.ts_event)));
+  var w=el("span","what",sentence(e));r.appendChild(w);r.appendChild(el("span","grp",(VOCAB&&VOCAB.groups[e.group]?VOCAB.groups[e.group].label:nice(e.group))));
+  if(e.offset_min||e.retry_age_s)r.appendChild(el("span","tag","entered "+tm(e.ts_server)));
+  if(e.voided){r.appendChild(el("span","tag","cancelled "+(by[e.id]?tm(by[e.id].ts_server):"")))}
+  else if(voiding[e.id]){r.appendChild(el("span","tag","cancelling..."))}
+  else if(confirmId===e.id){var y=gk(el("button","dangerb","Confirm cancel"),"cc:"+e.id),n=el("button",null,"Keep");y.onclick=function(){if(!still(y)){notTaken("Cancel NOT done: the list moved under your finger. Look and touch again.");return}voidEvent(e)};n.onclick=function(){confirmId=null;drawEvents()};r.appendChild(y);r.appendChild(n)}
+  else{var c=el("button",null,"Cancel");c.onclick=function(){confirmId=e.id;clearTimeout(confirmTimer);confirmTimer=setTimeout(function(){confirmId=null;drawEvents()},8000);drawEvents()};r.appendChild(c)}
+  box.appendChild(r)})}
+function voidEvent(e,done){if(voiding[e.id])return;confirmId=null;clearErr();voiding[e.id]=true;voidKeys[e.id]=voidKeys[e.id]||newSlot();var slot=voidKeys[e.id];drawEvents();
+ fetchJ("/api/event",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({group:e.group,entry:e.entry,voids:e.id,key:slot.key,retry_age_s:retryAge(slot)})},8000)
+ .then(function(){delete voiding[e.id];if(done)done();pollLog()}).catch(function(x){delete voiding[e.id];showErr("Cancel NOT saved: "+x.message+". Touch Cancel again to retry.");drawEvents()})}
+
+/* ---------- confirmation line: the saved sentence and Undo, for 5 s ---------- */
+function showConf(ev){var c=$("conf");clearTimeout(confTimer);confEv=ev;c.textContent="";c.className="on";
+ c.appendChild(el("span",null,"Saved: "+sentence(ev)+" ("+tm(ev.ts_event)+")"));
+ var u=gk(el("button","warnb","Undo"),"undo:"+ev.id);u.onclick=function(){if(!still(u)){notTaken(MOVED.replace("saved","undone"));return}u.disabled=true;voidEvent(ev,function(){if(confEv!==ev)return;   /* a newer save owns the line now */
+  clearTimeout(confTimer);confEv=null;c.textContent="";c.className="on undone";c.appendChild(el("span",null,"Undone: "+sentence(ev)));confTimer=setTimeout(function(){c.className=""},5000)})};c.appendChild(u);
+ confTimer=setTimeout(function(){if(confEv===ev)confEv=null;c.className=""},5000)}
+
+/* ---------- saving ---------- */
+function post(body,slot){body.key=slot.key;body.retry_age_s=retryAge(slot);return fetchJ("/api/event",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(body)},8000)}
+/* one touch: a complete event at time Now. A failed save stays on screen with a Try again button (same key, same intended time). */
+function quickSave(g,e,fields){if(busy||cur.saving)return;if(PEND){showPendErr();return}
+ if(performance.now()-lastQuick<HOLD_MS){notTaken("Second touch NOT saved (double tap). For another one, touch again in a moment.");return}
+ lastQuick=performance.now();var body={group:g,entry:e,offset_min:0};for(var k in fields)body[k]=fields[k];PEND={body:body,slot:newSlot()};sendPend()}
+function sendPend(){if(!PEND||busy)return;var p=PEND;busy=true;showErr(null);setQuickDisabled(true);
+ post(JSON.parse(JSON.stringify(p.body)),p.slot).then(function(ev){busy=false;PEND=null;lastQuick=performance.now();setQuickDisabled(false);showConf(ev);pollLog()})
+ .catch(function(x){busy=false;p.msg=x.message;setQuickDisabled(false);showPendErr()})}
+function setQuickDisabled(d){Array.prototype.forEach.call(document.querySelectorAll("button.q"),function(b){b.disabled=d})}
+function quickBtn(g,e,item,cls){var f=Object.assign({},item);delete f["key"];var s=sentence(Object.assign({group:g,entry:e},f)),b=gk(el("button","q"+(cls?" "+cls:""),s),(cls||"q")+":"+g+":"+e+":"+s);b.onclick=function(){if(!still(b)){notTaken(MOVED);return}quickSave(g,e,f)};return b}
+function mostUI(){var box=$("most");box.textContent="";var mu=(VOCAB&&VOCAB.most_used)||[];$("muL").style.display=mu.length?"":"none";
+ mu.slice(0,8).forEach(function(it){var f=Object.assign({},it);delete f.group;delete f.entry;box.appendChild(quickBtn(it.group,it.entry,f,"mu"))})}
+
+/* ---------- entry form ---------- */
+function resetForm(){cur.e=null;cur.vals={};cur.focus=null;cur.off=0;cur.slot=null;cur.keyBody=null;cur.custom=false}
+function groupsUI(){var box=$("groups");box.textContent="";Object.keys(VOCAB.groups).forEach(function(g){var b=el("button",cur.g===g?"sel":null,VOCAB.groups[g].label);b.onclick=function(){if(cur.saving)return;resetForm();cur.g=g;groupsUI();entriesUI();formUI()};box.appendChild(b)});entriesUI()}
+function needsForm(g,e){var grp=VOCAB.groups[g],f=grp.fields;for(var k in f)if(f[k].required)return true;return (grp.ask||[]).indexOf(e)>=0}
+function quickFor(g,e){var q=VOCAB.groups[g].quick;return (q&&q[e])||[]}
+function entriesUI(){var box=$("entries");box.textContent="";if(!cur.g)return;VOCAB.groups[cur.g].entries.forEach(function(e){var b=el("button",cur.e===e?"sel":null,nice(e));if(!needsForm(cur.g,e))gk(b,"e:"+cur.g+":"+e);
+ b.onclick=function(){if(cur.saving)return;var g=cur.g;
+  if(!needsForm(g,e)){if(!still(b)){notTaken(MOVED);return}resetForm();entriesUI();formUI();quickSave(g,e,{});return}   /* nothing to ask: the entry touch saves, time Now */
+  resetForm();cur.e=e;cur.custom=!quickFor(g,e).length;if(cur.custom)firstFocus();entriesUI();formUI();reveal()};box.appendChild(b)})}
+/* keep the log (entry row, form, Save) on screen: if the form opens below the fold, bring the group row to the top */
+function reveal(){setTimeout(function(){var r=$("form").getBoundingClientRect();if(cur.e&&r.top>innerHeight-220)window.scrollTo({top:window.scrollY+$("groups").getBoundingClientRect().top-8})},0)}
+function firstFocus(){var f=VOCAB.groups[cur.g].fields;cur.focus=null;for(var k in f)if(f[k].type==="number"){cur.focus=k;break}}
+function has(k){return cur.vals[k]!=null&&cur.vals[k]!==""}
+function missing(){var f=VOCAB.groups[cur.g].fields,m=[];for(var k in f){if(f[k].required&&!has(k))m.push(k);if(f[k].needs&&has(k)&&!has(f[k].needs)&&m.indexOf(f[k].needs)<0)m.push(f[k].needs)}return m}
+function formUI(){var box=$("form"),qb=$("quick");box.textContent="";qb.textContent="";$("sel").textContent=cur.e?nice(cur.g)+" / "+nice(cur.e):"";if(!cur.e)return;
+ var q=quickFor(cur.g,cur.e);
+ if(q.length){q.forEach(function(it){qb.appendChild(quickBtn(cur.g,cur.e,it))});var cb=el("button",cur.custom?"sel":null,"Custom");cb.onclick=function(){cur.custom=true;firstFocus();formUI();reveal()};qb.appendChild(cb)}
+ if(!cur.custom)return;
+ var g=VOCAB.groups[cur.g],f=g.fields,fg=el("div","fg"),fl=el("div");
+ Object.keys(f).forEach(function(k){var s=f[k],w=el("div");w.appendChild(el("div","lbl",nice(k)+(s.required?" *":"")));
+  if(s.type==="text"){var pr=(g.presets||{})[cur.e];if(k==="name"&&pr&&pr.length){var row=el("div","row");pr.forEach(function(p){var b=el("button",cur.vals[k]===p?"sel":null,nice(p));b.onclick=function(){cur.vals[k]=p;formUI()};row.appendChild(b)});w.appendChild(row)}
+   var i=el("input");i.type="text";i.maxLength=s.max||100;i.value=cur.vals[k]||"";i.placeholder=k==="name"?"or type a name":"";i.oninput=function(){cur.vals[k]=i.value;updSave()};w.appendChild(i)}
+  else if(s.type==="number"){var n=el("div","num"+(cur.focus===k?" act":"")+(s.required?" req":""),cur.vals[k]==null?"":String(cur.vals[k]));n.onclick=function(){cur.focus=k;formUI()};w.appendChild(n)}
+  else{var row2=el("div","row");s.values.forEach(function(v){var b=el("button",cur.vals[k]===v?"sel":null,nice(v));b.onclick=function(){cur.vals[k]=(cur.vals[k]===v&&!s.required)?null:v;formUI()};row2.appendChild(b)});w.appendChild(row2)}
+  fl.appendChild(w)});
+ fg.appendChild(fl);
+ if(cur.focus&&f[cur.focus]){var pad=el("div");pad.id="pad";["7","8","9","back","4","5","6","clear","1","2","3",".","0"].forEach(function(c){var b=el("button",null,c==="back"?"⌫":c==="clear"?"C":c);b.onclick=function(){padKey(c)};pad.appendChild(b)});fg.appendChild(pad)}
+ box.appendChild(fg);
+ /* sticky bar: When and Save stay on screen while the form is open */
+ var bar=el("div","bar");bar.appendChild(el("div","lbl","When"));var tr=el("div","row");VOCAB.offsets_min.forEach(function(o){var b=el("button",cur.off===o?"sel":null,o?o+" min ago":"Now");b.onclick=function(){cur.off=o;formUI()};tr.appendChild(b)});bar.appendChild(tr);
+ var act=el("div","row");var sv=el("button","save","Save");sv.id="save";sv.onclick=save;act.appendChild(sv);var cn=el("button",null,"Clear");cn.onclick=function(){if(cur.saving)return;resetForm();clearErr();entriesUI();formUI()};act.appendChild(cn);bar.appendChild(act);box.appendChild(bar);updSave()}
+function updSave(){var b=$("save");if(!b)return;var m=missing();b.disabled=cur.saving||m.length>0;b.textContent=cur.saving?"Saving...":(m.length?"Need: "+m.map(nice).join(", "):"Save")}
+function padKey(c){var k=cur.focus,s=String(cur.vals[k]==null?"":cur.vals[k]);if(c==="back")s=s.slice(0,-1);else if(c==="clear")s="";else if(c==="."){if(s.indexOf(".")<0)s=(s||"0")+"."}else if(s.length<8)s+=c;cur.vals[k]=s===""?null:s;formUI()}
+function save(){if(cur.saving||busy||missing().length)return;var f=VOCAB.groups[cur.g].fields,body={group:cur.g,entry:cur.e,offset_min:cur.off};
+ for(var k in f){var v=cur.vals[k];if(v==null||v==="")continue;body[k]=f[k].type==="number"?parseFloat(v):v}
+ var js=JSON.stringify(body);if(cur.keyBody!==js||!cur.slot){cur.slot=newSlot();cur.keyBody=js}   /* same entry, same key and first-attempt time; any change, new key */
+ cur.saving=true;updSave();clearErr();
+ post(body,cur.slot)
+ .then(function(ev){cur.saving=false;resetForm();entriesUI();formUI();showConf(ev);pollLog()})
+ .catch(function(x){cur.saving=false;showErr("NOT SAVED: "+x.message+". The entry is still on screen; touch Save to retry (a retry of the same entry is never saved twice, and keeps the time you meant).");updSave()})}
+
+fetchJ("/api/vocab").then(function(v){VOCAB=v;mostUI();groupsUI()}).catch(function(x){showErr("Cannot load the entry list: "+x.message+". Reload the page.")});
+pollState();pollLog();setInterval(pollState,2000);setInterval(pollLog,5000);setInterval(drawHeader,1000);setInterval(drawVitals,1000);requestAnimationFrame(trackLoop);
+</script></body></html>

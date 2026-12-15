@@ -1,0 +1,18 @@
+[Unit]
+Description=OT3 Bluetooth PAN client (PANU) to ORB3 NAP
+After=bluetooth.service hciuart.service
+BindsTo=bluetooth.service
+
+[Service]
+Type=simple
+ExecCondition=/usr/local/lib/ot3-link/ot3-pan-connect.sh --check-paired
+ExecStart=/usr/local/lib/ot3-link/ot3-pan-connect.sh
+Restart=always
+RestartSec=10
+RestartSteps=5
+RestartMaxDelaySec=120
+StateDirectory=ot3-link
+StateDirectoryMode=0755
+
+[Install]
+WantedBy=multi-user.target bluetooth.service

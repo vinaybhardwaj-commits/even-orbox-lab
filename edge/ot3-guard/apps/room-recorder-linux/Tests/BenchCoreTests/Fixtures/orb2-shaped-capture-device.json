@@ -1,0 +1,9 @@
+{
+  "alsa_name": "hw:CARD=Device,DEV=0",
+  "at_wall_ns": 1700000000000000000,
+  "device_name": "Placeholder USB Microphone",
+  "device_uid": "usb:0000:0001",
+  "outcome": "started",
+  "pid": 4242,
+  "requested_uid": "usb:0000:0001"
+}

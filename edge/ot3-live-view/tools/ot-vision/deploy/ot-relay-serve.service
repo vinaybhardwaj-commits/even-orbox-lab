@@ -1,0 +1,44 @@
+# ot-relay-serve.service (Pi) — serves the Pi's ot-cam sockets (+ the Pi ot-guard health JSON) over TCP to ORB3.
+# Binds ONLY the Pi's tailscale IP from /etc/ot-vision/relay.env; the program refuses 0.0.0.0, loopback and any non-tailscale
+# address. A client must prove it holds /etc/ot-vision/relay.token (root:root 0600, never in the repo) or is dropped.
+# Memory only: latest-frame-wins at ~5 fps, a stalled client is cut. Writes nothing.
+[Unit]
+Description=OT3 camera relay server (Pi to ORB3, tailscale only, token required)
+After=network-online.target tailscaled.service
+Wants=network-online.target
+
+[Service]
+Type=exec
+User=ot-vision
+Group=ot-vision
+EnvironmentFile=/etc/ot-vision/relay.env
+Environment=PYTHONPATH=/usr/local/lib/ot-vision
+WorkingDirectory=/usr/local/lib/ot-vision
+LoadCredential=relay.token:/etc/ot-vision/relay.token
+ExecStart=/usr/bin/python3 -B -m ot_vision.run_relay serve --bind ${OT_RELAY_BIND} --port ${OT_RELAY_PORT} --roles ${OT_RELAY_ROLES} --token-file cred:relay.token
+Restart=on-failure
+RestartSec=10s
+# exit 2 = refused to start (bad bind address or token): restarting cannot fix it. exit 75 = tailscale address not up yet: restarts
+RestartPreventExitStatus=2
+ReadOnlyPaths=-/run/ot-vision
+LogLevelMax=info
+SyslogIdentifier=ot-relay-serve
+
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictNamespaces=yes
+RestrictSUIDSGID=yes
+RestrictAddressFamilies=AF_UNIX AF_INET
+LockPersonality=yes
+SystemCallArchitectures=native
+CapabilityBoundingSet=
+AmbientCapabilities=
+DevicePolicy=closed
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,2 @@
+{"root": "/var/lib/ot-frames", "interval_s": 5, "quality": 80,
+ "cameras": [{"role": "head-diag"}, {"role": "head-down", "label": "ceiling"}]}

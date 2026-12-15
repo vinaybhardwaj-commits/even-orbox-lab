@@ -1,0 +1,13 @@
+# Exact pins, runtime closure of speech_gate.py. No hashes: the repo's tool requirements files (tools/timbre, tools/eta-consult-room-audio-state) are version pins only.
+# ffmpeg is a SYSTEM dependency (not pip): it decodes webm/opus tape chunks and resamples to 16 kHz mono.
+# silero-vad (only for its bundled silero_vad.onnx) is in requirements-model.txt, installed with --no-deps: its dependency is torch.
+onnxruntime==1.31.1
+numpy==2.4.6
+soundfile==0.14.0
+# transitive pins of onnxruntime / soundfile, as resolved on Python 3.11 and 3.14
+cffi==2.1.1
+flatbuffers==25.12.19
+protobuf==7.36.2
+pycparser==3.12
+packaging==26.3
+typing-extensions==4.16.0

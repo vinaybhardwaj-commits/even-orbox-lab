@@ -1,0 +1,178 @@
+{
+  "tz_offset_min": 330,
+  "data_dir": "~/eta-data/ot-heartbeat",
+  "ntfy_env": "~/.secrets/ot-guard-ntfy.env",
+  "ntfy_title": "OT systems",
+  "ssh_timeout_s": 8,
+  "debounce_runs": 2,
+  "remind_min": 60,
+  "quiet": {
+    "start": "22:00",
+    "end": "06:30",
+    "checks": [
+      "C1",
+      "C2",
+      "C3",
+      "C5",
+      "C7",
+      "C15",
+      "C16"
+    ]
+  },
+  "summary_times": [
+    "07:00",
+    "19:00"
+  ],
+  "summary_grace_min": 90,
+  "frame_max_age_s": 60,
+  "labcap_max_age_s": 180,
+  "tape_max_age_min": 75,
+  "disk_min_free_pct": 10,
+  "clock_max_skew_s": 5,
+  "tapes_root": "~/eta-data/tapes",
+  "rooms": {
+    "room_jwyrr4dc": "ORB3",
+    "room_mah3aspr": "ORB2"
+  },
+  "hosts": {
+    "pi": {
+      "label": "pi",
+      "units": [
+        "ot-cam@head-diag",
+        "ot-cam@head-down",
+        "ot-frames",
+        "ot-guard",
+        "ot-vitals-hl7",
+        "ot-device-watch",
+        "ot-labcap@pi-cond"
+      ],
+      "frames": [
+        "head-diag",
+        "head-down"
+      ],
+      "labcap": [
+        "pi-cond"
+      ],
+      "device_watch": true,
+      "ot": "OT3",
+      "box": "OT3 Pi box",
+      "health": true,
+      "vitals_path": "/var/lib",
+      "silent": {
+        "id": "C15",
+        "iface": "eth0",
+        "dir": "/var/lib/private/ot-vitals-hl7",
+        "stale_s": 120,
+        "needs_patient": true,
+        "name": "monitor",
+        "fix": "the uMEC needs its network reconnected",
+        "key": "monitor",
+        "device": "monitor",
+        "other": "monitor",
+        "not_connected_s": 180
+      },
+      "dhcp_unit": "ot-monitor-dhcp"
+    },
+    "orbox3": {
+      "label": "orbox3",
+      "units": [
+        "ot-cam@side",
+        "ot-frames",
+        "ot-guard",
+        "ot-device-watch",
+        "ot-vent-hl7",
+        "ot-relay-pull@head-diag",
+        "ot-relay-pull@head-down",
+        "ot-labcap@o3-cam",
+        "ot-labcap@o3-mic2"
+      ],
+      "frames": [
+        "side"
+      ],
+      "labcap": [
+        "o3-cam",
+        "o3-mic2"
+      ],
+      "device_watch": true,
+      "ot": "OT3",
+      "box": "OT3 recorder box",
+      "silent": {
+        "id": "C16",
+        "iface": "enp2s0",
+        "dir": "/var/lib/ot-vent-hl7",
+        "stale_s": 180,
+        "needs_patient": false,
+        "name": "ventilator",
+        "fix": "the ventilator needs its network reconnected",
+        "key": "anaesthesia_machine",
+        "device": "anaesthesia machine",
+        "other": "machine",
+        "not_connected_s": 180
+      }
+    }
+  },
+  "t4_user_units": [
+    "orbox-demo",
+    "llm-pool"
+  ],
+  "t4_http": "http://100.86.4.104:43127/",
+  "disk_override": {
+    "t4": {
+      "min_free_gb": 30
+    }
+  },
+  "audio_max_age_min": 10,
+  "silence_peak": 0,
+  "neon_select": "~/ot-heartbeat/vendor/neon-select.mjs",
+  "neon_timeout_s": 30,
+  "interval_s": 180,
+  "stale_after_s": 540,
+  "table_watch_unit": "ot-table-watch",
+  "table_watch_dir": "~/eta-data/ot3-table-watch",
+  "table_watch_max_age_min": 12,
+  "roles": {
+    "head-diag": "head camera",
+    "head-down": "head-down camera",
+    "side": "side camera"
+  },
+  "room_ot": {
+    "ORB3": "OT3",
+    "ORB2": "OT2"
+  },
+  "probe_budget_s": 20,
+  "health": {
+    "temp_max_c": 80,
+    "throttle_mask": 15,
+    "mem_min_mb": 150,
+    "vitals_min_free_pct": 10
+  },
+  "mute": [],
+  "names": {
+    "ot-vitals-hl7": "vitals receiver",
+    "ot-device-watch": "device tracker",
+    "ot-guard": "guard",
+    "ot-frames": "frame saver",
+    "ot-cam@head-diag": "head camera feed",
+    "ot-cam@head-down": "head-down camera feed",
+    "ot-cam@side": "side camera feed",
+    "ot-labcap@pi-cond": "conductivity recording",
+    "ot-vent-hl7": "ventilator listener",
+    "ot-relay-pull@head-diag": "head camera relay",
+    "ot-relay-pull@head-down": "head-down camera relay",
+    "ot-labcap@o3-cam": "camera audio recording",
+    "ot-labcap@o3-mic2": "second microphone recording",
+    "orbox-demo": "demo page",
+    "llm-pool": "language model pool",
+    "pi-cond": "conductivity",
+    "o3-cam": "camera audio",
+    "o3-mic2": "second microphone",
+    "head-diag": "head camera",
+    "head-down": "head-down camera",
+    "side": "side camera",
+    "wato-catch": "audio catcher",
+    "ot-monitor-dhcp": "monitor network helper"
+  },
+  "intraop_url": "http://100.86.4.104:8492/api/state",
+  "intraop_timeout_s": 3,
+  "end_grace_s": 600
+}

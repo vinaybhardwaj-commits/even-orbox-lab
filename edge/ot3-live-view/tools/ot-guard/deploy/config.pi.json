@@ -1,0 +1,14 @@
+{
+  "host": "pi",
+  "home": "/var/lib/ot-guard",
+  "notify_env": "/etc/ot-guard/notify.env",
+  "public_health": "/run/ot-vision/guard-health.json",
+  "interval_s": 60,
+  "baseline_frames": 12,
+  "baseline_gap_s": 15,
+  "cameras": [
+    {"role": "head-down", "source": "sock", "port": "1-1.2"},
+    {"role": "head-diag", "source": "sock", "port": "1-1.1"}
+  ],
+  "mic": null
+}

@@ -1,0 +1,12 @@
+{
+  "channel_locked": false,
+  "device_uid": "usb:0000:0001",
+  "ffmpeg_path": "/usr/bin/ffmpeg",
+  "input_volume": 0.7096774193548387,
+  "install_id": "install_placeholder0",
+  "origin": "https://bench.example.test",
+  "room_slug": "room-placeholder",
+  "tab_id": "app_install_placeholder0",
+  "tape_dir": "/var/lib/room-recorder/tape",
+  "update_channel": "stable"
+}

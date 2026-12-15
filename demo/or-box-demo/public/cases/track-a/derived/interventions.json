@@ -1,0 +1,100 @@
+[
+  {
+    "id": "iv-001",
+    "t": "2026-08-18T08:12:00Z",
+    "group": "technique",
+    "entry": "general",
+    "source": "log"
+  },
+  {
+    "id": "iv-002",
+    "t": "2026-08-18T08:12:30Z",
+    "group": "fluid",
+    "entry": "crystalloid",
+    "name": "ringer lactate",
+    "volume_ml": 500,
+    "source": "log"
+  },
+  {
+    "id": "iv-003",
+    "t": "2026-08-18T08:57:00Z",
+    "group": "fluid",
+    "entry": "crystalloid",
+    "name": "ringer lactate",
+    "volume_ml": 500,
+    "source": "log"
+  },
+  {
+    "id": "iv-004",
+    "t": "2026-08-18T08:57:00Z",
+    "group": "loss",
+    "entry": "urine_output",
+    "volume_ml": 35,
+    "source": "log"
+  },
+  {
+    "id": "iv-005",
+    "t": "2026-08-18T09:02:00Z",
+    "group": "drug",
+    "entry": "relaxant",
+    "name": "atracurium",
+    "dose": 10,
+    "unit": "mg",
+    "source": "log"
+  },
+  {
+    "id": "iv-006",
+    "t": "2026-08-18T09:22:00Z",
+    "group": "drug",
+    "entry": "opioid",
+    "name": "fentanyl",
+    "dose": 50,
+    "unit": "mcg",
+    "source": "log"
+  },
+  {
+    "id": "iv-007",
+    "t": "2026-08-18T09:27:00Z",
+    "group": "drug",
+    "entry": "antiemetic",
+    "name": "ondansetron",
+    "dose": 4,
+    "unit": "mg",
+    "source": "log"
+  },
+  {
+    "id": "iv-008",
+    "t": "2026-08-18T09:37:00Z",
+    "group": "loss",
+    "entry": "urine_output",
+    "volume_ml": 70,
+    "source": "log"
+  },
+  {
+    "id": "iv-009",
+    "t": "2026-08-18T09:38:00Z",
+    "group": "drug",
+    "entry": "reversal",
+    "name": "neostigmine",
+    "dose": 2.5,
+    "unit": "mg",
+    "source": "log"
+  },
+  {
+    "id": "iv-010",
+    "t": "2026-08-18T09:38:00Z",
+    "group": "drug",
+    "entry": "anticholinergic",
+    "name": "glycopyrrolate",
+    "dose": 0.4,
+    "unit": "mg",
+    "source": "log"
+  },
+  {
+    "id": "iv-011",
+    "t": "2026-08-18T09:40:00Z",
+    "group": "airway",
+    "entry": "extubation",
+    "source": "log"
+  }
+]

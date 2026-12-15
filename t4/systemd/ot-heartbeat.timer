@@ -1,0 +1,10 @@
+[Unit]
+Description=OT heartbeat every 3 minutes
+
+[Timer]
+OnBootSec=1min
+OnUnitActiveSec=3min
+AccuracySec=5s
+
+[Install]
+WantedBy=timers.target

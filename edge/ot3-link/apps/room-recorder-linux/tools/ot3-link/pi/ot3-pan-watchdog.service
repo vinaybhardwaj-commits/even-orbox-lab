@@ -1,0 +1,8 @@
+[Unit]
+Description=OT3 PAN link watchdog (ping ORB3 over bnep0)
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/lib/ot3-link/ot3-pan-watchdog.sh
+StateDirectory=ot3-link
+StateDirectoryMode=0755

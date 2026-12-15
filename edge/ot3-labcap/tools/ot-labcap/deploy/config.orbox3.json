@@ -1,0 +1,10 @@
+{
+  "host": "orbox3",
+  "root": "/var/lib/ot-labcap",
+  "cap_gb": 40,
+  "max_age_days": null,
+  "roles": {
+    "o3-mic2": {"port": "3-4", "alsa_id": "Device_1"},
+    "o3-cam": {"port": "3-8", "alsa_id": "WEBCAM"}
+  }
+}

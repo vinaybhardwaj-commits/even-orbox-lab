@@ -1,0 +1,2 @@
+case_id,procedure,side,asa,ot,start_local,end_local,duration_min,has_art_line,source_monitor_model,source_anesthesia_model,notes
+CASE-PSEUDONYM-001,elective craniotomy,left,2,OT-1,2026-06-15T09:04:00+05:30,2026-06-15T13:06:00+05:30,242,true,REPLACE_WITH_BENEVISION_MODEL,REPLACE_WITH_WATO_MODEL,dates shifted; no names

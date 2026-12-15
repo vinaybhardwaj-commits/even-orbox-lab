@@ -1,0 +1,48 @@
+# ot-view.service — the live viewer. Binds ONLY to the tailscale address in /etc/ot-vision/view.env; the program itself
+# refuses 0.0.0.0, ::, loopback and any non-tailscale address. Login: /etc/ot-vision/view.token (root:root 0600, created
+# by the operator, never in the repo). Reads JPEGs from the ot-cam sockets and events/health files; writes nothing.
+[Unit]
+Description=OT3 vision live viewer (tailscale only, login required)
+After=network-online.target tailscaled.service
+Wants=network-online.target
+
+[Service]
+Type=exec
+User=ot-vision
+Group=ot-vision
+EnvironmentFile=/etc/ot-vision/view.env
+Environment=OT_VISION_HOME=/var/lib/ot-vision
+Environment=PYTHONPATH=/usr/local/lib/ot-vision
+Environment=TZ=Asia/Kolkata
+# live page + ot-guard lines + Pi health over the relay: --live --guard-health F --relay-host IP (set in view.env)
+Environment=OT_VIEW_ARGS=
+WorkingDirectory=/usr/local/lib/ot-vision
+# The credential file is root-owned and unreadable by ot-vision; systemd hands it over as a credential.
+LoadCredential=view.token:/etc/ot-vision/view.token
+ExecStart=/usr/bin/python3 -B -m ot_vision.run_view --bind ${OT_VIEW_BIND} --port ${OT_VIEW_PORT} --token-file cred:view.token --roles ${OT_VIEW_ROLES} $OT_VIEW_ARGS
+Restart=on-failure
+RestartSec=10s
+# exit 2 = refused to start (bad bind address or credential): restarting cannot fix it. exit 75 = tailscale address not up yet: restarts
+RestartPreventExitStatus=2
+ReadOnlyPaths=-/var/lib/ot-vision -/run/ot-vision
+LogLevelMax=info
+SyslogIdentifier=ot-view
+
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictNamespaces=yes
+RestrictSUIDSGID=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+LockPersonality=yes
+SystemCallArchitectures=native
+CapabilityBoundingSet=
+AmbientCapabilities=
+DevicePolicy=closed
+
+[Install]
+WantedBy=multi-user.target

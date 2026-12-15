@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Step check</title><link rel="stylesheet" href="/style.css"></head>
+<body>
+<main>
+<h1 id="title"></h1>
+<details id="instructions" open><summary id="ins-title"></summary><ul id="ins-list"></ul></details>
+<section id="who"></section>
+<section id="work" hidden>
+  <div id="statusbar"><span id="progress-line"></span><span id="save-msg" role="status" aria-live="polite"></span></div>
+  <h2 id="op-title"></h2>
+  <p id="clip-line" class="big"></p>
+  <div id="layout">
+   <div id="media">
+    <div id="left">
+      <div id="player">
+        <div id="stage"><video id="vid" playsinline muted preload="auto"></video></div>
+        <div id="bandlabel"></div>
+        <div id="bar" role="slider" tabindex="0" aria-label="Position in clip"><div id="band"></div><div id="fill"></div><div id="knob"></div></div>
+        <div id="timeline-text"><span id="time-text"></span><span id="marked-text"></span></div>
+        <div class="row" id="ctl">
+          <button id="b-play"></button><button id="b-start"></button>
+          <button id="b-fback"></button><button id="b-fforw"></button>
+          <button id="b-sback"></button><button id="b-sforw"></button>
+          <button id="b-hold"></button><button id="b-zoom"></button><button id="b-zreset"></button><button id="b-full"></button>
+        </div>
+        <div class="row" id="speeds"><span id="speed-label"></span></div>
+      </div>
+      <p id="keys" class="help"></p>
+      <p id="zoom-help" class="help"></p>
+    </div>
+    <div id="right">
+      <div id="held-wrap"><h3 id="held-title"></h3><p id="held-none" class="help"></p><div id="held"></div></div>
+    </div>
+   </div>
+  <form id="answer" onsubmit="return false">
+    <fieldset><legend id="question"></legend><div id="steps"></div></fieldset>
+    <label class="field"><span id="comment-label"></span><input id="comment" type="text" maxlength="400" autocomplete="off"></label>
+    <div class="field"><b id="best-label"></b> <button type="button" id="b-best"></button> <button type="button" id="b-bestclear"></button> <span id="best-text"></span></div>
+  </form>
+  </div>
+  <div class="row" id="nav"><button id="b-prev"></button><button id="b-next"></button></div>
+  <h3 id="jump-title"></h3><div id="jump"></div>
+</section>
+<p id="err" role="alert"></p>
+</main>
+<script src="/app.js"></script>
+</body></html>

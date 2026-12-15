@@ -1,0 +1,9 @@
+# orb-orch 10 Nov 2026: eth0 is a direct cable to the OT3 Mindray uMEC 120 (192.168.50.2). No gateway, no DNS.
+[Match]
+Name=eth0
+[Network]
+Address=192.168.50.1/24
+DHCP=no
+LinkLocalAddressing=no
+IPv6AcceptRA=no
+ConfigureWithoutCarrier=yes

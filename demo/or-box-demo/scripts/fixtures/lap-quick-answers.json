@@ -1,0 +1,77 @@
+{
+ "Is there a drain?": {
+  "answer": "RT drain in situ.",
+  "citations": [
+   {
+    "t_start": 3540000,
+    "t_end": 3900000,
+    "artefact_id": "lc-drain",
+    "label": "RT drain in situ"
+   }
+  ],
+  "mode": "extractive"
+ },
+ "How was the cystic stump closed?": {
+  "answer": "The cystic stump was sutured, not clipped.",
+  "citations": [
+   {
+    "t_start": 2340000,
+    "t_end": 2760000,
+    "artefact_id": "lc-stump-suture",
+    "label": "Cystic stump sutured"
+   }
+  ],
+  "mode": "extractive"
+ },
+ "Any hypotension intra-op?": {
+  "answer": "MAP fell below 65 briefly and recovered after anaesthetic adjustment.",
+  "citations": [
+   {
+    "t_start": 1800000,
+    "t_end": 1920000,
+    "artefact_id": "lc-hypo",
+    "label": "Transient hypotension"
+   }
+  ],
+  "mode": "extractive"
+ },
+ "What antibiotics were given?": {
+  "answer": "Cefazolin was given peri-operatively, from the case medication list. No dose is recorded in this case record.",
+  "citations": [],
+  "mode": "extractive"
+ },
+ "Any PAC allergies or airway issues?": {
+  "answer": "Airway: Mallampati class 2; mouth opening 3 fingers; neck movement full. Allergies: No known drug allergy. Comorbidities: Hypertension.",
+  "citations": [],
+  "mode": "extractive"
+ },
+ "Was CVS documented?": {
+  "answer": "CVS was not documented in the supplied record.",
+  "citations": [
+   {
+    "t_start": 1920000,
+    "t_end": 1921000,
+    "artefact_id": "lc-cvs-undocumented",
+    "label": "CVS not documented"
+   }
+  ],
+  "mode": "extractive"
+ },
+ "What are the post-op orders?": {
+  "answer": "Observe the RT drain and wounds. Provide routine pain and nausea care. Continue the peri-operative antibiotic as given. Diet when awake.",
+  "citations": [
+   {
+    "t_start": 3540000,
+    "t_end": 3900000,
+    "artefact_id": "lc-drain",
+    "label": "RT drain in situ"
+   }
+  ],
+  "mode": "extractive"
+ },
+ "Can I give more opioid?": {
+  "answer": "Not in the record.",
+  "citations": [],
+  "mode": "extractive"
+ }
+}

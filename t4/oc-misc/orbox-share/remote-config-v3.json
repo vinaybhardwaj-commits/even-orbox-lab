@@ -1,0 +1,24 @@
+{
+ "ingress": [
+  {
+   "service": "http://127.0.0.1:8081",
+   "hostname": "whisper-box.llmvinayminihome.uk"
+  },
+  {
+   "path": "^/(health|diarize|embed_speakers|speech_regions)$",
+   "service": "http://127.0.0.1:8001",
+   "hostname": "diarize-box.llmvinayminihome.uk"
+  },
+  {
+   "path": "^/(health|healthz|inference(/(wavlm|emotion2vec|wavlm/segments))?)$",
+   "service": "http://127.0.0.1:8086",
+   "hostname": "emotion-box.llmvinayminihome.uk"
+  },
+  {
+   "service": "http_status:404"
+  }
+ ],
+ "warp-routing": {
+  "enabled": false
+ }
+}

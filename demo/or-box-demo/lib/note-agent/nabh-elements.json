@@ -1,0 +1,330 @@
+{
+  "role": "The required operative-note elements, named once, and the slots of each sheet that cover each. Read by src/lib/note-agent/extras.ts. An element with no entry for a sheet is not on that sheet and is never listed as empty.",
+  "source": "unsourced",
+  "source_note": "The element names come from the owner brief for demo-noteprop (11 Nov 2026). No published standard text was available: no clause number or wording is quoted here or on screen.",
+  "elements": [
+    {
+      "id": "preop_diagnosis",
+      "element": "Pre-operative diagnosis"
+    },
+    {
+      "id": "procedure",
+      "element": "Procedure performed"
+    },
+    {
+      "id": "findings",
+      "element": "Findings"
+    },
+    {
+      "id": "implants",
+      "element": "Implants with identifiers"
+    },
+    {
+      "id": "specimens",
+      "element": "Specimens sent"
+    },
+    {
+      "id": "drains",
+      "element": "Drains"
+    },
+    {
+      "id": "ebl",
+      "element": "Estimated blood loss"
+    },
+    {
+      "id": "counts",
+      "element": "Counts correct"
+    },
+    {
+      "id": "complications",
+      "element": "Complications"
+    },
+    {
+      "id": "postop_diagnosis",
+      "element": "Post-operative diagnosis"
+    },
+    {
+      "id": "postop_instructions",
+      "element": "Post-operative instructions"
+    },
+    {
+      "id": "team",
+      "element": "Surgeon and assistants"
+    },
+    {
+      "id": "anaesthesia",
+      "element": "Anaesthetist and type of anaesthesia"
+    },
+    {
+      "id": "date_time",
+      "element": "Date and time",
+      "by": "record"
+    },
+    {
+      "id": "signature",
+      "element": "Signature",
+      "by": "sign"
+    }
+  ],
+  "sheets": {
+    "even-tkr-v0": {
+      "preop_diagnosis": {
+        "slots": [
+          "indication_side"
+        ]
+      },
+      "procedure": {
+        "slots": [
+          "indication_side",
+          "approach",
+          "bone_cuts",
+          "extra_procedures"
+        ]
+      },
+      "findings": {
+        "slots": [
+          "findings"
+        ]
+      },
+      "implants": {
+        "slots": [
+          "implant"
+        ]
+      },
+      "specimens": {
+        "slots": [
+          "specimens"
+        ]
+      },
+      "drains": {
+        "slots": [
+          "drain"
+        ]
+      },
+      "ebl": {
+        "slots": [
+          "blood_loss"
+        ]
+      },
+      "counts": {
+        "slots": [
+          "counts"
+        ]
+      },
+      "complications": {
+        "slots": [
+          "complications"
+        ]
+      },
+      "postop_diagnosis": {
+        "slots": [
+          "postop_diagnosis"
+        ]
+      },
+      "postop_instructions": {
+        "slots": [
+          "postop_plan"
+        ]
+      },
+      "team": {
+        "slots": [
+          "surgeon_assistants"
+        ]
+      },
+      "anaesthesia": {
+        "slots": [
+          "anaesthesia"
+        ]
+      }
+    },
+    "even-open-facial-repair-v0": {
+      "preop_diagnosis": {
+        "slots": [
+          "indication_wound"
+        ]
+      },
+      "procedure": {
+        "slots": [
+          "procedure_performed",
+          "bone_dental",
+          "mucosal_repair",
+          "deep_repair",
+          "skin_closure"
+        ]
+      },
+      "findings": {
+        "slots": [
+          "exploration"
+        ]
+      },
+      "implants": {
+        "slots": [
+          "implants"
+        ]
+      },
+      "specimens": {
+        "slots": [
+          "specimens"
+        ]
+      },
+      "drains": {
+        "slots": [
+          "packing_drain"
+        ],
+        "match": "drain"
+      },
+      "ebl": {
+        "slots": [
+          "blood_loss"
+        ]
+      },
+      "counts": {
+        "slots": [
+          "counts",
+          "skin_closure",
+          "packing_drain"
+        ],
+        "match": "count"
+      },
+      "complications": {
+        "slots": [
+          "complications"
+        ]
+      },
+      "postop_diagnosis": {
+        "slots": [
+          "postop_diagnosis"
+        ]
+      },
+      "postop_instructions": {
+        "slots": [
+          "postop_plan",
+          "skin_closure"
+        ],
+        "match": "keep the skin|postop|post-op|diet|analges|review|come out|sutures come"
+      },
+      "team": {
+        "slots": [
+          "surgeon_assistants"
+        ]
+      },
+      "anaesthesia": {
+        "slots": [
+          "anaesthesia_airway"
+        ]
+      }
+    },
+    "generic-operative-note-v0": {
+      "preop_diagnosis": {
+        "slots": [
+          "pre_op_diagnosis"
+        ]
+      },
+      "procedure": {
+        "slots": [
+          "procedure_performed",
+          "steps"
+        ]
+      },
+      "findings": {
+        "slots": [
+          "findings"
+        ]
+      },
+      "implants": {
+        "slots": [
+          "implants"
+        ]
+      },
+      "specimens": {
+        "slots": [
+          "specimens"
+        ]
+      },
+      "drains": {
+        "slots": [
+          "drains"
+        ]
+      },
+      "ebl": {
+        "slots": [
+          "blood_loss"
+        ]
+      },
+      "counts": {
+        "slots": [
+          "counts"
+        ]
+      },
+      "complications": {
+        "slots": [
+          "complications"
+        ]
+      },
+      "postop_diagnosis": {
+        "slots": [
+          "postop_diagnosis"
+        ]
+      },
+      "postop_instructions": {
+        "slots": [
+          "postop_plan"
+        ]
+      },
+      "team": {
+        "slots": [
+          "surgeon_assistants"
+        ]
+      },
+      "anaesthesia": {
+        "slots": [
+          "anaesthesia"
+        ]
+      }
+    },
+    "even-lap-chole-v0": {
+      "preop_diagnosis": {
+        "slots": [
+          "diagnosis"
+        ]
+      },
+      "procedure": {
+        "slots": [
+          "ports",
+          "calot",
+          "cd_control",
+          "ca_control",
+          "gb_off_bed",
+          "extraction",
+          "bailout"
+        ]
+      },
+      "findings": {
+        "slots": [
+          "findings",
+          "adhesions"
+        ]
+      },
+      "specimens": {
+        "slots": [
+          "extraction"
+        ]
+      },
+      "drains": {
+        "slots": [
+          "drain"
+        ]
+      },
+      "complications": {
+        "slots": [
+          "spill"
+        ]
+      },
+      "postop_instructions": {
+        "slots": [
+          "postop"
+        ]
+      }
+    }
+  }
+}

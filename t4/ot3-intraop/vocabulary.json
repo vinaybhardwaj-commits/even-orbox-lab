@@ -1,0 +1,131 @@
+{
+  "version": 1,
+  "groups": {
+    "technique": {
+      "label": "Technique",
+      "entries": ["general", "spinal", "epidural", "regional_block", "sedation", "combined"],
+      "fields": {"block_height": {"type": "text", "max": 60}},
+      "ask": ["spinal", "epidural", "regional_block"]
+    },
+    "airway": {
+      "label": "Airway",
+      "entries": ["mask_ventilation", "lma_in", "intubation", "extubation", "manual_ventilation", "recruitment", "spontaneous_breathing", "oxygen_by_mask"],
+      "fields": {"flow_l_min": {"type": "number", "positive": true, "max": 100}}
+    },
+    "drug": {
+      "label": "Drug",
+      "entries": ["induction_agent", "opioid", "relaxant", "reversal", "vasopressor", "anticholinergic", "antihypertensive", "local_anaesthetic", "antiemetic", "antibiotic", "other"],
+      "fields": {
+        "name": {"type": "text", "required": true, "max": 60},
+        "dose": {"type": "number", "positive": true, "max": 100000, "needs": "unit"},
+        "unit": {"type": "enum", "values": ["mg", "mcg", "ml", "units", "mcg_kg_min", "mg_h", "ml_h"]},
+        "mode": {"type": "enum", "values": ["bolus", "infusion_start", "rate_change", "stop"]}
+      },
+      "presets": {
+        "induction_agent": ["propofol", "ketamine", "etomidate", "thiopentone"],
+        "opioid": ["fentanyl", "morphine", "tramadol"],
+        "relaxant": ["atracurium", "vecuronium", "rocuronium", "succinylcholine"],
+        "reversal": ["neostigmine", "sugammadex"],
+        "vasopressor": ["phenylephrine", "ephedrine", "mephentermine", "noradrenaline"],
+        "anticholinergic": ["atropine", "glycopyrrolate"],
+        "antihypertensive": ["labetalol", "esmolol", "nitroglycerin", "hydralazine"],
+        "local_anaesthetic": ["bupivacaine_heavy", "bupivacaine", "lignocaine", "ropivacaine"],
+        "antiemetic": ["ondansetron", "dexamethasone"],
+        "antibiotic": ["cefazolin", "ceftriaxone", "cefuroxime"],
+        "other": ["tranexamic_acid", "hydrocortisone", "calcium_gluconate"]
+      },
+      "quick": {
+        "vasopressor": [
+          {"name": "phenylephrine", "dose": 50, "unit": "mcg", "mode": "bolus"},
+          {"name": "phenylephrine", "dose": 100, "unit": "mcg", "mode": "bolus"},
+          {"name": "ephedrine", "dose": 6, "unit": "mg", "mode": "bolus"},
+          {"name": "mephentermine", "dose": 6, "unit": "mg", "mode": "bolus"}
+        ],
+        "anticholinergic": [
+          {"name": "atropine", "dose": 0.6, "unit": "mg", "mode": "bolus"},
+          {"name": "glycopyrrolate", "dose": 0.2, "unit": "mg", "mode": "bolus"}
+        ],
+        "opioid": [
+          {"name": "fentanyl", "dose": 50, "unit": "mcg", "mode": "bolus"},
+          {"name": "fentanyl", "dose": 100, "unit": "mcg", "mode": "bolus"}
+        ],
+        "induction_agent": [
+          {"name": "propofol", "dose": 100, "unit": "mg", "mode": "bolus"}
+        ],
+        "relaxant": [
+          {"name": "atracurium", "dose": 25, "unit": "mg", "mode": "bolus"},
+          {"name": "succinylcholine", "dose": 100, "unit": "mg", "mode": "bolus"}
+        ],
+        "reversal": [
+          {"name": "neostigmine", "dose": 2.5, "unit": "mg", "mode": "bolus"}
+        ],
+        "antiemetic": [
+          {"name": "ondansetron", "dose": 4, "unit": "mg", "mode": "bolus"}
+        ]
+      }
+    },
+    "fluid": {
+      "label": "Fluid",
+      "entries": ["crystalloid", "colloid"],
+      "fields": {
+        "name": {"type": "text", "max": 60},
+        "volume_ml": {"type": "number", "required": true, "positive": true, "max": 5000},
+        "state": {"type": "enum", "required": true, "values": ["started", "completed"]}
+      },
+      "presets": {
+        "crystalloid": ["ringer_lactate", "normal_saline", "plasmalyte", "dns"],
+        "colloid": ["gelatin", "starch", "albumin"]
+      },
+      "quick": {
+        "crystalloid": [
+          {"name": "ringer_lactate", "volume_ml": 500, "state": "completed"},
+          {"name": "normal_saline", "volume_ml": 500, "state": "completed"},
+          {"name": "ringer_lactate", "volume_ml": 500, "state": "started"}
+        ]
+      }
+    },
+    "blood_product": {
+      "label": "Blood",
+      "entries": ["red_cells", "plasma", "platelets"],
+      "fields": {"units": {"type": "number", "required": true, "positive": true, "max": 50}},
+      "quick": {"red_cells": [{"units": 1}]}
+    },
+    "loss": {
+      "label": "Loss",
+      "entries": ["estimated_blood_loss", "urine_output"],
+      "fields": {"cumulative_ml": {"type": "number", "required": true, "max": 20000}}
+    },
+    "position": {
+      "label": "Position",
+      "entries": ["supine", "lithotomy", "lateral", "prone", "head_up", "head_down", "sitting"],
+      "fields": {}
+    },
+    "line": {
+      "label": "Line",
+      "entries": ["new_iv", "arterial_line_in", "central_line_in", "flush_or_sample", "transducer_zero", "cuff_moved"],
+      "fields": {"site": {"type": "text", "max": 60}},
+      "ask": ["new_iv", "arterial_line_in", "central_line_in"]
+    },
+    "surgical": {
+      "label": "Surgical",
+      "entries": ["incision", "insufflation_on", "insufflation_off", "tourniquet_up", "tourniquet_down", "cement", "clamp_on", "clamp_off", "closure_start"],
+      "fields": {}
+    },
+    "note": {
+      "label": "Note",
+      "entries": ["note"],
+      "fields": {"text": {"type": "text", "required": true, "max": 500, "multiline": true}}
+    }
+  },
+  "most_used": [
+    {"group": "drug", "entry": "vasopressor", "name": "phenylephrine", "dose": 100, "unit": "mcg", "mode": "bolus"},
+    {"group": "drug", "entry": "vasopressor", "name": "ephedrine", "dose": 6, "unit": "mg", "mode": "bolus"},
+    {"group": "drug", "entry": "opioid", "name": "fentanyl", "dose": 50, "unit": "mcg", "mode": "bolus"},
+    {"group": "drug", "entry": "induction_agent", "name": "propofol", "dose": 100, "unit": "mg", "mode": "bolus"},
+    {"group": "drug", "entry": "relaxant", "name": "atracurium", "dose": 25, "unit": "mg", "mode": "bolus"},
+    {"group": "drug", "entry": "anticholinergic", "name": "glycopyrrolate", "dose": 0.2, "unit": "mg", "mode": "bolus"},
+    {"group": "drug", "entry": "antiemetic", "name": "ondansetron", "dose": 4, "unit": "mg", "mode": "bolus"},
+    {"group": "fluid", "entry": "crystalloid", "name": "ringer_lactate", "volume_ml": 500, "state": "completed"}
+  ],
+  "offsets_min": [0, 1, 2, 5, 10]
+}

@@ -1,0 +1,3 @@
+# ot3-link: keep USB power on for Intel AX201 Bluetooth (8087:0026; second line 8087:0a2a for the Asus stand-in; 0026 is also the UbuntuYoga controller).
+ACTION=="add|bind", SUBSYSTEM=="usb", ATTR{idVendor}=="8087", ATTR{idProduct}=="0026", TEST=="power/control", ATTR{power/control}="on"
+ACTION=="add|bind", SUBSYSTEM=="usb", ATTR{idVendor}=="8087", ATTR{idProduct}=="0a2a", TEST=="power/control", ATTR{power/control}="on"

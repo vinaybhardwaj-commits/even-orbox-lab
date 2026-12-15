@@ -1,0 +1,8 @@
+Device 11:22:33:44:55:66 (public)
+	Name: ORB3Sat
+	Alias: ORB3Sat
+	Paired: yes
+	Bonded: yes
+	Trusted: yes
+	Blocked: no
+	Connected: yes

@@ -1,0 +1,47 @@
+{
+  "case_label": "Track A monitor export",
+  "banner": "Mindray",
+  "procedure": "Physio-only monitor export",
+  "date": "18 Aug 2026",
+  "start": "08:12",
+  "end": "09:42",
+  "patient": "PX-71A",
+  "asa": "Not in this pack",
+  "team": [],
+  "ebl": "Not in this pack",
+  "neuro": "Not in this pack",
+  "drain": "Not in this pack",
+  "medications": [],
+  "record": {
+    "pac": {
+      "asa": 2,
+      "anaesthesia_plan": "General anaesthesia",
+      "comorbidities": [
+        "Type 2 diabetes"
+      ],
+      "medications": [
+        "Metformin 500 mg twice daily"
+      ],
+      "allergies": [
+        "No known drug allergy"
+      ],
+      "airway": "Mallampati class 2; mouth opening 3 fingers",
+      "baseline": {
+        "sbp": 132,
+        "dbp": 80,
+        "hr": 76,
+        "spo2": 98,
+        "rr": 16,
+        "weight_kg": 70,
+        "height_cm": 168
+      },
+      "fasting": "Nil by mouth for 6 hours for solids and 2 hours for clear fluids",
+      "investigations": [
+        "Hb 13.2 g/dL",
+        "Creatinine 0.9 mg/dL"
+      ],
+      "date": "2026-08-16T10:15:00Z",
+      "source": "PAC, 2026-08-16T10:15:00Z"
+    }
+  }
+}

@@ -1,0 +1,38 @@
+[
+  {
+    "id": "lc-p1",
+    "label": "Early field · adhesiolysis",
+    "t_start": 0,
+    "t_end": 150000
+  },
+  {
+    "id": "lc-p2",
+    "label": "Dissection",
+    "t_start": 150000,
+    "t_end": 1680000
+  },
+  {
+    "id": "lc-p3",
+    "label": "Gallbladder off liver bed",
+    "t_start": 1680000,
+    "t_end": 1920000
+  },
+  {
+    "id": "lc-p4",
+    "label": "Stump suture",
+    "t_start": 2340000,
+    "t_end": 2760000
+  },
+  {
+    "id": "lc-p5",
+    "label": "Empty bed · extraction",
+    "t_start": 3240000,
+    "t_end": 3690000
+  },
+  {
+    "id": "lc-p6",
+    "label": "Closure & handover",
+    "t_start": 3690000,
+    "t_end": 4050000
+  }
+]

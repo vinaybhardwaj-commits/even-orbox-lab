@@ -1,0 +1,7 @@
+# branch origin/orb/ot-listen1 @ 034ce5d0
+# files changed vs origin/main: 5; stored here: 5; identical to a file already stored elsewhere: 0; excluded: 0
+here	tools/ot-listen/diarize_b.py
+here	tools/ot-listen/make_page.py
+here	tools/ot-listen/plan_scan.py
+here	tools/ot-listen/scan.sh
+here	tools/ot-listen/select_cut.py

@@ -1,0 +1,2 @@
+file,timestamp_start,duration_s,sample_rate,channels,transcript_file,capture,presented_as,notes
+audio.wav,2026-06-15T09:04:00+05:30,14520,16000,1,plaud-transcript.json,plaud,even-scribe,REPLACE — same t=0 as physio CSV

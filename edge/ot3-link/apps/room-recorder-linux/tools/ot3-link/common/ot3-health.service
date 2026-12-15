@@ -1,0 +1,9 @@
+[Unit]
+Description=OT3 link health snapshot
+
+[Service]
+Type=oneshot
+EnvironmentFile=/etc/ot3-link/health.env
+ExecStart=/usr/bin/python3 /usr/local/lib/ot3-link/ot3_health.py
+StateDirectory=ot3-link
+StateDirectoryMode=0755

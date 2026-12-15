@@ -1,0 +1,9 @@
+[Unit]
+Description=OT3 live board (cameras + monitor + ventilator; tailnet only; read-only towards the boxes)
+[Service]
+WorkingDirectory=%h/ot3-live
+ExecStart=/usr/bin/python3 -B server.py 100.86.4.104 8490
+Restart=always
+RestartSec=5
+[Install]
+WantedBy=default.target

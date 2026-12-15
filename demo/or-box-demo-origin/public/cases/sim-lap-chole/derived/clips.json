@@ -1,0 +1,38 @@
+[
+  {
+    "id": "lc-early-field",
+    "title": "Dense adhesions · early field",
+    "t_start": 0,
+    "t_end": 150000,
+    "source": "lap",
+    "note": "Early field with dense adhesions.",
+    "media_filename": "00-early-field.mp4"
+  },
+  {
+    "id": "lc-gb-off-bed",
+    "title": "Gallbladder off liver bed",
+    "t_start": 1680000,
+    "t_end": 1920000,
+    "source": "lap",
+    "note": "Gallbladder dissection off the liver bed.",
+    "media_filename": "01-gb-off-bed.mp4"
+  },
+  {
+    "id": "lc-stump-suture",
+    "title": "Cystic stump sutured · not clipped",
+    "t_start": 2340000,
+    "t_end": 2760000,
+    "source": "lap",
+    "note": "The cystic stump is ligated with suture rather than clips.",
+    "media_filename": "02-stump-suture.mp4"
+  },
+  {
+    "id": "lc-empty-bed-out",
+    "title": "Empty liver bed · specimen out",
+    "t_start": 3240000,
+    "t_end": 3690000,
+    "source": "lap",
+    "note": "Late field after gallbladder removal; RT drain documented at handover.",
+    "media_filename": "03-empty-bed-out.mp4"
+  }
+]

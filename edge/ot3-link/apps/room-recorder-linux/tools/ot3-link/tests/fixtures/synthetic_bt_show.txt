@@ -1,0 +1,7 @@
+Controller AA:BB:CC:00:11:22 (public)
+	Name: orbox3
+	Alias: orbox3
+	Powered: yes
+	Discoverable: no
+	Pairable: no
+	Discovering: no

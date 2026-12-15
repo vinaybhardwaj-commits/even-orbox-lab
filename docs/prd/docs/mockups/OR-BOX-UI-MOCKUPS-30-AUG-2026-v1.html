@@ -1,0 +1,253 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Even OR Box — UI mockups v1</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@tabler/icons-webfont@latest/dist/tabler-icons.min.css">
+<style>
+:root{
+  --surface-0:#f4f3ee; --surface-1:#faf9f5; --surface-2:#ffffff;
+  --text-primary:#1a1a17; --text-secondary:#5f5e5a; --text-muted:#8a8983;
+  --border:rgba(0,0,0,.14); --border-strong:rgba(0,0,0,.24);
+  --bg-accent:#E6F1FB; --text-accent:#185FA5; --border-accent:#378ADD;
+  --bg-warning:#FAEEDA; --text-warning:#854F0B;
+  --bg-success:#EAF3DE; --text-success:#3B6D11;
+  --radius:8px; --font-mono:ui-monospace,SFMono-Regular,Menlo,monospace;
+}
+*{box-sizing:border-box}
+body{margin:0; background:var(--surface-0); color:var(--text-primary);
+  font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Inter,sans-serif; font-size:16px; line-height:1.6;}
+.page{max-width:760px; margin:0 auto; padding:32px 20px 64px;}
+h1{font-size:22px; font-weight:500; margin:0 0 4px;}
+h2{font-size:17px; font-weight:500; margin:40px 0 4px;}
+.sub{font-size:13px; color:var(--text-secondary); margin:0 0 14px;}
+.card{background:var(--surface-2); border:.5px solid var(--border); border-radius:12px; overflow:hidden;}
+.hdr{display:flex; justify-content:space-between; align-items:center; padding:10px 16px; border-bottom:.5px solid var(--border); gap:8px; flex-wrap:wrap;}
+.sec{padding:14px 16px; border-bottom:.5px solid var(--border);}
+.pill{font-size:11px; padding:3px 8px; border-radius:8px; font-weight:500; white-space:nowrap;}
+.sim{background:#FAEEDA; color:#633806;}
+.lab{margin:0 0 8px; font-size:13px; font-weight:500; color:var(--text-secondary);}
+table{width:100%; font-size:13px; border-collapse:collapse;}
+td{padding:6px 0; vertical-align:top;}
+tr+tr td{border-top:.5px solid var(--border);}
+a{color:var(--text-accent); text-decoration:none;}
+.cite{font-size:11px; font-family:var(--font-mono); background:var(--surface-1); border:.5px solid var(--border); border-radius:4px; padding:1px 6px; color:var(--text-accent); white-space:nowrap;}
+.clipgrid{display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:10px;}
+.clip{border:.5px solid var(--border); border-radius:8px; padding:8px;}
+.poster{height:52px; background:#26215C; border-radius:4px; display:flex; align-items:center; justify-content:center; color:#CECBF6; font-size:11px; font-family:var(--font-mono);}
+button{font-size:13px; padding:8px 14px; border-radius:8px; border:.5px solid var(--border-strong); background:transparent; cursor:default;}
+.primary{background:#1a1a17; color:#fff; border:none;}
+.dark{background:#101418; border-radius:12px; overflow:hidden; border:.5px solid var(--border);}
+.dk-hdr{display:flex; justify-content:space-between; align-items:center; padding:10px 14px; border-bottom:1px solid #1f262e;}
+.mono{font-family:var(--font-mono);}
+.note{font-size:12px; color:var(--text-muted);}
+</style>
+</head>
+<body>
+<div class="page">
+  <h1>Even OR Box — UI mockups</h1>
+  <p class="sub">v1 · 30 Aug 2026 · five surfaces from PRD v0.2 §7 · all data simulated (elective supratentorial craniotomy, left) · pre-read companion to OR-BOX-PRD-30-AUG-2026-v0.2.md</p>
+
+  <h2>1 · Surface A — encounter card (PACU default)</h2>
+  <p class="sub">The reduction is the default object: watch list on top, timeline, clips, handoff. The player is a drill-in.</p>
+  <div class="card">
+    <div class="hdr">
+      <div>
+        <p style="margin:0; font-size:15px; font-weight:500;">Elective supratentorial craniotomy · left</p>
+        <p style="margin:2px 0 0; font-size:13px; color:var(--text-secondary);">30 Aug · 09:04–13:06 · 4h 02m · Surgeon, Anaesthetist, Scrub nurse, Registrar</p>
+      </div>
+      <div style="display:flex; gap:8px; align-items:center;">
+        <span class="pill sim">SIMULATED</span>
+        <span class="pill" style="background:var(--bg-success); color:var(--text-success);">✓ Attested · Surgeon · 18:42</span>
+      </div>
+    </div>
+    <div class="sec">
+      <p class="lab">Watch list</p>
+      <table>
+        <tr><td style="font-weight:500;">New right-hand weakness at close</td><td style="color:var(--text-secondary);">neuro exam at emergence · <a href="#">t+3:51</a></td><td style="text-align:right; color:var(--text-secondary);">hourly neuro obs, call surgeon if worse</td></tr>
+        <tr><td style="font-weight:500;">Hypotension risk</td><td style="color:var(--text-secondary);">MAP 58 during critical step · <a href="#">t+2:14</a></td><td style="text-align:right; color:var(--text-secondary);">keep MAP above 70, pressor given intra-op</td></tr>
+        <tr><td style="font-weight:500;">Bleed watch</td><td style="color:var(--text-secondary);">brief field bleed, controlled · <a href="#">t+2:31</a></td><td style="text-align:right; color:var(--text-secondary);">drain output check q2h</td></tr>
+        <tr><td style="font-weight:500;">Seizure precaution</td><td style="color:var(--text-secondary);">cortical retraction near motor strip</td><td style="text-align:right; color:var(--text-secondary);">levetiracetam charted</td></tr>
+      </table>
+    </div>
+    <div class="sec">
+      <p class="lab">Timeline</p>
+      <p style="margin:0; font-size:13px;">Timeout completed on second pass (<a href="#">t+0:09</a>). Uneventful induction. During the critical cranial step, MAP fell to 58; anaesthesia called it, surgery acknowledged, phenylephrine given, recovered in 6 min (<a href="#">t+2:14</a>). Brief bleed with loss of view, controlled (<a href="#">t+2:31</a>). Count near-miss caught by scrub nurse before closure (<a href="#">t+3:22</a>). New right-hand weakness noted at emergence (<a href="#">t+3:51</a>).</p>
+    </div>
+    <div class="sec">
+      <p class="lab">Clips</p>
+      <div class="clipgrid">
+        <div class="clip"><div class="poster">02:14:05</div><p style="margin:6px 0 0; font-size:12px; font-weight:500;">Hypotension + pressor</p><p class="note" style="margin:0;">2m 40s · MAP story</p></div>
+        <div class="clip"><div class="poster">02:31:44</div><p style="margin:6px 0 0; font-size:12px; font-weight:500;">Bleed, view regained</p><p class="note" style="margin:0;">1m 10s · drain rationale</p></div>
+        <div class="clip"><div class="poster">03:51:20</div><p style="margin:6px 0 0; font-size:12px; font-weight:500;">Emergence neuro exam</p><p class="note" style="margin:0;">1m 55s · why the watch list</p></div>
+      </div>
+    </div>
+    <div class="sec" style="border-bottom:none; display:flex; justify-content:space-between; align-items:center; gap:10px;">
+      <p style="margin:0; font-size:13px; color:var(--text-secondary);">Handoff: extubated, airway clear · EBL 350 ml · phenylephrine weaned · moves all limbs, right grip 4/5 · drain in situ</p>
+      <button>Ask this case</button>
+    </div>
+  </div>
+
+  <h2>2 · Surface B — case player</h2>
+  <p class="sub">One playhead over field, room, vitals, events and transcript. Dark, quiet, timecode always visible. Playhead parked at the hypotension beat.</p>
+  <div class="dark">
+    <div class="dk-hdr">
+      <p style="margin:0; font-size:13px; color:#c8d2dc;">Craniotomy · left · <span style="color:#8a97a3;">case film</span></p>
+      <div style="display:flex; gap:8px; align-items:center;">
+        <span class="pill" style="background:#412402; color:#FAC775;">SIMULATED</span>
+        <span class="mono" style="font-size:12px; color:#c8d2dc;">02:14:38 / 04:02:00</span>
+      </div>
+    </div>
+    <div style="display:grid; grid-template-columns:2fr 1fr; gap:1px; background:#1f262e;">
+      <div style="background:#0b0e12; height:150px; position:relative; display:flex; align-items:center; justify-content:center;">
+        <svg width="200" height="110" viewBox="0 0 200 110"><ellipse cx="100" cy="58" rx="72" ry="44" fill="#1a2230" stroke="#2c3a4d"/><ellipse cx="100" cy="58" rx="40" ry="26" fill="#3a2430" stroke="#6b3a4a"/><path d="M78 52 Q100 70 124 50" stroke="#c46a6a" fill="none" stroke-width="2"/><circle cx="120" cy="62" r="4" fill="#c46a6a"/><text x="100" y="18" text-anchor="middle" fill="#8a97a3" font-size="10">field · microscope</text></svg>
+        <span class="mono" style="position:absolute; bottom:8px; left:10px; font-size:11px; color:#7bd88f;">● REC</span>
+        <span class="mono" style="position:absolute; bottom:8px; right:10px; font-size:11px; color:#8a97a3;">phase: critical step</span>
+      </div>
+      <div style="background:#0b0e12; height:150px; display:flex; align-items:center; justify-content:center;">
+        <svg width="130" height="110" viewBox="0 0 130 110"><rect x="10" y="10" width="110" height="90" fill="#131a22" stroke="#2c3a4d"/><rect x="45" y="40" width="40" height="16" rx="3" fill="#24405c"/><circle cx="38" cy="48" r="5" fill="#5b8dbb"/><circle cx="92" cy="48" r="5" fill="#5b8dbb"/><circle cx="65" cy="30" r="5" fill="#7bd88f"/><circle cx="65" cy="72" r="5" fill="#b58ad4"/><rect x="14" y="86" width="14" height="6" fill="#2c3a4d"/><text x="65" y="104" text-anchor="middle" fill="#8a97a3" font-size="9">room · 4 staff · door closed</text></svg>
+      </div>
+    </div>
+    <div style="padding:8px 14px 2px; background:#0d1116;">
+      <svg width="100%" height="86" viewBox="0 0 640 86" preserveAspectRatio="none">
+        <text x="4" y="14" fill="#e05252" font-size="10" font-family="monospace">ABP</text>
+        <path d="M30 22 L150 20 L200 24 L250 26 L280 40 L310 46 L330 44 L350 30 L420 24 L520 22 L640 23" stroke="#e05252" fill="none" stroke-width="1.5"/>
+        <text x="4" y="44" fill="#4fd1d9" font-size="10" font-family="monospace">SpO2</text>
+        <path d="M30 50 L280 50 L300 52 L330 51 L640 50" stroke="#4fd1d9" fill="none" stroke-width="1.5"/>
+        <text x="4" y="72" fill="#7bd88f" font-size="10" font-family="monospace">HR</text>
+        <path d="M30 76 L250 75 L285 70 L320 66 L360 72 L430 76 L640 75" stroke="#7bd88f" fill="none" stroke-width="1.5"/>
+        <rect x="278" y="10" width="56" height="72" fill="#e05252" opacity="0.12"/>
+      </svg>
+      <svg width="100%" height="20" viewBox="0 0 640 20" preserveAspectRatio="none">
+        <line x1="0" y1="10" x2="640" y2="10" stroke="#1f262e"/>
+        <rect x="22" y="3" width="3" height="14" fill="#b58ad4"/><rect x="300" y="3" width="3" height="14" fill="#e05252"/><rect x="345" y="3" width="3" height="14" fill="#e0a552"/><rect x="530" y="3" width="3" height="14" fill="#b58ad4"/><rect x="610" y="3" width="3" height="14" fill="#4fd1d9"/>
+        <text x="30" y="14" fill="#8a97a3" font-size="9">timeout</text><text x="308" y="14" fill="#e05252" font-size="9">hypotension</text><text x="353" y="14" fill="#e0a552" font-size="9">bleed</text><text x="538" y="14" fill="#8a97a3" font-size="9">near-miss</text>
+      </svg>
+    </div>
+    <div style="padding:8px 14px; background:#0d1116; border-top:1px solid #1f262e;">
+      <p class="mono" style="margin:0 0 3px; font-size:12px; color:#8a97a3;">02:14:05 · <span style="color:#4fd1d9;">ANAESTHESIA</span> <span style="color:#c8d2dc;">"Pressure's dipping, MAP fifty-eight."</span></p>
+      <p class="mono" style="margin:0 0 3px; font-size:12px; background:#16202b; padding:3px 6px; border-radius:3px;"><span style="color:#8a97a3;">02:14:11 ·</span> <span style="color:#e0a552;">SURGERY</span> <span style="color:#ffffff;">"Seen. Hold retraction — go ahead and treat."</span></p>
+      <p class="mono" style="margin:0; font-size:12px; color:#8a97a3;">02:14:20 · <span style="color:#4fd1d9;">ANAESTHESIA</span> <span style="color:#c8d2dc;">"Phenylephrine going in."</span></p>
+    </div>
+    <div style="display:flex; align-items:center; gap:10px; padding:10px 14px; background:#101418; border-top:1px solid #1f262e;">
+      <span style="color:#c8d2dc;">▶</span>
+      <div style="flex:1; height:4px; background:#1f262e; border-radius:2px; position:relative;">
+        <div style="position:absolute; left:0; top:0; height:4px; width:55%; background:#3d6b8f; border-radius:2px;"></div>
+        <div style="position:absolute; left:55%; top:-4px; width:12px; height:12px; border-radius:50%; background:#c8d2dc;"></div>
+        <div style="position:absolute; left:46%; top:-2px; width:6px; height:8px; background:#e05252; border-radius:1px;"></div>
+        <div style="position:absolute; left:53%; top:-2px; width:6px; height:8px; background:#e0a552; border-radius:1px;"></div>
+        <div style="position:absolute; left:82%; top:-2px; width:6px; height:8px; background:#b58ad4; border-radius:1px;"></div>
+      </div>
+      <span style="font-size:11px; color:#8a97a3;">space play · J/L skip · clips on scrubber</span>
+    </div>
+  </div>
+
+  <h2>3 · Surface C — grounded assistant (02:00 flow)</h2>
+  <p class="sub">A retrieval instrument, not a chatbot. Every claim cited to a span; citations seek the player; "Not in this film" is a feature.</p>
+  <div class="card" style="max-width:560px;">
+    <div class="hdr">
+      <p style="margin:0; font-size:13px; font-weight:500;">Ask this case</p>
+      <div style="display:flex; gap:6px;">
+        <span class="pill sim">SIMULATED</span>
+        <span class="pill" style="background:var(--bg-accent); color:var(--text-accent);">Night viewer</span>
+      </div>
+    </div>
+    <div style="padding:14px;">
+      <div style="display:flex; justify-content:flex-end; margin-bottom:10px;">
+        <p style="margin:0; font-size:13px; background:var(--bg-accent); color:var(--text-accent); padding:8px 12px; border-radius:12px; max-width:80%;">Patient is drowsier than expected. What happened with the blood pressure, and when did they close?</p>
+      </div>
+      <div style="font-size:13px; margin-bottom:6px;">
+        <p style="margin:0 0 6px;">Blood pressure was stable until the critical cranial step, when MAP fell to 58 for about six minutes. Anaesthesia called it, surgery paused retraction, and phenylephrine restored MAP above 70 <span class="cite">02:14–02:20 · event:hypotension-1</span>. No further excursions.</p>
+        <p style="margin:0;">Closure began at 03:38 and the patient emerged at 03:51, when a new right-hand weakness was examined and placed on the watch list <span class="cite">03:38–03:55 · phase:closure</span>.</p>
+      </div>
+      <p class="note" style="margin:0 0 12px;">Citations seek the player to the cited span.</p>
+      <div style="display:flex; justify-content:flex-end; margin-bottom:10px;">
+        <p style="margin:0; font-size:13px; background:var(--bg-accent); color:var(--text-accent); padding:8px 12px; border-radius:12px; max-width:80%;">Did he get antibiotics on the ward after?</p>
+      </div>
+      <p style="margin:0 0 12px; font-size:13px; color:var(--text-secondary);">⃠ Not in this film. This case record ends at PACU handover — check the ward drug chart.</p>
+      <div style="display:flex; gap:8px; border-top:.5px solid var(--border); padding-top:12px;">
+        <input type="text" placeholder="What should PACU watch for tonight?" style="flex:1; font-size:13px; padding:8px 10px; border:.5px solid var(--border-strong); border-radius:8px;">
+        <button>Ask</button>
+      </div>
+    </div>
+  </div>
+
+  <h2>4 · Flow 3 — surgeon evening attest</h2>
+  <p class="sub">Attestation is the only write into chart. Drafts are not the record; amendments are versioned; the family summary unlocks only after attest.</p>
+  <div class="card">
+    <div class="hdr">
+      <p style="margin:0; font-size:14px; font-weight:500;">Review and attest · Craniotomy · left</p>
+      <div style="display:flex; gap:8px;">
+        <span class="pill sim">SIMULATED</span>
+        <span class="pill" style="background:var(--bg-warning); color:var(--text-warning);">Draft · not chart</span>
+        <span class="pill" style="background:var(--bg-accent); color:var(--text-accent);">Surgeon</span>
+      </div>
+    </div>
+    <div class="sec">
+      <p class="lab">Proposed timeline — system draft, 6 sentences</p>
+      <div style="font-size:13px; line-height:1.8;">
+        <p style="margin:0;">Timeout completed on second pass after site marking check <span class="cite">t+0:09</span></p>
+        <p style="margin:0; background:var(--bg-warning); border-radius:4px; padding:2px 6px;">✎ MAP 58 during dural opening — <s style="color:var(--text-muted);">retraction-related</s> <span style="font-weight:500;">anaesthesia-reported, cause not established intra-op</span> <span class="cite">t+2:14</span></p>
+        <p style="margin:0;">Brief venous bleed, view regained with irrigation, hemostasis confirmed <span class="cite">t+2:31</span></p>
+        <p style="margin:0;">Count near-miss caught by scrub nurse before closure <span class="cite">t+3:22</span></p>
+      </div>
+    </div>
+    <div class="sec">
+      <p class="lab">Clips — review before attest</p>
+      <div class="clipgrid">
+        <div class="clip"><p style="margin:0; font-size:12px; font-weight:500;">✓ Hypotension + pressor</p><p class="note" style="margin:2px 0 0;">played · looks right</p></div>
+        <div class="clip"><p style="margin:0; font-size:12px; font-weight:500;">✓ Bleed, view regained</p><p class="note" style="margin:2px 0 0;">played · label edited</p></div>
+        <div class="clip" style="border:2px solid var(--border-accent);"><p style="margin:0; font-size:12px; font-weight:500; color:var(--text-accent);">⌖ Emergence neuro exam</p><p style="margin:2px 0 0; font-size:11px; color:var(--text-accent);">pinned to chart just now</p></div>
+      </div>
+    </div>
+    <div class="sec" style="display:flex; justify-content:space-between; align-items:center; gap:12px;">
+      <p style="margin:0; font-size:12px; color:var(--text-secondary);">Attesting signs this reduction into the chart as the intra-op record. Amendments are versioned.</p>
+      <button class="primary">Attest as surgeon</button>
+    </div>
+    <div style="display:flex; align-items:center; gap:10px; padding:12px 16px; background:var(--surface-1);">
+      <p style="margin:0; font-size:12px; color:var(--text-secondary);">After attest: family summary generates from the attested timeline — plain language, no staff identity, viewable only once the surgeon approves it.</p>
+    </div>
+  </div>
+
+  <h2>5 · Night mobile view</h2>
+  <p class="sub">Watch list + assistant only. The night team is on a phone; the player is secondary.</p>
+  <div style="display:flex; justify-content:center;">
+    <div style="width:300px; background:#101418; border-radius:24px; padding:10px; border:.5px solid var(--border);">
+      <div style="background:#0d1116; border-radius:16px; overflow:hidden;">
+        <div style="display:flex; justify-content:space-between; align-items:center; padding:12px 14px 8px;">
+          <p style="margin:0; font-size:13px; color:#c8d2dc; font-weight:500;">Bed 4 · Craniotomy · left</p>
+          <span class="pill" style="background:#412402; color:#FAC775; font-size:10px;">SIMULATED</span>
+        </div>
+        <p style="margin:0; padding:0 14px 8px; font-size:11px; color:#8a97a3;">Attested 18:42 · Night viewer · 02:07 now</p>
+        <div style="padding:0 14px 10px;">
+          <div style="background:#16202b; border-left:3px solid #e05252; padding:8px 10px; margin-bottom:8px;">
+            <p style="margin:0; font-size:13px; color:#ffffff; font-weight:500;">Right-hand weakness at close</p>
+            <p style="margin:2px 0 0; font-size:11px; color:#8a97a3;">hourly neuro obs · call surgeon if worse · <span style="color:#4fa3d9;">t+3:51</span></p>
+          </div>
+          <div style="background:#16202b; border-left:3px solid #e0a552; padding:8px 10px; margin-bottom:8px;">
+            <p style="margin:0; font-size:13px; color:#ffffff; font-weight:500;">Keep MAP above 70</p>
+            <p style="margin:2px 0 0; font-size:11px; color:#8a97a3;">intra-op dip to 58, pressor given · <span style="color:#4fa3d9;">t+2:14</span></p>
+          </div>
+          <div style="background:#16202b; border-left:3px solid #e0a552; padding:8px 10px; margin-bottom:8px;">
+            <p style="margin:0; font-size:13px; color:#ffffff; font-weight:500;">Drain output q2h</p>
+            <p style="margin:2px 0 0; font-size:11px; color:#8a97a3;">brief bleed, controlled · <span style="color:#4fa3d9;">t+2:31</span></p>
+          </div>
+          <div style="background:#16202b; border-left:3px solid #5b8dbb; padding:8px 10px;">
+            <p style="margin:0; font-size:13px; color:#ffffff; font-weight:500;">Seizure precaution</p>
+            <p style="margin:2px 0 0; font-size:11px; color:#8a97a3;">levetiracetam charted</p>
+          </div>
+        </div>
+        <div style="padding:10px 14px 14px; border-top:1px solid #1f262e;">
+          <div style="display:flex; gap:8px; align-items:center; background:#16202b; border-radius:20px; padding:8px 12px;">
+            <span style="font-size:12px; color:#8a97a3;">Ask this case — "why is he drowsy?"</span>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <p class="note" style="margin-top:40px;">All patient data on this page is simulated. Companion to OR-BOX-PRD-30-AUG-2026-v0.2.md. Next revision: assemble as high-fidelity interactive mockups.</p>
+</div>
+</body>
+</html>

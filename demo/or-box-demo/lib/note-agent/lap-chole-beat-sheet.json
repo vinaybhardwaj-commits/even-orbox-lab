@@ -1,0 +1,66 @@
+{
+  "id": "even-lap-chole-v0",
+  "layout": "by_slot",
+  "procedure": "laparoscopic cholecystectomy",
+  "version": "0.1",
+  "role": "machine artefact for OT Note Agent mouth + VLP compile",
+  "not": "a markdown brief; not a surgeon-facing form; not any-surgery",
+  "source": {
+    "even_ot_notes": "27 final KX Doctor: OT Notes, 26 people, EHRC n=18 Altius n=9, 12 Feb–2 Sep 2026, table kx_clinical_template_ot_notes, surgery_name ILIKE %chole%",
+    "even_voice": "listen-list and gap priors from those notes (young clip+Endobag vs 65+ adhesions+drain+suture; hard GB also young)",
+    "public_baseline": ["RCS Good Surgical Practice", "Dutch LC 6 steps", "SAGES Safe Chole", "WSES 2022 synoptic LC template", "LaCON"],
+    "public_not": "no public lap-chole OT-note dump; Cholec80 is video; MIMIC-IV-Note is discharge/radiology"
+  },
+  "policy": {
+    "max_gap_questions_per_session": 3,
+    "mouth_on": "STT pause: speak at most one allowed gap, never talk over them",
+    "never_invent": ["cvs", "drain_from_postop_watch_line", "conversion_as_opening_question"],
+    "never_mouth": ["cvs", "ot_time", "false_checkboxes", "postop_watch_drain"],
+    "ignore_in_note_text": ["OT Time placeholders", "lone false from KX checkboxes"],
+    "pac_prefill": "only when a KX PAC document exists (3/26 in this corpus); Chart PAC-complete tick is not a document",
+    "age_priors": {
+      "under_50": ["ports", "calot", "cd_control", "ca_control", "extraction"],
+      "65_plus": ["adhesions", "drain", "cd_control", "postop_home_meds"]
+    },
+    "mouth_priority": ["drain", "adhesions", "cd_control", "bailout", "extraction", "elective_emergency", "spill", "ioc"]
+  },
+  "stt_keyterms": ["Calot", "CVS", "critical view", "Endobag", "endoloop", "Hemolock", "LT300", "Veress", "Hartmann", "Mirizzi", "pyocele", "fundus-first", "subtotal", "Romovac", "adhesiolysis", "cystic duct", "cystic artery"],
+  "slots": [
+    {"id": "ports", "label": "Entry and ports", "open_q": "Veress or under vision, and which ports?", "listen": ["Veress", "open Hasson", "ports", "pneumoperitoneum", "10 mm", "5 mm", "camera"], "vlp": true, "vlp_compile": "only if affirmed: visual line about ports/camera in the abdomen", "mouth": {"allowed_if": "slot empty after a pause and they already talked findings or Calot (jumped the start)", "say": "How did you get in — Veress or under vision, and which ports?"}},
+    {"id": "findings", "label": "Findings", "open_q": "What did the gallbladder look like?", "listen": ["gallbladder", "distended", "inflamed", "oedematous", "mucocele", "pyocele", "calculi", "Hartmann", "CBD stent"], "vlp": true, "vlp_compile": "only the findings they named", "mouth": {"allowed_if": "never as a first question; only if the note has procedure and zero findings", "say": "What did the gallbladder look like?"}},
+    {"id": "adhesions", "label": "Adhesions", "open_q": "Adhesions taken down?", "listen": ["adhesiolysis", "adhesions", "omentum", "frozen", "colon", "stomach"], "vlp": true, "vlp_compile": "use their structures (e.g. stomach, omentum, colon on gallbladder)", "mouth": {"allowed_if": "empty AND (age >= 65 OR PAC prior abdominal surgery OR they said frozen/Mirizzi/pyocele)", "say": "Were there adhesions you had to take down?"}},
+    {"id": "calot", "label": "Calot's triangle", "open_q": "Did you dissect Calot?", "listen": ["Calot", "Calot's", "hepatocystic"], "vlp": true, "mouth": {"allowed_if": "they named clips or duct without naming Calot", "say": "Did you dissect Calot?"}},
+    {"id": "cvs", "label": "Critical view of safety", "open_q": "Critical view of safety?", "listen": ["critical view", "CVS", "critical view of safety"], "vlp": true, "vlp_compile": "omit from VLP menu if unsaid — do not invent. If said, compile their words not three SAGES criteria unless they stated them", "mouth": {"allowed_if": "never", "say": null, "why": "Even notes often omit CVS. Film is the record. Mouth must not prompt it into existence."}},
+    {"id": "cd_control", "label": "Cystic duct", "open_q": "How did you control the cystic duct?", "listen": ["cystic duct", "clipped", "clip", "LT300", "suture", "ligated", "endoloop", "Hemolock"], "vlp": true, "vlp_compile": "method as said: clips vs suture vs endoloop vs Hemolock", "mouth": {"allowed_if": "Calot or findings heard and no duct-control method", "say": "How did you control the cystic duct?"}},
+    {"id": "ca_control", "label": "Cystic artery", "open_q": "And the artery?", "listen": ["cystic artery", "cauterised", "cauterized", "clipped", "ligated"], "vlp": true, "vlp_compile": "separate from duct; allow cautery-only as in Even notes", "mouth": {"allowed_if": "cd_control heard and artery unsaid", "say": "And the artery?"}},
+    {"id": "gb_off_bed", "label": "Gallbladder off the liver", "open_q": "Fundus-first or body-to-neck?", "listen": ["liver bed", "GB fossa", "body towards the neck", "body-to-neck", "fundus first", "fundus-first"], "vlp": true, "vlp_compile": "include direction if they said it", "mouth": {"allowed_if": "extraction or drain heard and off-bed unsaid, and not already labelled subtotal", "say": "Off the liver — fundus-first or body-to-neck?"}},
+    {"id": "extraction", "label": "Gallbladder removal", "open_q": "Out in a bag?", "listen": ["Endobag", "endobag", "retrieved", "specimen bag"], "vlp": true, "mouth": {"allowed_if": "gallbladder off or excised and bag unsaid", "say": "Out in a bag?"}},
+    {"id": "drain", "label": "Drain", "open_q": "Did you leave a drain?", "listen": ["drain", "RT drain", "Romovac", "ADK", "subhepatic"], "vlp": true, "vlp_compile": "only if placed in the procedure text, with site if said. Ignore postop W/F Drain output boilerplate.", "mouth": {"allowed_if": "empty AND (age >= 65 OR hard-GB language: frozen, Mirizzi, pyocele, mucocele, subtotal)", "say": "Did you leave a drain?"}},
+    {"id": "spill", "label": "Spill", "open_q": "Hole in the gallbladder, bile or stones in the belly?", "listen": ["perforat", "bile leak", "spillage", "stones spilled", "hole in the gallbladder"], "vlp": false, "mouth": {"allowed_if": "empty AND they already described a hard GB (pyocele, dense, frozen) and did not mention a hole or spill", "say": "Any hole in the gallbladder, or bile or stones in the belly?"}},
+    {"id": "bailout", "label": "Bail-out", "open_q": "Bail out: subtotal, fundus-first, or convert?", "listen": ["subtotal", "fundus-first", "fundus first", "infundibulum", "converted", "laparotomy", "open cholecyst"], "vlp": true, "mouth": {"allowed_if": "they said frozen Calot, Mirizzi, pulled-up CBD, or dense neck and bailout unsaid", "say": "Did you bail out — subtotal, fundus-first, or convert?"}},
+    {"id": "extra_procedure", "label": "Extra procedure", "open_q": "The booking had another procedure; did you do it?", "listen": ["cyst", "endoscopy", "OGD", "ERCP", "WLE", "Mirena", "curettage"], "vlp": true, "mouth": {"allowed_if": "surgery_name contains with/+ and that extra is unsaid in the narrative", "say": "The booking had another procedure. Did you do it?"}},
+    {"id": "elective_emergency", "label": "Elective or emergency", "open_q": "Elective or emergency?", "listen": ["elective", "emergency", "acute", "hot gallbladder"], "vlp": false, "mouth": {"allowed_if": "empty at pause after they have given the story", "say": "Was this elective or emergency?"}},
+    {"id": "diagnosis", "label": "Diagnosis", "open_q": "One-line diagnosis for the note?", "listen": ["diagnosis", "calculous", "cholecystitis", "Mirizzi", "pyocele"], "vlp": false, "mouth": {"allowed_if": "never if surgery_name is already specific; only if name is bare laparoscopic cholecystectomy and findings are rich", "say": "One-line diagnosis for the note?"}},
+    {"id": "ioc", "label": "Cholangiogram", "open_q": "Did you do a cholangiogram?", "listen": ["cholangiogram", "IOC", "intraoperative cholangiogram"], "vlp": true, "mouth": {"allowed_if": "they mentioned CBD stones or Mirizzi and IOC unsaid", "say": "Did you do a cholangiogram?"}},
+    {"id": "close", "label": "Closure", "open_q": "Closure?", "listen": ["ports removed", "fascial", "stapled", "vicryl", "ethilon"], "vlp": false, "mouth": {"allowed_if": "never", "say": null}},
+    {"id": "postop", "label": "Post-operative plan", "open_q": "Continue their usual meds postop?", "listen": ["NPO", "Taxim", "PAN", "continue", "GRBS", "home meds"], "vlp": false, "vlp_compile": "never", "mouth": {"allowed_if": "PAC has HTN/DM/meds and postop does not say continue home meds", "say": "Continue their usual meds postop?"}},
+    {"id": "implants", "label": "Implants", "open_q": "Implants used?", "listen": ["implant", "prosthesis", "screw", "plate", "mesh", "graft"], "vlp": false, "mouth": {"allowed_if": "record and proposals hold nothing for this required element", "say": "Any implant left in?"}},
+    {"id": "specimens", "label": "Specimens", "open_q": "Specimens sent?", "listen": ["specimen", "histopath", "pathology", "biopsy", "sent for"], "vlp": false, "mouth": {"allowed_if": "record and proposals hold nothing for this required element", "say": "Any specimen sent?"}},
+    {"id": "blood_loss", "label": "Blood loss", "open_q": "Blood loss?", "listen": ["blood loss", "ebl", "bleeding"], "vlp": false, "mouth": {"allowed_if": "record and proposals hold nothing for this required element", "say": "What was the blood loss?"}},
+    {"id": "complications", "label": "Complications", "open_q": "Complications?", "listen": ["complication", "event", "hypotension", "bradycardia", "desaturation", "bleed"], "vlp": false, "mouth": {"allowed_if": "record and proposals hold nothing for this required element", "say": "Any complication?"}},
+    {"id": "postop_diagnosis", "label": "Post-operative diagnosis", "open_q": "Post-operative diagnosis?", "listen": ["post-operative diagnosis", "postoperative diagnosis", "final diagnosis"], "vlp": false, "mouth": {"allowed_if": "record and proposals hold nothing for this required element", "say": "Post-operative diagnosis?"}}
+  ],
+  "vlp_compile_example_370124": [
+    "Dense adhesions of stomach, omentum and colon on an inflamed gallbladder, I take them down with grasper and hook",
+    "I dissect the gallbladder off the liver from the body toward the neck",
+    "I put the gallbladder into an Endobag",
+    "I ligate the cystic stump with suture thread, not metal clips",
+    "I place an RT drain in the subhepatic space"
+  ],
+  "mouth_worked_example_370124": {
+    "from_note": "adhesions, body-to-neck, Endobag, stump suture, RT drain, continue HTN, GRBS. No CVS, no clips.",
+    "mouth_must_not_ask": ["CVS", "clips", "conversion"],
+    "mouth_may_ask_if_those_were_unsaid": ["drain if 65+", "adhesions if 65+"],
+    "if_note_already_complete": "mouth stays shut; chips all affirmed"
+  }
+}

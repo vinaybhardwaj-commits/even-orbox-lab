@@ -1,0 +1,16 @@
+[Unit]
+Description=OT3 Bluetooth PAN NAP on pan0 (10.77.0.1/30, link-local only)
+Documentation=file:///usr/local/lib/ot3-link/README.md
+After=bluetooth.service
+BindsTo=bluetooth.service
+
+[Service]
+Type=simple
+ExecStartPre=/usr/local/lib/ot3-link/ot3-nap-prep.sh up
+ExecStart=/usr/bin/python3 /usr/local/lib/ot3-link/ot3_pan_dbus.py serve pan0
+ExecStopPost=/usr/local/lib/ot3-link/ot3-nap-prep.sh down
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target bluetooth.service
