@@ -1,0 +1,120 @@
+drugs a0 off0 press	press press hold press
+drugs a0 off0 button:save	press press hold button:save
+drugs a0 off1 press	press press hold turn+ press
+drugs a0 off1 button:save	press press hold turn+ button:save
+drugs a0 off2 press	press press hold turn+ turn+ press
+drugs a0 off2 button:save	press press hold turn+ turn+ button:save
+drugs a0 off3 press	press press hold turn+ turn+ turn+ press
+drugs a0 off3 button:save	press press hold turn+ turn+ turn+ button:save
+drugs a1 off0 press	press turn+ press hold press
+drugs a1 off0 button:save	press turn+ press hold button:save
+drugs a1 off1 press	press turn+ press hold turn+ press
+drugs a1 off1 button:save	press turn+ press hold turn+ button:save
+drugs a1 off2 press	press turn+ press hold turn+ turn+ press
+drugs a1 off2 button:save	press turn+ press hold turn+ turn+ button:save
+drugs a1 off3 press	press turn+ press hold turn+ turn+ turn+ press
+drugs a1 off3 button:save	press turn+ press hold turn+ turn+ turn+ button:save
+drugs a2 off0 press	press turn+ turn+ press hold press
+drugs a2 off0 button:save	press turn+ turn+ press hold button:save
+drugs a2 off1 press	press turn+ turn+ press hold turn+ press
+drugs a2 off1 button:save	press turn+ turn+ press hold turn+ button:save
+drugs a2 off2 press	press turn+ turn+ press hold turn+ turn+ press
+drugs a2 off2 button:save	press turn+ turn+ press hold turn+ turn+ button:save
+drugs a2 off3 press	press turn+ turn+ press hold turn+ turn+ turn+ press
+drugs a2 off3 button:save	press turn+ turn+ press hold turn+ turn+ turn+ button:save
+drugs a3 off0 press	press turn+ turn+ turn+ press hold press
+drugs a3 off0 button:save	press turn+ turn+ turn+ press hold button:save
+drugs a3 off1 press	press turn+ turn+ turn+ press hold turn+ press
+drugs a3 off1 button:save	press turn+ turn+ turn+ press hold turn+ button:save
+drugs a3 off2 press	press turn+ turn+ turn+ press hold turn+ turn+ press
+drugs a3 off2 button:save	press turn+ turn+ turn+ press hold turn+ turn+ button:save
+drugs a3 off3 press	press turn+ turn+ turn+ press hold turn+ turn+ turn+ press
+drugs a3 off3 button:save	press turn+ turn+ turn+ press hold turn+ turn+ turn+ button:save
+events k1 hold off0 press	tap:8 tap:1 hold press
+events k1 hold off0 button:save	tap:8 tap:1 hold button:save
+events k1 touchhold off0 press	tap:8 tap:1 touchhold press
+events k1 touchhold off0 button:save	tap:8 tap:1 touchhold button:save
+events k1 hold off1 press	tap:8 tap:1 hold turn+ press
+events k1 hold off1 button:save	tap:8 tap:1 hold turn+ button:save
+events k1 touchhold off1 press	tap:8 tap:1 touchhold turn+ press
+events k1 touchhold off1 button:save	tap:8 tap:1 touchhold turn+ button:save
+events k1 hold off2 press	tap:8 tap:1 hold turn+ turn+ press
+events k1 hold off2 button:save	tap:8 tap:1 hold turn+ turn+ button:save
+events k1 touchhold off2 press	tap:8 tap:1 touchhold turn+ turn+ press
+events k1 touchhold off2 button:save	tap:8 tap:1 touchhold turn+ turn+ button:save
+events k1 hold off3 press	tap:8 tap:1 hold turn+ turn+ turn+ press
+events k1 hold off3 button:save	tap:8 tap:1 hold turn+ turn+ turn+ button:save
+events k1 touchhold off3 press	tap:8 tap:1 touchhold turn+ turn+ turn+ press
+events k1 touchhold off3 button:save	tap:8 tap:1 touchhold turn+ turn+ turn+ button:save
+events k2 hold off0 press	tap:8 tap:2 hold press
+events k2 hold off0 button:save	tap:8 tap:2 hold button:save
+events k2 touchhold off0 press	tap:8 tap:2 touchhold press
+events k2 touchhold off0 button:save	tap:8 tap:2 touchhold button:save
+events k2 hold off1 press	tap:8 tap:2 hold turn+ press
+events k2 hold off1 button:save	tap:8 tap:2 hold turn+ button:save
+events k2 touchhold off1 press	tap:8 tap:2 touchhold turn+ press
+events k2 touchhold off1 button:save	tap:8 tap:2 touchhold turn+ button:save
+events k2 hold off2 press	tap:8 tap:2 hold turn+ turn+ press
+events k2 hold off2 button:save	tap:8 tap:2 hold turn+ turn+ button:save
+events k2 touchhold off2 press	tap:8 tap:2 touchhold turn+ turn+ press
+events k2 touchhold off2 button:save	tap:8 tap:2 touchhold turn+ turn+ button:save
+events k2 hold off3 press	tap:8 tap:2 hold turn+ turn+ turn+ press
+events k2 hold off3 button:save	tap:8 tap:2 hold turn+ turn+ turn+ button:save
+events k2 touchhold off3 press	tap:8 tap:2 touchhold turn+ turn+ turn+ press
+events k2 touchhold off3 button:save	tap:8 tap:2 touchhold turn+ turn+ turn+ button:save
+events k3 hold off0 press	tap:8 tap:3 hold press
+events k3 hold off0 button:save	tap:8 tap:3 hold button:save
+events k3 touchhold off0 press	tap:8 tap:3 touchhold press
+events k3 touchhold off0 button:save	tap:8 tap:3 touchhold button:save
+events k3 hold off1 press	tap:8 tap:3 hold turn+ press
+events k3 hold off1 button:save	tap:8 tap:3 hold turn+ button:save
+events k3 touchhold off1 press	tap:8 tap:3 touchhold turn+ press
+events k3 touchhold off1 button:save	tap:8 tap:3 touchhold turn+ button:save
+events k3 hold off2 press	tap:8 tap:3 hold turn+ turn+ press
+events k3 hold off2 button:save	tap:8 tap:3 hold turn+ turn+ button:save
+events k3 touchhold off2 press	tap:8 tap:3 touchhold turn+ turn+ press
+events k3 touchhold off2 button:save	tap:8 tap:3 touchhold turn+ turn+ button:save
+events k3 hold off3 press	tap:8 tap:3 hold turn+ turn+ turn+ press
+events k3 hold off3 button:save	tap:8 tap:3 hold turn+ turn+ turn+ button:save
+events k3 touchhold off3 press	tap:8 tap:3 touchhold turn+ turn+ turn+ press
+events k3 touchhold off3 button:save	tap:8 tap:3 touchhold turn+ turn+ turn+ button:save
+events k4 hold off0 press	tap:8 tap:4 hold press
+events k4 hold off0 button:save	tap:8 tap:4 hold button:save
+events k4 touchhold off0 press	tap:8 tap:4 touchhold press
+events k4 touchhold off0 button:save	tap:8 tap:4 touchhold button:save
+events k4 hold off1 press	tap:8 tap:4 hold turn+ press
+events k4 hold off1 button:save	tap:8 tap:4 hold turn+ button:save
+events k4 touchhold off1 press	tap:8 tap:4 touchhold turn+ press
+events k4 touchhold off1 button:save	tap:8 tap:4 touchhold turn+ button:save
+events k4 hold off2 press	tap:8 tap:4 hold turn+ turn+ press
+events k4 hold off2 button:save	tap:8 tap:4 hold turn+ turn+ button:save
+events k4 touchhold off2 press	tap:8 tap:4 touchhold turn+ turn+ press
+events k4 touchhold off2 button:save	tap:8 tap:4 touchhold turn+ turn+ button:save
+events k4 hold off3 press	tap:8 tap:4 hold turn+ turn+ turn+ press
+events k4 hold off3 button:save	tap:8 tap:4 hold turn+ turn+ turn+ button:save
+events k4 touchhold off3 press	tap:8 tap:4 touchhold turn+ turn+ turn+ press
+events k4 touchhold off3 button:save	tap:8 tap:4 touchhold turn+ turn+ turn+ button:save
+events k5 hold off0 press	tap:8 tap:5 hold press
+events k5 hold off0 button:save	tap:8 tap:5 hold button:save
+events k5 touchhold off0 press	tap:8 tap:5 touchhold press
+events k5 touchhold off0 button:save	tap:8 tap:5 touchhold button:save
+events k5 hold off1 press	tap:8 tap:5 hold turn+ press
+events k5 hold off1 button:save	tap:8 tap:5 hold turn+ button:save
+events k5 touchhold off1 press	tap:8 tap:5 touchhold turn+ press
+events k5 touchhold off1 button:save	tap:8 tap:5 touchhold turn+ button:save
+events k5 hold off2 press	tap:8 tap:5 hold turn+ turn+ press
+events k5 hold off2 button:save	tap:8 tap:5 hold turn+ turn+ button:save
+events k5 touchhold off2 press	tap:8 tap:5 touchhold turn+ turn+ press
+events k5 touchhold off2 button:save	tap:8 tap:5 touchhold turn+ turn+ button:save
+events k5 hold off3 press	tap:8 tap:5 hold turn+ turn+ turn+ press
+events k5 hold off3 button:save	tap:8 tap:5 hold turn+ turn+ turn+ button:save
+events k5 touchhold off3 press	tap:8 tap:5 touchhold turn+ turn+ turn+ press
+events k5 touchhold off3 button:save	tap:8 tap:5 touchhold turn+ turn+ turn+ button:save
+urine total off0 press	tap:6 hold press
+urine total off0 button:save	tap:6 hold button:save
+urine total off1 press	tap:6 hold turn+ press
+urine total off1 button:save	tap:6 hold turn+ button:save
+urine total off2 press	tap:6 hold turn+ turn+ press
+urine total off2 button:save	tap:6 hold turn+ turn+ button:save
+urine total off3 press	tap:6 hold turn+ turn+ turn+ press
+urine total off3 button:save	tap:6 hold turn+ turn+ turn+ button:save

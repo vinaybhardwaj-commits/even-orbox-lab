@@ -1,0 +1,15 @@
+[Unit]
+Description=OR Box knob bench app (frozen aac6f7c, tailnet only, 43147)
+After=network-online.target
+
+[Service]
+WorkingDirectory=/home/eta/srv/knob-bench-aac6f7c
+Environment=NODE_ENV=production
+Environment=ORBOX_PRIVATE_CASES_DIR=/home/eta/eta-data/orbox-private-cases-knob-bench
+Environment=ORBOX_NOTE_STORE_DIR=/home/eta/.local/state/knob-bench
+Environment=ORBOX_ALLOWED_HOSTS=100.86.4.104:43147,localhost,127.0.0.1
+ExecStart=/usr/bin/npx next start -H 100.86.4.104 -p 43147
+Restart=on-failure
+
+[Install]
+WantedBy=default.target

@@ -1,0 +1,4 @@
+# The root .gitignore drops *.csv and *.txt (audio and data dumps). The knob needs its partition
+# tables and its text fixtures and licences, so keep them here. Secrets stay out (firmware/.gitignore).
+!*.csv
+!*.txt
