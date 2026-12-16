@@ -1,0 +1,16 @@
+[
+  {
+    "id": "ta-w1",
+    "priority": 1,
+    "title": "Rule: sustained hypotension",
+    "detail": "ABP-derived MAP below 65 for 4 minutes.",
+    "source": "ta-hypo"
+  },
+  {
+    "id": "ta-w2",
+    "priority": 2,
+    "title": "Rule: temperature <36.0 °C",
+    "detail": "Monitor export reached 35.8 °C.",
+    "source": "ta-cold"
+  }
+]

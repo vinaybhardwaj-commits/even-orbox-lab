@@ -1,0 +1,23 @@
+{
+ "caseId": "fixture-good",
+ "source": "film-only read",
+ "model": "fixture-model",
+ "clips": [
+  {
+   "id": "a",
+   "file": "a.mp4",
+   "captions": [
+    {
+     "t_start_s": 0,
+     "t_end_s": 3,
+     "text": "Forceps hold the cut edge of the cheek."
+    },
+    {
+     "t_start_s": 3,
+     "t_end_s": 6,
+     "text": "Suction clears blood from the field."
+    }
+   ]
+  }
+ ]
+}

@@ -34,6 +34,11 @@ It captures what happens in EHRC OT2 and OT3 and turns it into a case record:
 | `t4/oc-misc/` | `orbox-share` (Cloudflare tunnel config), `orbox-o24`, `mb-ot` | t4 | manual |
 | `demo/or-box-demo/` | EMR demo app (Next.js), branch `three-examples` at `d665a4d` | t4 (43127 live, 43126 frozen copy) | `orbox-demo.service`, `orbox-demo-stable.service` |
 | `demo/or-box-demo-origin/` | V's original mockup, kept for reference | nowhere (Air copy) | `npm run dev` |
+| `demo/or-box-demo-preview/` | EMR demo as on the preview: every screen, incl. knob path, knob mirror and status, tablet page, full-film playback with captions. Branch `demo/film-merge` at `ed85bf4` | t4 (43128) | `orbox-preview.service` |
+| `demo/VERSIONS.md` | Map of every demo version: live, frozen copies, preview, unreleased branches. Full demo git history is in this repo as branches `or-box-demo/*` and tags `or-box-demo/*` | — | — |
+| `demo/tooling/` | t4 check scripts (six-check, full-film, tablet page, surgeon, lap shot, probe) and the preview build script | t4 | manual |
+| `knob/firmware/` | CrowPanel rotary knob firmware (ESP32, Arduino), branch `k1-cursor` at `9f07869`. Full history as branches `knob-fw/*` | knob (built on the Yoga) | `tools/build.sh`, flash over USB |
+| `knob/case/` | 3D-printed knob case scripts, measurements and renders | Yoga | manual |
 | `docs/prd/` | Product docs from the `even-or-box` repo: PRD, handover, vendor specs, context | — | — |
 | `builder metasurfer orb2-cutter orb3-lab orb3-remote orders refuter` | Existing lab folders, untouched (see "Earlier notes" below) | ORB2, ORB3 | manual |
 

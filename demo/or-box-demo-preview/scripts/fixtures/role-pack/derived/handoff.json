@@ -1,0 +1,7 @@
+{
+  "summary": "Monitor values only; no clinical handoff document in this pack.",
+  "actions": [
+    "Review sustained hypotension span",
+    "Review temperature trend"
+  ]
+}

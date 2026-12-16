@@ -1,0 +1,32 @@
+[
+  {
+    "id": "lc-t1",
+    "t_start": 0,
+    "t_end": 150000,
+    "text": "Dense adhesions are visible in the early-field span."
+  },
+  {
+    "id": "lc-t2",
+    "t_start": 1680000,
+    "t_end": 1920000,
+    "text": "The gallbladder was dissected off the liver bed; CVS criteria were not documented."
+  },
+  {
+    "id": "lc-t3",
+    "t_start": 2340000,
+    "t_end": 2760000,
+    "text": "The cystic stump was ligated with suture, not clips."
+  },
+  {
+    "id": "lc-t4",
+    "t_start": 3240000,
+    "t_end": 3690000,
+    "text": "The late-field span shows the empty liver bed after gallbladder removal."
+  },
+  {
+    "id": "lc-t5",
+    "t_start": 3540000,
+    "t_end": 3900000,
+    "text": "A right-sided drain was documented in situ at handover."
+  }
+]

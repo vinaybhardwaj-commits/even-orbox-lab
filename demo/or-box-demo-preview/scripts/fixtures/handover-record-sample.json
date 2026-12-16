@@ -1,0 +1,32 @@
+{
+  "_note": "Made-up names and values. Used on the /dev/handover route only, for a pack that lacks the record v2 fields. Course times are minutes after the patient left theatre.",
+  "pac": {
+    "asa": "2",
+    "anaesthesia_plan": "General anaesthesia, oral intubation",
+    "comorbidities": ["Hypertension", "Type 2 diabetes"],
+    "medications": ["Amlodipine 5 mg daily", "Metformin 500 mg twice daily"],
+    "allergies": ["Penicillin"],
+    "airway": "Mallampati II, mouth opening 4 cm, neck movement full",
+    "baseline": { "sbp": 132, "dbp": 82, "hr": 74, "spo2": 98, "weight_kg": 68 },
+    "fasting": "Fasting 8 hours",
+    "investigations": ["Haemoglobin 12.4 g/dL", "Creatinine 0.9 mg/dL"]
+  },
+  "ot_note": {
+    "post_op_orders": [
+      "Paracetamol 1 g intravenous every 8 hours",
+      "Tramadol 50 mg intravenous when pain score is above 4",
+      "Nil by mouth for 6 hours",
+      "Haemoglobin and electrolytes at 6 hours",
+      "Head end up 30 degrees"
+    ]
+  },
+  "course": [
+    { "after_min": 12, "kind": "transfer", "author": "Sister Asha Test", "role": "nurse", "ward": "ICU", "bed": "Bed 2" },
+    { "after_min": 25, "kind": "vitals", "author": "Sister Asha Test", "role": "nurse", "text": "BP 118/70, pulse 82, SpO₂ 98 % on 2 L oxygen" },
+    { "after_min": 40, "kind": "lab", "author": "Lab", "role": "lab", "name": "Haemoglobin", "value": 9.6, "unit": "g/dL", "flag": "low" },
+    { "after_min": 55, "kind": "progress_note", "author": "Dr Rohan Test", "role": "intensivist", "text": "Awake, follows commands. Pain score 3." },
+    { "after_min": 70, "kind": "lab", "author": "Lab", "role": "lab", "name": "Serum electrolytes", "value": null, "unit": null, "flag": null },
+    { "after_min": 95, "kind": "order", "author": "Dr Rohan Test", "role": "intensivist", "text": "Start oral fluids at 6 hours" }
+  ],
+  "discharged_after_min": 600
+}

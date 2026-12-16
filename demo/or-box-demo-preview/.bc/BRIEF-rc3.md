@@ -1,0 +1,8 @@
+# BRIEF rc3 (Builder, Sonnet). Same worktree and branch. Do this AFTER BRIEF-scores and BRIEF-wanderer are committed. Same rules and Do-not list.
+Source: ~/wt/demo-noteprop-oref/.bc/VERDICT-rc2-oref.md (Opus review of baae50a). Fix:
+1. R16 Night wordings: "pressure" alone ("How was the pressure?", "Pressure range?", "Pressure?", "What was the pressure?"), "BP trend?", "trend" with a vital name, "hypotension"/"hypotensive"/"low pressure" must answer from the rows (lowest, highest, last with times, arterial else cuff; for hypotension also the count and times of 5-minute blocks with median MAP under 65). A vital-sign question must never be answered with an alarm of another kind. "Pulse rate?" may answer with ECG heart rate named as such, plus SpO2 pulse where held.
+2. R13 SpO2 probe-off: drop an SpO2 reading when its pulse differs from the nearest ECG heart rate (within 60 s) by more than 30 per minute, in vitals.ts so Last recorded, Night answers and the risk block all use it. FESS 17:41:44 SpO2 93 must go; FESS lowest SpO2 becomes 96 at 15:56:04.
+3. R14: role labels "PACU · T+20 receive" and "Night review · 02:00" become "PACU · receive" and "Night review". Pack prose stays.
+4. R15: draw the 1 mV mark in a gutter left of the plot so the trace never covers it.
+Verify (fail before, pass after): the reviewer's 8 failed wordings and its 16 further failed probes on all four packs (take the wordings from the verdict and its work dir ~/eta-data/orbox-staging/demo-rc2-oref/work/scen, read only), R13 case, mark never under the trace on FESS III. Full typecheck, lint, build, check-packs, check-ui.
+Output: append section "rc3" to .bc/REPORT-scores.md, max 12 lines. Commit with the trailers.

@@ -1,0 +1,29 @@
+{
+  "compilerOptions": {
+    "target": "ES2020",
+    "module": "commonjs",
+    "moduleResolution": "node",
+    "esModuleInterop": true,
+    "skipLibCheck": true,
+    "strict": true,
+    "rootDir": "../src/lib",
+    "types": [
+      "node"
+    ]
+  },
+  "files": [
+    "../src/lib/read-case.ts",
+    "../src/lib/assistant.ts",
+    "../src/lib/physio.ts",
+    "../src/lib/captions.ts",
+    "../src/lib/speech-base.ts",
+    "../src/lib/label.ts",
+    "../src/lib/milestones.ts",
+    "../src/lib/watch.ts",
+    "../src/lib/risk.ts",
+    "../src/lib/wanderer.ts",
+    "../src/lib/waves.ts",
+    "../src/lib/wave-types.ts",
+    "../src/lib/film-masks.ts"
+  ]
+}

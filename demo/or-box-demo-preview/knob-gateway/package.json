@@ -1,0 +1,26 @@
+{
+  "name": "knob-gateway",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "WebSocket gateway between the OR Box knob and the anaesthesia record API",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "build": "node scripts/bundle-model.mjs && tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "npm run build && node --test dist/test/*.test.js",
+    "start": "npm run build && node dist/src/main.js",
+    "hash-token": "npm run build --silent && node dist/src/hash-token.js"
+  },
+  "dependencies": {
+    "ws": "^8.23.0"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.10",
+    "@types/ws": "^8.18.2",
+    "esbuild": "^0.28.2",
+    "typescript": "^7.0.2"
+  }
+}

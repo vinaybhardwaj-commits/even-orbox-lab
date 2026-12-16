@@ -1,0 +1,11 @@
+import { chromium } from "playwright-core";
+const [chrome, base, id] = process.argv.slice(2);
+const b = await chromium.launch({ executablePath: chrome });
+const p = await b.newPage({ viewport: { width: 1440, height: 900 } });
+await p.goto(`${base}/?case=${id}`, { waitUntil: "load", timeout: 60000 });
+await p.waitForTimeout(4000);
+const btns = await p.$$eval("button,[role=tab],a", (els) => els.map((e) => (e.textContent || "").trim()).filter((t) => t && t.length < 30));
+console.log(JSON.stringify([...new Set(btns)].slice(0, 60)));
+const txt = await p.evaluate(() => document.body.innerText);
+console.log((txt.match(/Surgical Apgar Score[^\n]{0,40}|unplanned ICU admission[^\n]{0,20}/g) || []).slice(0, 12));
+await b.close();
