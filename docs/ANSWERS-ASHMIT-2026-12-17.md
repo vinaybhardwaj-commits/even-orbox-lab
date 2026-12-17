@@ -33,7 +33,7 @@ Not found anywhere reachable: `tools/ot-case-pack` and `tools/ot-case-sense` (th
 
 t4 is V's own E2E Networks cloud machine (`eta-lab-t4`, 12 cores, 45 GB RAM, Ubuntu). It is not under NinjaOne. Disk: 813 GB, 90 % used, 86 GB free.
 
-A small read-only uploader is technically fine: run it as its own Unix user with read access only to the folders it needs under `/home/eta/eta-data/`, as a systemd service. Those folders hold identified patient audio, video and vitals, so where the data goes is V's decision.
+A small read-only uploader is technically fine: run it as its own Unix user with read access only to the folders it needs under `/home/eta/eta-data/`, as a systemd service. Those folders hold identified patient audio, video and vitals. **V approved the uploader on 17 Dec 2026.** Before installing, tell V which folders it reads and where the data lands.
 
 ## 5. Can t4 reach *.googleapis.com over HTTPS?
 
