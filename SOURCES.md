@@ -43,6 +43,8 @@ One row per folder. Copied 16 Dec 2026 by Claude (Builder). `edge/` and `pipelin
 | `demo/tooling` | t4 | ~/eta-data/orbox-staging/checks (scripts only, no runs, no node_modules), film-merge-build.sh, film/watch-film.sh | no commit | 2026-12-16 | |
 | `knob/firmware` | Yoga | ~/crowpanel/knob-fw, git archive k1-cursor plus 3 untracked review files | 9f07869 (27 Nov 2026) | 2026-12-16 | Branches pushed as knob-fw/master, knob-fw/k1-cursor |
 | `knob/case` | Yoga | ~/crowpanel/case, .py, .png and MEASUREMENTS.md only (no venv, out, logs) | no commit | 2026-12-16 | |
+| `video/drive-survey` | t4 | ~/eta-data/orbox-staging/film/drive-survey/scripts (scripts only, no outputs) | no commit | 2026-12-17 | |
+| `video/surgvlp-lab` | Mini | ~/dev/surgvlp-lab: our scripts and STATUS.md only; third-party SurgVLP code, weights, logs, outputs and tunnel configs excluded | no commit | 2026-12-17 | |
 | `docs/prd` | Mini | ~/dev/even-or-box, tracked files only (README.md, docs/, context/); repo untouched | b3bf180eef13 (8 Oct 2026) | 2026-12-16 | Screenshots and reference PNGs dropped by scrub (docs/shots, docs/reference/scialytics) |
 
 `yoga/orbox/room-recorder-aarch64` (7a66f271, remote yoga = vinay@100.109.129.118:eta-ci/repo.git) is an ancestor of ETA main and adds no files; folder `edge/room-recorder-aarch64` contains only its MANIFEST.

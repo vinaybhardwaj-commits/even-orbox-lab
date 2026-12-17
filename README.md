@@ -39,6 +39,8 @@ It captures what happens in EHRC OT2 and OT3 and turns it into a case record:
 | `demo/tooling/` | t4 check scripts (six-check, full-film, tablet page, surgeon, lap shot, probe) and the preview build script | t4 | manual |
 | `knob/firmware/` | CrowPanel rotary knob firmware (ESP32, Arduino), branch `k1-cursor` at `9f07869`. Full history as branches `knob-fw/*` | knob (built on the Yoga) | `tools/build.sh`, flash over USB |
 | `knob/case/` | 3D-printed knob case scripts, measurements and renders | Yoga | manual |
+| `video/` | Surgery-to-text lab code: Drive film survey, PeskaVLP scorer. See `video/README.md` | t4, Mini | manual |
+| `docs/ANSWERS-ASHMIT-2026-12-17.md` | Answers on box configs, surgery-to-text code, t4 access and network, room recorder server protocol | — | — |
 | `docs/prd/` | Product docs from the `even-or-box` repo: PRD, handover, vendor specs, context | — | — |
 | `builder metasurfer orb2-cutter orb3-lab orb3-remote orders refuter` | Existing lab folders, untouched (see "Earlier notes" below) | ORB2, ORB3 | manual |
 
