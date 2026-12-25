@@ -1,12 +1,12 @@
 // Random walk through nav.ts (spec 1.3, version 4) beside a model of its own: the rows, what needs a look, what was told, and a host that behaves as the spec says (F4, 3.3).
 // Asked after every step: is every refused entry and every refused cancel still in Last, marked and counted; does only the right input remove, cancel or store, and only what the screen names; does an answer ever replace a screen it may not;
 // is each refusal told once; does the cursor stay on its entry; does the cap drop only old plain rows.
-// Run: node .bc/review/nav-random.mjs [steps] [seed]   (NAV_TS: another nav.ts; KEEPER=1: few cancels, so the cap of 60 works; RAW=1: also answers that nobody asked for)
+// Run: node .bc/review/nav-random.mjs [steps] [seed]   (NAV_TS: another nav.ts; KEEPER=1: few cancels, so the cap of 60 works; RAW=1: also answers that nobody asked for; FIXED=1: the model with the three changes that this review proposes)
 import { createRequire } from "node:module"; import { join } from "node:path"; import { fileURLToPath } from "node:url";
 const REPO = fileURLToPath(new URL("../../", import.meta.url)).replace(/\/$/, ""); process.chdir(REPO);
 const { createJiti } = createRequire(join(REPO, "package.json"))("jiti"); const jiti = createJiti(import.meta.url, { alias: { "@": `${REPO}/src` }, interopDefault: true });
 const N = await jiti.import(process.env.NAV_TS ?? `${REPO}/src/lib/knob/nav.ts`), { buildMenu } = await jiti.import(`${REPO}/src/lib/knob/menu.ts`), { emptyRecord } = await jiti.import(`${REPO}/src/lib/anaes-record/model.ts`);
-const STEPS = Number(process.argv[2] ?? 300000); let s = Number(process.argv[3] ?? 1) >>> 0;
+const FIXED = !!process.env.FIXED, STEPS = Number(process.argv[2] ?? 300000); let s = Number(process.argv[3] ?? 1) >>> 0;
 const rand = () => { s = (s + 0x6d2b79f5) >>> 0; let t = s; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
 const int = (a, b) => a + Math.floor(rand() * (b - a + 1)), pick = (l) => l[Math.floor(rand() * l.length)];
 const card = (techniques) => ({ technique: { data: { techniques }, confirmed: true, by: "x", at: "2026-12-25T06:00:00Z" } }), rec = (id, more = {}) => ({ ...emptyRecord(id), ...more });
@@ -25,6 +25,7 @@ const screenOf = (mode) => N.screen({ ...S, mode });
 
 function feed(input) {
   steps++; const before = S, m = before.mode, scr = N.screen(before); const r = N.step(before, input, now); S = r.state; const e = r.effect; trace.push(`${JSON.stringify(input.type === "menu" ? { type: "menu", c: input.menu.caseId, signed: input.menu.signed } : input)} ${m.kind}>${S.mode.kind}${e ? ` ${JSON.stringify(e).slice(0, 60)}` : ""}`); if (trace.length > 40) trace.shift();
+  if (FIXED && !["ack", "undo_ack", "menu", "no_case", "tick"].includes(input.type) && ((m.kind === "notice" && m.body !== undefined) || (m.kind === "result" && m.result === "refused")) && now < m.until_ms - 10000 + 700) { if (e || !same(m, S.mode) || !same(before.done, S.done)) fault("an input in the first 700 ms of a red message did something"); count("input ignored under a fresh red message"); return; }
   const hands = !["ack", "undo_ack", "menu", "no_case", "tick"].includes(input.type), after = S.mode;
   // ---- effects: what stores, cancels, removes
   if (e && "store" in e) {
@@ -52,7 +53,7 @@ function feed(input) {
     if (!watched && !(m.kind === "last" && after.kind === "last") && !same(m, after)) fault("an answer changed a screen that is not its own", { from: m, to: after });
     if (watched && !same(m, after) && !["result", "held"].includes(after.kind)) fault("an answer led to a strange screen", { from: m, to: after });
   } else if (input.type === "undo_ack") {
-    const r0 = rowOf(input.seq); if (r0?.undone) { if (input.ok) rows = rows.filter((x) => x !== r0); else { r0.undone = false; if (r0.status !== "held") { r0.stands = words(input.error); r0.told = false; count("cancel refused"); } } }
+    const r0 = rowOf(input.seq); if (r0?.undone || (FIXED && input.ok && r0 && r0.stands !== null && r0.status !== "held")) { if (input.ok) rows = rows.filter((x) => x !== r0); else { r0.undone = false; if (r0.status !== "held") { r0.stands = words(input.error); r0.told = false; count("cancel refused"); } } }
     if (!(m.kind === "last" && after.kind === "last") && !same(m, after)) fault("the answer for a cancel changed a screen", { from: m, to: after });
   } else if (input.type === "tick") {
     const news = rows.filter((x) => look(x) && !x.told);
@@ -62,6 +63,7 @@ function feed(input) {
   }
   if (hands && m.kind === "last" && ["press", "tap"].includes(input.type) && after.kind === "held") { const r0 = rowOf(after.seq); if (r0) r0.told = true; const shown = lastOf()[input.type === "tap" ? input.index : m.i]; if (shown?.seq !== after.seq) fault("the held screen of another row"); }
   if (hands && m.kind === "last" && ["press", "tap"].includes(input.type) && after.kind === "cancel" && lastOf()[input.type === "tap" ? input.index : m.i]?.seq !== after.seq) fault("the Cancel screen of another row");
+  if (hands && !same(m, after) && ((m.kind === "notice" && m.body !== undefined) || (m.kind === "result" && m.result === "refused"))) { const stood = now - (m.until_ms - 10000); count(stood < 250 ? "red message wiped away in under 250 ms" : stood < 700 ? "red message wiped away in 250 to 700 ms" : "red message left after 700 ms"); }
   if (m.kind === "notice" && hands && (after.kind !== "home" || e)) fault("an input on a message did more than leave it");
   // ---- Last: every row that needs a look, marked, first; then at most 5 of the case; the words of the title and of the Case row
   const want = lastOf(), got = []; for (let i = 0; i < Math.max(want.length, 1); i += 1) { const v = screenOf({ kind: "last", i }); const it = v.items.find((x) => x.selected); if (it) got.push({ text: it.text, held: !!it.held, hint: v.hint }); if (i === 0 && v.title !== `Last entries${ending()}`) fault("the title of Last", { got: v.title, want: `Last entries${ending()}` }); }
