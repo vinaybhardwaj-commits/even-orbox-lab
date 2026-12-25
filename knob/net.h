@@ -279,7 +279,7 @@ static void feedNav(const nav::Input &in) { nav::step(ns, in, nowMs()); }
 static void setClock(uint32_t seq, const String &clock) {
   for (auto &dn : ns.done) if (dn.seq == (int)seq) dn.clock = clock;
   Cancel *c = findCancel(seq); if (c && c->clock != clock) { c->clock = clock; saveCancels(); }
-  if (ns.mode.kind == nav::Mode::RESULT && ns.mode.entrySeq == (int)seq && !ns.mode.undoRefusal) ns.mode.clock = clock;
+  if (ns.mode.kind == nav::Mode::RESULT && ns.mode.entrySeq == (int)seq) ns.mode.clock = clock;
 }
 static void assignTimes() {
   std::vector<uint32_t> v; Q.seqs(v);
@@ -391,7 +391,6 @@ static void onUndone(JsonDocument &doc) {
   Cancel *c = findCancel(seq);
   if (ok) dropCancel(seq);
   else if (c) { c->refused = true; c->no = err; saveCancels(); }  // kept until the knob has shown it
-  if (err == "case_closed") err = "Not undone: case closed";
   nav::Input u; u.type = nav::Input::UNDO_ACK; u.seq = seq; u.ok = ok; u.error = err; feedNav(u);
   if (!ok) { logLine(String("seq ") + seq + " undo refused: " + err); ledFlash(3); }
   if (ok) Serial.printf("UNDONE seq=%u ok\n", (unsigned)seq); else Serial.printf("UNDONE seq=%u REFUSED: %s\n", (unsigned)seq, err.c_str());
@@ -498,12 +497,15 @@ static std::vector<nav::Done> restoreDone(int tzMin) {
       x.error = (const char *)(d["why"] | "");
     }
     x.undone = undoWaits(s);
+    Cancel *c = findCancel(s);
+    if (c && c->refused) { x.hasStands = true; x.stands = nav::reasonOf(c->no); }
     r.push_back(x);
   }
   for (auto &c : cancels) {
     if (std::binary_search(v.begin(), v.end(), c.seq)) continue;
     nav::Done x;
     x.seq = (int)c.seq; x.caseId = c.caseId; x.line = c.line; x.label = c.label; x.clock = c.clock; x.status = 1; x.undone = !c.refused;
+    if (c.refused) { x.hasStands = true; x.stands = nav::reasonOf(c.no); }
     r.push_back(x);
   }
   std::sort(r.begin(), r.end(), [](const nav::Done &a, const nav::Done &b) { return a.seq > b.seq; });
@@ -513,7 +515,7 @@ static std::vector<nav::Done> restoreDone(int tzMin) {
 static void storeEffect(const nav::Effect &e) {
   if (nav::demoStore(e)) {  // the practice menu shown before the first link: nothing is stored or sent, and the screen says so
     for (size_t i = 0; i < ns.done.size(); i++) if (ns.done[i].seq == e.seq) { ns.done.erase(ns.done.begin() + i); break; }
-    nav::Mode m; m.kind = nav::Mode::RESULT; m.result = 2; m.line = "Not sent: no link yet"; m.entrySeq = e.seq; m.until = nowMs() + nav::RESULT_MS;
+    nav::Mode m; m.kind = nav::Mode::RESULT; m.result = 2; m.line = "No link yet. Nothing was stored."; m.entrySeq = e.seq; m.until = nowMs() + nav::RESULT_MS;
     ns.mode = m;
     Serial.printf("STORE seq=%d demo, not queued off=%d line=\"%s\"\n", e.seq, e.t_offset_min, e.line.c_str());
     ledFlash(3);
@@ -532,7 +534,7 @@ static void storeEffect(const nav::Effect &e) {
   }
   // Not kept: no row in Last, and the Result says so.
   for (size_t i = 0; i < ns.done.size(); i++) if (ns.done[i].seq == e.seq) { ns.done.erase(ns.done.begin() + i); break; }
-  nav::Mode m; m.kind = nav::Mode::RESULT; m.result = 2; m.line = "Not sent: the knob could not keep it. Enter it again."; m.entrySeq = e.seq; m.until = nowMs() + nav::RESULT_MS;
+  nav::Mode m; m.kind = nav::Mode::RESULT; m.result = 2; m.line = "The knob could not keep it. Enter it again."; m.entrySeq = e.seq; m.until = nowMs() + nav::RESULT_MS;
   ns.mode = m;
   logLine(String("seq ") + e.seq + " could not be written, not kept");
   ledFlash(3);

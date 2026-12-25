@@ -533,6 +533,7 @@ static void feed(const nav::Input &in) {
   nav::Effect e = nav::step(ns, in, nowMs());
   if (e.kind == nav::Effect::STORE) net::storeEffect(e);
   else if (e.kind == nav::Effect::UNDO) net::undoReq(e.seq);
+  else if (e.kind == nav::Effect::SEEN) net::seen(e.seq);
   net::heldOpened(was);
 }
 

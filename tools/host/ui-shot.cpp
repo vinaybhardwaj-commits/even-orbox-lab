@@ -78,6 +78,7 @@ static void feed(const nav::Input &in) {
   nav::Effect e = nav::step(ns, in, nowMs());
   if (e.kind == nav::Effect::STORE) net::storeEffect(e);
   else if (e.kind == nav::Effect::UNDO) net::undoReq(e.seq);
+  else if (e.kind == nav::Effect::SEEN) net::seen(e.seq);
   net::heldOpened(was);
 }
 static void run(uint32_t ms) { for (uint32_t t = 0; t < ms; t += 20) { uiMs += 20; lv_timer_handler(); } }

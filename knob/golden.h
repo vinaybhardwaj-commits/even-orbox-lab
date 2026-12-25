@@ -373,7 +373,7 @@ static void extras(const Menu &gen, Counts &c) {
     Input same; same.type = Input::MENU; same.menu = &gen; step(conf, same, NOW);
     report(c, a && conf.mode.kind == Mode::CONFIRM, "ext: A10 other-case menu in a list keeps the section; same-case menu keeps Confirm", String(a) + String(conf.mode.kind == Mode::CONFIRM));
   }
-  // ---- knob-late (t4 demo/knob-late d643832): every refused entry is held until the server stores it or a person removes it ----
+  // ---- knob-late (t4 demo/knob-late 625cdc7): every refused entry is held until the server stores it or a person removes it ----
   auto ACK = [](int seq, bool ok, const char *err = "") { Input i; i.type = Input::ACK; i.seq = seq; i.ok = ok; i.error = err; return i; };
   auto toLast = [&](State &st) { st.mode = Mode(); play(st, {"tap:1", "tap:2"}); };  // Case section, Last 5 entries
   auto held1 = [&](const char *err) { State r = initial(&gen); for (const char **w = FENT; *w; w++) step(r, W(*w), NOW); step(r, ACK(1, false, err), NOW + 100); return r; };
@@ -384,7 +384,7 @@ static void extras(const Menu &gen, Counts &c) {
     bool saved = okd.mode.kind == Mode::RESULT && screen(okd).title == "Saved" && screen(okd).ring == 1;
     step(r, ACK(1, false, "case_closed"), NOW + 100);
     Screen rs = screen(r);
-    bool red = r.done[0].status == 3 && rs.title == "Not saved" && rs.ring == 3 && rs.value == "Not sent: case closed\nKept in Case, Last 5 entries" && rs.buttons.empty();
+    bool red = r.done[0].status == 3 && rs.title == "Not sent" && rs.ring == 3 && rs.value == String("15:30 ") + line + "\nKept in Case, Last 5 entries\nReason: case closed" && rs.buttons.empty();
     State late = r; step(late, ACK(1, true), NOW + 200); bool back = screen(late).title == "Saved" && screen(late).value == line + " at 15:30";
     State cs = r; cs.mode = Mode(); play(cs, {"tap:1"}); bool row = screen(cs).items[2].text == "Last 5 entries \xC2\xB7 1 not sent";
     Input m; m.type = Input::MENU; m.menu = &other; step(r, m, NOW + 200);
@@ -439,8 +439,29 @@ static void extras(const Menu &gen, Counts &c) {
     for (int k = 6; order && k < 11; k++) order = !all[k].held;
     order = order && all[0].text.indexOf("15:36") >= 0 && all[6].text.startsWith("15:43");
     State sel = st; sel.mode.i = 6; Screen ss = screen(sel);  // a standing row selected: its own hint, the held rows above it still marked
-    order = order && ss.title == "Last entries \xC2\xB7 6 not sent" && ss.hint == "press: choose \xC2\xB7 hold: leave" && ss.items[0].held && !ss.items[2].held;
+    order = order && ss.title == "Last entries \xC2\xB7 6 not sent" && ss.hint == "waiting to send \xC2\xB7 press: choose" && ss.items[0].held && !ss.items[2].held;
     report(c, n && order, "ext: Last: all held rows first, then 5 of the case", String((int)all.size()));
+  }
+  {  // a refused cancel: no screen changes; Home tells it once and keeps its cursor; the row says it once more, and the host hears `seen`
+    State r = initial(&gen); for (const char **w = FENT; *w; w++) step(r, W(*w), NOW); step(r, ACK(1, true), NOW + 50); step(r, W("hold"), NOW + 100);
+    Input no; no.type = Input::UNDO_ACK; no.seq = 1; no.ok = false; no.error = "a\r\n\tb";
+    Mode::Kind was = r.mode.kind; step(r, no, NOW + 200);
+    bool quiet = r.mode.kind == was && !r.done[0].undone && r.done[0].hasStands && r.done[0].stands == "a b";
+    r.mode = Mode(); r.mode.i = 4; step(r, W("tick"), NOW + 300); Screen n = screen(r);
+    bool told = r.mode.kind == Mode::NOTICE && n.title == "Not undone" && n.ring == 3 && n.value == String("15:30 ") + r.done[0].line + "\nReason: a b\nCase: " + gen.caseLabel;
+    step(r, W("press"), NOW + 400); bool back = r.mode.kind == Mode::HOME && r.mode.i == 4;
+    step(r, W("tick"), NOW + 500); bool once = r.mode.kind == Mode::HOME;
+    toLast(r); bool title = screen(r).title == "Last entries \xC2\xB7 1 not undone" && screen(r).hint == "not undone \xC2\xB7 press: open";
+    Effect e = step(r, W("press"), NOW + 600);
+    bool seen = e.kind == Effect::SEEN && e.seq == 1 && r.mode.kind == Mode::NOTICE && !r.done[0].hasStands;
+    step(r, W("press"), NOW + 700); bool sec = r.mode.kind == Mode::HOME && r.mode.i == r.sec;
+    report(c, quiet && told && back && once && title && seen && sec, "ext: refused cancel: told once on Home, seen on opening", String(quiet) + String(told) + String(back) + String(once) + String(title) + String(seen) + String(sec));
+  }
+  {  // only the newest 60 plainly saved rows stay
+    State st = initial(&gen);
+    for (int k = 1; k <= 70; k++) { st.mode = Mode(); for (const char **w = FENT; *w; w++) step(st, W(*w), NOW + k * 60000); if (k != 2) step(st, ACK(k, true), NOW + k * 60000 + 1); }
+    bool cut = st.done.size() == 62 && st.done.back().seq == 2 && st.done[60].seq == 10;
+    report(c, cut, "ext: done keeps the newest 60 saved rows and every other row", String((int)st.done.size()));
   }
   {  // amendment (3): an open Confirm keeps its node; if the item vanished: press/hold/swipe right go Back, turn/touchHold/Save do nothing
     Menu bare = gen; bare.home.clear();

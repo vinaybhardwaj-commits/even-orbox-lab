@@ -33,6 +33,16 @@ int main() {
     link(); run(500);
     check(sends("undo", b) == 1, "and the cancel goes");
   }
+  {  // feed(): the effect `seen`, after Home has told of a refused cancel
+    boot(); link(); uint32_t a = store(); run(500); ackOk(a); cancel(a); run(1000); undoneNo(a, "record_signed");
+    ns.mode = nav::Mode(); in(nav::Input::TICK);
+    check(ns.mode.kind == nav::Mode::NOTICE && nav::screen(ns).title == "Not undone" && has(nav::screen(ns).value.c_str(), "Reason: record signed"), "a tick on Home tells it");
+    check(cursor::fromNav(ns).screen == "home", "a notice is `home` for the mirror");
+    ns.mode = nav::Mode(); ns.mode.kind = nav::Mode::LAST; in(nav::Input::PRESS);
+    check(file("/undos.json") == "[]", "opening the row: feed() tells the host it was seen, and the cancel goes");
+    restart();
+    check(!row(a), "so it does not come back");
+  }
   {  // the mirror
     boot(); link(); uint32_t a = store();
     check(cursor::fromNav(ns).screen == "saved", "a Result is `saved` for the mirror");

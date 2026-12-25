@@ -1,1 +1,1 @@
-demo/knob-tree @ 66c2018 (A10, A10b), read-only copy 2026-11-26 (nav.ts, types.ts, menu.ts, golden.json v4)
+demo/knob-late @ 625cdc7, copy 2026-12-25 (nav.ts, types.ts, menu.ts, golden.json v4). golden_data.h is made from golden.json.

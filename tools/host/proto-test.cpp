@@ -72,6 +72,12 @@ int main() {
     ackNo(a); ackOk(a);
     check(entry(a) == "<none>" && !net::book.isHeld(a), "stored after all: gone");
   }
+  {  // the word `late` beside `menu`, not the one the app puts inside the menu object
+    boot(); link(); run(500);
+    std::string m = menuJson("c1"); m.insert(1, "\"late\":true,");
+    frame("{\"type\":\"menu\",\"menu\":" + m + "}");
+    check(!net::late, "`late` inside the menu object does not count");
+  }
   {  // without the word `late` a held entry stays where it is
     boot(); link(false); uint32_t a = store(); run(500); ackNo(a);
     size_t n = sock.sent.size(); welcome(); menuFrame("c1", false); run(700000);
@@ -154,13 +160,13 @@ int main() {
     boot(); link(); uint32_t a = store(); run(500); ackOk(a); cancel(a); run(1000); flashes.clear(); ns.mode = nav::Mode();
     undoneNo(a);
     check(has(file("/undos.json"), "\"no\":\"case_closed\""), "refused: kept in the file with the word");
-    check(ns.mode.kind == nav::Mode::RESULT && ns.mode.undoRefusal && ns.mode.entrySeq == (int)a, "nav is told");
+    check(ns.mode.kind == nav::Mode::HOME && row(a) && row(a)->hasStands && row(a)->stands == "case closed", "nav is told: the row stands, and no screen changes");
     check(row(a) && !row(a)->undone, "its row is back");
     check(flashes == std::vector<int>{3} && has(file("/log.txt"), "undo refused"), "red ring and log line");
     size_t n = sock.sent.size(); run(5000);
     check(sends("undo", a, n) == 0, "not sent again");
     restart();
-    check(row(a) && !row(a)->undone && row(a)->line.length(), "after a restart the row is there, not undone");
+    check(row(a) && !row(a)->undone && row(a)->line.length() && row(a)->hasStands && row(a)->stands == "case closed" && !row(a)->told, "after a restart the row is there, not undone, standing and not told");
     net::seen(a);
     check(file("/undos.json") == "[]", "shown: it leaves the file");
     restart();
@@ -168,7 +174,7 @@ int main() {
     boot(); link(); a = store(); run(500); ackOk(a); cancel(a); undoneNo(a, "");
     check(has(file("/undos.json"), "\"no\":\"\""), "an empty reason is still a refusal");
     restart();
-    check(row(a) && !row(a)->undone, "also after a restart");
+    check(row(a) && !row(a)->undone && row(a)->hasStands && row(a)->stands == "refused", "also after a restart");
     cancel(a);
     check(net::undoWaits(a) && !has(file("/undos.json"), "\"no\""), "cancelled again: it waits again");
     net::seen(a);
@@ -240,7 +246,7 @@ int main() {
     boot(); restart(FIXTURE_JSON);
     if (!ns.menu->demo) check(false, "the fixture is the practice menu");
     uint32_t a = store();
-    check(Q.length() == 0 && ns.done.empty() && ns.mode.result == 2 && ns.mode.line == "Not sent: no link yet" && flashes == std::vector<int>{3}, "practice menu: refused on the screen, nothing kept");
+    check(Q.length() == 0 && ns.done.empty() && ns.mode.result == 2 && ns.mode.line == "No link yet. Nothing was stored." && flashes == std::vector<int>{3}, "practice menu: refused on the screen, nothing kept");
     (void)a;
     boot(); Q.push(3, "demo:x", "{}", "Practice", 0, millis(), wall); restart(); link(); run(5000);
     check(sends("entry", 3) == 0, "a practice entry found in flash is never sent");
@@ -252,7 +258,7 @@ int main() {
       size_t n = sock.sent.size(); flashes.clear(); uint32_t a = store(); run(2000);
       std::string what = kind == 0 ? "full flash: " : "counter not written: ";
       check(!row(a) && entry(a) == "<none>" && sends("entry", a, n) == 0, what + "no row, no file, nothing sent");
-      check(ns.mode.kind == nav::Mode::RESULT && ns.mode.result == 2 && ns.mode.line == "Not sent: the knob could not keep it. Enter it again.", what + "the Result says it");
+      check(ns.mode.kind == nav::Mode::RESULT && ns.mode.result == 2 && ns.mode.line == "The knob could not keep it. Enter it again.", what + "the Result says it");
       check(nav::screen(ns).value == ns.mode.line && !flashes.empty() && flashes.back() == 3, what + "not `Kept`, red ring");
     }
   }

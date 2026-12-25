@@ -60,7 +60,7 @@ static inline Cur fromNav(const nav::State &s) {
       if (sec.length()) { c.hasSection = true; c.section = S(sec); c.path.push_back(S(sec)); }
       break;
     }
-    case nav::Mode::NOTICE: c.screen = m.text == "No active case" ? "no_case" : "home"; if (c.screen == "home") curSection(c, s); break;
+    case nav::Mode::NOTICE: c.screen = s.noCase ? "no_case" : "home"; if (c.screen == "home") curSection(c, s); break;
   }
   return c;
 }
