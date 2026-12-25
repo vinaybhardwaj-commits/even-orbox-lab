@@ -48,6 +48,16 @@ int main() {
   in(nav::Input::TURN, 1);   // leaves Result for Home
   { JsonDocument d; parses(js(), d); CHECK(d["cursor"]["screen"] == "home", "back on home after the result"); }
   { nav::State s2 = nav::initial(&menu, 330, 0); s2.noCase = true; JsonDocument d; parses(buildJson(1, "c", fromNav(s2)), d); CHECK(d["cursor"]["screen"] == "no_case" && d["cursor"]["section"].isNull(), "no_case"); }
+  {  // with no active case the mirror is no_case with nothing else, on every screen (cursorOf() of the app)
+    bool all = true;
+    for (int k = nav::Mode::HOME; k <= nav::Mode::HELD; k++) for (int result = 0; result < 3; result++) {
+      nav::State s2 = nav::initial(&menu, 330, 0); s2.noCase = true; s2.sec = 1; s2.mode.kind = (nav::Mode::Kind)k; s2.mode.result = result;
+      s2.mode.path = {menu.home[0].id}; s2.mode.i = 1; s2.mode.back = std::make_shared<nav::Mode>();
+      cursor::Cur x = fromNav(s2);
+      all = all && x.screen == "no_case" && !x.hasSection && x.path.empty() && !x.hasItem && !x.hasValue && !x.hasUnit && x.offsetMin == 0;
+    }
+    CHECK(all, "no_case on every screen, with no section");
+  }
   { Cur c; c.item = "a\"b\\c"; c.hasItem = true; JsonDocument d; CHECK(parses(buildJson(1, "x", c), d) && d["cursor"]["item"] == "a\"b\\c", "JSON escaping round-trips"); }
   {   // eligibility
     CHECK(eligibleCase("abc") && !eligibleCase("") && !eligibleCase("demo:demo-case-1"), "demo and empty case ids are never sent");
