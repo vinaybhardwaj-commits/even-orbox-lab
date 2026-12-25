@@ -307,9 +307,12 @@ static void assignTimes() {
     }
   }
 }
-/** The nav time base moved by `delta`: every open time window moves with it (Result, notice, the armed second tap). */
+/** The nav time base moved by `delta`: every open time window moves with it (Result, notice, the armed second tap,
+ *  the held screen's `since`), and the time of the last input of the hands. */
 static void shiftWindows(int64_t delta) {
+  if (ns.hasHand) ns.hand += delta;   // the last input of the hands: on every screen
   if (ns.mode.kind == nav::Mode::HELD && ns.mode.arm) ns.mode.arm += delta;
+  if (ns.mode.kind == nav::Mode::HELD && ns.mode.hasSince) ns.mode.since += delta;
   if (ns.mode.kind != nav::Mode::RESULT && ns.mode.kind != nav::Mode::NOTICE) return;
   ns.mode.until += delta;
   if (ns.mode.arm) ns.mode.arm += delta;
