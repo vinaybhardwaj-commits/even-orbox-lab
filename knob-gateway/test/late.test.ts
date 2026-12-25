@@ -268,6 +268,60 @@ describe("late entries: the app decides", () => {
     assert.equal(stored(1)[0]!.name, "another drug");
   });
 
+  /** A gateway whose clock the test moves, with one stored entry (seq 1) of case-a; `gone` moves past the 10 s of the knob's own last entry and closes the case. */
+  async function storedOne(extra: Record<string, unknown> = {}) {
+    let clock = Date.parse("2026-12-25T10:00:00Z");
+    await gateway.stop();
+    gateway = createGateway(config, { log: (line) => logs.push(line), activePollMs: 100000, now: () => new Date(clock) });
+    ({ port } = await gateway.start());
+    const d = await dev();
+    const ack = await ent(d, 1, { off: 0, ...extra });
+    assert.equal(ack.ok, true, JSON.stringify(ack));
+    const gone = () => { clock += 10001; close(20 * MIN); };
+    const undo = async () => { const r = await d.request({ type: "undo", seq: 1 }, "undone"); return { ok: r.ok, error: r.error, retry: r.retry }; };
+    return { ids: ack.ids as string[], gone, undo };
+  }
+  const voidPosts = () => app.posts.filter((p) => p.action === "void").length;
+  const done = { ok: true, error: undefined, retry: undefined };
+
+  it("a cancel that comes again after its answer was lost is ok in a closed case, and writes nothing", async () => {
+    const k = await storedOne();
+    assert.deepEqual(await k.undo(), done);
+    k.gone();
+    assert.deepEqual(await k.undo(), done);
+    assert.equal(voidPosts(), 1);
+    assert.ok(logs.some((l) => l.ev === "undo" && l.ok === true && l.already === true));
+    app.sign("case-a");
+    assert.deepEqual(await k.undo(), done);
+    assert.equal(voidPosts(), 1);
+  });
+
+  it("an entry that still stands in a closed case is not cancelled", async () => {
+    const k = await storedOne();
+    k.gone();
+    assert.deepEqual(await k.undo(), { ok: false, error: "case_closed", retry: undefined });
+    assert.equal(voidPosts(), 0);
+    assert.equal(app.entries("case-a").length, 1);
+  });
+
+  it("when the record cannot be read the cancel is to be sent again", async () => {
+    app.setUnreadableAfterAdd(true);
+    const k = await storedOne();
+    k.gone();
+    const r = await k.undo();
+    assert.deepEqual([r.ok, r.retry], [false, true]);
+    assert.equal(voidPosts(), 0);
+  });
+
+  it("half a pair cancelled on the page, the case closed: the other half stands, so the cancel is refused", async () => {
+    const k = await storedOne({ body: pairBody });
+    app.voidDirect("case-a", k.ids[0]!);
+    k.gone();
+    assert.deepEqual(await k.undo(), { ok: false, error: "case_closed", retry: undefined });
+    assert.equal(voidPosts(), 0);
+    assert.equal(app.entries("case-a").filter((e) => e.voids).length, 1);
+  });
+
   it("the route of a drug is passed on", async () => {
     const d = await dev();
     assert.equal((await ent(d, 1, { off: 0, body: { entry: { group: "drug", entry: "opioid", name: "Fentanyl", dose: 50, unit: "mcg", route: "iv", mode: "bolus" } } })).ok, true);

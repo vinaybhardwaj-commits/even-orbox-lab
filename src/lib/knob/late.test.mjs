@@ -198,6 +198,28 @@ test("an add of one case whose write never ends does not stop an add of another 
   assert.deepEqual((await entries(X)).filter((e) => /^knob:k1:80/.test(e.from)).map((e) => e.from), ["knob:k1:800", "knob:k1:801", "knob:k1:803"]);
 });
 
+test("an add that comes while others of its case still wait joins the end of the turns, also just after one of them has ended", async () => {
+  world(Y, XY);
+  /** The next write of X stops here until it is let go. */
+  const gate = () => { let reached, release; const at = new Promise((done) => { reached = done; }); stuck = { caseId: X, reached, released: new Promise((done) => { release = done; }) }; return { at, release }; };
+  const send = (n) => answer(knob(X, { made: iso(15), entry: ev(iso(15), `knob:k1:${n}`) }));
+  try {
+    const one = gate(), first = send(810);
+    await one.at;
+    const second = send(811); // waits for the first
+    await new Promise((done) => setTimeout(done, 20));
+    const two = gate(); // the write of the second stops too
+    one.release();
+    assert.equal((await first)[0], 200);
+    await two.at;
+    const again = send(811); // the knob sends the second one again while its write is under way
+    await new Promise((done) => setTimeout(done, 50));
+    stuck = null; two.release();
+    assert.deepEqual([(await second)[0], (await again)[0]], [200, 409]);
+  } finally { stuck = null; }
+  assert.equal((await entries(X)).filter((e) => e.from === "knob:k1:811").length, 1);
+});
+
 test("a press just after a direct switch to the next patient does not get into the old case", async () => {
   world(Y, XY);
   const at = (ms) => new Date(T0 + 20 * 60000 + ms).toISOString();

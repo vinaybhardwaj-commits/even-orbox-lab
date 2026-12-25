@@ -308,11 +308,7 @@ export function createGateway(config: Config, options: Options = {}): Gateway {
       return await withLock(`${device}`, async () => {
         const info = await seqs.get(device, seq);
         if (!info) return fail("That entry is not known.");
-        // Only the active case takes a void too. One exception: the device's own last entry from the previous case, within 10 s of its store.
-        if ((await activeOf(device)) !== info.caseId) {
-          const own = lastSeq.get(device) === seq && info.at !== undefined && nowMs() - info.at >= 0 && nowMs() - info.at <= LAST_VOID_MS;
-          if (!own) { log({ ev: "undo", device, seq, case: info.caseId, ok: false, closed: true }); return fail(CASE_CLOSED); }
-        }
+        // First: does anything still stand? A cancel that worked and whose answer was lost comes again, maybe after its case closed; "case_closed" would tell the person it was not undone.
         const standing = async () => {
           const record = await app.record(info.caseId);
           const cancelled = new Set(record.entries.flatMap((item) => (item.voids ? [item.voids] : [])));
@@ -320,6 +316,11 @@ export function createGateway(config: Config, options: Options = {}): Gateway {
         };
         const live = await standing();
         if (live.length === 0) { log({ ev: "undo", device, seq, case: info.caseId, ok: true, already: true }); return { type: "undone", seq, ok: true }; }
+        // Only the active case takes a void too. One exception: the device's own last entry from the previous case, within 10 s of its store.
+        if ((await activeOf(device)) !== info.caseId) {
+          const own = lastSeq.get(device) === seq && info.at !== undefined && nowMs() - info.at >= 0 && nowMs() - info.at <= LAST_VOID_MS;
+          if (!own) { log({ ev: "undo", device, seq, case: info.caseId, ok: false, closed: true }); return fail(CASE_CLOSED); }
+        }
         try { await app.voidIds(info.caseId, `Knob ${device}`, live, config.devices[device]?.ot ?? null); } catch (error) {
           // Cancelled by someone else between the read and the write: that is the wanted end state.
           if (error instanceof AppError && error.status === 409 && (await standing()).length === 0) return { type: "undone", seq, ok: true };
