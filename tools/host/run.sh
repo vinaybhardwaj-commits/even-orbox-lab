@@ -21,5 +21,10 @@ g++ $F -I"$AJ" proto-test.cpp -o /tmp/knob-proto-host
 /tmp/knob-proto-host
 g++ $F -I"$AJ" knob-test.cpp -o /tmp/knob-ino-host
 /tmp/knob-ino-host
+# the review's simulation (sim/): the real firmware headers against a gateway, an app, a person and power cuts. Exit code 1 on any violation that
+# does not start with "(". `real`: only the refusals that the app's rules give. For a shortest sequence: /tmp/knob-sim trace <seed> "<violation>" real
+AJ="$AJ" ./sim/build.sh sim.cpp /tmp/knob-sim
+/tmp/knob-sim orders
+NOSHORT=1 /tmp/knob-sim random 1 4000 real
 # the screen code, when LVGL 9.1.0 is there
 if [ -n "$LVGL" ]; then SRC=ui-test.cpp AJ="$AJ" ./ui-shot.sh /tmp/knob-ui-test | grep -v '^UI:'; else echo "ui-test skipped: set LVGL=<lvgl 9.1.0 dir>"; fi

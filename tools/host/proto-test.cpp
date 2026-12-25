@@ -403,6 +403,34 @@ int main() {
     frame("{\"type\":\"ack\",\"seq\":" + num(a) + ",\"ok\":true,\"dup\":true}"); run(60000);
     check(entry(a) == "<none>" && sends("entry", a, n) == 1, "answered as a copy and deleted");
   }
+  {  // review round 2: the stored entry's file can be neither deleted nor read
+    boot(); link(); uint32_t a = store(); flash.unremovable = Queue::path(a).c_str(); run(500); ackOk(a); flash.files[Queue::path(a).c_str()] = "";
+    size_t n = sock.sent.size(); cancel(a); run(5000);
+    check(sends("undo", a, n) == 1, "the cancel asks the server, and it goes out although the file is there");
+    undoneOk(a); run(500);
+    check(!row(a) && !net::findCancel(a), "answered: the row goes");
+  }
+  {  // ok, the flash works again, cancel
+    boot(); link(); uint32_t a = store(); flash.unremovable = Queue::path(a).c_str(); run(500); ackOk(a); flash.unremovable = "";
+    size_t n = sock.sent.size(); cancel(a); run(5000);
+    check(sends("undo", a, n) == 1, "ok, the flash works again, cancel: the server is asked");
+    undoneOk(a); run(500);
+    check(!row(a) && entry(a) == "<none>" && !net::findCancel(a), "and then file, row and cancel are gone");
+  }
+  {  // the flash took no writes at the first welcome: the entry gets its time when its turn comes
+    boot(); int64_t at = wall; uint32_t a = store(); flash.full = true; link(); run(5000);
+    check(!has(entry(a), "\"t_ms\"") && sends("entry", a) == 0, "no time could be written: nothing is sent");
+    flash.full = false; run(70000);
+    Sent e{}; for (auto &x : sent()) if (x.type == "entry" && x.seq == a) e = x;
+    check(sends("entry", a) >= 1 && e.t == net::isoOf(at).c_str(), "the flash takes it: sent with the time of the press");
+  }
+  {  // a menu request that is a minute late goes before what has failed already, not before a first try
+    boot(); link(); for (int k = 0; k < 12; k++) store();
+    run(20000 * 12 + 60000);   // no entry is ever answered: each has been tried once
+    size_t n = sock.sent.size(); run(200000);
+    int menus = 0; for (auto &m : sent(n)) menus += m.type == "menu";
+    check(menus >= 2, "12 entries without an answer: the menu is still asked for, about every 80 s");
+  }
   {  // a cancel answered twice: first refused, then ok
     boot(); link(); uint32_t a = store(); run(500); ackOk(a); cancel(a); run(1000); undoneNo(a, "record_signed");
     check(row(a) && row(a)->hasStands && net::findCancel(a), "refused first");
