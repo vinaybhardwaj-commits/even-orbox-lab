@@ -1,4 +1,4 @@
-// A TCP proxy between the gateway and the app: see each request leave, freeze the way, drop an answer, delay one request.
+// A TCP proxy between the gateway and the app: see each request leave, freeze the way, drop an answer (onDropped runs when the app has answered), delay one request.
 import net from "node:net";
 export async function startProxy(port, appPort, hooks = {}) {
   const held = []; let frozen = false;
@@ -12,7 +12,7 @@ export async function startProxy(port, appPort, hooks = {}) {
     client.on("end", () => { chain = chain.then(() => toApp(() => app.end())); });
     client.on("close", () => { chain = chain.then(() => toApp(() => app.end())); });
     client.on("error", () => undefined);
-    app.on("data", (d) => { if (c.dropAnswer) return; const pass = () => { if (!client.destroyed) client.write(d); }; if (hooks.onAnswer) Promise.resolve(hooks.onAnswer(d.toString("utf8"), c, state)).then((ok) => { if (ok !== false) pass(); }); else pass(); });
+    app.on("data", (d) => { if (c.dropAnswer) { if (!c.dropped) { c.dropped = true; void hooks.onDropped?.(d.toString("utf8"), c, state); } return; } const pass = () => { if (!client.destroyed) client.write(d); }; if (hooks.onAnswer) Promise.resolve(hooks.onAnswer(d.toString("utf8"), c, state)).then((ok) => { if (ok !== false) pass(); }); else pass(); });
     app.on("end", () => client.end()); app.on("error", () => client.destroy());
   });
   await new Promise((r) => server.listen(port, "127.0.0.1", r));

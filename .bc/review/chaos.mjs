@@ -8,7 +8,7 @@ const SECONDS = Number(process.argv[2] ?? 120), FREEZE = process.argv[3] !== "0"
 const priv = tmp("cases"); for (const id of ["rv-a", "rv-b", "rv-c", "rv-d"]) { mkdirSync(join(priv, id)); cpSync(join(NEW_APP, "public/cases", Y), join(priv, id), { recursive: true }); }
 const store = tmp("chaos"), env = { ORBOX_PRIVATE_CASES_DIR: priv }, gwState = tmp("chaos-gw");
 const pick = (l) => l[Math.floor(Math.random() * l.length)], int = (a, b) => a + Math.floor(Math.random() * (b - a + 1));
-let app = await startApp({ dir: NEW_APP, port: base, store, env }), gw, running = true; const count = {}; const hit = (k) => { count[k] = (count[k] ?? 0) + 1; };
+let app = await startApp({ dir: NEW_APP, port: base, store, env }), gw, running = true, reopened = false; const count = {}; const hit = (k) => { count[k] = (count[k] ?? 0) + 1; };
 const proxy = await startProxy(base + 1, base, { onRequest: async (text, c) => { if (!running || !isAdd(text)) return; const r = Math.random(); if (r < 0.08) { c.dropAnswer = true; hit("answer lost"); } else if (r < 0.2) { hit("add late"); await sleep(int(50, T * 2.5)); } } });
 const bootGw = () => startGw({ dir: NEW_GW, port: base + 2, appUrl: `http://127.0.0.1:${base + 1}`, state: gwState, timeoutMs: T }); gw = await bootGw();
 const cases = [X, Y, "rv-a", "rv-b", "rv-c", "rv-d"]; const url = `http://127.0.0.1:${base}`;
@@ -23,9 +23,9 @@ async function knob(dev, modern) {
       if (!k || k.closed) { k = await Knob.link(base + 2, dev); await sleep(100); for (const e of mine) if (e.state === "held") e.again = 0; }
       if (running && Math.random() < 0.03) { k.close(); k = null; hit("knob off line"); for (let i = int(2, 15); i > 0; i--) { press(); await sleep(150); } continue; }
       readScreen(); if (running) press();
-      const e = mine.find((x) => x.state === "waiting") ?? (modern ? mine.find((x) => x.state === "held" && x.again <= Date.now() && !(x.last && !running)) : undefined);
+      const e = mine.find((x) => x.state === "waiting") ?? (modern ? mine.find((x) => x.state === "held" && x.again <= Date.now() && !(x.last && reopened)) : undefined);
       if (!e) { await sleep(60); continue; }
-      const final = !running; e.tries++;
+      const final = reopened; e.tries++; // the last try counts only after every record was reopened
       k.send({ type: "entry", seq: e.seq, caseId: e.c, t: e.t, body: { entry: EV }, ...(modern ? { off: e.off } : {}) });
       const a = await k.next((f) => f.type === "ack" && f.seq === e.seq, 20000);
       if (a.ok) e.state = "saved"; else if (a.retry) await sleep(100); else { if (e.state === "waiting") hit(`${dev} refused: ${a.error}`); e.state = modern ? "held" : "deleted"; e.why = a.error; e.again = Date.now() + 3000; e.last = final; }
@@ -45,7 +45,7 @@ await setActive(url, X, "OT3"); await setActive(url, Y, "OT1");
 const all = [knob("k1", true), knob("k2", false), ...world.map((w) => w())];
 await sleep(SECONDS * 1000); running = false; await Promise.all(all.slice(2));
 for (const c of cases) await calm(async () => { const r = await reopen(url, c); if (r.status >= 500) throw new Error("again"); });
-await Promise.all(all.slice(0, 2));
+reopened = true; await Promise.all(all.slice(0, 2));
 const recs = {}; for (const c of cases) recs[c] = (await record(url, c)).entries; const spans = {};
 for (const text of history(store)) { let l; try { l = JSON.parse(text); } catch { hit("unreadable history line"); continue; } const at = Date.parse(l.at), o = (spans[l.ot] ??= []); if (o.length && o.at(-1).end === null) o.at(-1).end = at; if (l.new) o.push({ c: l.new, start: at, end: null }); }
 const sum = {}, bad = {}; const add = (o, k) => { o[k] = (o[k] ?? 0) + 1; }; const show = {};

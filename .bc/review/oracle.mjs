@@ -51,7 +51,7 @@ function fromLines(lines, c, active, lo, hi, nowMs) {
 const parse = (text, ot) => { let l; try { l = JSON.parse(text); } catch { return null; } if (!l || typeof l !== "object" || Array.isArray(l) || l.ev !== "active-set" || typeof l.ot !== "string" || typeof l.at !== "string" || !Number.isFinite(RealDate.parse(l.at))) return null; return l.ot === ot ? { old: l.old, new: l.new, at: RealDate.parse(l.at) } : undefined; };
 const table = {}; const bump = (mode, known, key) => { for (const row of [`${mode === "undamaged" ? "undamaged" : "damaged"} | ${known ? "made known" : "older knob"}`, `  ${mode} | ${known ? "made known" : "older knob"}`]) (table[row] ??= {})[key] = (table[row][key] ?? 0) + 1; };
 const examples = {}, holes = {}; const keepExample = (key, value) => { (examples[key] ??= []).length < 2 && examples[key].push(value); };
-let presses = 0, badA = 0, badB = 0, worst = { near: 0, far: 0 }, changes = 0, failed = 0;
+let presses = 0, badA = 0, badB = 0, worst = { near: 0, far: 0, depth: 0 }, changes = 0, failed = 0;
 while (presses < WANT) {
   const root = mkdtempSync(join(base, "oracle-")); process.env.ORBOX_NOTE_STORE_DIR = root; const audit = join(root, "knob-active-audit.jsonl"); const mode = pick(MODES); now += int(0, 1000) * MIN;
   const truth = Object.fromEntries(OTS.map((ot) => [ot, []])), openOf = (ot) => truth[ot].find((i) => i.end === null) ?? null, t0 = now;
@@ -93,6 +93,7 @@ while (presses < WANT) {
         else bump(mode, known, "safe: refused though active");
       } else {
         const outside = Math.min(...mine.map((i) => (p < i.start ? i.start - p : p - (i.end ?? Infinity))).filter((d) => d >= 0)), other = list.find((i) => i.start <= p && (i.end === null || p < i.end))?.c ?? null;
+        if (known && a && other) { const o = list.find((i) => i.start <= p && (i.end === null || p < i.end)); worst.depth = Math.max(worst.depth, Math.min(...mine.map((i) => (i.start <= o.start ? p - o.start : (o.end ?? Infinity) - p)))); }
         if (known && a) { bump(mode, known, `UNSAFE, inside the allowed seconds (${other ? "another case was active" : "no case was active"})`); worst[other ? "near" : "far"] = Math.max(worst[other ? "near" : "far"], outside); }
         else if (!known && a && !(present && hi >= present.start - FAR && lo < present.start - FAR)) bump(mode, known, `UNSAFE, inside the allowed seconds (${other ? "another case was active" : "no case was active"})`);
         else { bump(mode, known, "UNSAFE: WRONG RECORD outside the allowed seconds"); const key = `${mode} | ${known ? "made known" : "older knob"} | said yes: ${b} | ${other ? "another case was active" : "no case was active"} | the case was active ${mine.length > 1 ? "more than once" : "ONCE"}`; holes[key] = (holes[key] ?? 0) + 1; keepExample(key, { secondsOutside: Math.round(outside / 1000), truth: list.map((i) => `${i.c} ${Math.round((i.start - p) / 1000)}..${i.end === null ? "now" : Math.round((i.end - p) / 1000)}`), lines: lines.map((l) => (l ? `${l.old}>${l.new} ${Math.round((l.at - p) / 1000)}` : "unreadable")) }); }
@@ -104,6 +105,6 @@ while (presses < WANT) {
 print(`presses ${presses}, seed ${process.argv[3] ?? 1}, clock difference up to ${DRIFT} ms, ${changes} changes of which ${failed} failed`);
 print(`mismatches: with the rule from the true times (undamaged only) ${badA}; with a second reading of the spec from the lines (always) ${badB}`);
 for (const k of Object.keys(table).sort((x, y) => x.trim().localeCompare(y.trim()))) { print(`\n${k}`); for (const key of Object.keys(table[k]).sort()) print(`${String(table[k][key]).padStart(9)}  ${key}`); }
-print(`\nfarthest press outside its case that was stored inside the allowed seconds: ${worst.near} ms while another case was active, ${worst.far} ms while none was`);
+print(`\nfarthest press outside its case that was stored inside the allowed seconds: ${worst.near} ms while another case was active, ${worst.far} ms while none was; deepest into the time of the other case: ${worst.depth} ms`);
 print("\nwrong records outside the allowed seconds, by what said yes:"); for (const k of Object.keys(holes).sort()) print(`${String(holes[k]).padStart(9)}  ${k}`);
 print("\nexamples (seconds from the press):"); for (const [k, v] of Object.entries(examples)) for (const e of v) print(`  ${k}: ${JSON.stringify(e).slice(0, 620)}`);

@@ -38,9 +38,13 @@ export async function startGw({ dir = NEW_GW, port, appUrl, state = tmp("gwstate
     entry = join(cfgDir, "main-timeout.mjs");
     writeFileSync(entry, `import { loadConfig } from ${JSON.stringify(join(dir, "dist/src/config.js"))}; import { createGateway } from ${JSON.stringify(join(dir, "dist/src/gateway.js"))};\nconst c = loadConfig(process.env.KNOB_GATEWAY_CONFIG); const g = createGateway(c, { appTimeoutMs: ${timeoutMs} }); const { port } = await g.start(); process.stdout.write(JSON.stringify({ ev: "listening", port }) + "\\n");`);
   }
-  const child = track(spawn(process.execPath, [entry], { cwd: dir, env: { ...cleanEnv(), KNOB_GATEWAY_CONFIG: cfg }, stdio: ["ignore", "pipe", "pipe"] }));
-  let out = ""; child.stdout.on("data", (d) => { out += d; }); child.stderr.on("data", (d) => { out += d; });
-  for (let i = 0; i < 100 && !out.includes("listening"); i++) await sleep(50);
+  let child, out = "";
+  for (let n = 0; n < 8; n++) { // a port of the range can be taken for a moment by an outgoing connection of another program
+    out = ""; child = track(spawn(process.execPath, [entry], { cwd: dir, env: { ...cleanEnv(), KNOB_GATEWAY_CONFIG: cfg }, stdio: ["ignore", "pipe", "pipe"] }));
+    child.stdout.on("data", (d) => { out += d; }); child.stderr.on("data", (d) => { out += d; });
+    for (let i = 0; i < 100 && !out.includes("listening") && child.exitCode === null; i++) await sleep(50);
+    if (out.includes("listening")) break; await sleep(700);
+  }
   if (!out.includes("listening")) throw new Error(`gateway did not start: ${out}`);
   return { child, port, state, log: () => out, stop: () => new Promise((r) => { child.on("exit", r); try { process.kill(child.pid, "SIGKILL"); } catch { r(); } }) };
 }
