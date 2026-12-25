@@ -21,16 +21,18 @@ static std::string menuJson(const char *caseId, bool signedRec = false) {
 }
 static void frame(const std::string &f) { net::onFrame(f.c_str()); }
 static void welcome() { frame(std::string("{\"type\":\"welcome\",\"now\":\"") + net::isoOf(wall).c_str() + "\"}"); }
-static void menuFrame(const char *caseId = "c1", bool late = true, bool signedRec = false) {
+/** A push; with `answer`, the gateway's answer to the knob's own request, which also has `now`. */
+static void menuFrame(const char *caseId = "c1", bool late = true, bool signedRec = false, bool answer = false) {
   gwCase = caseId; gwLate = late; gwSigned = signedRec;
-  frame(std::string("{\"type\":\"menu\",") + (late ? "\"late\":true," : "") + "\"menu\":" + menuJson(caseId, signedRec) + "}");
+  std::string now = answer ? std::string("\"now\":\"") + net::isoOf(wall).c_str() + "\"," : std::string();
+  frame(std::string("{\"type\":\"menu\",") + now + (late ? "\"late\":true," : "") + "\"menu\":" + menuJson(caseId, signedRec) + "}");
 }
 /** A restart: everything in RAM is new, flash and NVS stay. */
 static void restart(const std::string &menu = menuJson("c1")) {
   flash.powerAt = -1;
   hostMillis += 1000; wall += 1000;
   net::mode = net::OFF; net::synced = false; net::offsetMs = 0; net::linkUp = false; net::welcomed = false; net::out = net::Req(); net::needMenu = false;
-  net::nextMenuAt = 0; net::lastSendAt = 0; net::helloAt = 0; net::bridgeAt = 0; net::qCheckAt = 0; net::paused = false; net::pauseAt = 0; net::late = false;
+  net::helloOpen = false; net::menuOpen = false; net::nextMenuAt = 0; net::lastSendAt = 0; net::helloAt = 0; net::bridgeAt = 0; net::qCheckAt = 0; net::paused = false; net::pauseAt = 0; net::late = false;
   net::cancels.clear(); net::cancelsDirty = false; net::importPending = false; net::cancelsTriedAt = 0;
   net::book = hold::Book(); net::lastCaseKey = ""; net::lastCaseNoted = ""; net::unknownCount = 0; net::wsWant = false; net::txq = nullptr;
   net::cAcked = net::cRefused = net::cRetried = net::cMenus = net::cMenusDropped = net::cFrames = 0;
@@ -53,7 +55,7 @@ static void run(uint32_t ms) {
     net::tickProtocol(millis());
     while (answeredUpTo < sock.sent.size()) {
       JsonDocument d; deserializeJson(d, sock.sent[answeredUpTo++], DeserializationOption::NestingLimit(40));
-      if (std::string(d["type"] | "") == "menu" && gwMenus) menuFrame(std::string(gwCase).c_str(), gwLate, gwSigned);
+      if (std::string(d["type"] | "") == "menu" && gwMenus) menuFrame(std::string(gwCase).c_str(), gwLate, gwSigned, true);
       else if (gateway) gateway(d);
     }
   }

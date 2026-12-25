@@ -34,6 +34,9 @@ struct Req { char kind = 0; uint32_t seq = 0; String caseId; int navReq = 0; uin
 static Req out;
 static bool needMenu = false;
 static uint32_t nextMenuAt = 0, lastSendAt = 0, helloAt = 0, bridgeAt = 0, qCheckAt = 0;
+// The requests whose answers carry the time (F14): when the oldest one still unanswered on this link went out.
+static bool helloOpen = false, menuOpen = false;
+static uint32_t helloOpenAt = 0, menuOpenAt = 0;
 static bool paused = false;        // the 3 s pause after a `retry`
 static uint32_t pauseAt = 0;
 static bool late = false;          // the gateway said on this link that the app judges an entry by the moment of its press
@@ -148,7 +151,7 @@ static void loadBook() {
   std::vector<uint32_t> v; Q.seqs(v);
   for (uint32_t s : v) {
     JsonDocument d;
-    if (!Q.get(s, d)) { book.hold(s, millis()); book.never(s); book.markSent(s); continue; }  // unreadable: shown as held, never sent; it may have been
+    if (!Q.get(s, d)) { book.hold(s, millis()); book.never(s); continue; }  // unreadable: shown as held, never sent
     if (demoEntry(d)) { book.never(s); continue; }
     if (d["held"] | false) book.hold(s, millis());
     if (d["unk"] | false) book.never(s);
@@ -221,6 +224,13 @@ static void undoReq(uint32_t seq) {
   JsonDocument d;
   bool exists = Q.has(seq), got = exists && Q.get(seq, d);
   bool held = book.isHeld(seq);
+  if (exists && !got) {  // F10: cut short while it was first written. Nobody can tell what a cancel would hit, so nobody is asked.
+    if (Q.remove(seq)) { book.forget(seq); logLine(String("seq ") + seq + " removed on the knob (could not be read)"); }
+    else logLine(String("seq ") + seq + " could not be read or deleted");
+    dropCancel(seq);
+    cancelledHere(seq);
+    return;
+  }
   bool never = got ? (book.isNever(seq) || (d["unk"] | false) || demoEntry(d)) : (!exists && book.isNever(seq));
   if (hold::undoAct(never, exists && got, out.kind == 'E' && out.seq == seq, book.wasSent(seq), held) == hold::DELETE_LOCAL) {
     if (exists && !Q.remove(seq)) {  // the file stays: the cancel is queued, so the entry cannot come back
@@ -236,7 +246,6 @@ static void undoReq(uint32_t seq) {
   }
   if (undoWaits(seq)) return;
   queueCancel(seq, got ? &d : nullptr);
-  if (exists && !got) Q.remove(seq);  // unreadable: it can never be sent, so the server is asked without it
   if (held) retryHeld(seq);  // its next answer decides
   Serial.printf("UNDO queued seq=%u (sent: asks the gateway)\n", (unsigned)seq);
 }
@@ -266,10 +275,11 @@ static void sendHello() {
   String s; serializeJson(d, s);
   sendFrame(s);
   helloAt = millis(); helloTries++;
+  if (!helloOpen) { helloOpen = true; helloOpenAt = helloAt; }
 }
 static void linkDown(const char *why) {
   if (linkUp || welcomed) note(String("link down: ") + why);
-  linkUp = false; welcomed = false; late = false; out.kind = 0;
+  linkUp = false; welcomed = false; late = false; out.kind = 0; helloOpen = false; menuOpen = false;
 }
 
 // ---- protocol ----
@@ -305,17 +315,31 @@ static void shiftWindows(int64_t delta) {
   if (ns.mode.arm) ns.mode.arm += delta;
 }
 
+/** The server's time `ms`, read between the request that went out at millis() == `askedAt` and now (F14). So the true offset lies from `low` to `high`.
+ *  The first time takes `low`; later the offset moves only when it is more than 1 s outside, to the nearer end, and every open window with it. */
+static void takeTime(int64_t ms, uint32_t askedAt) {
+  int64_t low = ms - uptimeMs(), high = low + (uint32_t)(millis() - askedAt);
+  int64_t want = !synced || offsetMs < low - 1000 ? low : offsetMs > high + 1000 ? high : offsetMs;
+  if (synced && want == offsetMs) return;
+  int64_t before = nowMs();   // before the first: uptime ms
+  offsetMs = want;
+  synced = true;
+  shiftWindows(nowMs() - before);
+}
+/** A `menu` or `no_case` frame: only an answer to the knob's own request has `now`; a push changes nothing. */
+static void menuTime(JsonDocument &doc) {
+  int64_t ms;
+  if (!parseIso(doc["now"] | "", ms)) return;
+  if (out.kind == 'M' && menuOpen) takeTime(ms, menuOpenAt);
+  menuOpen = false;
+}
+
 static void onWelcome(JsonDocument &doc) {
   int64_t ms;
   if (!parseIso(doc["now"] | "", ms)) { note("welcome without a usable time"); return; }
-  // The clock is set at the first welcome, and again at any later one that finds it more than 1 s off.
-  int64_t before = nowMs(), want = ms - uptimeMs();   // before the first: uptime ms
   bool first = !synced;
-  if (first || llabs(want - offsetMs) > 1000) {
-    offsetMs = want;
-    synced = true;
-    shiftWindows(nowMs() - before);
-  }
+  if (helloOpen || first) takeTime(ms, helloOpen ? helloOpenAt : millis());   // a later one that answers no hello changes nothing
+  helloOpen = false;
   if (first) assignTimes();
   book.dueAll();
   welcomed = true; helloTries = 0; needMenu = true; nextMenuAt = millis() + MENU_EVERY_MS;
@@ -403,10 +427,12 @@ static void onFrame(const char *txt) {
   String type = doc["type"] | "";
   if (type == "welcome") onWelcome(doc);
   else if (type == "menu") {
+    menuTime(doc);
     if (out.kind == 'M') out.kind = 0;
     late = doc["late"] | false;
     adoptMenu(doc);
   } else if (type == "no_case") {
+    menuTime(doc);
     if (out.kind == 'M') out.kind = 0;
     nav::Input c; c.type = nav::Input::NO_CASE; feedNav(c);
     caseSeen("-");
@@ -420,6 +446,7 @@ static void onFrame(const char *txt) {
       if (!f.length()) pauseAfterRetry();
       book.retried(out.seq, millis());
     }
+    if (f == "menu") menuOpen = false;
     if (out.kind) out.kind = 0;
   }
 }
@@ -473,6 +500,7 @@ static void tickProtocol(uint32_t now) {
   if (needMenu || (int32_t)(now - nextMenuAt) >= 0) {
     nextMenuAt = now + MENU_EVERY_MS;
     needMenu = !sendReq('M', 0, "", 0, "{\"type\":\"menu\"}");  // the gateway answers with the menu of this knob's active case, or no_case
+    if (!needMenu && !menuOpen) { menuOpen = true; menuOpenAt = out.sentAt; }
     return;
   }
   sendNext(now, true);
@@ -633,7 +661,7 @@ static void wsPump() {
   wsq::WsEv e;
   while (rxr.pop(e)) {   // while no connection is wanted, what is still in the ring is from an old one and is thrown away
     if (wsWant) {
-      if (e.type == 1) { linkUp = true; late = false; helloTries = 0; note("wss connected"); sendHello(); }
+      if (e.type == 1) { linkUp = true; late = false; helloTries = 0; helloOpen = false; menuOpen = false; note("wss connected"); sendHello(); }
       else if (e.type == 2) { if (linkUp || welcomed) linkDown("wss closed"); linkUp = false; }
       else if (e.type == 3 && e.data && linkUp) onFrame(e.data);
     }

@@ -581,7 +581,7 @@ export function screen(state: State): Screen {
     case "last": {
       const all = itemsOf(state) ?? [];
       const row = lastRows(state)[m.i];
-      const hint = row?.status === "held" ? "not sent · press: open" : row?.stands !== undefined ? "not undone · press: open" : row?.status === "queued" ? "waiting to send · press: choose" : "press: choose · hold: leave";
+      const hint = row?.status === "held" ? "not sent · press: open" : row?.stands !== undefined ? "not undone · press: open" : row?.status === "queued" ? "waiting · press: choose" : "press: choose · hold: leave";
       return { ...base, title: `Last entries${lookText(state)}`, items: all.length ? windowOf(all, m.i) : [{ index: 0, text: "None yet", selected: true }], selected: m.i, hint };
     }
     case "cancel": { const d = state.done.find((x) => x.seq === m.seq); return { ...base, title: "Cancel this entry?", hint: "press: cancel entry", value: d ? `${d.clock} ${d.line}` : "", buttons: [{ id: "cancel", label: "Cancel entry" }, { id: "keep", label: "Back" }] }; }

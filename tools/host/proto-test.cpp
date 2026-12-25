@@ -282,7 +282,9 @@ int main() {
     link(); run(700000);
     check(sends("entry", a) == 0, "never sent");
     size_t n = sock.sent.size(); cancel(a); run(1000);
-    check(entry(a) == "<none>" && sends("undo", a, n) == 1, "removed: the file goes, and the server is asked, since it may have been sent before");
+    check(entry(a) == "<none>" && sends("undo", a, n) == 0 && !net::findCancel(a) && !row(a), "removed: the file and the row go, and nobody is asked (F10)");
+    run(60000); restart();
+    check(!row(a) && !net::findCancel(a), "and nothing comes back after a restart");
   }
   {  // after a restart, the list from flash
     boot(); link(); uint32_t a = store(); run(500); ackNo(a, "record_signed"); uint32_t b = store(), c = store(); run(500); ackOk(b); run(500); cancel(c); restart();
@@ -303,10 +305,79 @@ int main() {
     check(net::offsetMs == offset && !net::welcomed, "a frame while the socket is not up does not count");
   }
   {  // the clock is set again at a later welcome (F3)
-    boot(); link(); run(500); wall += 5000; welcome();
+    boot(); link(); run(500); wall += 5000; net::sendHello(); welcome();
     check(nowMs() == wall, "more than 1 s off: set");
-    wall += 900; welcome();
+    wall += 900; net::sendHello(); welcome();
     check(nowMs() == wall - 900, "less: left");
+    wall += 9000; welcome();
+    check(nowMs() == wall - 9900, "a welcome that answers no hello: nothing");
+    boot(); net::mode = net::WIFI_WSS; net::txq = xQueueCreate(8, sizeof(net::WsTx)); net::linkUp = true; net::wsWant = true;
+    net::sendHello(); int64_t asked = wall; pass(3000);
+    frame(std::string("{\"type\":\"welcome\",\"now\":\"") + net::isoOf(asked).c_str() + "\"}");   // read when the hello arrived
+    check(nowMs() == asked, "first time: the low end, the time in the welcome");
+  }
+  {  // the clock on a link that stays up (F14)
+    int64_t told = 0;                 // the server's time when it read the last request
+    auto setup = [&](uint32_t back) {   // linked; the gateway answers each menu request after `back` ms, with `now`
+      boot(); link(); run(500); gwMenus = false;
+      gateway = [&, back](JsonDocument &d) {
+        if (std::string(d["type"] | "") != "menu") return;
+        told = wall; pass(back);
+        frame(std::string("{\"type\":\"menu\",\"late\":true,\"now\":\"") + net::isoOf(told).c_str() + "\",\"menu\":" + menuJson("c1") + "}");
+      };
+    };
+    auto off = [&] { return (long long)(nowMs() - wall); };
+    for (int64_t drift : {5000LL, -5000LL}) {
+      setup(0); wall += drift; run(31000);
+      check(llabs(off()) <= 100, "drift of 5 s, either way: corrected at the next answer");
+    }
+    for (int64_t step : {40 * 60000LL, -120 * 60000LL}) {
+      setup(0); wall += step; run(31000);
+      check(llabs(off()) <= 100, "server clock 40 min forward, 2 h back: followed");
+      size_t n = sock.sent.size(); int64_t at = wall; uint32_t a = store(); run(500);
+      Sent e{}; for (auto &x : sent(n)) if (x.type == "entry" && x.seq == a) e = x;
+      check(e.t == net::isoOf(at).c_str(), "an entry pressed right after the correction carries the right time");
+    }
+    {
+      setup(5000); int64_t offset = net::offsetMs; run(65000);
+      check(net::offsetMs == offset && told, "an answer 5 s late changes nothing");
+      wall += 30000; run(40000);
+      check(llabs(off() + 5000) <= 100, "a late answer outside the range moves to the nearer end");
+    }
+    {
+      setup(0); int64_t offset = net::offsetMs;
+      gateway = [](JsonDocument &d) { if (std::string(d["type"] | "") == "menu") menuFrame(); };
+      wall += 60000; run(65000);
+      check(net::offsetMs == offset, "an answer without `now` (older gateway) changes nothing");
+      gateway = [](JsonDocument &d) { if (std::string(d["type"] | "") == "menu") frame("{\"type\":\"no_case\",\"now\":\"" + std::string(net::isoOf(wall).c_str()) + "\"}"); };
+      run(31000);
+      check(llabs(off()) <= 100, "no_case in answer to the request: used");
+    }
+    {
+      setup(0); gateway = nullptr; run(500);
+      int64_t offset = net::offsetMs; net::out = net::Req();
+      std::string old = "{\"type\":\"menu\",\"now\":\"2020-01-01T00:00:00Z\",\"menu\":" + menuJson("c1") + "}";
+      net::rxr.push({3, strdup(old.c_str())}); net::wsPump();
+      check(net::offsetMs == offset, "a push with an old time in the ring changes nothing");
+      net::menuOpen = true; net::menuOpenAt = millis(); net::rxr.push({3, strdup(old.c_str())}); net::wsPump();
+      check(net::offsetMs == offset, "nor while no request is out");
+    }
+    {  // the first request is never answered in time, and its answer comes after the second request went out
+      setup(0); gateway = nullptr; run(31000);
+      int64_t offset = net::offsetMs, first = wall; net::needMenu = true; run(400);
+      check(net::menuOpen && net::out.kind == 'M', "a request is out");
+      run(31000); check(net::out.kind == 'M' || net::menuOpen, "the next one went out");
+      net::needMenu = true; run(400);
+      frame(std::string("{\"type\":\"menu\",\"now\":\"") + net::isoOf(first).c_str() + "\",\"menu\":" + menuJson("c1") + "}");
+      check(net::offsetMs == offset, "an answer to an earlier request is judged from that request: nothing moves");
+    }
+    {  // an open Result keeps its remaining time
+      setup(0); ackOk(store()); ns.mode = nav::Mode(); uint32_t a = store(); ackNo(a, "record_signed");
+      check(ns.mode.kind == nav::Mode::RESULT, "a Result is open");
+      int64_t left = ns.mode.until - nowMs(); wall += 40 * 60000LL; net::needMenu = true; net::lastSendAt = millis() - 1000; net::out = net::Req(); net::tickProtocol(millis());
+      JsonDocument d; d["type"] = "menu"; while (answeredUpTo < sock.sent.size()) { JsonDocument s; deserializeJson(s, sock.sent[answeredUpTo++]); if (std::string(s["type"] | "") == "menu") gateway(s); }
+      check(llabs(off()) <= 100 && ns.mode.kind == nav::Mode::RESULT && ns.mode.until - nowMs() == left, "the clock moved 40 min, the Result keeps its remaining time");
+    }
   }
   {  // 49.7 days
     boot(); hostMillis = 0xFFFFFFFFu - 1500; net::uptimeMs(); link(); uint32_t a = store(); run(500);

@@ -373,7 +373,7 @@ static void extras(const Menu &gen, Counts &c) {
     Input same; same.type = Input::MENU; same.menu = &gen; step(conf, same, NOW);
     report(c, a && conf.mode.kind == Mode::CONFIRM, "ext: A10 other-case menu in a list keeps the section; same-case menu keeps Confirm", String(a) + String(conf.mode.kind == Mode::CONFIRM));
   }
-  // ---- knob-late (t4 demo/knob-late 625cdc7): every refused entry is held until the server stores it or a person removes it ----
+  // ---- knob-late (t4 demo/knob-late 8c11ebf): every refused entry is held until the server stores it or a person removes it ----
   auto ACK = [](int seq, bool ok, const char *err = "") { Input i; i.type = Input::ACK; i.seq = seq; i.ok = ok; i.error = err; return i; };
   auto toLast = [&](State &st) { st.mode = Mode(); play(st, {"tap:1", "tap:2"}); };  // Case section, Last 5 entries
   auto held1 = [&](const char *err) { State r = initial(&gen); for (const char **w = FENT; *w; w++) step(r, W(*w), NOW); step(r, ACK(1, false, err), NOW + 100); return r; };
@@ -439,7 +439,7 @@ static void extras(const Menu &gen, Counts &c) {
     for (int k = 6; order && k < 11; k++) order = !all[k].held;
     order = order && all[0].text.indexOf("15:36") >= 0 && all[6].text.startsWith("15:43");
     State sel = st; sel.mode.i = 6; Screen ss = screen(sel);  // a standing row selected: its own hint, the held rows above it still marked
-    order = order && ss.title == "Last entries \xC2\xB7 6 not sent" && ss.hint == "waiting to send \xC2\xB7 press: choose" && ss.items[0].held && !ss.items[2].held;
+    order = order && ss.title == "Last entries \xC2\xB7 6 not sent" && ss.hint == "waiting \xC2\xB7 press: choose" && ss.items[0].held && !ss.items[2].held;
     report(c, n && order, "ext: Last: all held rows first, then 5 of the case", String((int)all.size()));
   }
   {  // a refused cancel: no screen changes; Home tells it once and keeps its cursor; the row says it once more, and the host hears `seen`

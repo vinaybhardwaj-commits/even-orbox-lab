@@ -1,4 +1,4 @@
-// C++ port of src/lib/knob/nav.ts (t4 demo/knob-late @ 625cdc7: A10, A10b, held entries, refused cancels), rule for rule. Pure logic, no I/O.
+// C++ port of src/lib/knob/nav.ts (t4 demo/knob-late @ 8c11ebf: A10, A10b, held entries, refused cancels), rule for rule. Pure logic, no I/O.
 // Function and rule order follow the TypeScript file so the two can be diffed by eye. ref/nav.ts is the reference.
 // Differences forced by C++: the state is mutated in place (TS builds new objects); times are int64 ms; the menu is a pointer owned by the host; a missing
 // arm time is 0 (TS null); a String cannot be absent ("" for no error or label; `stands` has the flag hasStands, because an empty reason is still one);
@@ -763,7 +763,7 @@ static Screen screen(const State &s) {
       sc.title = String("Last entries") + lookText(s);
       if (!all.empty()) sc.items = windowOf(all, m.i); else sc.items.push_back({0, "None yet", true});
       sc.selected = m.i;
-      sc.hint = row && row->status == 3 ? "not sent \xC2\xB7 press: open" : row && row->hasStands ? "not undone \xC2\xB7 press: open" : row && row->status == 0 ? "waiting to send \xC2\xB7 press: choose" : "press: choose \xC2\xB7 hold: leave";
+      sc.hint = row && row->status == 3 ? "not sent \xC2\xB7 press: open" : row && row->hasStands ? "not undone \xC2\xB7 press: open" : row && row->status == 0 ? "waiting \xC2\xB7 press: choose" : "press: choose \xC2\xB7 hold: leave";
       return sc;
     }
     case Mode::CANCEL: {
