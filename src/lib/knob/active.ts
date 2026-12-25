@@ -93,7 +93,6 @@ export function madeWhileActive(ot: string, caseId: string, earliestMs: number, 
     const activeNow = (await activeOf(ot)) === caseId;
     const closed: { start: number; end: number }[] = [];
     let open: number | null = null; // the start of the interval of this case that no line has ended yet
-    let hasOpening = false; // some line of this OT made this case active
     let lastAt: number | null = null; // the time of the last readable line of this OT
     for (const text of await historyLines()) {
       const line = changeOf(text);
@@ -102,7 +101,7 @@ export function madeWhileActive(ot: string, caseId: string, earliestMs: number, 
       // The next line of this OT ends the open interval: closed when it names this case as the old one, else dropped. An end before the start is dropped too.
       if (open !== null && line.old === caseId && line.at >= open) closed.push({ start: open, end: line.at });
       open = null;
-      if (line.new === caseId) { open = line.at; hasOpening = true; } // the same line may end one interval and open the next
+      if (line.new === caseId) open = line.at; // the same line may end one interval and open the next
       lastAt = line.at;
     }
     // Closed interval: the whole time the press may have happened is inside it.
@@ -111,9 +110,9 @@ export function madeWhileActive(ot: string, caseId: string, earliestMs: number, 
     if (!activeNow) return false;
     // Open interval.
     if (open !== null) return latestMs >= open - MADE_SLACK_MS;
-    // Active, but the history never made it active (the file was lost, or the app stopped between the two writes).
-    if (!hasOpening) return lastAt === null || latestMs >= lastAt - MADE_SLACK_MS;
-    return false;
+    // Active, but no line opens its present time (the file or a line was lost, or the app stopped between the two writes). It became active after the last change that can be read,
+    // or that change is its own opening line. A refusal here would lock the case on the table out until someone sets it again.
+    return lastAt === null || latestMs >= lastAt - MADE_SLACK_MS;
   });
   queue = run.catch(() => undefined);
   return run;

@@ -42,7 +42,7 @@ export default function KnobSim({ caseId, ot, transport, now, refreshMs }: { cas
       window.localStorage.setItem(SEQ_KEY, String(s.seq));
       const t = new Date(clock() - s.t_offset_min * 60000).toISOString();
       note(`store #${s.seq} ${s.line} (${s.t_offset_min} min ago)`);
-      void tp.entry({ seq: s.seq, caseId: s.caseId, t, off: s.t_offset_min, body: s.body }).then((ack) => {
+      void tp.entry({ seq: s.seq, caseId: s.caseId, t, off: s.t_offset_min, made: new Date().toISOString(), body: s.body }).then((ack) => {
         note(ack.ok ? `ack #${s.seq} ok${ack.dup ? " (duplicate)" : ""} ${ack.ids.length} id` : `ack #${s.seq} refused: ${ack.error}`);
         dispatchRef.current(ack.ok ? { type: "ack", seq: s.seq, ok: true, ids: ack.ids } : { type: "ack", seq: s.seq, ok: false, error: ack.error });
         refreshRef.current();

@@ -40,8 +40,8 @@ export function cursorOf(state: State): CursorBody {
         return { ...from, screen: "offset", path, item, offsetMin: state.menu.offsets[m.i] ?? 0, section: path[0] ?? from.section };
       }
       case "result": return m.result === "refused" ? { ...base, screen: "home", section: homeSection } : { ...base, screen: "saved", section: homeSection };
-      // A held entry is, for the mirror, the Case section's list (as the firmware's cursor.h sends it).
-      case "held": {
+      // Last entries, the cancel screen and a held entry are, for the mirror, the Case section's list (as the firmware's cursor.h sends them).
+      case "last": case "cancel": case "held": {
         const section = home.find((s) => s.children.some((n) => n.kind === "last"))?.id ?? null;
         return { ...base, screen: "list", section, path: section ? [section] : [] };
       }

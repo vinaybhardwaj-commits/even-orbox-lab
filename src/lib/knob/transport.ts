@@ -3,7 +3,7 @@
 
 import type { KnobBody, Menu } from "./types";
 
-export type EntryRequest = { seq: number; caseId: string; /** ISO, made by the device. */ t: string; /** Minutes the person put `t` before the press, so the press was at `t` + `off`. */ off: number; body: KnobBody };
+export type EntryRequest = { seq: number; caseId: string; /** ISO, made by the device. */ t: string; /** Minutes the person put `t` before the press, so the press was at `t` + `off`. */ off: number; /** The real moment of the press (ISO), when `t` is not on the real clock: the simulator replaying another day. */ made?: string; body: KnobBody };
 export type EntryAck = { ok: true; ids: string[]; dup?: boolean } | { ok: false; error: string };
 export type UndoAck = { ok: boolean; error?: string };
 
@@ -29,7 +29,7 @@ export const fromOf = (device: string, seq: number) => `knob:${device}:${seq}`.s
 export function recordBody(device: string, request: EntryRequest, ot?: string): Record<string, unknown> {
   const stamp = (entry: Record<string, unknown>) => ({ ...entry, t: request.t, from: fromOf(device, request.seq) });
   // `made`: the moment of the press. The app files the entry only in the case that was active then; it does not store it.
-  const head = { caseId: request.caseId, action: "add", by: `Knob ${device}`, ...(ot ? { ot } : {}), made: new Date(Date.parse(request.t) + request.off * 60000).toISOString() };
+  const head = { caseId: request.caseId, action: "add", by: `Knob ${device}`, ...(ot ? { ot } : {}), made: request.made ?? new Date(Date.parse(request.t) + request.off * 60000).toISOString() };
   return "entries" in request.body
     ? { ...head, entries: request.body.entries.map((entry) => stamp(entry)) }
     : { ...head, entry: stamp(request.body.entry) };

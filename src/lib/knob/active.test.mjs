@@ -93,6 +93,12 @@ test("history missing: the active case takes a press from the last readable line
   assert.equal(await made("X", at(10) - 15000), true);
   assert.equal(await made("X", at(10) - 15001), false);
   assert.equal(await made("Y", at(30)), false, "Y is not active now and no line ended its interval");
+  // X was active before, and the line of its second opening was lost: a press while Y was active stays out, a press after the last known change gets in
+  store({ OT3: "X" }, [...XY, line(30, "Y", null)]);
+  assert.equal(await made("X", at(15)), true);
+  assert.equal(await made("X", at(25)), false, "while Y was active");
+  assert.equal(await made("X", at(30) - 15001), false);
+  assert.equal(await made("X", at(40)), true);
 });
 
 test("a line that cannot be read drops the interval that is open there, and only that", async () => {
@@ -104,9 +110,10 @@ test("a line that cannot be read drops the interval that is open there, and only
     store({ OT3: "Y" }, [line(10, null, "X"), line(20, "X", null), text, line(30, null, "Y")]);
     assert.equal(await made("X", at(15)), true, `in the middle of nothing: ${text}`);
     assert.equal(await made("Y", at(35)), true);
-    // the case is active and had an opening line, but its open interval was dropped: refused
+    // the case is still active: a line that cannot be read does not lock it out, and nothing from before its last readable line gets in
     store({ OT3: "X" }, [line(10, null, "X"), text]);
-    assert.equal(await made("X", at(12)), false, `after the opening line: ${text}`);
+    assert.equal(await made("X", at(12)), true, `after the opening line: ${text}`);
+    assert.equal(await made("X", at(10) - 15001), false, `before the opening line: ${text}`);
   }
 });
 
