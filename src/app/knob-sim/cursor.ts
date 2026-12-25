@@ -30,7 +30,7 @@ export function cursorOf(state: State): CursorBody {
       case "home": return { ...base, screen: "home", section: home[m.i]?.id ?? homeSection };
       case "list": return { ...base, screen: "list", section: m.path[0] ?? homeSection, path: m.path, item: m.i > 0 ? idOf(listAt(state, m.path)[m.i - 1]) : null };
       case "confirm": {
-        const adjust = m.node.kind === "adjust" ? m.node : null;
+        const adjust = m.node.kind === "adjust" && !m.gone ? m.node : null; // an item that has left the menu shows no amount (as the firmware's cursor.h)
         return { ...base, screen: "confirm", section: m.path[0] ?? homeSection, path: m.path, item: m.id, value: adjust ? adjust.options[m.option] ?? null : null, unit: adjust?.unit_label ?? null, offsetMin: m.offsetMin };
       }
       case "offset": {
