@@ -18,10 +18,16 @@
 //     becomes the held screen (with `since` = now, so a press cannot remove the only copy), its held screen shows the new reason. A repeated refusal changes nothing
 //     in the mode. A later ok turns an open held screen, or a refused Result, into the "Saved" Result with 10 s from then.
 //     An answer replaces no other screen but Home's own message (below): a person may be in the middle of something there.
-//     NEEDS A LOOK: a row that is not undone and is held, or has `stands` (rule 3). HOME TELLS BY ITSELF, ONCE: on a tick on Home, the rows that need a look and are
-//     not `told` are all marked told and one red notice shows (the row itself for one, their number for more), until a hand touches the knob. Then Home comes back
-//     with its cursor where it was. When an answer (ack or undo_ack) leaves fewer rows that need a look while that notice stands, it is out of date: every row that
-//     still needs a look loses `told`, the mode is Home with its cursor where it was, and the next tick tells what is left. `told` is also set when a refusal arrives while the Result, held screen or Cancel screen of that entry is open, and when a held row is opened. A
+//     NEEDS A LOOK: a row that is not undone and is held, or has `stands` (rule 3). HOME TELLS BY ITSELF, ONCE: on a tick on Home, when no hand touched the knob for
+//     QUIET_MS (1.5 s; or `hand` is not set, or lies in the future), the rows that need a look and are not `told` are all marked told and one red notice shows (the row itself for one, their number for more), until a hand touches the knob. Then Home comes back
+//     with its cursor where it was. That notice is OUT OF DATE when an answer (ack or undo_ack) leaves fewer rows that need a look, and when the case on screen becomes
+//     another one or none (menu, no_case): every row that needs a look loses `told`, the mode is Home with its cursor where it was, and the next tick tells what is
+//     left, in the right words. A KNOB LEFT on a list, Last or a held screen tells too: on a tick, when a row that needs a look is not `told` and now - `hand` is
+//     IDLE_MS (60 s) or more (so not when `hand` is not set or lies in the future), the mode is Home with its cursor on `sec`, and the next tick tells. Confirm, Offset
+//     and Cancel stay however long: they are begun and not finished, and an empty Home would look as if it had been done. A held screen with `since` that no hand has
+//     touched since then (`hand` not set or not later than `since`) is a message and stays.
+//     A MESSAGE NAMES THE CASE when it is another one: for a held row whose case is not on screen (or with no active case) and whose label is known, the line
+//     "Kept in Case, Last 5 entries" is "Case: <label>" instead, in the notice and in the refused Result (which reads its row at each drawing). `told` is also set when a refusal arrives while the Result, held screen or Cancel screen of that entry is open, and when a held row is opened. A
 //     repeated refusal keeps it; an ok removes it.
 //     LAST lists first every row that needs a look (newest first, any case, no limit), marked `held` (the host draws it in amber), then at most 5 other entries of
 //     the case on screen that are not undone. The title, and the row that opens it, say how many need a look. A press or a tap on a held row opens the held screen
@@ -30,10 +36,12 @@
 //     THE HOST'S COPY. After a restart it puts back what is still on the knob through initial(menu, { done }), newest first, all without `told`: waiting entries as
 //     queued, refused ones as held with `error`, one with a cancel that waits as undone, a refused cancel with `stands`. `label` is the case on screen at the press.
 //     Only the newest 60 rows that are saved, not undone and without `stands` are kept (cut at a store).
-//     A MESSAGE CANNOT BE MISSED. For READ_MS (1.2 s) after it came up, a message takes no input of the hands (turn, press, hold, touchHold, tap, swipe, button):
-//     such an input was on its way for the screen before. A message is: any notice, a refused Result, and a held screen with `since`. It came up at until_ms -
-//     RESULT_MS (refused Result, notice with a body), until_ms - NOTICE_MS (notice without one), or `since` (held screen). Ticks and the host's events work as
-//     always. Home's own notice (the one with `i`) and a refused Result stand until a hand touches the knob: a tick at or after until_ms only sets `calm` (the red
+//     HANDS. An input of the hands is every input but a tick and the host's events (turn, press, hold, touchHold, tap, swipe, button). `hand` is the time of the last
+//     one, also of one that did nothing.
+//     A MESSAGE CANNOT BE MISSED. For READ_MS (1 s) after it came up, a message takes no input of the hands: such an input was on its way for the screen before. An
+//     input counts from its beginning: a hold or touchHold began HOLD_MS before its event. A message is: any notice, a refused Result, and a held screen with
+//     `since`. It came up at until_ms - RESULT_MS (refused Result, notice with a body), until_ms - NOTICE_MS (notice without one), or `since` (held screen). When now
+//     lies before that start, the clock was put back, and nothing is ignored. Ticks and the host's events work as always. Home's own notice (the one with `i`) and a refused Result stand until a hand touches the knob: a tick at or after until_ms only sets `calm` (the red
 //     ring goes, the words stay), and the hands do the same before and after until_ms. A hold on a refused Result opens the held screen of that entry when its row
 //     is still held (there a hold removes it), else it goes Home.
 //  2. Every input but a tick on a Result that is not refused and has passed its 10 s (now_ms >= until_ms) only leaves the Result: the undo window is checked at the
@@ -94,7 +102,7 @@ export type Mode =
   | { kind: "notice"; text: string; until_ms: number; body?: string; /** The place of the cursor on Home, when Home showed this by itself: it goes back there. */ i?: number; /** Home's own message past its 10 s: the words stay, the red ring goes. */ calm?: true };
 
 /** `sec`: the Home section last entered (the cursor returns to it after a store, an undo, a Result timeout, or leaving Last or Case). */
-export type State = { menu: Menu; tzMin: number; seq: number; done: Done[]; mode: Mode; sec: number; /** The gateway said there is no active case. */ noCase?: true };
+export type State = { menu: Menu; tzMin: number; seq: number; done: Done[]; mode: Mode; sec: number; /** The gateway said there is no active case. */ noCase?: true; /** The time of the last input of the hands. */ hand?: number };
 
 export const NOTICE_MS = 3000;
 /** `done`: the entries still on the knob after a restart, newest first. */
@@ -172,11 +180,19 @@ const to = (state: State, mode: Mode, effect?: Effect): Out => ({ state: { ...st
 const home = (state: State, i = state.sec): Out => to(state, { kind: "home", i: Math.max(0, Math.min(i, state.menu.home.length - 1)) });
 const out = (state: State): Out => ({ state });
 export const ARM_MS = 3000;
-export const READ_MS = 1200;
-/** This mode is a message that came up less than READ_MS ago. */
-function justCameUp(m: Mode, now: number): boolean {
+export const READ_MS = 1000;
+export const QUIET_MS = 1500;
+export const IDLE_MS = 60000;
+/** No hand touched the knob for `ms`. A time in the future means that the clock was put back. */
+const noHand = (state: State, now: number, ms: number): boolean => state.hand === undefined || state.hand > now || now - state.hand >= ms;
+/** A list, Last or a held screen that was touched and then left for IDLE_MS. A held screen that replaced the Cancel screen and was not touched since is a message. */
+const leftAlone = ({ mode: m, hand }: State, now: number): boolean =>
+  hand !== undefined && now - hand >= IDLE_MS && (m.kind === "list" || m.kind === "last" || (m.kind === "held" && (m.since === undefined || hand > m.since)));
+/** This mode is a message, and the input of the hands began before it had stood for READ_MS. */
+function justCameUp(m: Mode, input: Input, now: number): boolean {
   const since = m.kind === "notice" ? m.until_ms - (m.body === undefined ? NOTICE_MS : RESULT_MS) : m.kind === "result" && m.result === "refused" ? m.until_ms - RESULT_MS : m.kind === "held" ? m.since : undefined;
-  return since !== undefined && now < since + READ_MS;
+  const began = input.type === "hold" || input.type === "touchHold" ? now - HOLD_MS : now;
+  return since !== undefined && now >= since && began < since + READ_MS;
 }
 const PAGE = 5;
 /** The loss totals (blood loss, urine) get step buttons on Confirm. */
@@ -252,10 +268,12 @@ export const reasonOf = (error?: string): string => (error === CASE_CLOSED ? "ca
 const setRow = (state: State, seq: number, patch: Partial<Done>): State => ({ ...state, done: state.done.map((d) => (d.seq === seq ? { ...d, ...patch } : d)) });
 /** Under a refusal: where the entry is now. */
 const KEPT = "Kept in Case, Last 5 entries";
-/** The words for a row that needs a look: the heading and three lines. */
-function noticeOf(d: Done): { text: string; body: string } {
+/** The case on screen; null with no active case. */
+const onScreen = (state: State): string | null => (state.noCase ? null : state.menu.caseId);
+/** The words for a row that needs a look: the heading and three lines. A held row of another case names it, so nobody enters the dose again for the patient on the table. */
+function noticeOf(d: Done, state: State): { text: string; body: string } {
   const head = `${d.clock} ${d.line}`;
-  if (d.status === "held") return { text: "Not sent", body: `${head}\n${KEPT}\nReason: ${reasonOf(d.error)}` };
+  if (d.status === "held") return { text: "Not sent", body: `${head}\n${d.caseId !== onScreen(state) && d.label ? `Case: ${d.label}` : KEPT}\nReason: ${reasonOf(d.error)}` };
   return { text: "Not undone", body: `${head}\nReason: ${d.stands}${d.label ? `\nCase: ${d.label}` : ""}` };
 }
 /** The host's answer for an entry: ok stores it, anything else holds it on the knob. */
@@ -295,7 +313,7 @@ function tell(state: State, i: number, now: number): Out {
   const news = state.done.filter((d) => needsLook(d) && !d.told);
   if (!news.length) return out(state);
   const next: State = { ...state, done: state.done.map((d): Done => (news.includes(d) ? { ...d, told: true } : d)) };
-  const words = news.length === 1 ? noticeOf(news[0]) : { text: `${news.length} entries to check`, body: "See Case, Last 5 entries" };
+  const words = news.length === 1 ? noticeOf(news[0], state) : { text: `${news.length} entries to check`, body: "See Case, Last 5 entries" };
   return to(next, { kind: "notice", ...words, until_ms: now + RESULT_MS, i });
 }
 
@@ -376,7 +394,7 @@ function openRow(state: State, d: Done | undefined, now: number): Out {
   if (!d) return out(state);
   if (d.status === "held") return to(setRow(state, d.seq, { told: true }), { kind: "held", seq: d.seq });
   // A refused cancel is said once more in full; after that the row is an ordinary one.
-  if (d.stands !== undefined) return to(setRow(state, d.seq, { stands: undefined, told: undefined }), { kind: "notice", ...noticeOf(d), until_ms: now + RESULT_MS }, { seen: d.seq });
+  if (d.stands !== undefined) return to(setRow(state, d.seq, { stands: undefined, told: undefined }), { kind: "notice", ...noticeOf(d, state), until_ms: now + RESULT_MS }, { seen: d.seq });
   return state.noCase ? out(state) : to(state, { kind: "cancel", seq: d.seq });
 }
 
@@ -454,20 +472,23 @@ function sameRow(before: State, after: Out): Out {
   return to(after.state, { kind: "last", i: at >= 0 ? at : Math.max(0, Math.min(m.i, rows.length - 1)) }, after.effect);
 }
 
-/** An answer that settles a row while Home's own message stands makes it out of date: Home tells again what is left. */
+/** Home's own message is out of date when a row is settled or another case (or none) is on screen: Home tells again what is left. */
 function upToDate(before: State, after: Out): Out {
   const m = after.state.mode;
-  if (m.kind !== "notice" || m.i === undefined || after.state.done.filter(needsLook).length >= before.done.filter(needsLook).length) return after;
+  if (m.kind !== "notice" || m.i === undefined || (onScreen(after.state) === onScreen(before) && after.state.done.filter(needsLook).length >= before.done.filter(needsLook).length)) return after;
   return home({ ...after.state, done: after.state.done.map((d): Done => (needsLook(d) ? { ...d, told: undefined } : d)) }, m.i);
 }
 
 export function step(state: State, input: Input, now_ms: number): Out {
   if (input.type === "ack") return upToDate(state, sameRow(state, ack(state, input, now_ms)));
   if (input.type === "undo_ack") return upToDate(state, sameRow(state, undoAck(state, input)));
-  if (input.type === "menu") return sameRow(state, refresh(state, input.menu, now_ms));
-  if (input.type === "no_case") return noCase(state, now_ms);
+  if (input.type === "menu") return upToDate(state, sameRow(state, refresh(state, input.menu, now_ms)));
+  if (input.type === "no_case") return upToDate(state, noCase(state, now_ms));
   const m = state.mode;
-  if (input.type !== "tick" && justCameUp(m, now_ms)) return out(state);
+  if (input.type !== "tick") {
+    state = { ...state, hand: now_ms }; // the one place: every input of the hands, also one that does nothing
+    if (justCameUp(m, input, now_ms)) return out(state);
+  }
   // Any input of the hands leaves a notice (and does nothing else). By itself it ends at until_ms, but what Home told stays: it may be the only message of a refusal.
   if (m.kind === "notice") {
     if (input.type !== "tick") return home(state, m.i ?? state.sec);
@@ -477,7 +498,9 @@ export function step(state: State, input: Input, now_ms: number): Out {
   // The undo window is checked now, not only on a tick: after 10 s any input just leaves the Result (a hold does not undo).
   if (m.kind === "result" && m.result !== "refused" && input.type !== "tick" && now_ms >= m.until_ms) return home(state);
   if (input.type === "tick") {
-    if (m.kind === "home") return tell(state, m.i, now_ms);
+    if (m.kind === "home") return noHand(state, now_ms, QUIET_MS) ? tell(state, m.i, now_ms) : out(state);
+    // Left for a minute with something untold: Home, where the next tick tells it.
+    if (leftAlone(state, now_ms) && state.done.some((d) => needsLook(d) && !d.told)) return home(state);
     if (m.kind !== "result" && m.kind !== "held") return out(state);
     // A refused Result stays until a hand touches the knob, too.
     if (m.kind === "result" && now_ms >= m.until_ms) return m.result !== "refused" ? home(state) : m.calm ? out(state) : to(state, { ...m, calm: true });
@@ -612,7 +635,7 @@ export function screen(state: State): Screen {
     case "result": {
       // A refused entry stays on the knob: the words come from its row, so they are the newest. A refused Result without such a row (the host set it) shows its own line.
       const held = m.result === "refused" ? state.done.find((d) => d.seq === m.entrySeq && d.status === "held" && !d.undone) : undefined;
-      if (held) { const words = noticeOf(held); return { ...base, title: words.text, hint: "press: leave", value: words.body, ring: m.calm ? null : "red" }; }
+      if (held) { const words = noticeOf(held, state); return { ...base, title: words.text, hint: "press: leave", value: words.body, ring: m.calm ? null : "red" }; }
       return { ...base, title: m.result === "saved" ? "Saved" : m.result === "queued" ? "Queued" : "Not sent", hint: m.result === "refused" ? "press: leave" : "hold: undo", value: m.result === "refused" ? m.line : `${m.line} at ${m.clock}`, buttons: m.result === "refused" ? [] : [{ id: "undo", label: m.arm ? "Undo — sure?" : "Undo" }], ring: m.result === "saved" ? "green" : m.result === "queued" ? "amber" : m.calm ? null : "red" };
     }
     case "last": {
