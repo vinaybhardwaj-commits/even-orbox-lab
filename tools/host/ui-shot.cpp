@@ -181,7 +181,7 @@ int main(int argc, char **argv) {
 
   link(real.c_str()); store(fent); ack(ns.seq, "case_closed"); shot("10-result-not-sent-case-closed");
   link(real.c_str()); store(fent); ack(ns.seq, "The entry was not accepted because the anaesthesia record for this case was closed and archived by the reviewing consultant before it arrived, and a correction has to be written by hand on the paper chart and signed by the consultant in charge of the list."); shot("10b-result-not-sent-longest");
-  { String e = ns.mode.line; ns.mode.line = e + " " + e; shot("10c-result-not-sent-cut"); }  // twice that: the sentence is cut, the "Kept" line is not
+  ns.done[0].error = ns.done[0].error + " " + ns.done[0].error; shot("10c-result-not-sent-cut");  // twice that: the reason is cut, the lines above it are not
   link(real.c_str());
   for (int k = 0; k < 7; k++) { store(k % 2 ? fent : std::initializer_list<int>{0, 2}); ack(ns.seq, "case_closed"); }
   caseList(); tap(2); for (int k = 0; k < 5; k++) in(nav::Input::TURN, 1); shot("7c-last-seven-held-scrolled");
@@ -203,5 +203,28 @@ int main(int argc, char **argv) {
     menus[0] = regional; ns = nav::initial(&menus[0], TZ_MIN, 0);
     listOf(menus[0], "Dexmedetomidine infusion", "14-sublist-title-long");
   }
+
+  // ---- spec version 4: refused cancels, Home telling, the Cancel screen ----
+  auto home = [&]() { ns.mode = nav::Mode(); in(nav::Input::TICK); };
+  auto undone = [&](int seq, const char *err) { std::string f = "{\"type\":\"undone\",\"seq\":" + std::to_string(seq) + ",\"ok\":false,\"error\":\"" + err + "\"}"; net::onFrame(f.c_str()); };
+  auto cancelFirst = [&]() { caseList(); tap(2); tap(0); };  // Case, Last 5 entries, the first row: the Cancel screen
+  link(real.c_str()); shot("15-home-linked");
+  store(fent); ack(ns.seq, nullptr); cancelFirst(); shot("16-cancel-entry");
+  press("cancel"); undone(1, "The record is signed, so nothing was cancelled."); home(); shot("17-notice-not-undone");
+  link(real.c_str()); store(fent); home(); ack(1, "case_closed"); home(); shot("18-notice-not-sent");
+  link(real.c_str()); store(fent); ack(1, nullptr); store(fent); home(); cancelFirst(); ns.mode = nav::Mode(); caseList(); tap(2); tap(1); press("cancel");
+  undone(1, "case_closed"); ack(2, "record_signed"); home(); shot("19-notice-entries-to-check");
+  store(fent);  // one that waits
+  caseList(); shot("20a-case-list-to-check");
+  tap(2); shot("20-last-held-not-undone-waiting");
+  in(nav::Input::TURN, 1); shot("20b-last-not-undone-selected");
+  in(nav::Input::TURN, 1); shot("20c-last-waiting-selected");
+  {  // a refused cancel with a long reason and a long case name
+    JsonDocument m; deserializeJson(m, real); m["case"]["label"] = "OT 3, laparoscopic anterior resection with diverting loop ileostomy, second on the list";
+    std::string json; serializeJson(m, json);
+    link(json.c_str()); store(fent); ack(1, nullptr); cancelFirst(); press("cancel");
+    undone(1, "The record was signed by the reviewing consultant before the cancel arrived, so nothing was cancelled and a correction has to be written by hand on the paper chart."); home(); shot("21-notice-not-undone-longest");
+  }
+  link(real.c_str()); flash.full = true; store(fent); shot("22-result-could-not-keep");
   return 0;
 }
