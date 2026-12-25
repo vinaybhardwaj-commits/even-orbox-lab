@@ -22,7 +22,7 @@ LV_FONT_DECLARE(ui_icons28);  // Tabler icons (nine section glyphs), 28 px, fall
 LV_FONT_DECLARE(ui_icons20);  // Tabler wifi / wifi-off, 20 px
 LV_FONT_DECLARE(ui_icons64);  // the same glyphs, 64 px
 
-#define FW_VERSION "knob-fw-tree 0.1"
+#define FW_VERSION "knob-fw 1.1 2026-12-25"
 #define PIN_LED 48
 #define PIN_POWER_LIGHT 40  // HIGH = off
 #define PIN_BACKLIGHT 46
@@ -65,6 +65,7 @@ static const char *panelSrc = "default";
 static Adafruit_NeoPixel ring(LED_MAX, PIN_LED, NEO_GRB + NEO_KHZ800);
 static Preferences cfg;
 static Queue Q;
+static const int TZ_MIN = 330;  // India time
 static Menu menus[2];
 static int curMenu = 0;
 static nav::State ns;
@@ -272,7 +273,7 @@ static void layoutFor(const nav::Screen &s) {
     for (auto &b : s.buttons) if (isStep(b.id) && nBtns < 6) { btnR[nBtns] = {x0 + k * (bw + gap), top, bw, h}; btnId[nBtns] = b.id; nBtns++; k++; }
   }
   if (nm) {
-    int top = (int)(0.69f * H), h = (int)(0.115f * H), tw = min(chordW(top, top + h, 10), (int)((nm == 1 ? 0.5f : 0.7f) * W));
+    int top = (int)(0.69f * H), h = (int)(0.115f * H), tw = min(chordW(top, top + h, 10), (int)((nm == 1 ? 0.5f : 0.76f) * W));  // two buttons: wide enough for "Remove, sure?"
     int bw = (tw - gap * (nm - 1)) / nm, x0 = (SW - tw) / 2, k = 0;
     for (auto &b : s.buttons) if (!isStep(b.id) && nBtns < 6) { btnR[nBtns] = {x0 + k * (bw + gap), top, bw, h}; btnId[nBtns] = b.id; nBtns++; k++; }
   }
@@ -386,6 +387,65 @@ static void uiRenderHome(const nav::Screen &s) {
   Serial.printf("UI: Home drawn, %d sections, selected %d \"%s\" icon=%s%s%s\n", nSec, s.selected, sel ? sel->label.c_str() : "-", sel ? sel->icon.c_str() : "-", s.hasValue ? " sub=" : "", s.hasValue ? s.value.c_str() : "");
 }
 
+static int textW(const String &t, const lv_font_t *f) { lv_point_t z; lv_text_get_size(&z, t.c_str(), f, 0, 0, LV_COORD_MAX, LV_TEXT_FLAG_NONE); return z.x; }
+static int textH(const String &t, const lv_font_t *f, int w) { lv_point_t z; lv_text_get_size(&z, t.c_str(), f, 0, 0, w, LV_TEXT_FLAG_NONE); return z.y; }
+
+/** The title of a screen. With a section icon (lists) the icon goes on a line of its own above the name, so the first row covers neither. */
+static void uiTitleSet(const String &icon, const String &name) {
+  String ic = iconUtf8(icon);
+  bool wide = ic.length() || textW(name, fSmall) > (int)(SW * 0.5f);  // "Last entries | n not sent" must stay on one line
+  lv_obj_set_style_text_font(uiTitle, ic.length() ? &ui_icons28 : fSmall, 0);
+  lv_obj_set_width(uiTitle, (int)(SW * (wide ? 0.66f : 0.5f)));
+  lv_obj_set_height(uiTitle, ic.length() ? 2 * lv_font_get_line_height(&ui_icons28) + 5 : LV_SIZE_CONTENT);  // room for the tails of g and y under the second line
+  lv_obj_align(uiTitle, LV_ALIGN_TOP_MID, 0, ic.length() ? (int)(SH * 24 / 360.0f) : (int)(SH * 0.165f));
+  String t = ic.length() ? ic + "\n" + name : name;
+  lv_label_set_text(uiTitle, t.c_str());
+}
+/** A hint too long for the bottom of the round glass moves up to where the glass is wider. */
+static void uiHintSet(const String &t) {
+  bool wide = textW(t, fSmall) > (int)(SW * 0.5f);
+  lv_obj_set_width(uiHint, (int)(SW * (wide ? 0.64f : 0.5f)));
+  lv_obj_align(uiHint, LV_ALIGN_BOTTOM_MID, 0, -(int)(SH * (wide ? 0.12f : 0.085f)));
+  lv_label_set_text(uiHint, t.c_str());
+}
+/** `t` cut from its end, with "...", until `pre` + t + `post` is no higher than `room`, or only `keep` characters are left. */
+static String shorten(const String &pre, const String &t, const String &post, int keep, const lv_font_t *f, int w, int room) {
+  if (textH(pre + t + post, f, w) <= room) return t;
+  int n = (int)t.length();
+  while (n > keep) { String c = t.substring(0, --n) + "..."; if (textH(pre + c + post, f, w) <= room) return c; }
+  return t.substring(0, keep) + "...";
+}
+/** The held screen: the entry line, the reason, the case, between the title and the buttons. The small font before any cut; then the case label is cut,
+ *  then the reason; the entry line never. */
+/** A text that may be long, in the large font if it fits between `top` and `top + room`, centred there. */
+static void uiValuePlace(const String &t, const lv_font_t *f, int w, int top, int room) {
+  lv_obj_set_style_text_font(uiValue, f, 0);
+  lv_obj_set_width(uiValue, w);
+  lv_label_set_text(uiValue, t.c_str());
+  lv_obj_align(uiValue, LV_ALIGN_TOP_MID, 0, top + max(0, (room - textH(t, f, w)) / 2));
+}
+/** The refused Result: the server's sentence is cut to fit; the line that says where the entry is kept never is. It stays above the hint and on the glass. */
+static void uiRefusedValue(const String &value) {
+  lv_obj_update_layout(uiHint);
+  int top = (int)(SH * 82 / 360.0f), bottom = min((int)lv_obj_get_y(uiHint) - 4, (int)(SH * 0.8f)), room = bottom - top, w = (int)(SW * 0.74f);
+  int a = value.indexOf('\n');
+  String line = a < 0 ? value : value.substring(0, a), tail = a < 0 ? String("") : value.substring(a);
+  const lv_font_t *f = textH(value, fBig, w) <= room ? fBig : fSmall;
+  line = shorten("", line, tail, 10, f, w, room);
+  uiValuePlace(line + tail, f, w, top, room);
+}
+static void uiHeldValue(const String &value) {
+  int top = (int)(SH * 82 / 360.0f), room = (nBtns ? btnR[0].y : (int)(0.69f * SH)) - 4 - top, w = (int)(SW * 0.74f);
+  int a = value.indexOf('\n'), b = -1;
+  for (int k = (int)value.length() - 7; k > a; k--) if (value[k] == '\n' && value.substring(k + 1, k + 7) == "Case: ") { b = k; break; }
+  String line = value.substring(0, a), why = b < 0 ? value.substring(a + 1) : value.substring(a + 1, b), cas = b < 0 ? String("") : value.substring(b + 1);
+  auto all = [&]() { return line + "\n" + why + (cas.length() ? String("\n") + cas : String("")); };
+  const lv_font_t *f = textH(all(), fBig, w) <= room ? fBig : fSmall;
+  if (cas.length()) cas = shorten(line + "\n" + why + "\n", cas, "", 6, f, w, room);
+  why = shorten(line + "\n", why, cas.length() ? String("\n") + cas : String(""), 8, f, w, room);  // 8: "Reason: " stays
+  uiValuePlace(all(), f, w, top, room);
+}
+
 static void uiRender(const nav::Screen &s) {
   layoutFor(s);
   if (!s.sections.empty()) { uiRenderHome(s); return; }
@@ -393,23 +453,29 @@ static void uiRender(const nav::Screen &s) {
   lv_obj_add_flag(uiBigIcon, LV_OBJ_FLAG_HIDDEN); lv_obj_add_flag(uiHomeName, LV_OBJ_FLAG_HIDDEN); lv_obj_add_flag(uiHomeSub, LV_OBJ_FLAG_HIDDEN); lv_obj_add_flag(uiStatus, LV_OBJ_FLAG_HIDDEN);
   lv_obj_add_flag(uiHeader, LV_OBJ_FLAG_HIDDEN); lv_obj_remove_flag(uiTitle, LV_OBJ_FLAG_HIDDEN); lv_obj_remove_flag(uiHint, LV_OBJ_FLAG_HIDDEN);
   lv_label_set_text(uiHeader, "");  // the case name is never drawn in a header: only the Case section shows it
-  { String ic = iconUtf8(s.icon);  // lists: the section icon and name, small, at the top
-    lv_obj_set_style_text_font(uiTitle, ic.length() ? &ui_icons28 : fSmall, 0);
-    String tt = ic.length() ? ic + " " + asciiFy(s.title) : asciiFy(s.title); lv_label_set_text(uiTitle, tt.c_str()); }
-  lv_label_set_text(uiHint, asciiFy(s.hint).c_str());
+  uiTitleSet(s.icon, asciiFy(s.title));  // lists: the section icon and name, small, at the top
+  uiHintSet(asciiFy(s.hint));
   uint32_t fbc = s.ring == 1 ? 0x00C853 : s.ring == 2 ? 0xFFB300 : s.ring == 3 ? 0xFF1744 : 0;
   lv_obj_set_style_border_color(uiRing, lv_color_hex(fbc), 0);
   lv_obj_set_style_border_opa(uiRing, s.ring ? LV_OPA_COVER : LV_OPA_TRANSP, 0);
   for (int k = 0; k < 5; k++) {
     if (k >= nRows) { lv_obj_add_flag(uiRow[k], LV_OBJ_FLAG_HIDDEN); continue; }
+    bool sel = s.items[k].selected, held = s.items[k].held;
+    String text = asciiFy(s.items[k].text);
+    // A row that shows the same thing in the same place is not touched: setting its label again would restart the scroll.
+    static String shown[5];
+    String key = String(rowR[k].x) + "," + String(rowR[k].y) + "," + String(rowR[k].w) + "," + String(rowR[k].h) + (sel ? "s" : "-") + (held ? "h" : "-") + text;
+    if (!lv_obj_has_flag(uiRow[k], LV_OBJ_FLAG_HIDDEN) && key == shown[k]) continue;
+    shown[k] = key;
     lv_obj_remove_flag(uiRow[k], LV_OBJ_FLAG_HIDDEN);
     lv_obj_set_size(uiRow[k], rowR[k].w, rowR[k].h); lv_obj_set_pos(uiRow[k], rowR[k].x, rowR[k].y);
     lv_obj_set_style_radius(uiRow[k], rowR[k].h / 2, 0);
-    bool sel = s.items[k].selected;
-    lv_obj_set_style_bg_color(uiRow[k], lv_color_hex(sel ? 0x1E6BFF : 0x1C1C1C), 0);
-    lv_obj_set_style_text_color(uiRowL[k], lv_color_hex(sel ? 0xFFFFFF : 0xB0B0B0), 0);
-    lv_obj_set_width(uiRowL[k], rowR[k].w - 12);
-    lv_label_set_text(uiRowL[k], asciiFy(s.items[k].text).c_str());
+    // A held row is amber: the text when it is not selected, the row when it is. Red is kept for the Wi-Fi icon and the refusal ring.
+    lv_obj_set_style_bg_color(uiRow[k], lv_color_hex(sel ? (held ? 0x9A5B00 : 0x1E6BFF) : 0x1C1C1C), 0);
+    lv_obj_set_style_text_color(uiRowL[k], lv_color_hex(sel ? 0xFFFFFF : held ? 0xFFB300 : 0xB0B0B0), 0);
+    lv_label_set_long_mode(uiRowL[k], sel && textW(text, fRow) > rowR[k].w - 12 ? LV_LABEL_LONG_SCROLL_CIRCULAR : LV_LABEL_LONG_DOT);  // one line: the selected row scrolls, the others end in dots
+    lv_obj_set_size(uiRowL[k], rowR[k].w - 12, lv_font_get_line_height(fRow));
+    lv_label_set_text(uiRowL[k], text.c_str());
     lv_obj_center(uiRowL[k]);
   }
   for (int k = 0; k < 6; k++) {
@@ -425,8 +491,14 @@ static void uiRender(const nav::Screen &s) {
   bool showVal = s.hasValue && s.items.empty();
   if (showVal) {
     lv_obj_remove_flag(uiValue, LV_OBJ_FLAG_HIDDEN);
-    lv_label_set_text(uiValue, asciiFy(s.value).c_str());
-    lv_obj_align(uiValue, LV_ALIGN_TOP_MID, 0, valR.y + valR.h / 2 - 20);
+    if (s.ring == 3) uiRefusedValue(asciiFy(s.value));
+    else if (s.value.indexOf('\n') >= 0) uiHeldValue(asciiFy(s.value));  // the held screen
+    else {
+      lv_obj_set_style_text_font(uiValue, fBig, 0);
+      lv_obj_set_width(uiValue, (int)(SW * 0.72f));
+      lv_label_set_text(uiValue, asciiFy(s.value).c_str());
+      lv_obj_align(uiValue, LV_ALIGN_TOP_MID, 0, valR.y + valR.h / 2 - 20);
+    }
   } else lv_obj_add_flag(uiValue, LV_OBJ_FLAG_HIDDEN);
   if (s.hasValue && !s.items.empty()) lv_label_set_text(uiTitle, asciiFy(s.title + " " + s.value).c_str());
 }
@@ -453,23 +525,11 @@ static nav::Input touchToInput(int x, int y) {
 // ---- input -> nav, effects -> queue / LED ----
 
 static void feed(const nav::Input &in) {
+  nav::Mode::Kind was = ns.mode.kind;
   nav::Effect e = nav::step(ns, in, nowMs());
-  if (e.kind == nav::Effect::STORE) {
-    if (nav::demoStore(e)) {  // the baked demo menu: nothing is ever written to the queue (and never sent)
-      Serial.printf("STORE seq=%d demo, not queued off=%d line=\"%s\"\n", e.seq, e.t_offset_min, e.line.c_str());
-      ledFlash(2);
-      return;
-    }
-    uint32_t cur = Q.seq();
-    if ((uint32_t)e.seq > cur) Q.p.putUInt("seq", e.seq);  // counter committed before the entry file is written; it only grows
-    bool ok = Q.push(e.seq, e.caseId, e.body, e.line, e.t_offset_min, millis(), net::synced ? (long long)(nowMs() - (int64_t)e.t_offset_min * 60000) : 0LL);
-    if (ok) net::kick();
-    Serial.printf("STORE seq=%d ok=%d off=%d line=\"%s\"\n", e.seq, ok, e.t_offset_min, e.line.c_str());
-    if (ok) ledFlash(2);
-    else { nav::Input a; a.type = nav::Input::ACK; a.seq = e.seq; a.ok = false; a.error = "Could not store on the knob."; nav::step(ns, a, nowMs()); ledFlash(3); }
-  } else if (e.kind == nav::Effect::UNDO) {
-    net::undoReq(e.seq);
-  }
+  if (e.kind == nav::Effect::STORE) net::storeEffect(e);
+  else if (e.kind == nav::Effect::UNDO) net::undoReq(e.seq);
+  net::heldOpened(was);
 }
 
 static void handleEv(const Ev &e) {
@@ -605,7 +665,7 @@ static bool menuInstall(const char *json, bool persist) {
   int nxt = 1 - curMenu;
   if (!loadMenu(json, menus[nxt])) return false;
   // A dev load is a fresh start on that menu.
-  ns = nav::initial(&menus[nxt], 0, (int)Q.seq());
+  ns = nav::initial(&menus[nxt], TZ_MIN, (int)Q.seq(), net::restoreDone(TZ_MIN));
   curMenu = nxt;
   if (persist) { File f = LittleFS.open("/menu.json", "w"); if (f) { f.print(json); f.close(); } }
   return true;
@@ -784,7 +844,8 @@ void setup() {
   if (!mok) { mok = loadMenu(FIXTURE_JSON, menus[0]); if (mok) msrc = "baked fixture.json"; }
   if (!mok) { JsonDocument d; if (!deserializeJson(d, GOLDEN_JSON, DeserializationOption::NestingLimit(32))) mok = loadMenuVar(d["menus"]["general"], menus[0]); msrc = "embedded golden fixture"; }
   Serial.printf("queue %s, menu %s from %s (%u home nodes, case \"%s\")\n", qok ? "ok" : "FAILED", mok ? "ok" : "FAILED", msrc, (unsigned)menus[0].home.size(), menus[0].caseLabel.c_str());
-  ns = nav::initial(&menus[0], 0, (int)Q.seq());
+  net::loadState();
+  ns = nav::initial(&menus[0], TZ_MIN, (int)Q.seq(), net::restoreDone(TZ_MIN));
 
   lv_init();
   lv_tick_set_cb(millis);

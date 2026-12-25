@@ -1,6 +1,8 @@
-// C++ port of src/lib/knob/nav.ts (t4 demo/knob-tree @ 66c2018: A10 no case switching, no_case, case change; A10b), rule for rule. Pure logic, no I/O.
+// C++ port of src/lib/knob/nav.ts (t4 demo/knob-late @ a5173fd: A10, A10b, held entries), rule for rule. Pure logic, no I/O.
 // Function and rule order follow the TypeScript file so the two can be diffed by eye. ref/nav.ts is the reference.
-// Differences forced by C++: the state is mutated in place (TS builds new objects); times are int64 ms; the menu is a pointer owned by the host.
+// Differences forced by C++: the state is mutated in place (TS builds new objects); times are int64 ms; the menu is a pointer owned by the host; a missing
+// arm time is 0 (TS null); a String cannot be absent ("" for no error or label, Input::errorGiven for an error that is there but empty); Done has no `ids`
+// (the knob never shows them). tools/host/nav-diff.sh compares this file with ref/nav.ts.
 #pragma once
 #include <Arduino.h>
 #include <ArduinoJson.h>
@@ -14,10 +16,10 @@ static const int64_t RESULT_MS = 10000, ARM_MS = 3000, NOTICE_MS = 3000;
 static const int PAGE = 5, WINDOW = 5;
 
 struct Pending { String label, line, body; };
-struct Done { int seq = 0; String caseId, line, clock; int status = 0; /*0 queued 1 saved 2 refused 3 closed (the gateway refused it: its case is not the active case)*/ bool undone = false; String error; };
+struct Done { int seq = 0; String caseId, line, clock; int status = 0; /*0 queued 1 saved 3 held (the server refused it: the knob keeps it)*/ bool undone = false; String error; String label; /*the label of the case on screen at the press*/ };
 
 struct Mode {
-  enum Kind { HOME, LIST, CONFIRM, OFFSET, RESULT, LAST, CANCEL, NOTICE } kind = HOME;
+  enum Kind { HOME, LIST, CONFIRM, OFFSET, RESULT, LAST, CANCEL, NOTICE, HELD } kind = HOME;
   int i = 0;                       // home, list, offset, last
   std::vector<String> path;        // list, confirm
   String id;                       // confirm
@@ -30,8 +32,8 @@ struct Mode {
   int entrySeq = 0;                // result
   int64_t until = 0;               // result, notice: until_ms
   bool undoRefusal = false;        // result: the refusal of an undo
-  int64_t arm = 0;                 // result: Undo armed until this time (0 = not armed)
-  int seq = 0;                     // cancel
+  int64_t arm = 0;                 // result, held: Undo or Remove armed until this time (0 = not armed)
+  int seq = 0;                     // cancel, held
   String text;                     // notice: "Case changed" or "No active case"
   std::shared_ptr<Node> held;      // confirm: the node, kept even if the menu refreshes
   bool gone = false;               // confirm: the item is no longer in the menu (nothing can be saved)
@@ -53,6 +55,7 @@ struct Input {
   int index = 0;                   // tap
   String s;                        // swipe: left|right|up|down ; button id
   int seq = 0; bool ok = false; String error;       // ack, undo_ack
+  bool errorGiven = false;         // undo_ack: `error` is there although it is ""
   const Menu *menu = nullptr;      // menu
 };
 
@@ -65,8 +68,9 @@ struct Effect {
 /** A store effect for the baked demo menu (caseId "demo:..."): the host writes nothing to the queue for it and never sends it. */
 static bool demoStore(const Effect &e) { return e.kind == Effect::STORE && e.caseId.startsWith("demo:"); }
 
-static State initial(const Menu *menu, int tzMin = 330, int seq = 0) {
-  State s; s.menu = menu; s.tzMin = tzMin; s.seq = seq; s.mode.kind = Mode::HOME; s.mode.i = 0; return s;
+/** `done`: the entries still on the knob, newest first (the host puts them back after a restart). */
+static State initial(const Menu *menu, int tzMin = 330, int seq = 0, const std::vector<Done> &done = std::vector<Done>()) {
+  State s; s.menu = menu; s.tzMin = tzMin; s.seq = seq; s.done = done; s.mode.kind = Mode::HOME; s.mode.i = 0; return s;
 }
 
 // ---- helpers ------------------------------------------------------------------------------------------------------------
@@ -97,21 +101,30 @@ static String caseSection(const Menu &menu) {
   for (const Node &n : menu.home) for (const Node &c : n.children) if (c.kind == Node::LAST) return n.id;
   return String("");
 }
+/** The entries that were refused and are still on the knob. */
+static std::vector<const Done *> heldRows(const State &s) {
+  std::vector<const Done *> r;
+  for (const Done &d : s.done) if (d.status == 3 && !d.undone) r.push_back(&d);
+  return r;
+}
+static String lastText(int held) { return held ? String("Last 5 entries \xC2\xB7 ") + String(held) + " not sent" : String("Last 5 entries"); }
 static String nodeText(const Node &n, const State &s) {
-  if (n.kind == Node::LAST) return "Last 5 entries";
+  if (n.kind == Node::LAST) return lastText((int)heldRows(s).size());
   if (n.kind == Node::CASE) return s.noCase ? String("No active case") : s.menu->caseLabel;
   if (n.kind == Node::LIST) return n.label + " \xE2\x80\xBA";  // ›
   return n.label;
 }
 static String keyOf(const Node &n) { return n.kind == Node::LAST ? String("last") : n.kind == Node::CASE ? String("case") : n.id; }
 
-struct Item { String text; const Node *node = nullptr; bool back = false; };
+struct Item { String text; const Node *node = nullptr; bool back = false; bool held = false; };
 
-static std::vector<const Done *> standing(const State &s) {
-  std::vector<const Done *> r;
+/** Last: first every held entry (any case, no limit), then at most 5 entries of the case on screen that stand (not held, not undone). Both newest first. */
+static std::vector<const Done *> lastRows(const State &s) {
+  std::vector<const Done *> r = heldRows(s);
+  int n = 0;
   for (const Done &d : s.done) {
-    if (d.status == 3 ? !d.undone : (d.caseId == s.menu->caseId && !d.undone && d.status != 2)) r.push_back(&d);
-    if (r.size() >= 5) break;
+    if (n >= 5) break;
+    if (d.status != 3 && !d.undone && d.caseId == s.menu->caseId) { r.push_back(&d); n++; }
   }
   return r;
 }
@@ -158,7 +171,8 @@ static bool itemsOf(const State &s, std::vector<Item> &out) {
     return true;
   }
   if (m.kind == Mode::OFFSET) { for (int n : s.menu->offsets) out.push_back({n == 0 ? String("Now") : String(n) + " min ago", nullptr, false}); return true; }
-  if (m.kind == Mode::LAST) { for (const Done *d : standing(s)) out.push_back({d->status == 3 ? d->clock + " " + d->line + " \xC2\xB7 Not sent: case closed" : d->clock + " " + d->line, nullptr, false}); return true; }
+  // The round screen cuts a long row at its end, so a held row has no extra words: its colour, the title and the hint say that it was not sent.
+  if (m.kind == Mode::LAST) { for (const Done *d : lastRows(s)) out.push_back({d->clock + " " + d->line, nullptr, false, d->status == 3}); return true; }
   return false;
 }
 
@@ -170,7 +184,7 @@ static Effect effStore(State &s, const Pending &pin, int offsetMin, int64_t now)
   if (s.noCase) return NOEFF;  // no active case: nothing stores
   int seq = s.seq + 1;
   String clock = clockOf(now - (int64_t)offsetMin * 60000, s.tzMin);
-  Done d; d.seq = seq; d.caseId = s.menu->caseId; d.line = p.line; d.clock = clock; d.status = 0; d.undone = false;
+  Done d; d.seq = seq; d.caseId = s.menu->caseId; d.line = p.line; d.clock = clock; d.status = 0; d.undone = false; d.label = s.menu->caseLabel;
   s.seq = seq;
   s.done.insert(s.done.begin(), d);
   Mode m; m.kind = Mode::RESULT; m.result = 1; m.line = p.line; m.clock = clock; m.entrySeq = seq; m.until = now + RESULT_MS;
@@ -242,19 +256,33 @@ static Effect pressItem(State &s, const Item &item, const std::vector<String> *p
   return NOEFF;  // the active-case row is read only
 }
 
-static Effect ack(State &s, const Input &in) {
-  bool closed = !in.ok && in.error == "case_closed";
-  int status = in.ok ? 1 : closed ? 3 : 2;
-  for (Done &d : s.done) if (d.seq == in.seq) { d.status = status; d.error = in.error; }
+static const char *RECORD_SIGNED = "record_signed";
+static String reasonOf(const String &error) {
+  if (error == "case_closed") return "case closed";
+  if (error == RECORD_SIGNED) return "record signed";
+  return error.length() ? error : String("refused");
+}
+/** The host's answer for an entry: ok stores it, anything else holds it on the knob. */
+static Effect ack(State &s, const Input &in, int64_t now) {
+  const Done *entry = nullptr;
+  for (Done &d : s.done) if (d.seq == in.seq) { d.status = in.ok ? 1 : 3; d.error = in.ok ? String("") : in.error; if (!entry) entry = &d; }
   Mode &m = s.mode;
-  String line = closed ? String("Not sent: case closed") : in.error;
-  if (m.kind == Mode::RESULT && m.entrySeq == in.seq) { m.result = in.ok ? 0 : 2; if (!in.ok && line.length()) m.line = line; }
+  // The held screen of this entry: stored after all, so it becomes the Result. Refused again, it stays and shows the new reason.
+  if (m.kind == Mode::HELD && m.seq == in.seq && in.ok && entry) {
+    Mode r; r.kind = Mode::RESULT; r.result = 0; r.line = entry->line; r.clock = entry->clock; r.entrySeq = entry->seq; r.until = now + RESULT_MS;
+    return toMode(s, r);
+  }
+  if (m.kind != Mode::RESULT || m.entrySeq != in.seq) return NOEFF;
+  // A Result that said "Not sent" gets the entry's own line back when the entry is stored after all.
+  if (!in.ok) m.line = String("Not sent: ") + reasonOf(in.error);
+  else if (m.result == 2 && !m.undoRefusal && entry) m.line = entry->line;
+  m.result = in.ok ? 0 : 2;
   return NOEFF;
 }
 static Effect undoAck(State &s, const Input &in, int64_t now) {
   if (in.ok) return NOEFF;
   for (Done &d : s.done) if (d.seq == in.seq) d.undone = false;
-  Mode m; m.kind = Mode::RESULT; m.result = 2; m.line = in.error.length() ? in.error : String("The entry was not undone."); m.clock = ""; m.entrySeq = in.seq; m.until = now + RESULT_MS; m.undoRefusal = true;
+  Mode m; m.kind = Mode::RESULT; m.result = 2; m.line = in.error.length() || in.errorGiven ? in.error : String("The entry was not undone."); m.clock = ""; m.entrySeq = in.seq; m.until = now + RESULT_MS; m.undoRefusal = true;
   return toMode(s, m);
 }
 
@@ -341,10 +369,28 @@ static Effect offsetBack(State &s, const Mode &m) {
   return goHome(s);
 }
 
+static void markUndone(State &s, int seq) { for (Done &d : s.done) if (d.seq == seq) d.undone = true; }
 static Effect undoSeq(State &s, int seq) {
-  for (Done &d : s.done) if (d.seq == seq) d.undone = true;
+  markUndone(s, seq);
   goHome(s);
   Effect e; e.kind = Effect::UNDO; e.seq = seq; return e;
+}
+/** Back to the top of Last. */
+static Effect backToLast(State &s) { Mode n; n.kind = Mode::LAST; n.i = 0; return toMode(s, n); }
+/** Cancel a stored entry, or remove a held one: mark it undone, back to Last, tell the host. */
+static Effect undoFromLast(State &s, int seq) {
+  markUndone(s, seq);
+  backToLast(s);
+  Effect e; e.kind = Effect::UNDO; e.seq = seq; return e;
+}
+/** A press or a tap on a row of Last. A held entry opens its screen, also with no active case; a standing one can be cancelled only with an active case. */
+static Effect openRow(State &s, const Done *d) {
+  if (!d) return NOEFF;
+  Mode n; n.seq = d->seq;
+  if (d->status == 3) n.kind = Mode::HELD;
+  else if (s.noCase) return NOEFF;
+  else n.kind = Mode::CANCEL;
+  return toMode(s, n);
 }
 
 /** Swipes move and go back; they never reach store() or an undo. */
@@ -356,7 +402,7 @@ static Effect swipe(State &s, const String &dir) {
     if (m.kind == Mode::LIST) return backFrom(s, std::vector<String>(m.path));
     if (m.kind == Mode::CONFIRM) return backFromConfirm(s, Mode(m));
     if (m.kind == Mode::OFFSET) { Mode b = *m.back; return toMode(s, b); }
-    if (m.kind == Mode::CANCEL) { Mode n; n.kind = Mode::LAST; n.i = 0; return toMode(s, n); }
+    if (m.kind == Mode::CANCEL || m.kind == Mode::HELD) return backToLast(s);
     if (m.kind == Mode::HOME) return s.menu->home.empty() ? NOEFF : goHome(s, wrap(m.i + 1, (int)s.menu->home.size()));  // next section
     if (m.kind == Mode::LAST) return backToCase(s);
     if (m.kind == Mode::RESULT) return goHome(s);
@@ -404,19 +450,20 @@ static Effect button(State &s, const String &id, int64_t now) {
       m.arm = now + ARM_MS; return NOEFF;
     }
   } else if (m.kind == Mode::CANCEL) {
-    if (id == "cancel") {
-      for (Done &d : s.done) if (d.seq == m.seq) d.undone = true;
-      int seq = m.seq;
-      Mode n; n.kind = Mode::LAST; n.i = 0; s.mode = n;
-      Effect e; e.kind = Effect::UNDO; e.seq = seq; return e;
+    if (id == "cancel") return undoFromLast(s, m.seq);
+    if (id == "keep") return backToLast(s);
+  } else if (m.kind == Mode::HELD) {
+    if (id == "undo") {
+      if (m.arm && now < m.arm) return undoFromLast(s, m.seq);
+      m.arm = now + ARM_MS; return NOEFF;
     }
-    if (id == "keep") { Mode n; n.kind = Mode::LAST; n.i = 0; return toMode(s, n); }
+    if (id == "keep") return backToLast(s);
   }
   return NOEFF;
 }
 
 static Effect step(State &s, const Input &in, int64_t now) {
-  if (in.type == Input::ACK) return ack(s, in);
+  if (in.type == Input::ACK) return ack(s, in, now);
   if (in.type == Input::UNDO_ACK) return undoAck(s, in, now);
   if (in.type == Input::MENU) return refresh(s, in.menu, now);
   if (in.type == Input::NO_CASE) return noCaseInput(s, now);
@@ -426,8 +473,8 @@ static Effect step(State &s, const Input &in, int64_t now) {
   // The undo window is checked now, not only on a tick: after 10 s any input just leaves the Result (a hold does not undo).
   if (m.kind == Mode::RESULT && in.type != Input::TICK && now >= m.until) return goHome(s);
   if (in.type == Input::TICK) {
-    if (m.kind != Mode::RESULT) return NOEFF;
-    if (now >= m.until) return goHome(s);
+    if (m.kind != Mode::RESULT && m.kind != Mode::HELD) return NOEFF;
+    if (m.kind == Mode::RESULT && now >= m.until) return goHome(s);
     if (m.arm && now >= m.arm) m.arm = 0;
     return NOEFF;
   }
@@ -475,14 +522,14 @@ static Effect step(State &s, const Input &in, int64_t now) {
   }
 
   if (m.kind == Mode::CANCEL) {
-    if (in.type == Input::PRESS) {
-      int seq = m.seq;
-      for (Done &d : s.done) if (d.seq == seq) d.undone = true;
-      Mode n; n.kind = Mode::LAST; n.i = 0; s.mode = n;
-      Effect e; e.kind = Effect::UNDO; e.seq = seq; return e;
-    }
-    if (in.type == Input::TURN || in.type == Input::HOLD) { Mode n; n.kind = Mode::LAST; n.i = 0; return toMode(s, n); }
-    return NOEFF;
+    if (in.type == Input::PRESS) return undoFromLast(s, m.seq);
+    return in.type == Input::TURN || in.type == Input::HOLD ? backToLast(s) : NOEFF;
+  }
+
+  // The held screen: hold removes; a press or a turn goes back. A press never removes, because this may be the only copy of the entry.
+  if (m.kind == Mode::HELD) {
+    if (in.type == Input::HOLD) return undoFromLast(s, m.seq);
+    return in.type == Input::PRESS || in.type == Input::TURN ? backToLast(s) : NOEFF;
   }
 
   std::vector<Item> items; itemsOf(s, items);
@@ -503,11 +550,7 @@ static Effect step(State &s, const Input &in, int64_t now) {
       return pressItem(s, items[pos], m.kind == Mode::HOME ? nullptr : &path, now, true);
     }
     if (m.kind == Mode::OFFSET) { setI(pos); return NOEFF; }  // selects; "Save" stores
-    if (m.kind == Mode::LAST) {
-      auto st = standing(s);
-      if (pos < (int)st.size() && st[pos]->status != 3 && !s.noCase) { Mode n; n.kind = Mode::CANCEL; n.seq = st[pos]->seq; return toMode(s, n); }
-      return NOEFF;
-    }
+    if (m.kind == Mode::LAST) { auto rows = lastRows(s); return openRow(s, pos < (int)rows.size() ? rows[pos] : nullptr); }
     return NOEFF;
   }
 
@@ -515,11 +558,7 @@ static Effect step(State &s, const Input &in, int64_t now) {
     if (m.kind == Mode::HOME) return i < (int)items.size() ? pressItem(s, items[i], nullptr, now, false) : NOEFF;
     if (m.kind == Mode::LIST) { std::vector<String> path = m.path; return i < (int)items.size() ? pressItem(s, items[i], &path, now, false) : NOEFF; }
     if (m.kind == Mode::OFFSET) { if (offsetGone(s, m)) { Mode c = m; return offsetBack(s, c); } return effStore(s, m.pending, i < (int)s.menu->offsets.size() ? s.menu->offsets[i] : 0, now); }
-    if (m.kind == Mode::LAST) {
-      auto st = standing(s);
-      if (i < (int)st.size() && st[i]->status != 3 && !s.noCase) { Mode n; n.kind = Mode::CANCEL; n.seq = st[i]->seq; return toMode(s, n); }
-      return NOEFF;
-    }
+    if (m.kind == Mode::LAST) { auto rows = lastRows(s); return openRow(s, i >= 0 && i < (int)rows.size() ? rows[i] : nullptr); }
     return NOEFF;
   }
 
@@ -539,7 +578,7 @@ static Effect step(State &s, const Input &in, int64_t now) {
 }
 
 // ---- the screen -------------------------------------------------------------------------------------------------------------------
-struct ScreenItem { int index; String text; bool selected; };
+struct ScreenItem { int index; String text; bool selected; bool held = false; /*a row of Last that was not sent (drawn in amber)*/ };
 struct ScreenSection { int index; String label, icon; bool selected; bool hasTotal; double total; };
 struct ScreenButton { String id, label; };
 struct Screen {
@@ -554,7 +593,7 @@ struct Screen {
   String key() const {
     String k = header + "|" + icon + "|" + title + "|" + hint + "|" + value + "|" + selected + "|" + ring + (noCase ? "|nc" : "");
     for (auto &x : sections) k += "|s:" + String(x.index) + (x.selected ? "*" : "") + x.icon + (x.hasTotal ? String(x.total) : String(""));
-    for (auto &i : items) k += "|" + String(i.index) + (i.selected ? "*" : "") + i.text;
+    for (auto &i : items) k += "|" + String(i.index) + (i.selected ? "*" : "") + (i.held ? "!" : "") + i.text;
     for (auto &b : buttons) k += "|b:" + b.id + b.label;
     return k;
   }
@@ -564,10 +603,12 @@ static std::vector<ScreenItem> windowOf(const std::vector<Item> &all, int sel) {
   int n = (int)all.size();
   int start = max(0, min(n - WINDOW, sel - 2));
   std::vector<ScreenItem> r;
-  for (int k = start; k < min(n, start + WINDOW); k++) r.push_back({k, all[k].text, k == sel});
+  for (int k = start; k < min(n, start + WINDOW); k++) r.push_back({k, all[k].text, k == sel, all[k].held});
   return r;
 }
 
+/** Under a refusal: where the entry is now. */
+static const char *KEPT = "Kept in Case, Last 5 entries";
 static Screen screen(const State &s) {
   const Mode &m = s.mode;
   Screen sc; sc.header = s.noCase ? String("") : s.menu->caseLabel; sc.noCase = s.noCase;
@@ -579,7 +620,7 @@ static Screen screen(const State &s) {
       if (s.noCase && m.kind == Mode::HOME) hint = "waiting for the OR Box";
       else if (s.menu->signedRec && m.kind == Mode::HOME) hint = "entries are refused";
       else if (!node) hint = "press: back";
-      else if (node->kind == Node::ENTRY) hint = "press: store \xC2\xB7 hold: time";
+      else if (node->kind == Node::ENTRY) hint = "press: open \xC2\xB7 hold: time";
       else if (node->kind == Node::ADJUST) hint = "press: set amount";
       else hint = "press: open";
       String title = "Menu";
@@ -621,21 +662,32 @@ static Screen screen(const State &s) {
     case Mode::RESULT: {
       sc.title = m.undoRefusal ? "Not undone" : m.result == 0 ? "Saved" : m.result == 1 ? "Queued" : "Not saved";
       sc.hint = m.result == 2 ? "press: leave" : "hold: undo";
-      sc.value = m.result == 2 ? m.line : m.line + " at " + m.clock; sc.hasValue = true;
+      bool kept = false;  // a refused entry stays on the knob: say where
+      if (m.result == 2 && !m.undoRefusal) for (const Done &d : s.done) if (d.seq == m.entrySeq && d.status == 3 && !d.undone) kept = true;
+      sc.value = m.result != 2 ? m.line + " at " + m.clock : kept ? m.line + "\n" + KEPT : m.line; sc.hasValue = true;
       if (m.result != 2) sc.buttons.push_back({"undo", m.arm ? String("Undo \xE2\x80\x94 sure?") : String("Undo")});
       sc.ring = m.result == 0 ? 1 : m.result == 1 ? 2 : 3;
       return sc;
     }
     case Mode::LAST: {
       std::vector<Item> all; itemsOf(s, all);
-      sc.title = "Last entries";
+      int held = (int)heldRows(s).size();
+      sc.title = held ? String("Last entries \xC2\xB7 ") + String(held) + " not sent" : String("Last entries");
       if (!all.empty()) sc.items = windowOf(all, m.i); else sc.items.push_back({0, "None yet", true});
-      sc.selected = m.i; sc.hint = "press: choose \xC2\xB7 hold: leave"; return sc;
+      sc.selected = m.i; sc.hint = m.i >= 0 && m.i < (int)all.size() && all[m.i].held ? "not sent \xC2\xB7 press: open" : "press: choose \xC2\xB7 hold: leave"; return sc;
     }
     case Mode::CANCEL: {
       const Done *d = nullptr; for (const Done &x : s.done) if (x.seq == m.seq) { d = &x; break; }
       sc.title = "Cancel this entry?"; sc.hint = "press: cancel entry"; sc.value = d ? d->clock + " " + d->line : String(""); sc.hasValue = true;
       sc.buttons.push_back({"cancel", "Cancel entry"}); sc.buttons.push_back({"keep", "Back"}); return sc;
+    }
+    case Mode::HELD: {
+      const Done *d = nullptr; for (const Done &x : s.done) if (x.seq == m.seq) { d = &x; break; }
+      sc.title = "Not sent"; sc.hint = "press: back \xC2\xB7 hold: remove";
+      if (d) sc.value = d->clock + " " + d->line + "\nReason: " + reasonOf(d->error) + (d->label.length() ? String("\nCase: ") + d->label : String(""));
+      sc.hasValue = true;
+      sc.buttons.push_back({"undo", m.arm ? String("Remove, sure?") : String("Remove")}); sc.buttons.push_back({"keep", "Back"});
+      return sc;
     }
     case Mode::NOTICE: sc.title = m.text; sc.hint = ""; sc.ring = 2; return sc;
   }
