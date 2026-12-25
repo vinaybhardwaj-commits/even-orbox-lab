@@ -29,10 +29,11 @@ static inline void fill(Cur &c, const nav::State &s, const nav::Mode &m, const S
 
 static inline Cur fromNav(const nav::State &s) {
   Cur c; const nav::Mode &m = s.mode;
+  if (s.noCase) { c.screen = "no_case"; return c; }   // as cursorOf(): no case, no section, on every screen
   switch (m.kind) {
     case nav::Mode::HOME:
-      c.screen = s.noCase ? "no_case" : "home";
-      if (!s.noCase && m.i >= 0 && m.i < (int)s.menu->home.size()) { c.hasSection = true; c.section = idOf(s.menu->home[m.i]); }   // the section the cursor is on
+      c.screen = "home";
+      if (m.i >= 0 && m.i < (int)s.menu->home.size()) { c.hasSection = true; c.section = idOf(s.menu->home[m.i]); }   // the section the cursor is on
       break;
     case nav::Mode::LIST: {
       c.screen = "list";
@@ -54,13 +55,13 @@ static inline Cur fromNav(const nav::State &s) {
       c.offsetMin = (m.i >= 0 && m.i < (int)s.menu->offsets.size()) ? s.menu->offsets[m.i] : 0;
       break;
     }
-    case nav::Mode::RESULT: c.screen = "saved"; curSection(c, s); break;
-    case nav::Mode::LAST: case nav::Mode::CANCEL: {   // the Case section's "Last entries" list
+    case nav::Mode::RESULT: c.screen = m.result == 2 ? "home" : "saved"; curSection(c, s); break;   // a refused Result is not "saved"
+    case nav::Mode::LAST: case nav::Mode::CANCEL: case nav::Mode::HELD: {   // the Case section's "Last entries" list
       c.screen = "list"; String sec = nav::caseSection(*s.menu);
       if (sec.length()) { c.hasSection = true; c.section = S(sec); c.path.push_back(S(sec)); }
       break;
     }
-    case nav::Mode::NOTICE: c.screen = m.text == "No active case" ? "no_case" : "home"; if (c.screen == "home") curSection(c, s); break;
+    case nav::Mode::NOTICE: c.screen = "home"; curSection(c, s); break;
   }
   return c;
 }

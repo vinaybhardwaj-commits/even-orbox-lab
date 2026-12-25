@@ -1,11 +1,11 @@
 [Unit]
-Description=OR Box knob gateway (bench, wss on tailnet 43148 -> preview app 43128), frozen 65987dd (K2 cursor, J7 status)
+Description=OR Box knob gateway (bench, wss on tailnet 43148 -> preview app 43128), frozen f286dbf (late entries, version 1.1)
 After=network-online.target knob-bench.service
 
 [Service]
 WorkingDirectory=%h/.config/knob-gw-bench
 Environment=KNOB_GATEWAY_CONFIG=%h/.config/knob-gw-bench/knob-gateway.preview.json
-ExecStart=/usr/bin/node %h/srv/knob-gw-bench/65987dd/dist/src/main.js
+ExecStart=/usr/bin/node %h/srv/knob-gw-bench/f286dbf/dist/src/main.js
 Restart=on-failure
 RestartSec=3
 

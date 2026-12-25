@@ -58,11 +58,28 @@ class String {
   double toDouble() const { return atof(s.c_str()); }
   bool equals(const String &o) const { return s == o.s; }
 };
-struct SerialT {
-  void printf(const char *f, ...) __attribute__((format(printf, 2, 3))) { va_list a; va_start(a, f); vprintf(f, a); va_end(a); }
-  void println(const char *t = "") { puts(t); }
-  void println(const String &t) { puts(t.c_str()); }
+/** What a File and Serial share. */
+class Print {
+ public:
+  virtual size_t write(const uint8_t *p, size_t n) = 0;
+  size_t write(uint8_t c) { return write(&c, 1); }
+  void printf(const char *f, ...) __attribute__((format(printf, 2, 3))) {
+    va_list a; va_start(a, f); va_list b; va_copy(b, a);
+    int n = vsnprintf(nullptr, 0, f, a); va_end(a);
+    std::string t((size_t)(n > 0 ? n : 0) + 1, 0); vsnprintf(&t[0], t.size(), f, b); va_end(b);
+    write((const uint8_t *)t.data(), (size_t)(n > 0 ? n : 0));
+  }
+  void print(const char *t) { write((const uint8_t *)t, strlen(t)); }
+  void print(const String &t) { print(t.c_str()); }
+  void println(const char *t = "") { print(t); print("\n"); }
+  void println(const String &t) { println(t.c_str()); }
+};
+/** Serial goes to stdout, or into `capture` when a test sets it. */
+struct SerialT : public Print {
+  std::string *capture = nullptr;
+  size_t write(const uint8_t *p, size_t n) override { if (capture) capture->append((const char *)p, n); else fwrite(p, 1, n, stdout); return n; }
 };
 static SerialT Serial;
 static inline uint32_t esp_random() { return (uint32_t)rand(); }
-static inline uint32_t millis() { return 0; }
+static inline uint32_t hostMillis = 0;   // the clock a test sets
+static inline uint32_t millis() { return hostMillis; }

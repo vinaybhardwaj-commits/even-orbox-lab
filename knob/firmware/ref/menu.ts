@@ -4,6 +4,7 @@
 import type { AnaesRecord } from "@/lib/anaes-record/model";
 import { bloodBody, entryLine, eventBody, eventsRow, fluidBody, lastStanding, lineBody, lossBody, problemBody, trayBodies, trayOf, drugEntry, type Body } from "@/lib/anaes-record/bodies";
 import { ENTRIES, FLUID_QUICK, INFUSION_RATES, MORE_LINES, MORE_SURGICAL, nameCap, nameWords, OFFSETS_MIN, POSITIONS, PROBLEMS, trayLine, unitLabel, VOCAB_VERSION, type TrayItem } from "@/lib/anaes-record/vocab";
+import { trayKeys } from "./mirror-map";
 import type { AdjustNode, EntryNode, KnobBody, ListNode, Menu, Node, SectionNode } from "./types";
 
 const T0 = "2000-01-01T00:00:00Z";
@@ -41,22 +42,22 @@ const adjustNode = (id: string, label: string, body: Body[], field: AdjustNode["
   return { kind: "adjust", id, label, body: bodyOf(body), field, options, index, unit_label, line_template: lineOfBody(bodyOf(sentinel)).replace(String(SENTINEL), "{v}") };
 };
 
-function drugNode(item: TrayItem): Node {
+function drugNode({ item, key }: { item: TrayItem; key: string }): Node {
   if (item.infusion) {
     const rates = INFUSION_RATES[item.name] ?? [item.dose];
     const u = unitLabel(item.unit);
     return {
-      kind: "list", id: `drug:${item.name}`, label: `${nameCap(item.name)} infusion`,
+      kind: "list", id: `drug:${key}`, label: `${nameCap(item.name)} infusion`,
       // Stop first: after "‹ Back" the first item is the most common one, and a running infusion is stopped as often as it is started.
       children: [
-        entryNode(`drug:${item.name}:stop`, "Stop", drugEntry(item, "stop")),
-        ...rates.map((rate) => entryNode(`drug:${item.name}:start:${rate}`, `Start at ${rate} ${u}`, drugEntry(item, "infusion_start", rate))),
-        ...rates.map((rate) => entryNode(`drug:${item.name}:rate:${rate}`, `Change rate to ${rate} ${u}`, drugEntry(item, "rate_change", rate))),
+        entryNode(`drug:${key}:stop`, "Stop", drugEntry(item, "stop")),
+        ...rates.map((rate) => entryNode(`drug:${key}:start:${rate}`, `Start at ${rate} ${u}`, drugEntry(item, "infusion_start", rate))),
+        ...rates.map((rate) => entryNode(`drug:${key}:rate:${rate}`, `Change rate to ${rate} ${u}`, drugEntry(item, "rate_change", rate))),
       ],
     };
   }
   const { options, index } = doseOptions(item.dose);
-  return adjustNode(`drug:${item.name}`, trayLine(item), trayBodies(item), "dose", options, index, unitLabel(item.unit));
+  return adjustNode(`drug:${key}`, trayLine(item), trayBodies(item), "dose", options, index, unitLabel(item.unit));
 }
 
 /** The running total of a loss entry: the last one that stands (0 when none). */
@@ -78,18 +79,21 @@ const list = (id: string, label: string, children: Node[]): ListNode => ({ kind:
 const section = (id: string, label: string, icon: string, children: Node[], direct?: true): SectionNode => ({ kind: "section", id, label, icon, children, ...(direct ? { direct } : {}) });
 
 /** `demo`: the menu of an offline demo (a baked fixture). Its caseId is prefixed "demo:" and the menu says demo: true; the gateway refuses such a case id, so a demo menu can never store. */
-export function buildMenu(caseId: string, caseLabel: string, record: AnaesRecord, opts: { demo?: boolean } = {}): Menu {
+export function buildMenu(caseId: string, caseLabel: string, record: AnaesRecord, opts: { demo?: boolean; tech?: Parameters<typeof eventsRow>[1] & Parameters<typeof trayOf>[0]["tech"] } = {}): Menu {
   // Events, most common first: Induction, Airway in, Incision, Airway out (Extubation), then the rest (Tourniquet). The members, groups and labels come from eventsRow (bodies.ts), as on the page.
   const KNOB_ORDER = ["induction", "airway-in", "incision", "airway-out", "tourniquet"];
-  const events: Node[] = eventsRow(record)
+  const events: Node[] = eventsRow(record, opts.tech)
     .sort((a, b) => KNOB_ORDER.indexOf(a.id) - KNOB_ORDER.indexOf(b.id))
     .map((item): Node => item.body
       ? entryNode(`event:${item.id}`, item.label, item.body)
       : list(`event:${item.id}`, item.label, (item.choices ?? []).map((c) => entryNode(`event:${String(c.body.entry)}`, c.label, c.body))));
   // HOME RING, fixed order (index 0 = Drugs; the ring wraps; a turn to the right goes down this list). Every Home entry is a section with an icon (Tabler icon name).
   // This is the only place the order is set; nav.ts shows the menu as it comes.
+  // Keys over the whole tray, as the During tab draws it, then the unusable items are left out: the key of an item does not depend on what the knob omits.
+  const trayItems = trayOf({ record, ...(opts.tech ? { tech: opts.tech } : {}) }).items;
+  const keys = trayKeys(trayItems);
   const home: SectionNode[] = [
-    section("drugs", "Drugs", "pill", trayOf({ record }).items.filter(usable).map(drugNode)),
+    section("drugs", "Drugs", "pill", trayItems.map((item, i) => ({ item, key: keys[i] ?? item.name })).filter(({ item }) => usable(item)).map(drugNode)),
     section("case", "Case", "clipboard-list", [{ kind: "case" }, { kind: "last" }]),
     section("blood", "Blood", "droplet", ENTRIES.blood.map((entry) => entryNode(`blood:${entry}`, `${cap(nameWords(entry))} 1 unit`, bloodBody(entry, 1)))),
     section("problem", "Problem", "alert-triangle", PROBLEMS.map((pick) => entryNode(`problem:${pick}`, cap(pick), problemBody(pick)))),

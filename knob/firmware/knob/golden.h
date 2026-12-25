@@ -301,7 +301,7 @@ static void extras(const Menu &gen, Counts &c) {
     bool ok = true;
     for (State *o : {&conf, &off, &lst}) {
       State x = *o; Effect e = step(x, nc, NOW);
-      Effect e2 = step(x, W("press"), NOW + 100);
+      Effect e2 = step(x, W("press"), NOW + READ_MS);
       ok = ok && !e.kind && x.noCase && !e2.kind && x.mode.kind == Mode::HOME;
     }
     State r = initial(&gen); for (const char **w = FENT; *w; w++) step(r, W(*w), NOW);
@@ -339,7 +339,7 @@ static void extras(const Menu &gen, Counts &c) {
     for (const char *w : {"press", "hold", "touchhold", "tap:0", "tap:1", "button:save", "tick", "turn+"}) { State x = conf; if (step(x, W(w), NOW + 1500).kind != Effect::NONE) inert = false; }
     State t1 = conf; step(t1, W("tick"), NOW + 3999); State t2 = conf; step(t2, W("tick"), NOW + 4000);
     bool timed = t1.mode.kind == Mode::NOTICE && t2.mode.kind == Mode::HOME && t2.mode.i == sec;
-    State lv = conf; step(lv, W("press"), NOW + 1200);
+    State lv = conf; step(lv, W("press"), NOW + 1000 + READ_MS);
     bool left = lv.mode.kind == Mode::HOME && lv.mode.i == sec;
     State nx = lv; Effect st = step(nx, W("press"), NOW); (void)st;
     Effect sv; for (const char *w : {"press", "press"}) sv = step(nx, W(w), NOW);
@@ -373,24 +373,135 @@ static void extras(const Menu &gen, Counts &c) {
     Input same; same.type = Input::MENU; same.menu = &gen; step(conf, same, NOW);
     report(c, a && conf.mode.kind == Mode::CONFIRM, "ext: A10 other-case menu in a list keeps the section; same-case menu keeps Confirm", String(a) + String(conf.mode.kind == Mode::CONFIRM));
   }
-  {  // an entry the gateway refused as case_closed is kept (not re-sent), Last shows "Not sent: case closed", it cannot be cancelled; an ordinary refusal is not listed; ack ok shows Saved
+  // ---- knob-late (t4 demo/knob-late 7800c1d): every refused entry is held until the server stores it or a person removes it ----
+  auto ACK = [](int seq, bool ok, const char *err = "") { Input i; i.type = Input::ACK; i.seq = seq; i.ok = ok; i.error = err; return i; };
+  auto toLast = [&](State &st) { st.mode = Mode(); play(st, {"tap:1", "tap:2"}); };  // Case section, Last 5 entries
+  auto held1 = [&](const char *err) { State r = initial(&gen); for (const char **w = FENT; *w; w++) step(r, W(*w), NOW); step(r, ACK(1, false, err), NOW + 100); return r; };
+  {  // the refusal on the Result, the Case row, the row in Last, and ack ok afterwards
     State r = initial(&gen); for (const char **w = FENT; *w; w++) step(r, W(*w), NOW);
-    State okd = r; Input ok; ok.type = Input::ACK; ok.seq = 1; ok.ok = true; step(okd, ok, NOW + 50);
+    String line = r.done[0].line;
+    State okd = r; step(okd, ACK(1, true), NOW + 50);
     bool saved = okd.mode.kind == Mode::RESULT && screen(okd).title == "Saved" && screen(okd).ring == 1;
-    Input a; a.type = Input::ACK; a.seq = 1; a.ok = false; a.error = "case_closed"; step(r, a, NOW + 100);
-    bool st = r.done[0].status == 3 && r.mode.kind == Mode::RESULT && r.mode.result == 2 && screen(r).value.indexOf("Not sent: case closed") >= 0;
+    step(r, ACK(1, false, "case_closed"), NOW + 100);
+    Screen rs = screen(r);
+    bool red = r.done[0].status == 3 && rs.title == "Not sent" && rs.ring == 3 && rs.value == String("15:30 ") + line + "\nKept in Case, Last 5 entries\nReason: case closed" && rs.buttons.empty();
+    State late = r; step(late, ACK(1, true), NOW + 200); bool back = screen(late).title == "Saved" && screen(late).value == line + " at 15:30";
+    State cs = r; cs.mode = Mode(); play(cs, {"tap:1"}); bool row = screen(cs).items[2].text == "Last 5 entries \xC2\xB7 1 not sent";
     Input m; m.type = Input::MENU; m.menu = &other; step(r, m, NOW + 200);
-    r.mode = Mode(); r.mode.kind = Mode::HOME; r.mode.i = 0;
-    play(r, {"turn+", "press", "turn+", "press"});
-    Screen ls = screen(r);
-    bool listed = r.mode.kind == Mode::LAST && ls.items.size() == 1 && ls.items[0].text.indexOf("Not sent: case closed") >= 0;
-    Effect e = step(r, W("press"), NOW + 300);
-    bool noCancel = r.mode.kind == Mode::LAST && !e.kind;
-    State o = initial(&gen); for (const char **w = FENT; *w; w++) step(o, W(*w), NOW);
-    Input rf; rf.type = Input::ACK; rf.seq = 1; rf.ok = false; rf.error = "no"; step(o, rf, NOW + 100);
-    o.mode = Mode(); o.mode.kind = Mode::HOME; play(o, {"turn+", "press", "turn+", "press"});
-    bool notListed = screen(o).items.size() == 1 && screen(o).items[0].text == "None yet";
-    report(c, saved && st && listed && noCancel && notListed, "ext: A10 case_closed kept and shown in Last; not cancellable; ordinary refusal not listed; ack ok = Saved", String(saved) + String(st) + String(listed) + String(noCancel) + String(notListed));
+    toLast(r); Screen ls = screen(r);  // another case: a held entry is still listed
+    bool listed = r.mode.kind == Mode::LAST && ls.items.size() == 1 && ls.items[0].text == String("15:30 ") + line && ls.items[0].held && ls.title == "Last entries \xC2\xB7 1 not sent" && ls.hint == "not sent \xC2\xB7 press: open";
+    report(c, saved && red && back && row && listed, "ext: held: red Result, 'n not sent' row, listed for any case, ack ok = Saved", String(saved) + String(red) + String(back) + String(row) + String(listed));
+  }
+  {  // the held screen: a press or a turn goes back and never removes; the knob's hold removes
+    State r = held1("record_signed"); toLast(r);
+    Effect o = step(r, W("press"), NOW + 200); Screen h = screen(r);
+    bool shown = r.mode.kind == Mode::HELD && !o.kind && h.title == "Not sent" && h.hint == "press: back \xC2\xB7 hold: remove" &&
+                 h.value == String("15:30 ") + r.done[0].line + "\nReason: record signed\nCase: " + gen.caseLabel && h.buttons.size() == 2 && h.buttons[0].label == "Remove" && h.ring == 0;
+    bool safe = true;
+    for (const char *w : {"press", "turn+", "turn-", "swipe:right", "button:keep"}) { State x = r; Effect e = step(x, W(w), NOW + 300); safe = safe && !e.kind && x.mode.kind == Mode::LAST && x.mode.i == 0 && !x.done[0].undone; }
+    for (const char *w : {"touchhold", "tap:0", "swipe:left", "swipe:up", "swipe:down", "button:save", "button:cancel", "button:back", "tick"}) { State x = r; Effect e = step(x, W(w), NOW + 300); safe = safe && !e.kind && x.mode.kind == Mode::HELD && !x.done[0].undone; }
+    Effect e = step(r, W("hold"), NOW + 400);
+    bool removed = e.kind == Effect::UNDO && e.seq == 1 && r.mode.kind == Mode::LAST && r.done[0].undone && screen(r).items[0].text == "None yet";
+    report(c, shown && safe && removed, "ext: held screen: press/turn go back, never remove; hold removes", String(shown) + String(safe) + String(removed));
+  }
+  {  // by touch: Remove twice within 3 s; tick ends the arm; no_case and a new menu leave the screen open
+    State r = held1("no"); toLast(r); step(r, W("tap:0"), NOW + 200);
+    Effect a = step(r, W("button:undo"), NOW + 300);
+    bool armed = r.mode.kind == Mode::HELD && !a.kind && screen(r).buttons[0].label == "Remove, sure?";
+    State t = r; step(t, W("tick"), NOW + 300 + ARM_MS);
+    bool ended = t.mode.kind == Mode::HELD && screen(t).buttons[0].label == "Remove";
+    State slow = r; Effect b = step(slow, W("button:undo"), NOW + 300 + ARM_MS);
+    bool again = !b.kind && slow.mode.kind == Mode::HELD;
+    Input nc; nc.type = Input::NO_CASE; Input m; m.type = Input::MENU; m.menu = &other;
+    State k = r; step(k, nc, NOW + 400); bool open = k.mode.kind == Mode::HELD && screen(k).header == "";
+    step(k, m, NOW + 500); open = open && k.mode.kind == Mode::HELD;
+    State n = held1("no"); step(n, nc, NOW + 200); toLast(n); step(n, W("press"), NOW + 300); open = open && n.mode.kind == Mode::HELD;  // opens with no active case too
+    Effect e = step(r, W("button:undo"), NOW + 1000);
+    bool removed = e.kind == Effect::UNDO && e.seq == 1 && r.mode.kind == Mode::LAST;
+    report(c, armed && ended && again && open && removed, "ext: held screen by touch: Remove twice within 3 s; open with no_case and a new menu", String(armed) + String(ended) + String(again) + String(open) + String(removed));
+  }
+  {  // accepted while its held screen is open: the Saved Result of that entry, with its Undo
+    State r = held1("no"); toLast(r); step(r, W("press"), NOW + 200);
+    State o = r; step(o, ACK(1, false, "other words"), NOW + 250);
+    bool stays = o.mode.kind == Mode::HELD && screen(o).value.indexOf("\nReason: other words\n") >= 0;
+    step(r, ACK(1, true), NOW + 300);
+    bool res = r.mode.kind == Mode::RESULT && screen(r).title == "Saved" && screen(r).value == r.done[0].line + " at 15:30" && r.mode.until == NOW + 300 + RESULT_MS && !r.mode.arm;
+    Effect u = step(r, W("hold"), NOW + 400);
+    report(c, stays && res && u.kind == Effect::UNDO && u.seq == 1, "ext: held, then ok: Saved Result with Undo; refused again: the new reason", String(stays) + String(res));
+  }
+  {  // Last: every held entry first (no limit), then at most 5 standing entries of the case on screen
+    State st = initial(&gen);
+    for (int k = 1; k <= 13; k++) { st.mode = Mode(); for (const char **w = FENT; *w; w++) step(st, W(*w), NOW + k * 60000); if (k <= 6) step(st, ACK(k, false, "no"), NOW + k * 60000 + 1); }
+    toLast(st);
+    std::vector<Item> all; itemsOf(st, all);
+    bool n = all.size() == 11, order = n;
+    for (int k = 0; order && k < 6; k++) order = all[k].held;
+    for (int k = 6; order && k < 11; k++) order = !all[k].held;
+    order = order && all[0].text.indexOf("15:36") >= 0 && all[6].text.startsWith("15:43");
+    State sel = st; sel.mode.i = 6; Screen ss = screen(sel);  // a standing row selected: its own hint, the held rows above it still marked
+    order = order && ss.title == "Last entries \xC2\xB7 6 not sent" && ss.hint == "waiting \xC2\xB7 press: choose" && ss.items[0].held && !ss.items[2].held;
+    report(c, n && order, "ext: Last: all held rows first, then 5 of the case", String((int)all.size()));
+  }
+  {  // a refused cancel: no screen changes; Home tells it once and keeps its cursor; the row says it once more, and the host hears `seen`
+    State r = initial(&gen); for (const char **w = FENT; *w; w++) step(r, W(*w), NOW); step(r, ACK(1, true), NOW + 50); step(r, W("hold"), NOW + 100);
+    Input no; no.type = Input::UNDO_ACK; no.seq = 1; no.ok = false; no.error = "a\r\n\tb";
+    Mode::Kind was = r.mode.kind; step(r, no, NOW + 200);
+    bool quiet = r.mode.kind == was && !r.done[0].undone && r.done[0].hasStands && r.done[0].stands == "a b";
+    r.mode = Mode(); r.mode.i = 4; step(r, W("tick"), NOW + 2000); Screen n = screen(r);
+    bool told = r.mode.kind == Mode::NOTICE && n.title == "Not undone" && n.ring == 3 && n.value == String("15:30 ") + r.done[0].line + "\nReason: a b\nCase: " + gen.caseLabel;
+    step(r, W("press"), NOW + 3100); bool back = r.mode.kind == Mode::HOME && r.mode.i == 4;
+    step(r, W("tick"), NOW + 5000); bool once = r.mode.kind == Mode::HOME;
+    toLast(r); bool title = screen(r).title == "Last entries \xC2\xB7 1 not undone" && screen(r).hint == "not undone \xC2\xB7 press: open";
+    Effect e = step(r, W("press"), NOW + 6000);
+    bool seen = e.kind == Effect::SEEN && e.seq == 1 && r.mode.kind == Mode::NOTICE && !r.done[0].hasStands;
+    step(r, W("press"), NOW + 7100); bool sec = r.mode.kind == Mode::HOME && r.mode.i == r.sec;
+    report(c, quiet && told && back && once && title && seen && sec, "ext: refused cancel: told once on Home, seen on opening", String(quiet) + String(told) + String(back) + String(once) + String(title) + String(seen) + String(sec));
+  }
+  {  // version 6 (a, b, c): a message takes no input for 1 s, Home's and a refused Result stand until a hand, and Home waits for a quiet knob
+    State r = held1("no"); r.done[0].told = false; r.mode = Mode(); r.hasHand = true; r.hand = NOW + 1000;
+    step(r, W("tick"), NOW + 1000 + QUIET_MS - 1); bool waits = r.mode.kind == Mode::HOME;
+    const int64_t up = NOW + 1000 + QUIET_MS; step(r, W("tick"), up); bool told = r.mode.kind == Mode::NOTICE;
+    State a = r; step(a, W("press"), up + READ_MS - 1); bool early = a.mode.kind == Mode::NOTICE; step(a, W("press"), up + READ_MS); early = early && a.mode.kind == Mode::HOME;
+    State h = r; step(h, W("hold"), up + READ_MS + HOLD_BEGAN_MS - 1); bool began = h.mode.kind == Mode::NOTICE; step(h, W("hold"), up + READ_MS + HOLD_BEGAN_MS); began = began && h.mode.kind == Mode::HOME;
+    State b = r; step(b, W("press"), up - 5000); bool back = b.mode.kind == Mode::HOME;  // the clock was put back: nothing is ignored
+    step(r, W("tick"), up + 3600000); bool calm = r.mode.kind == Mode::NOTICE && screen(r).ring == 0 && screen(r).title == "Not sent";
+    State q = initial(&gen); for (const char **w = FENT; *w; w++) step(q, W(*w), NOW); step(q, ACK(1, false, "no"), NOW + 100);
+    step(q, W("press"), NOW + 500); bool res = q.mode.kind == Mode::RESULT && screen(q).ring == 3;
+    step(q, W("tick"), NOW + 100000); res = res && q.mode.kind == Mode::RESULT && screen(q).ring == 0 && screen(q).title == "Not sent";
+    step(q, W("press"), NOW + 100001); res = res && q.mode.kind == Mode::HOME;
+    report(c, waits && told && early && began && back && calm && res, "ext: v6 a message cannot be missed: 1 s, a hold from its beginning, stands until a hand, Home waits", String(waits) + told + early + began + back + calm + res);
+  }
+  {  // version 6 (d): a list left for a minute tells; Cancel stays
+    State r = held1("no"); r.done[0].told = false; r.mode = Mode(); play(r, {"tap:1"}, NOW + 200); bool list = r.mode.kind == Mode::LIST;
+    step(r, W("tick"), NOW + 200 + IDLE_MS - 1); list = list && r.mode.kind == Mode::LIST;
+    step(r, W("tick"), NOW + 200 + IDLE_MS); bool home = r.mode.kind == Mode::HOME && r.mode.i == r.sec;
+    step(r, W("tick"), NOW + 300 + IDLE_MS); bool told = r.mode.kind == Mode::NOTICE;
+    State k = held1("no"); k.done[0].told = false; k.mode = Mode(); k.mode.kind = Mode::CANCEL; k.mode.seq = 1; k.hasHand = true; k.hand = NOW; step(k, W("tick"), NOW + 10 * IDLE_MS);
+    report(c, list && home && told && k.mode.kind == Mode::CANCEL, "ext: v6 a knob left on a list tells; Cancel stays", String(list) + home + told);
+  }
+  {  // version 6 (e, f): another patient's case is named; Home's message goes out of date and tells what is left
+    State r = initial(&gen); for (int k = 0; k < 2; k++) { r.mode = Mode(); for (const char **w = FENT; *w; w++) step(r, W(*w), NOW); }
+    step(r, ACK(1, false, "no"), NOW + 100); step(r, ACK(2, false, "no"), NOW + 200); r.mode = Mode(); for (Done &d : r.done) d.told = false;
+    step(r, W("tick"), NOW + 5000); bool two = r.mode.kind == Mode::NOTICE && screen(r).title == "2 entries to check";
+    step(r, ACK(2, true), NOW + 5100); bool stale = r.mode.kind == Mode::HOME && !r.done[1].told;
+    step(r, W("tick"), NOW + 5200); bool one = screen(r).title == "Not sent" && screen(r).value.indexOf("\nKept in Case, Last 5 entries\n") >= 0;
+    Input m; m.type = Input::MENU; m.menu = &other; step(r, m, NOW + 5300); bool gone = r.mode.kind == Mode::HOME;
+    step(r, W("tick"), NOW + 5400); bool named = screen(r).value.indexOf(String("\nCase: ") + gen.caseLabel + "\n") >= 0;
+    report(c, two && stale && one && gone && named, "ext: v6 the message names another patient's case, and is told again when out of date", String(two) + stale + one + gone + named);
+  }
+  {  // version 6 (g, h): a hold on a refused Result opens the held screen; stored after all gives 10 s again; a repeated refusal changes nothing
+    State r = held1("no"); State g = r; Effect e = step(g, W("hold"), NOW + 100 + READ_MS + HOLD_BEGAN_MS);
+    bool opened = !e.kind && g.mode.kind == Mode::HELD && g.mode.seq == 1 && !g.done[0].undone;
+    State again = r; step(again, ACK(1, false, "other"), NOW + 3000); bool same = again.mode.until == r.mode.until && screen(again).value.indexOf("\nReason: other") >= 0;
+    step(r, W("tick"), NOW + 60000); step(r, ACK(1, true), NOW + 70000);
+    bool saved = r.mode.kind == Mode::RESULT && r.mode.result == 0 && !r.mode.calm && r.mode.until == NOW + 70000 + RESULT_MS && screen(r).ring == 1;
+    report(c, opened && same && saved, "ext: v6 hold on a refused Result, refused then stored, refused twice", String(opened) + same + saved);
+  }
+  {  // only the newest 60 plainly saved rows stay
+    State st = initial(&gen);
+    for (int k = 1; k <= 70; k++) { st.mode = Mode(); for (const char **w = FENT; *w; w++) step(st, W(*w), NOW + k * 60000); if (k != 2) step(st, ACK(k, true), NOW + k * 60000 + 1); }
+    bool cut = st.done.size() == 62 && st.done.back().seq == 2 && st.done[60].seq == 10;
+    report(c, cut, "ext: done keeps the newest 60 saved rows and every other row", String((int)st.done.size()));
   }
   {  // amendment (3): an open Confirm keeps its node; if the item vanished: press/hold/swipe right go Back, turn/touchHold/Save do nothing
     Menu bare = gen; bare.home.clear();

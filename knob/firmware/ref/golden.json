@@ -32,6 +32,7 @@
          "group": "drug",
          "entry": "anticholinergic",
          "name": "glycopyrrolate",
+         "route": "iv",
          "dose": 0.2,
          "unit": "mg",
          "mode": "bolus"
@@ -59,6 +60,7 @@
          "group": "drug",
          "entry": "other",
          "name": "midazolam",
+         "route": "iv",
          "dose": 1,
          "unit": "mg",
          "mode": "bolus"
@@ -86,6 +88,7 @@
          "group": "drug",
          "entry": "opioid",
          "name": "fentanyl",
+         "route": "iv",
          "dose": 100,
          "unit": "mcg",
          "mode": "bolus"
@@ -113,6 +116,7 @@
          "group": "drug",
          "entry": "induction_agent",
          "name": "propofol",
+         "route": "iv",
          "dose": 100,
          "unit": "mg",
          "mode": "bolus"
@@ -133,33 +137,6 @@
       },
       {
        "kind": "adjust",
-       "id": "drug:atracurium",
-       "label": "Atracurium 25 mg",
-       "body": {
-        "entry": {
-         "group": "drug",
-         "entry": "relaxant",
-         "name": "atracurium",
-         "dose": 25,
-         "unit": "mg",
-         "mode": "bolus"
-        }
-       },
-       "field": "dose",
-       "options": [
-        7.5,
-        12.5,
-        20,
-        25,
-        37.5,
-        50
-       ],
-       "index": 3,
-       "unit_label": "mg",
-       "line_template": "Relaxant, Atracurium {v} mg"
-      },
-      {
-       "kind": "adjust",
        "id": "drug:rocuronium",
        "label": "Rocuronium 50 mg",
        "body": {
@@ -167,6 +144,7 @@
          "group": "drug",
          "entry": "relaxant",
          "name": "rocuronium",
+         "route": "iv",
          "dose": 50,
          "unit": "mg",
          "mode": "bolus"
@@ -187,30 +165,59 @@
       },
       {
        "kind": "adjust",
-       "id": "drug:paracetamol",
-       "label": "Paracetamol 1 g",
+       "id": "drug:atracurium",
+       "label": "Atracurium 25 mg",
        "body": {
         "entry": {
          "group": "drug",
-         "entry": "other",
-         "name": "paracetamol",
-         "dose": 1,
-         "unit": "g",
+         "entry": "relaxant",
+         "name": "atracurium",
+         "route": "iv",
+         "dose": 25,
+         "unit": "mg",
          "mode": "bolus"
         }
        },
        "field": "dose",
        "options": [
-        0.25,
-        0.5,
-        0.75,
-        1,
-        1.5,
-        2
+        7.5,
+        12.5,
+        20,
+        25,
+        37.5,
+        50
        ],
        "index": 3,
-       "unit_label": "g",
-       "line_template": "Paracetamol {v} g"
+       "unit_label": "mg",
+       "line_template": "Relaxant, Atracurium {v} mg"
+      },
+      {
+       "kind": "adjust",
+       "id": "drug:dexamethasone",
+       "label": "Dexamethasone 8 mg",
+       "body": {
+        "entry": {
+         "group": "drug",
+         "entry": "antiemetic",
+         "name": "dexamethasone",
+         "route": "iv",
+         "dose": 8,
+         "unit": "mg",
+         "mode": "bolus"
+        }
+       },
+       "field": "dose",
+       "options": [
+        2,
+        4,
+        6,
+        8,
+        12,
+        16
+       ],
+       "index": 3,
+       "unit_label": "mg",
+       "line_template": "Antiemetic, Dexamethasone {v} mg"
       },
       {
        "kind": "adjust",
@@ -221,6 +228,7 @@
          "group": "drug",
          "entry": "antiemetic",
          "name": "ondansetron",
+         "route": "iv",
          "dose": 4,
          "unit": "mg",
          "mode": "bolus"
@@ -241,6 +249,146 @@
       },
       {
        "kind": "adjust",
+       "id": "drug:paracetamol",
+       "label": "Paracetamol 1 g",
+       "body": {
+        "entry": {
+         "group": "drug",
+         "entry": "other",
+         "name": "paracetamol",
+         "route": "iv",
+         "dose": 1,
+         "unit": "g",
+         "mode": "bolus"
+        }
+       },
+       "field": "dose",
+       "options": [
+        0.25,
+        0.5,
+        0.75,
+        1,
+        1.5,
+        2
+       ],
+       "index": 3,
+       "unit_label": "g",
+       "line_template": "Paracetamol {v} g"
+      },
+      {
+       "kind": "adjust",
+       "id": "drug:lignocaine",
+       "label": "Lignocaine 60 mg",
+       "body": {
+        "entry": {
+         "group": "drug",
+         "entry": "local_anaesthetic",
+         "name": "lignocaine",
+         "route": "iv",
+         "dose": 60,
+         "unit": "mg",
+         "mode": "bolus"
+        }
+       },
+       "field": "dose",
+       "options": [
+        15,
+        30,
+        45,
+        60,
+        90,
+        120
+       ],
+       "index": 3,
+       "unit_label": "mg",
+       "line_template": "Local anaesthetic, Lignocaine {v} mg"
+      },
+      {
+       "kind": "adjust",
+       "id": "drug:magnesium_sulphate",
+       "label": "Magnesium sulphate 1 g",
+       "body": {
+        "entry": {
+         "group": "drug",
+         "entry": "electrolyte",
+         "name": "magnesium sulphate",
+         "route": "iv",
+         "dose": 1,
+         "unit": "g",
+         "mode": "bolus"
+        }
+       },
+       "field": "dose",
+       "options": [
+        0.25,
+        0.5,
+        0.75,
+        1,
+        1.5,
+        2
+       ],
+       "index": 3,
+       "unit_label": "g",
+       "line_template": "Electrolyte, Magnesium sulphate {v} g"
+      },
+      {
+       "kind": "adjust",
+       "id": "drug:diclofenac",
+       "label": "Diclofenac 75 mg",
+       "body": {
+        "entry": {
+         "group": "drug",
+         "entry": "analgesic",
+         "name": "diclofenac",
+         "route": "im",
+         "dose": 75,
+         "unit": "mg",
+         "mode": "bolus"
+        }
+       },
+       "field": "dose",
+       "options": [
+        20,
+        37.5,
+        57.5,
+        75,
+        112.5,
+        150
+       ],
+       "index": 3,
+       "unit_label": "mg",
+       "line_template": "Analgesic, Diclofenac {v} mg"
+      },
+      {
+       "kind": "adjust",
+       "id": "drug:sugammadex",
+       "label": "Sugammadex 200 mg",
+       "body": {
+        "entry": {
+         "group": "drug",
+         "entry": "reversal",
+         "name": "sugammadex",
+         "route": "iv",
+         "dose": 200,
+         "unit": "mg",
+         "mode": "bolus"
+        }
+       },
+       "field": "dose",
+       "options": [
+        50,
+        100,
+        150,
+        200,
+        300,
+        400
+       ],
+       "index": 3,
+       "unit_label": "mg",
+       "line_template": "Reversal, Sugammadex {v} mg"
+      },
+      {
+       "kind": "adjust",
        "id": "drug:neostigmine",
        "label": "Neostigmine 2.5 mg",
        "body": {
@@ -249,6 +397,7 @@
           "group": "drug",
           "entry": "reversal",
           "name": "neostigmine",
+          "route": "iv",
           "dose": 2.5,
           "unit": "mg",
           "mode": "bolus"
@@ -257,6 +406,7 @@
           "group": "drug",
           "entry": "anticholinergic",
           "name": "glycopyrrolate",
+          "route": "iv",
           "dose": 0.5,
           "unit": "mg",
           "mode": "bolus"
@@ -278,6 +428,34 @@
       },
       {
        "kind": "adjust",
+       "id": "drug:mephentermine",
+       "label": "Mephentermine 6 mg",
+       "body": {
+        "entry": {
+         "group": "drug",
+         "entry": "vasopressor",
+         "name": "mephentermine",
+         "route": "iv",
+         "dose": 6,
+         "unit": "mg",
+         "mode": "bolus"
+        }
+       },
+       "field": "dose",
+       "options": [
+        1.5,
+        3,
+        4.5,
+        6,
+        9,
+        12
+       ],
+       "index": 3,
+       "unit_label": "mg",
+       "line_template": "Vasopressor, Mephentermine {v} mg"
+      },
+      {
+       "kind": "adjust",
        "id": "drug:ephedrine",
        "label": "Ephedrine 6 mg",
        "body": {
@@ -285,6 +463,7 @@
          "group": "drug",
          "entry": "vasopressor",
          "name": "ephedrine",
+         "route": "iv",
          "dose": 6,
          "unit": "mg",
          "mode": "bolus"
@@ -312,6 +491,7 @@
          "group": "drug",
          "entry": "vasopressor",
          "name": "phenylephrine",
+         "route": "iv",
          "dose": 100,
          "unit": "mcg",
          "mode": "bolus"
@@ -658,6 +838,66 @@
          "name": "ringer lactate",
          "volume_ml": 500,
          "status": "started"
+        }
+       }
+      },
+      {
+       "kind": "entry",
+       "id": "fluid:3",
+       "label": "Normal saline 100 mL completed",
+       "line": "Crystalloid, normal saline 100 mL",
+       "body": {
+        "entry": {
+         "group": "fluid",
+         "entry": "crystalloid",
+         "name": "normal saline",
+         "volume_ml": 100,
+         "status": "completed"
+        }
+       }
+      },
+      {
+       "kind": "entry",
+       "id": "fluid:4",
+       "label": "DNS 500 mL completed",
+       "line": "Crystalloid, dns 500 mL",
+       "body": {
+        "entry": {
+         "group": "fluid",
+         "entry": "crystalloid",
+         "name": "dns",
+         "volume_ml": 500,
+         "status": "completed"
+        }
+       }
+      },
+      {
+       "kind": "entry",
+       "id": "fluid:5",
+       "label": "Plasmalyte 500 mL completed",
+       "line": "Crystalloid, plasmalyte 500 mL",
+       "body": {
+        "entry": {
+         "group": "fluid",
+         "entry": "crystalloid",
+         "name": "plasmalyte",
+         "volume_ml": 500,
+         "status": "completed"
+        }
+       }
+      },
+      {
+       "kind": "entry",
+       "id": "fluid:6",
+       "label": "Glycine 1.5 % irrigation 3000 mL completed",
+       "line": "Irrigation, glycine 1.5 % irrigation 3000 mL",
+       "body": {
+        "entry": {
+         "group": "fluid",
+         "entry": "irrigation",
+         "name": "glycine 1.5 % irrigation",
+         "volume_ml": 3000,
+         "status": "completed"
         }
        }
       }
@@ -1121,6 +1361,34 @@
      "children": [
       {
        "kind": "adjust",
+       "id": "drug:bupivacaine_heavy",
+       "label": "Bupivacaine heavy 15 mg",
+       "body": {
+        "entry": {
+         "group": "drug",
+         "entry": "local_anaesthetic",
+         "name": "bupivacaine heavy",
+         "route": "intrathecal",
+         "dose": 15,
+         "unit": "mg",
+         "mode": "bolus"
+        }
+       },
+       "field": "dose",
+       "options": [
+        5,
+        7.5,
+        12.5,
+        15,
+        22.5,
+        30
+       ],
+       "index": 3,
+       "unit_label": "mg",
+       "line_template": "Local anaesthetic, Bupivacaine heavy {v} mg"
+      },
+      {
+       "kind": "adjust",
        "id": "drug:midazolam",
        "label": "Midazolam 1 mg",
        "body": {
@@ -1128,6 +1396,7 @@
          "group": "drug",
          "entry": "other",
          "name": "midazolam",
+         "route": "iv",
          "dose": 1,
          "unit": "mg",
          "mode": "bolus"
@@ -1148,30 +1417,87 @@
       },
       {
        "kind": "adjust",
-       "id": "drug:fentanyl",
-       "label": "Fentanyl 50 mcg",
+       "id": "drug:ondansetron",
+       "label": "Ondansetron 4 mg",
        "body": {
         "entry": {
          "group": "drug",
-         "entry": "opioid",
-         "name": "fentanyl",
-         "dose": 50,
-         "unit": "mcg",
+         "entry": "antiemetic",
+         "name": "ondansetron",
+         "route": "iv",
+         "dose": 4,
+         "unit": "mg",
          "mode": "bolus"
         }
        },
        "field": "dose",
        "options": [
-        12.5,
-        25,
-        37.5,
-        50,
-        75,
-        100
+        1,
+        2,
+        3,
+        4,
+        6,
+        8
        ],
        "index": 3,
-       "unit_label": "mcg",
-       "line_template": "Opioid, Fentanyl {v} mcg"
+       "unit_label": "mg",
+       "line_template": "Antiemetic, Ondansetron {v} mg"
+      },
+      {
+       "kind": "adjust",
+       "id": "drug:dexamethasone",
+       "label": "Dexamethasone 8 mg",
+       "body": {
+        "entry": {
+         "group": "drug",
+         "entry": "antiemetic",
+         "name": "dexamethasone",
+         "route": "iv",
+         "dose": 8,
+         "unit": "mg",
+         "mode": "bolus"
+        }
+       },
+       "field": "dose",
+       "options": [
+        2,
+        4,
+        6,
+        8,
+        12,
+        16
+       ],
+       "index": 3,
+       "unit_label": "mg",
+       "line_template": "Antiemetic, Dexamethasone {v} mg"
+      },
+      {
+       "kind": "adjust",
+       "id": "drug:mephentermine",
+       "label": "Mephentermine 6 mg",
+       "body": {
+        "entry": {
+         "group": "drug",
+         "entry": "vasopressor",
+         "name": "mephentermine",
+         "route": "iv",
+         "dose": 6,
+         "unit": "mg",
+         "mode": "bolus"
+        }
+       },
+       "field": "dose",
+       "options": [
+        1.5,
+        3,
+        4.5,
+        6,
+        9,
+        12
+       ],
+       "index": 3,
+       "unit_label": "mg",
+       "line_template": "Vasopressor, Mephentermine {v} mg"
       },
       {
        "kind": "adjust",
@@ -1182,6 +1508,7 @@
          "group": "drug",
          "entry": "vasopressor",
          "name": "ephedrine",
+         "route": "iv",
          "dose": 6,
          "unit": "mg",
          "mode": "bolus"
@@ -1209,6 +1536,7 @@
          "group": "drug",
          "entry": "vasopressor",
          "name": "phenylephrine",
+         "route": "iv",
          "dose": 100,
          "unit": "mcg",
          "mode": "bolus"
@@ -1236,6 +1564,7 @@
          "group": "drug",
          "entry": "anticholinergic",
          "name": "atropine",
+         "route": "iv",
          "dose": 0.6,
          "unit": "mg",
          "mode": "bolus"
@@ -1256,33 +1585,6 @@
       },
       {
        "kind": "adjust",
-       "id": "drug:ondansetron",
-       "label": "Ondansetron 4 mg",
-       "body": {
-        "entry": {
-         "group": "drug",
-         "entry": "antiemetic",
-         "name": "ondansetron",
-         "dose": 4,
-         "unit": "mg",
-         "mode": "bolus"
-        }
-       },
-       "field": "dose",
-       "options": [
-        1,
-        2,
-        3,
-        4,
-        6,
-        8
-       ],
-       "index": 3,
-       "unit_label": "mg",
-       "line_template": "Antiemetic, Ondansetron {v} mg"
-      },
-      {
-       "kind": "adjust",
        "id": "drug:paracetamol",
        "label": "Paracetamol 1 g",
        "body": {
@@ -1290,6 +1592,7 @@
          "group": "drug",
          "entry": "other",
          "name": "paracetamol",
+         "route": "iv",
          "dose": 1,
          "unit": "g",
          "mode": "bolus"
@@ -1323,6 +1626,7 @@
            "group": "drug",
            "entry": "other",
            "name": "dexmedetomidine",
+           "route": "iv",
            "mode": "stop"
           }
          }
@@ -1337,6 +1641,7 @@
            "group": "drug",
            "entry": "other",
            "name": "dexmedetomidine",
+           "route": "iv",
            "dose": 0.2,
            "unit": "mcg_kg_h",
            "mode": "infusion_start"
@@ -1353,6 +1658,7 @@
            "group": "drug",
            "entry": "other",
            "name": "dexmedetomidine",
+           "route": "iv",
            "dose": 0.4,
            "unit": "mcg_kg_h",
            "mode": "infusion_start"
@@ -1369,6 +1675,7 @@
            "group": "drug",
            "entry": "other",
            "name": "dexmedetomidine",
+           "route": "iv",
            "dose": 0.5,
            "unit": "mcg_kg_h",
            "mode": "infusion_start"
@@ -1385,6 +1692,7 @@
            "group": "drug",
            "entry": "other",
            "name": "dexmedetomidine",
+           "route": "iv",
            "dose": 0.7,
            "unit": "mcg_kg_h",
            "mode": "infusion_start"
@@ -1401,6 +1709,7 @@
            "group": "drug",
            "entry": "other",
            "name": "dexmedetomidine",
+           "route": "iv",
            "dose": 0.2,
            "unit": "mcg_kg_h",
            "mode": "rate_change"
@@ -1417,6 +1726,7 @@
            "group": "drug",
            "entry": "other",
            "name": "dexmedetomidine",
+           "route": "iv",
            "dose": 0.4,
            "unit": "mcg_kg_h",
            "mode": "rate_change"
@@ -1433,6 +1743,7 @@
            "group": "drug",
            "entry": "other",
            "name": "dexmedetomidine",
+           "route": "iv",
            "dose": 0.5,
            "unit": "mcg_kg_h",
            "mode": "rate_change"
@@ -1449,6 +1760,7 @@
            "group": "drug",
            "entry": "other",
            "name": "dexmedetomidine",
+           "route": "iv",
            "dose": 0.7,
            "unit": "mcg_kg_h",
            "mode": "rate_change"
@@ -1785,6 +2097,66 @@
          "name": "ringer lactate",
          "volume_ml": 500,
          "status": "started"
+        }
+       }
+      },
+      {
+       "kind": "entry",
+       "id": "fluid:3",
+       "label": "Normal saline 100 mL completed",
+       "line": "Crystalloid, normal saline 100 mL",
+       "body": {
+        "entry": {
+         "group": "fluid",
+         "entry": "crystalloid",
+         "name": "normal saline",
+         "volume_ml": 100,
+         "status": "completed"
+        }
+       }
+      },
+      {
+       "kind": "entry",
+       "id": "fluid:4",
+       "label": "DNS 500 mL completed",
+       "line": "Crystalloid, dns 500 mL",
+       "body": {
+        "entry": {
+         "group": "fluid",
+         "entry": "crystalloid",
+         "name": "dns",
+         "volume_ml": 500,
+         "status": "completed"
+        }
+       }
+      },
+      {
+       "kind": "entry",
+       "id": "fluid:5",
+       "label": "Plasmalyte 500 mL completed",
+       "line": "Crystalloid, plasmalyte 500 mL",
+       "body": {
+        "entry": {
+         "group": "fluid",
+         "entry": "crystalloid",
+         "name": "plasmalyte",
+         "volume_ml": 500,
+         "status": "completed"
+        }
+       }
+      },
+      {
+       "kind": "entry",
+       "id": "fluid:6",
+       "label": "Glycine 1.5 % irrigation 3000 mL completed",
+       "line": "Irrigation, glycine 1.5 % irrigation 3000 mL",
+       "body": {
+        "entry": {
+         "group": "fluid",
+         "entry": "irrigation",
+         "name": "glycine 1.5 % irrigation",
+         "volume_ml": 3000,
+         "status": "completed"
         }
        }
       }
@@ -2243,6 +2615,7 @@
       "group": "drug",
       "entry": "opioid",
       "name": "fentanyl",
+      "route": "iv",
       "dose": 100,
       "unit": "mcg",
       "mode": "bolus"
@@ -2271,6 +2644,7 @@
       "group": "drug",
       "entry": "opioid",
       "name": "fentanyl",
+      "route": "iv",
       "dose": 50,
       "unit": "mcg",
       "mode": "bolus"
@@ -2286,14 +2660,11 @@
    "menu": "general",
    "inputs": [
     "press",
-    "turn+",
-    "turn+",
-    "turn+",
-    "turn+",
-    "turn+",
-    "turn+",
-    "turn+",
-    "turn+",
+    "turn-",
+    "turn-",
+    "turn-",
+    "turn-",
+    "turn-",
     "press",
     "press"
    ],
@@ -2304,6 +2675,7 @@
        "group": "drug",
        "entry": "reversal",
        "name": "neostigmine",
+       "route": "iv",
        "dose": 2.5,
        "unit": "mg",
        "mode": "bolus"
@@ -2312,6 +2684,7 @@
        "group": "drug",
        "entry": "anticholinergic",
        "name": "glycopyrrolate",
+       "route": "iv",
        "dose": 0.5,
        "unit": "mg",
        "mode": "bolus"
@@ -2321,7 +2694,7 @@
     "t_offset_min": 0
    },
    "moves": 4,
-   "detents": 8
+   "detents": 5
   },
   {
    "name": "Event: Induction",
@@ -2349,13 +2722,8 @@
    "menu": "regional",
    "inputs": [
     "press",
-    "turn+",
-    "turn+",
-    "turn+",
-    "turn+",
-    "turn+",
-    "turn+",
-    "turn+",
+    "turn-",
+    "turn-",
     "press",
     "turn+",
     "press",
@@ -2367,6 +2735,7 @@
       "group": "drug",
       "entry": "other",
       "name": "dexmedetomidine",
+      "route": "iv",
       "dose": 0.2,
       "unit": "mcg_kg_h",
       "mode": "infusion_start"
@@ -2375,20 +2744,15 @@
     "t_offset_min": 0
    },
    "moves": 6,
-   "detents": 8
+   "detents": 3
   },
   {
    "name": "Infusion stop (dexmedetomidine, regional tray)",
    "menu": "regional",
    "inputs": [
     "press",
-    "turn+",
-    "turn+",
-    "turn+",
-    "turn+",
-    "turn+",
-    "turn+",
-    "turn+",
+    "turn-",
+    "turn-",
     "press",
     "press",
     "press"
@@ -2399,13 +2763,14 @@
       "group": "drug",
       "entry": "other",
       "name": "dexmedetomidine",
+      "route": "iv",
       "mode": "stop"
      }
     },
     "t_offset_min": 0
    },
    "moves": 5,
-   "detents": 7
+   "detents": 2
   },
   {
    "name": "Fluid: first quick chip",
@@ -2541,6 +2906,7 @@
        "group": "drug",
        "entry": "opioid",
        "name": "fentanyl",
+       "route": "iv",
        "dose": 100,
        "unit": "mcg",
        "mode": "bolus"
@@ -2567,6 +2933,7 @@
        "group": "drug",
        "entry": "opioid",
        "name": "fentanyl",
+       "route": "iv",
        "dose": 50,
        "unit": "mcg",
        "mode": "bolus"
@@ -2582,9 +2949,8 @@
     "menu": "general",
     "inputs": [
      "tap:0",
-     "swipe:up",
-     "swipe:up",
-     "tap:9",
+     "swipe:down",
+     "tap:14",
      "button:save"
     ],
     "store": {
@@ -2594,6 +2960,7 @@
         "group": "drug",
         "entry": "reversal",
         "name": "neostigmine",
+        "route": "iv",
         "dose": 2.5,
         "unit": "mg",
         "mode": "bolus"
@@ -2602,6 +2969,7 @@
         "group": "drug",
         "entry": "anticholinergic",
         "name": "glycopyrrolate",
+        "route": "iv",
         "dose": 0.5,
         "unit": "mg",
         "mode": "bolus"
@@ -2610,7 +2978,7 @@
      },
      "t_offset_min": 0
     },
-    "moves": 5,
+    "moves": 4,
     "detents": 0
    },
    {
@@ -2640,7 +3008,7 @@
     "inputs": [
      "tap:0",
      "swipe:up",
-     "tap:8",
+     "tap:10",
      "tap:2",
      "button:save"
     ],
@@ -2650,6 +3018,7 @@
        "group": "drug",
        "entry": "other",
        "name": "dexmedetomidine",
+       "route": "iv",
        "dose": 0.2,
        "unit": "mcg_kg_h",
        "mode": "infusion_start"
@@ -2666,7 +3035,7 @@
     "inputs": [
      "tap:0",
      "swipe:up",
-     "tap:8",
+     "tap:10",
      "tap:1",
      "button:save"
     ],
@@ -2676,6 +3045,7 @@
        "group": "drug",
        "entry": "other",
        "name": "dexmedetomidine",
+       "route": "iv",
        "mode": "stop"
       }
      },
