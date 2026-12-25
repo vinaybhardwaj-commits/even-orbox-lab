@@ -101,6 +101,11 @@ test("rule 4: a tab: from already on the record (cancelled or not), or twice in 
   assert.equal((await voidIt(X, (await first.json()).ids, { ot: "OT3" })).status, 200);
   assert.equal((await add({ caseId: X, entry: ev("tab:tab1:40") })).status, 409, "still taken once cancelled");
   assert.equal((await add({ caseId: X, entries: [ev("tab:tab1:41"), ev("tab:tab1:41")] })).status, 409, "twice in one request");
+  // one tap that holds a pair (neostigmine with glycopyrrolate): two drugs, one `from`
+  const drug = (name, dose) => ({ ...ev("tab:tab1:48"), group: "drug", entry: "reversal", name, dose, unit: "mg", mode: "bolus" });
+  assert.equal((await add({ caseId: X, entries: [drug("neostigmine", 2.5), drug("neostigmine", 5)] })).status, 409, "the same drug twice in one request");
+  assert.equal((await add({ caseId: X, entries: [drug("neostigmine", 2.5), drug("glycopyrrolate", 0.4)] })).status, 200, "a pair");
+  assert.equal((await add({ caseId: X, entries: [drug("neostigmine", 2.5), drug("glycopyrrolate", 0.4)] })).status, 409, "the pair again");
   assert.equal((await add({ caseId: X, entries: [ev("tab:tab1:42"), ev()] })).status, 200);
   assert.equal((await add({ caseId: X, entry: ev("tab:tab1:43") })).status, 200);
 });

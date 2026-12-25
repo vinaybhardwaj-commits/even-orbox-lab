@@ -218,10 +218,13 @@ async function write(request: Request, body: Body) {
       if (otShaped(body.ot) && (!bound || (byDevice !== null && byDevice !== bound) || froms.some((from) => TAB_FROM.exec(from)?.[1]?.toLowerCase() !== bound))) return reply(NOT_BOUND_TAB, 403);
       if (!otShaped(body.ot) || (await activeOf(body.ot)) !== body.caseId) return reply("case_closed", 409);
       const seen = new Set((await readRecord(body.caseId)).entries.flatMap((entry) => (entry.from?.trim().toLowerCase().startsWith("tab:") ? [entry.from.trim().toLowerCase()] : [])));
-      for (const from of froms) {
+      const inRequest = new Set<string>();
+      for (const item of Array.isArray(body.entries) ? body.entries : [body.entry]) {
+        const from = tabFroms({ entry: item })[0];
+        if (from === undefined) continue;
         const key = from.slice(0, 60).toLowerCase();
-        if (seen.has(key)) return reply("That tablet entry is already in the record.", 409);
-        seen.add(key);
+        if (seen.has(key) || inRequest.has(thingOf(key, item))) return reply("That tablet entry is already in the record.", 409);
+        inRequest.add(thingOf(key, item));
       }
     }
     // A tablet void ("Tablet <device>" as `by` together with an `ot`; the dock never sends an `ot`, so its voids take the paths below as before): the OT's active case, or the device's own newest entry within 10 s.
