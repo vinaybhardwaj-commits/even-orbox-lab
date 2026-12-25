@@ -7,7 +7,7 @@ import { CASES, Device, DEVICE, OT, plainConfig, startGateway, testCerts, TOKEN 
 describe("wss with our own CA", async () => {
   const certs = testCerts();
   const app = await startFakeApp(CASES);
-  app.setActive(OT, "case-a");
+  app.setActive(OT, "case-a", Date.parse("2026-11-25T00:00:00Z")); // before the time the test entry states
   const config = { ...plainConfig(app.url), plainWs: false, tls: { certFile: certs.cert, keyFile: certs.key } };
   const { gateway, port } = await startGateway(config);
   const url = `wss://localhost:${port}`;

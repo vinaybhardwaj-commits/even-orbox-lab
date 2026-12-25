@@ -14,12 +14,15 @@ let port: number;
 let logs: Record<string, unknown>[];
 let config: ReturnType<typeof plainConfig>;
 const devices: Device[] = [];
+const t0 = "2026-11-25T10:15:00+05:30";
+/** An hour before the time the test entries state: when case-a became the active case. */
+const BEFORE = Date.parse(t0) - 3600000;
 const dev = async (...args: Parameters<typeof login> extends [number, ...infer R] ? R : never) => { const d = await login(port, ...args); devices.push(d); return d; };
 
 beforeEach(async () => {
   app = await startFakeApp(CASES);
-  app.setActive(OT, "case-a"); // the OR Box set case-a as the active case of OT3 (knob-1) and OT4 (knob-2)
-  app.setActive("OT4", "case-a");
+  app.setActive(OT, "case-a", BEFORE); // the OR Box set case-a as the active case of OT3 (knob-1) and OT4 (knob-2)
+  app.setActive("OT4", "case-a", BEFORE);
   logs = [];
   config = plainConfig(app.url);
   ({ gateway, port } = await startGateway(config, logs));
@@ -30,7 +33,6 @@ afterEach(async () => {
   await app.close();
 });
 
-const t0 = "2026-11-25T10:15:00+05:30";
 const ent = (d: Device, seq: number, extra: Record<string, unknown> = {}) => d.request({ type: "entry", seq, caseId: "case-a", t: t0, body: body(), ...extra }, "ack");
 
 describe("add, pair, duplicates, undo", () => {
@@ -596,7 +598,7 @@ describe("the app's own cleaning, the field allow-list and recovery", () => {
     assert.equal(app.posts.length, posts);
     assert.equal((await d2.request({ type: "entry", seq: 5, caseId: "case-a", t: t0, body: body() }, "ack")).dup, true);
     // a new seq on the other case is fine once that case is the active one, and then that seq is held there
-    app.setActive(OT, "case-b");
+    app.setActive(OT, "case-b", BEFORE);
     assert.equal((await d2.request({ type: "entry", seq: 6, caseId: "case-b", t: t0, body: body() }, "ack")).ok, true);
     assert.equal((await d2.request({ type: "entry", seq: 6, caseId: "case-a", t: t0, body: body() }, "ack")).ok, false);
   });
@@ -698,24 +700,25 @@ describe("A10 OT binding and the active case", () => {
     assert.deepEqual(await stateOf(d2), []);
   });
 
-  it("an entry for a case that is not the active case is refused with case_closed and writes nothing", async () => {
+  it("an entry for a case that was never the OT's active case is refused by the app with case_closed and writes nothing", async () => {
     const d = await dev();
     const other = await d.request({ type: "entry", seq: 1, caseId: "case-b", t: t0, body: body() }, "ack");
     assert.deepEqual({ ok: other.ok, error: other.error }, { ok: false, error: "case_closed" });
+    assert.equal(other.retry, undefined);
     assert.equal(app.entries("case-b").length, 0);
-    assert.equal(app.posts.length, 0);
+    assert.equal(app.posts.length, 1); // the app decides now, so the add reaches it
     assert.equal((await ent(d, 2)).ok, true); // the active case still takes entries
   });
 
-  it("a queued entry whose case is no longer active is refused case_closed; the knob keeps it (the same seq is never written later)", async () => {
+  it("a queued entry that may have been pressed after its case closed is refused case_closed, also after that case is active again", async () => {
     const d = await dev();
-    app.setActive(OT, "case-b");
+    app.setActive(OT, "case-b", Date.parse(t0) - 60000);
     const ack = await ent(d, 7);
     assert.equal(ack.error, "case_closed");
     assert.equal(app.entries("case-a").length, 0);
-    app.setActive(OT, "case-a"); // even when it is active again, the seq was refused, not stored: a resend now stores it normally
-    assert.equal((await ent(d, 7)).ok, true);
-    assert.equal(app.entries("case-a").length, 1);
+    app.setActive(OT, "case-a");
+    assert.equal((await ent(d, 7)).error, "case_closed");
+    assert.equal(app.entries("case-a").length, 0);
   });
 
   it("a knob with no OT (old config form, or ot null) has no active case: every entry and undo is refused", async () => {
@@ -815,7 +818,7 @@ describe("A10 OT binding and the active case", () => {
     app.setAddRefusal(null);
   });
 
-  it("the active check fails closed: when the app cannot say, nothing is written and the knob may retry", async () => {
+  it("fails closed: when the app cannot be reached, nothing is written and the knob may retry", async () => {
     const d = await dev();
     await d.next((f) => f.type === "menu");
     app.setDown(true);

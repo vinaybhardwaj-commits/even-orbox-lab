@@ -2,7 +2,16 @@
 
 WebSocket gateway between the OR Box knob (and the `/knob-sim` simulator) and the anaesthesia record API of the OR Box demo app. Spec: section 5 of `KNOB-SPEC-V1`. Its own package: Node 22 or later, TypeScript, one runtime dependency (`ws`).
 
-The gateway makes five calls to the app and no others: `GET /api/anaes-record/cases`, `GET /api/anaes-record/knob-menu?caseId=`, `GET /api/anaes-record?caseId=`, and `POST /api/anaes-record` with `action: "add"` or `action: "void"`. Setup, closeout, sign, reopen, startover, tray_add and usual_save have no code path in it.
+The gateway makes these calls to the app and no others: `GET /api/anaes-record/cases`, `GET /api/anaes-record/active?ot=`, `GET /api/anaes-record/knob-menu?caseId=`, `GET /api/anaes-record?caseId=`, `POST /api/anaes-record` with `action: "add"` or `action: "void"`, and `POST /api/anaes-record/knob-cursor` (display only). Setup, closeout, sign, reopen, startover, tray_add and usual_save have no code path in it.
+
+## Which case takes an entry
+
+- R1. A knob entry is stored only in the case it names, and only when that case was the active case of the knob's OT at the moment of the press. A knob that is off line keeps showing the old case. What is pressed on it after that case closed may belong to the next patient, so it is never stored in the old case, not even when that case is made active again later. An entry pressed before the close and sent after it is stored in its own case.
+- R2. A signed record takes no entry.
+- R3. The knob deletes an entry only when the server has stored it, or when a person removes it on the knob. Every refusal keeps the entry on the knob, through a restart, and Last entries shows it.
+- R4. When the server cannot be sure, it refuses. A refusal is visible on the knob. An entry in the wrong record is not.
+
+The app decides R1 and R2. The gateway tells it the moment of the press (`made` = `t` + `off` minutes) when the knob sends `off`. Older knob software sends no `off`, and the app then takes an entry only when a press up to 10 minutes after `t` would still be inside the time the case was active.
 
 ## Run
 
@@ -20,7 +29,7 @@ The config path is only in the environment variable. Copy `config.example.json`,
 | `tls.cert`, `tls.key` | certificate chain and key files (wss), relative to the config file |
 | `plain_ws` | `true` for local tests only, instead of `tls`. The config is refused unless `listen.host` is loopback (`127.0.0.0/8`, `::1`, `localhost`), and `start()` checks it again |
 | `app_base_url` | the app, for example `http://127.0.0.1:43127` |
-| `devices` | `{ "<name>": "sha256:<hex>" }`, the token hash of each device |
+| `devices` | `{ "<name>": { "tokenHash": "sha256:<hex>", "ot": "OT3" } }`: the token hash of each device and the OT it is bound to. With `ot` null or absent, or the old form `"<name>": "sha256:<hex>"`, the knob never has an active case and nothing it sends is stored |
 | `state_dir` | directory for the `seq -> { caseId, ids }` files (one per device, mode 0600) |
 | `max_messages_per_second` | per device, default 5 |
 
@@ -45,16 +54,23 @@ JSON, one per frame, with a `type` field. The first frame must be `hello`; anyth
 
 | from | message |
 |---|---|
-| device | `hello { device, token, fw }`, `cases {}`, `menu { caseId }`, `entry { seq, caseId, t, body }`, `undo { seq }` |
-| gateway | `welcome { now }`, `cases { cases }`, `menu { menu }`, `ack { seq, ok, ids, line, dup? }`, `ack { seq, ok: false, error, retry? }`, `undone { seq, ok, error?, retry? }`, `error { error, for?, retry? }` |
+| device | `hello { device, token, fw }`, `menu { caseId }`, `entry { seq, caseId, t, off?, body }`, `undo { seq }`, `cursor { seq, caseId, cursor }` |
+| gateway | `welcome { now }`, `menu { menu }`, `no_case`, `ack { seq, ok, ids, line, dup? }`, `ack { seq, ok: false, error, retry? }`, `undone { seq, ok, error?, retry? }`, `error { error, for?, retry? }` |
 
+- The gateway sends `menu` or `no_case` for the active case of the knob's OT after `welcome`, at each change, and in answer to `menu` (whatever case it names).
+- `off` is a whole number from 0 to 60: how many minutes before the press the stated time `t` is. Anything else is "That is not an entry." and nothing is written. It is not part of what makes an entry: a resend with or without it is the same entry.
+- `ack` errors that are final (no `retry`): `case_closed` (R1, and a knob with no OT) and `record_signed` (R2). A message without `off` gets "The record is signed, so nothing was stored." in place of `record_signed`, because older knob software prints the word.
+- `cursor` is what the knob's screen shows, passed to the app for the mirror. It gets no reply, has its own limit (at most 12 POSTs a second, the newest wins) and is never stored.
+- `GET /status` (HTTP, same port) answers `{ devices: { <name>: { linked, lastSeenAt, fw } }, now }`. No token, address or case data.
 - `seq` is a positive safe integer from the device's counter. `t` is ISO, made by the device. `body` is exactly `{ entry }` or `{ entries: [1 to 10] }`; any other key, or an `action` inside an entry, is refused. Only these entry fields are passed on: group, entry, name, dose, unit, mode, status, volume_ml, units, site, text (text or numbers only); everything else, including `t`, `from`, `by` and `id`, is dropped, and the gateway sets `t` and `from` itself and `by = "Knob <device>"`.
 - The state keeps, per seq, the case, `t` and a hash of the body sent. The same seq with another case, time or body is refused with "That entry number was already used for a different entry." (`ok:false`, no write, state kept). With the state lost, the record's `from` decides: the stored entry must equal the sent entry after the app's own cleaning (`cleanEntry` from `src/lib/anaes-record/model.ts`, bundled by `scripts/bundle-model.mjs` into `dist/vendor/app-model.js`; the gateway keeps no copy of the rules), else the same refusal. A gateway-wide index of `knob:<device>:<seq>` entries on every case the app lists is built at start from the records, so a seq seen on one case is refused on another even with the state lost (an app without the cases route skips this). A state file that cannot be parsed is renamed to `<device>.json.bad-<ms>` and the device starts empty.
 - Before adding, the gateway reads the record. An entry (cancelled or not) with the same `from` means "written already": the ack is `ok: true, dup: true` with those ids, and nothing is written. So a replay after a lost ack, after a gateway restart or after an undo never writes twice.
 - When the app does not answer an add (timeout or dropped connection), the gateway reads the record for that `from` before replying: found means ack ok with those ids, not found means a `retry` ack.
+- `undo` of an entry of a case that is not the active one is refused `case_closed`, except the device's own last entry within 10 s of its store (a late entry too).
+- The log line of a stored entry has `late: true` when the case the knob was last told is another one, or none (also an entry that arrives before the first menu of a connection).
 - `undo` voids the ids stored for that seq that still stand. Nothing standing means `ok: true` and no write. An unknown seq is `ok: false` with a plain line.
 - `ack.line` is a generic join of the stored fields ("Test drug 50 mcg"). The app's own words are in the menu's `line`, which the device shows first.
-- Added to the spec: `retry: true` on a refusal that is temporary (app unreachable, a 5xx, or the rate limit), so the device keeps the entry queued and resends; `error { for: "menu" | "cases" }` when the app refuses a pass-through; the 4401 close code.
+- Added to the spec: `retry: true` on a refusal that is temporary (app unreachable, a 5xx, or the rate limit), so the device keeps the entry queued and resends; `error { for: "menu" }` when the menu cannot be read; the 4401 close code.
 - Rate limit: more than 5 messages in any 1000 ms from one device gets `retry: true` and is not processed. Replying costs the device nothing against the limit.
 - A case the app does not know is refused with the app's own line, "That case is not known.". The gateway does not keep a case list of its own.
 

@@ -42,8 +42,9 @@ export function createAppClient(baseUrl: string, timeoutMs = 10000) {
       if (!json?.record || !Array.isArray(json.record.entries)) throw new AppError("The record could not be read just now. Try again.", 502, true);
       return json.record;
     },
-    async add(caseId: string, by: string, shape: { entry: unknown } | { entries: unknown[] }, ot?: string | null): Promise<{ ids: string[]; entries: AppEntry[] }> {
-      const json = (await call("POST", "/api/anaes-record", { caseId, action: "add", by, ...(ot ? { ot } : {}), ...shape })) as { ids?: unknown; record?: AppRecord } | null;
+    /** `made` is the moment of the press (ISO), when the knob said it: the app checks it against the time the case was active, and does not store it. */
+    async add(caseId: string, by: string, shape: { entry: unknown } | { entries: unknown[] }, ot?: string | null, made?: string): Promise<{ ids: string[]; entries: AppEntry[] }> {
+      const json = (await call("POST", "/api/anaes-record", { caseId, action: "add", by, ...(ot ? { ot } : {}), ...(made ? { made } : {}), ...shape })) as { ids?: unknown; record?: AppRecord } | null;
       const ids = Array.isArray(json?.ids) ? (json.ids as unknown[]).filter((id): id is string => typeof id === "string") : [];
       const entries = (json?.record?.entries ?? []).filter((item) => ids.includes(item.id));
       return { ids, entries };

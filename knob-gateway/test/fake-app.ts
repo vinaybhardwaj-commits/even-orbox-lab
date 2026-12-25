@@ -14,35 +14,60 @@ export type FakeApp = {
   cursors: { body: Record<string, unknown>; headers: Record<string, string | undefined> }[];
   /** The status the cursor route answers with (200 by default) and how long it holds each answer (ms). */
   setCursorReply(status: number, holdMs?: number): void;
-  /** The active case of an OT (null: none), as the app's active route keeps it. */
-  setActive(ot: string, caseId: string | null): void;
-  /** An add is refused with 409 and this line (as the app does for a case that is not active for the knob). */
-  setAddRefusal(error: string | null): void;
+  /** The active case of an OT (null: none), as the app's active route keeps it, changed at `at` (ms; now by default). Unlike the app, one case may stay active in two OTs. */
+  setActive(ot: string, caseId: string | null, at?: number): void;
+  /** The record of a case is signed, or reopened. */
+  sign(caseId: string, signed?: boolean): void;
+  /** An add is refused with this line and status (whatever the case and the time). */
+  setAddRefusal(error: string | null, status?: number): void;
   setDown(down: boolean): void;
   /** Every reply waits this long (ms). */
   setDelay(ms: number): void;
   /** The record of a case is emptied, as "Start over" does (the old one is kept aside by the real app). */
   wipe(caseId: string): void;
-  /** "none": normal. "no-ids": an add is stored but the reply holds no ids. "hang": an add is stored and never answered. */
+  /** "none": normal. "no-ids": an add is stored but the reply holds no ids. "hang": an add is stored and never answered. A refused add is answered as usual. */
   setAddMode(mode: "none" | "no-ids" | "hang"): void;
   voidDirect(caseId: string, id: string): void;
   close(): Promise<void>;
 };
 
+/** As the app's MADE_SLACK_MS (src/lib/knob/active.ts). */
+const MADE_SLACK_MS = 15000;
+/** The largest of the knob's time choices (OFFSETS_MIN): without `made`, the press was between `t` and `t` + this. */
+const MAX_OFFSET_MS = 10 * 60000;
+
 export async function startFakeApp(cases: { id: string; label: string }[]): Promise<FakeApp> {
   const records = new Map<string, Entry[]>();
   const active = new Map<string, string | null>();
+  const history: { ot: string; old: string | null; new: string | null; at: number }[] = [];
+  const signed = new Set<string>();
   const posts: Record<string, unknown>[] = [];
   const gets: string[] = [];
   const cursors: FakeApp["cursors"] = [];
   let cursorStatus = 200;
   let cursorHold = 0;
   let down = false;
-  let addRefusal: string | null = null;
+  let addRefusal: { error: string; status: number } | null = null;
   let delay = 0;
   let addMode: "none" | "no-ids" | "hang" = "none";
   const id = () => randomBytes(4).toString("hex");
   const known = (c: string) => cases.some((item) => item.id === c);
+  /** The app's rule (madeWhileActive): was `c` the active case of `ot` when the press, somewhere from `earliest` to `latest`, happened? */
+  const madeWhileActive = (ot: string, c: string, earliest: number, latest: number): boolean => {
+    if (!Number.isFinite(earliest) || !Number.isFinite(latest)) return false;
+    const lines = history.filter((line) => line.ot === ot);
+    let open: number | null = null;
+    for (const line of lines) {
+      if (open !== null) {
+        if (line.old === c && line.at >= open && open - MADE_SLACK_MS <= earliest && latest <= line.at + MADE_SLACK_MS) return true;
+        open = null;
+      }
+      if (line.new === c) open = line.at;
+    }
+    if (active.get(ot) !== c) return false;
+    if (open !== null) return latest >= open - MADE_SLACK_MS;
+    return lines.length === 0 || latest >= lines[lines.length - 1]!.at - MADE_SLACK_MS;
+  };
   const standing = (list: Entry[]) => { const cancelled = new Set(list.flatMap((e) => (e.voids ? [e.voids] : []))); return list.filter((e) => !e.voids && !cancelled.has(e.id)); };
 
   const handle = (req: import("node:http").IncomingMessage, res: import("node:http").ServerResponse) => {
@@ -94,8 +119,21 @@ export async function startFakeApp(cases: { id: string; label: string }[]): Prom
         const list = records.get(c) ?? [];
         const by = typeof body.by === "string" ? body.by.trim().slice(0, 40) : "Unknown device";
         if (body.action === "add") {
-          if (addRefusal) { send(409, { error: addRefusal }); return; }
+          if (addRefusal) { send(addRefusal.status, { error: addRefusal.error }); return; }
           const raw = (body.entries !== undefined ? body.entries : [body.entry]) as Record<string, unknown>[];
+          // The knob add as the route checks it, in its order: the OT, the press while the case was active, the signature, the same entry twice.
+          const ot = typeof body.ot === "string" ? body.ot : "";
+          if (!ot) { send(409, { error: "case_closed" }); return; }
+          let press: number | null = null;
+          if (body.made !== undefined) {
+            press = typeof body.made === "string" && body.made.length <= 40 ? Date.parse(body.made) : NaN;
+            if (!Number.isFinite(press)) { send(400, { error: "The entry has no time." }); return; }
+          }
+          const passes = (r: Record<string, unknown>) => { const t = Date.parse(String(r.t)); return press === null ? madeWhileActive(ot, c, t, t + MAX_OFFSET_MS) : madeWhileActive(ot, c, press, press); };
+          if (!raw.every(passes)) { send(409, { error: "case_closed" }); return; }
+          if (signed.has(c)) { send(409, { error: "record_signed" }); return; }
+          const seen = new Set(list.flatMap((e) => (e.from ? [e.from] : [])));
+          for (const r of raw) if (typeof r.from === "string" && seen.has(r.from)) { send(409, { error: "That knob entry is already in the record." }); return; }
           // The app's own cleaning (the real cleanEntry, bundled from src/lib/anaes-record/model.ts), as the real route applies it.
           const made = raw.map((r) => ({ ...cleanEntry(r), id: id(), made_at: new Date().toISOString(), by }) as Entry);
           records.set(c, [...list, ...made]);
@@ -131,8 +169,13 @@ export async function startFakeApp(cases: { id: string; label: string }[]): Prom
     entries: (c) => records.get(c) ?? [],
     posts, gets, cursors,
     setCursorReply: (status, holdMs = 0) => { cursorStatus = status; cursorHold = holdMs; },
-    setActive: (ot, caseId) => { active.set(ot, caseId); },
-    setAddRefusal: (error) => { addRefusal = error; },
+    setActive: (ot, caseId, at = Date.now()) => {
+      const old = active.get(ot) ?? null;
+      if (old !== caseId) history.push({ ot, old, new: caseId, at });
+      active.set(ot, caseId);
+    },
+    sign: (c, value = true) => { if (value) signed.add(c); else signed.delete(c); },
+    setAddRefusal: (error, status = 409) => { addRefusal = error === null ? null : { error, status }; },
     setDown: (value) => { down = value; },
     setDelay: (ms) => { delay = ms; },
     wipe: (c) => { records.set(c, []); },

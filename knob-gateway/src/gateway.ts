@@ -21,8 +21,13 @@ const COPIED = ["group", "entry", "name", "dose", "unit", "mode", "status", "vol
 const COMPARED = ["group", "entry", "name", "dose", "unit", "volume_ml", "units", "mode", "status", "t"] as const;
 const sha = (text: string) => createHash("sha256").update(text, "utf8").digest("hex");
 const REUSED = "That entry number was already used for a different entry.";
-/** The error for an entry whose case is not the active case of the knob's OT. The knob keeps the entry and shows "Not sent: case closed". */
+/** The error for an entry or a void that its case no longer takes. The knob keeps the entry and shows "Not sent: case closed". */
 export const CASE_CLOSED = "case_closed";
+/** The app's error for an entry on a signed record. Knob software that sends `off` knows the word; older software would print it, so it gets the sentence. */
+export const RECORD_SIGNED = "record_signed";
+const SIGNED_LINE = "The record is signed, so nothing was stored.";
+/** The largest `off`: how many minutes before the press the stated time of an event may be. */
+const MAX_OFF = 60;
 /** A knob may void its own last entry from the previous case for this long after the store. */
 const LAST_VOID_MS = 10000;
 
@@ -173,15 +178,23 @@ export function createGateway(config: Config, options: Options = {}): Gateway {
   let server: HttpServer | null = null;
   let wss: WebSocketServer | null = null;
 
-  async function addEntry(device: string, msg: Record<string, unknown>): Promise<Record<string, unknown>> {
+  /** `told` gives the case this knob was last sent (null: no_case, undefined: nothing yet). It only marks the log line of a late entry. */
+  async function addEntry(device: string, msg: Record<string, unknown>, told: () => string | null | undefined): Promise<Record<string, unknown>> {
     const seq = msg.seq as number;
     const fail = (error: string, retry = false) => ({ type: "ack", seq, ok: false, error, ...(retry ? { retry: true } : {}) });
     if (typeof msg.caseId !== "string" || !CASE_ID.test(msg.caseId)) return fail("That case is not known.");
     if (typeof msg.t !== "string" || msg.t.length > 40 || !Number.isFinite(Date.parse(msg.t))) return fail("The entry has no time.");
     const body = checkBody(msg.body);
     if (typeof body === "string") return fail(body);
+    // `off` says how many minutes before the press the stated time `t` is. It is absent from older knob software, and it is no part of the entry itself.
+    const off = msg.off;
+    if (off !== undefined && !(typeof off === "number" && Number.isInteger(off) && off >= 0 && off <= MAX_OFF)) return fail("That is not an entry.");
     const caseId = msg.caseId;
     const t = msg.t;
+    /** The moment of the press (t + off), which the app checks against the time its case was active. Unknown without `off`. */
+    const pressed = off === undefined ? null : new Date(Date.parse(t) + off * 60000);
+    if (pressed && !Number.isFinite(pressed.getTime())) return fail("The entry has no time.");
+    const made = pressed?.toISOString();
     const from = fromOf(device, seq);
     const items = body.items.map((item) => ({ ...item, t }));
     const cleaned = items.map(cleanedOf);
@@ -205,12 +218,13 @@ export function createGateway(config: Config, options: Options = {}): Gateway {
           log({ ev: "entry", device, seq, case: caseId, ok: true, dup: true });
           return { type: "ack", seq, ok: true, ids, line: lineOf(held), dup: true };
         }
-        // Only the active case of the knob's OT takes entries (after the duplicate check above, so a resend of a stored entry still gets its ack).
-        if ((await activeOf(device)) !== caseId) { log({ ev: "entry", device, seq, case: caseId, ok: false, closed: true }); return fail(CASE_CLOSED); }
+        // The app decides whether this case takes the entry: it knows when the case was active and whether its record is signed. A knob with no OT never had an active case.
+        const ot = config.devices[device]?.ot ?? null;
+        if (ot === null) { log({ ev: "entry", device, seq, case: caseId, ok: false, closed: true }); return fail(CASE_CLOSED); }
         const sent = items.map((item) => ({ ...item, from }));
         let done: { ids: string[]; entries: AppEntry[] };
         try {
-          done = await app.add(caseId, `Knob ${device}`, body.shape === "entry" ? { entry: sent[0] } : { entries: sent }, config.devices[device]?.ot ?? null);
+          done = await app.add(caseId, `Knob ${device}`, body.shape === "entry" ? { entry: sent[0] } : { entries: sent }, ot, made);
         } catch (error) {
           if (!(error instanceof AppError) || error.status !== 0) throw error;
           // The answer never came (timeout, dropped connection): the app may have written the entry. Look for its `from` before telling the device to retry.
@@ -222,13 +236,14 @@ export function createGateway(config: Config, options: Options = {}): Gateway {
         }
         if (done.ids.length !== sent.length) throw new AppError("The record did not confirm the entry. Try again.", 502, true);
         await keep(device, seq, caseId, { caseId, t, h, ids: done.ids, at: nowMs() }, true);
-        log({ ev: "entry", device, seq, case: caseId, ok: true });
+        log({ ev: "entry", device, seq, case: caseId, ok: true, ...(told() !== caseId ? { late: true } : {}) });
         return { type: "ack", seq, ok: true, ids: done.ids, line: lineOf(done.entries) };
       });
     } catch (error) {
       const e = error instanceof AppError ? error : new AppError("The entry could not be saved just now. Try again.", 0, true);
-      log({ ev: "entry", device, seq, case: caseId, ok: false, status: e.status });
-      return fail(e.message, e.transient);
+      const signed = e.status === 409 && e.message === RECORD_SIGNED;
+      log({ ev: "entry", device, seq, case: caseId, ok: false, status: e.status, ...(e.status === 409 && e.message === CASE_CLOSED ? { closed: true } : {}), ...(signed ? { signed: true } : {}) });
+      return fail(signed && off === undefined ? SIGNED_LINE : e.message, e.transient);
     }
   }
 
@@ -325,7 +340,8 @@ export function createGateway(config: Config, options: Options = {}): Gateway {
       }
       case "entry": {
         if (!seqOk) { send({ type: "error", error: refused }); return; }
-        send(await addEntry(device, msg));
+        const live = [...sessions].find((s) => s.socket === socket);
+        send(await addEntry(device, msg, () => live?.last));
         return;
       }
       case "undo": {
