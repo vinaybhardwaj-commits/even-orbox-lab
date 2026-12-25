@@ -14,19 +14,35 @@ namespace net {
 enum Mode { OFF = 0, SERIAL_BR = 1, WIFI_WSS = 2 };
 static Mode mode = OFF;
 static bool synced = false;        // a welcome has set the clock since power-on
-static int64_t offsetMs = 0;       // epoch ms minus millis(), valid when synced
+static int64_t offsetMs = 0;       // epoch ms minus uptimeMs(), valid when synced
 static bool linkUp = false, welcomed = false;
+/** millis() carried past its wrap at 49.7 days (the loop calls this far more often than that). */
+static int64_t uptimeMs() {
+  static uint32_t last = 0; static int64_t wrapped = 0;
+  uint32_t m = millis();
+  if (m < last) wrapped += 0x100000000LL;
+  last = m;
+  return wrapped + (int64_t)m;
+}
 }  // namespace net
 
 /** The nav clock: epoch ms once synced, else uptime ms (the Result clock shows the real time after the first welcome). */
-static int64_t nowMs() { return net::synced ? (int64_t)millis() + net::offsetMs : (int64_t)millis(); }
+static int64_t nowMs() { return net::synced ? net::uptimeMs() + net::offsetMs : net::uptimeMs(); }
 
 namespace net {
 struct Req { char kind = 0; uint32_t seq = 0; String caseId; int navReq = 0; uint32_t sentAt = 0; };
 static Req out;
 static bool needMenu = false;
-static uint32_t nextMenuAt = 0, lastSendAt = 0, holdUntil = 0, helloAt = 0, bridgeAt = 0, qCheckAt = 0;
-static std::vector<uint32_t> undoOps;
+static uint32_t nextMenuAt = 0, lastSendAt = 0, helloAt = 0, bridgeAt = 0, qCheckAt = 0;
+static bool paused = false;        // the 3 s pause after a `retry`
+static uint32_t pauseAt = 0;
+static bool late = false;          // the gateway said on this link that the app judges an entry by the moment of its press
+/** A cancel that waits, in /undos.json. `refused`: the server said no (`no` is its word); it stays until the knob has shown it (seen). */
+struct Cancel { uint32_t seq = 0; String caseId, clock, line, label, no; bool refused = false; };
+static std::vector<Cancel> cancels;
+static bool cancelsDirty = false;  // the file could not be written: tried again every 5 s
+static bool importPending = false; // the older /undo.json is merged in, and moved away once the new file is safe
+static uint32_t cancelsTriedAt = 0;
 static hold::Book book;             // which entries are held, due, stepped aside or were handed to the socket (RAM; held is also in the entry file)
 static String lastCaseKey;          // active case and its signed state, to see them change
 static int unknownCount = 0;
@@ -56,6 +72,9 @@ static int gwPort = 443;
 static const uint32_t MIN_GAP_MS = 250;   // 4 messages per second at most (the gateway allows 5)
 static const uint32_t REPLY_TIMEOUT_MS = 20000;
 static const uint32_t MENU_EVERY_MS = 30000;
+static const uint32_t PAUSE_MS = 3000;
+static const uint32_t CANCELS_AGAIN_MS = 5000;
+static const char *NO_CLOCK = "--:--";   // shown until a welcome has told the time
 
 static void note(const String &s) { lastNote = s; Serial.printf("net: %s\n", s.c_str()); }
 
@@ -123,14 +142,13 @@ static void markOldUnknown() {
     if (!unk && !d["t_ms"].is<long long>() && (d["boot"] | (uint32_t)0) != Q.bootId) { markUnknown(d); Q.put(s, d); logLine(String("seq ") + s + " time unknown (power was lost before a welcome)"); }
     else if (unk && !(d["held"] | false)) { markUnknown(d); Q.put(s, d); }  // marked by older firmware
   }
-  countUnknown();
 }
 /** At boot: what the flash says about each entry. */
 static void loadBook() {
   std::vector<uint32_t> v; Q.seqs(v);
   for (uint32_t s : v) {
     JsonDocument d;
-    if (!Q.get(s, d)) { book.markSent(s); continue; }  // unreadable: the send loop steps over it
+    if (!Q.get(s, d)) { book.hold(s, millis()); book.never(s); book.markSent(s); continue; }  // unreadable: shown as held, never sent; it may have been
     if (demoEntry(d)) { book.never(s); continue; }
     if (d["held"] | false) book.hold(s, millis());
     if (d["unk"] | false) book.never(s);
@@ -138,39 +156,87 @@ static void loadBook() {
   }
 }
 
-// ---- undo bookkeeping ----
-static void saveUndoOps() {
+// ---- cancels that wait ----
+static Cancel *findCancel(uint32_t s) { for (auto &c : cancels) if (c.seq == s) return &c; return nullptr; }
+static bool undoWaits(uint32_t s) { Cancel *c = findCancel(s); return c && !c->refused; }
+/** The whole list, written like an entry file. When that fails it is tried again every 5 s (tick). */
+static void saveCancels() {
   JsonDocument d; JsonArray a = d.to<JsonArray>();
-  for (uint32_t s : undoOps) a.add(s);
-  File f = LittleFS.open("/undo.json", "w"); if (!f) return; serializeJson(d, f); f.close();
+  for (auto &c : cancels) {
+    JsonObject o = a.add<JsonObject>();
+    o["seq"] = c.seq; o["clock"] = c.clock; o["line"] = c.line; o["label"] = c.label; o["caseId"] = c.caseId;
+    if (c.refused) o["no"] = c.no;
+  }
+  cancelsDirty = !writeWholeFile(Queue::TMP, "/undos.json", d);
+  cancelsTriedAt = millis();
+  if (!cancelsDirty && importPending) importPending = !LittleFS.rename("/undo.json", "/undo.old");
 }
-static void loadUndoOps() {
-  undoOps.clear();
-  File f = LittleFS.open("/undo.json", "r"); if (!f) return;
-  JsonDocument d; if (!deserializeJson(d, f)) for (JsonVariant v : d.as<JsonArray>()) undoOps.push_back((uint32_t)v.as<unsigned long>());
-  f.close();
+static void loadCancels() {
+  cancels.clear(); cancelsDirty = false; importPending = false;
+  File f = LittleFS.open("/undos.json", "r");
+  if (f) {
+    JsonDocument d;
+    if (!deserializeJson(d, f)) for (JsonObject o : d.as<JsonArray>()) {
+      Cancel c; c.seq = o["seq"] | (uint32_t)0; c.clock = (const char *)(o["clock"] | NO_CLOCK); c.line = (const char *)(o["line"] | "");
+      c.label = (const char *)(o["label"] | ""); c.caseId = (const char *)(o["caseId"] | "");
+      c.refused = !o["no"].isNull(); c.no = (const char *)(o["no"] | "");
+      if (c.seq && !findCancel(c.seq)) cancels.push_back(c);
+    }
+    f.close();
+  }
+  File old = LittleFS.open("/undo.json", "r");   // numbers only, written by older firmware
+  if (!old) return;
+  JsonDocument d;
+  if (!deserializeJson(d, old)) for (JsonVariant v : d.as<JsonArray>()) {
+    Cancel c; c.seq = (uint32_t)v.as<unsigned long>(); c.line = "An entry"; c.clock = NO_CLOCK;
+    if (c.seq && !findCancel(c.seq)) cancels.push_back(c);
+  }
+  old.close();
+  importPending = true;
+  saveCancels();
 }
-static void dropUndoOp(uint32_t s) {
-  for (size_t i = 0; i < undoOps.size(); i++) if (undoOps[i] == s) { undoOps.erase(undoOps.begin() + i); saveUndoOps(); return; }
+static void dropCancel(uint32_t s) {
+  for (size_t i = 0; i < cancels.size(); i++) if (cancels[i].seq == s) { cancels.erase(cancels.begin() + i); saveCancels(); return; }
 }
-static bool undoWaits(uint32_t s) { return std::find(undoOps.begin(), undoOps.end(), s) != undoOps.end(); }
+/** The knob has shown a refused cancel (nav's `seen`): it goes. */
+static void seen(uint32_t s) { Cancel *c = findCancel(s); if (c && c->refused) dropCancel(s); }
 /** nav emitted undo (or Remove on a held entry): hold::undoAct decides. An entry the server may have seen stays until its answer, then the undo goes out. */
 static void retryHeld(uint32_t seq);
+static void feedNav(const nav::Input &in);
+/** A cancel is done with no help from the server: nav drops the row. */
+static void cancelledHere(uint32_t seq) { nav::Input u; u.type = nav::Input::UNDO_ACK; u.seq = seq; u.ok = true; feedNav(u); }
+/** Keeps what the knob knows about the entry with the cancel, for the screen that may have to say that it was not undone. */
+static void queueCancel(uint32_t seq, JsonDocument *entry) {
+  Cancel *have = findCancel(seq);
+  if (have && !have->refused) return;
+  Cancel c; c.seq = seq; c.line = "An entry"; c.clock = NO_CLOCK;
+  if (entry) { c.caseId = (const char *)((*entry)["caseId"] | ""); c.line = (const char *)((*entry)["line"] | ""); c.label = (const char *)((*entry)["label"] | ""); }
+  if (entry && (*entry)["t_ms"].is<long long>()) c.clock = nav::clockOf((*entry)["t_ms"].as<long long>(), ns.tzMin);
+  for (auto &dn : ns.done) if (dn.seq == (int)seq) { c.caseId = dn.caseId; c.line = dn.line; c.label = dn.label; c.clock = dn.clock; break; }
+  if (have) *have = c; else cancels.push_back(c);
+  book.answered(seq);
+  saveCancels();
+}
 static void undoReq(uint32_t seq) {
   JsonDocument d;
   bool exists = Q.has(seq), got = exists && Q.get(seq, d);
-  if (exists && !got) { Q.remove(seq); exists = false; }  // unreadable: it can never be sent, and whether it was is not known
   bool held = book.isHeld(seq);
-  bool never = book.isNever(seq) || (got && ((d["unk"] | false) || demoEntry(d)));
-  if (hold::undoAct(never, exists, out.kind == 'E' && out.seq == seq, book.wasSent(seq), held) == hold::DELETE_LOCAL) {
-    if (exists) Q.remove(seq);
-    book.forget(seq); dropUndoOp(seq); countUnknown();
+  bool never = got ? (book.isNever(seq) || (d["unk"] | false) || demoEntry(d)) : (!exists && book.isNever(seq));
+  if (hold::undoAct(never, exists && got, out.kind == 'E' && out.seq == seq, book.wasSent(seq), held) == hold::DELETE_LOCAL) {
+    if (exists && !Q.remove(seq)) {  // the file stays: the cancel is queued, so the entry cannot come back
+      queueCancel(seq, got ? &d : nullptr);
+      logLine(String("seq ") + seq + " could not be deleted, cancel queued");
+      return;
+    }
+    book.forget(seq); dropCancel(seq);
     logLine(String("seq ") + seq + (held ? " removed on the knob (not sent)" : " undone before it was sent"));
     Serial.printf("UNDO local seq=%u (%s, removed from the queue)\n", (unsigned)seq, held ? "held" : "unsent");
+    cancelledHere(seq);
     return;
   }
   if (undoWaits(seq)) return;
-  undoOps.push_back(seq); saveUndoOps();
+  queueCancel(seq, got ? &d : nullptr);
+  if (exists && !got) Q.remove(seq);  // unreadable: it can never be sent, so the server is asked without it
   if (held) retryHeld(seq);  // its next answer decides
   Serial.printf("UNDO queued seq=%u (sent: asks the gateway)\n", (unsigned)seq);
 }
@@ -203,16 +269,16 @@ static void sendHello() {
 }
 static void linkDown(const char *why) {
   if (linkUp || welcomed) note(String("link down: ") + why);
-  linkUp = false; welcomed = false; out.kind = 0;
+  linkUp = false; welcomed = false; late = false; out.kind = 0;
 }
 
 // ---- protocol ----
 static void feedNav(const nav::Input &in) { nav::step(ns, in, nowMs()); }
 
-static const char *NO_CLOCK = "--:--";   // shown until a welcome has told the time
 /** The clock of one entry, in its row in Last and on its Result screen. */
 static void setClock(uint32_t seq, const String &clock) {
   for (auto &dn : ns.done) if (dn.seq == (int)seq) dn.clock = clock;
+  Cancel *c = findCancel(seq); if (c && c->clock != clock) { c->clock = clock; saveCancels(); }
   if (ns.mode.kind == nav::Mode::RESULT && ns.mode.entrySeq == (int)seq && !ns.mode.undoRefusal) ns.mode.clock = clock;
 }
 static void assignTimes() {
@@ -221,7 +287,8 @@ static void assignTimes() {
     JsonDocument d; if (!Q.get(s, d)) continue;
     if (d["t_ms"].is<long long>() || (d["unk"] | false)) continue;
     if ((d["boot"] | (uint32_t)0) == Q.bootId) {
-      long long t = (long long)offsetMs + (long long)(d["up_ms"] | (uint32_t)0) - (long long)(d["off"] | 0) * 60000LL;
+      // The press was (millis() - up_ms) ago, which holds across a wrap of millis().
+      long long t = (long long)nowMs() - (long long)(uint32_t)(millis() - (d["up_ms"] | (uint32_t)0)) - (long long)(d["off"] | 0) * 60000LL;
       d["t_ms"] = t; d["clock"] = true; Q.put(s, d);
       setClock(s, nav::clockOf(t, ns.tzMin));
     } else {
@@ -229,7 +296,6 @@ static void assignTimes() {
       nav::Input a; a.type = nav::Input::ACK; a.seq = s; a.ok = false; a.error = UNKNOWN_WHY; feedNav(a);
     }
   }
-  countUnknown();
 }
 /** The nav time base moved by `delta`: every open time window moves with it (Result, notice, the armed second tap). */
 static void shiftWindows(int64_t delta) {
@@ -243,7 +309,7 @@ static void onWelcome(JsonDocument &doc) {
   int64_t ms;
   if (!parseIso(doc["now"] | "", ms)) { note("welcome without a usable time"); return; }
   // The clock is set at the first welcome, and again at any later one that finds it more than 1 s off.
-  int64_t before = nowMs(), want = ms - (int64_t)millis();   // before the first: uptime ms
+  int64_t before = nowMs(), want = ms - uptimeMs();   // before the first: uptime ms
   bool first = !synced;
   if (first || llabs(want - offsetMs) > 1000) {
     offsetMs = want;
@@ -280,13 +346,15 @@ static void adoptMenu(JsonDocument &doc) {
 
 /** A final refusal: the entry stays in flash, held, with the server's reason. Red ring and log line the first time only. */
 static void refused(uint32_t seq, const String &err) {
-  if (!Q.has(seq)) { Serial.printf("ACK seq=%u refused, no entry here: %s\n", (unsigned)seq, err.c_str()); return; }
-  if (undoWaits(seq)) {  // a person already undid it: nothing to keep and nothing to show
-    Q.remove(seq); dropUndoOp(seq); book.forget(seq); countUnknown();
+  if (undoWaits(seq)) {  // a person already undid it, and the server does not have it: nothing to keep and nothing to show
+    if (Q.has(seq) && !Q.remove(seq)) { book.refused(seq, millis()); return; }  // tried again with the next refusal
+    dropCancel(seq); book.forget(seq);
+    cancelledHere(seq);
     logLine(String("seq ") + seq + " refused after it was undone, removed");
     Serial.printf("ACK seq=%u REFUSED after an undo, removed\n", (unsigned)seq);
     return;
   }
+  if (!Q.has(seq)) { Serial.printf("ACK seq=%u refused, no entry here: %s\n", (unsigned)seq, err.c_str()); return; }
   bool first = !book.isHeld(seq);
   JsonDocument d;
   // A held entry is refused again every 10 minutes: the file is written only when the mark or the reason changes.
@@ -296,18 +364,19 @@ static void refused(uint32_t seq, const String &err) {
   if (first) { cRefused++; needMenu = true; logLine(String("seq ") + seq + " refused, held: " + nav::reasonOf(err)); ledFlash(3); }
   Serial.printf("ACK seq=%u REFUSED, held: %s\n", (unsigned)seq, err.c_str());
 }
+static void pauseAfterRetry() { paused = true; pauseAt = millis(); }
 static void onAck(JsonDocument &doc) {
   uint32_t seq = doc["seq"] | 0;
   bool ok = doc["ok"] | false, retry = doc["retry"] | false;
   String err = doc["error"] | "";
   if (out.kind == 'E' && out.seq == seq) out.kind = 0;
   if (ok) {
-    Q.remove(seq); book.forget(seq); cAcked++; needMenu = true; countUnknown();
+    Q.remove(seq); book.forget(seq); cAcked++; needMenu = true;
     nav::Input a; a.type = nav::Input::ACK; a.seq = seq; a.ok = true; feedNav(a);
     ledFlash(1);
     Serial.printf("ACK seq=%u ok%s\n", (unsigned)seq, (doc["dup"] | false) ? " dup" : "");
   } else if (retry) {
-    cRetried++; holdUntil = millis() + 3000;
+    cRetried++; pauseAfterRetry();
     book.retried(seq, millis());
     Serial.printf("ACK seq=%u retry (kept in the queue): %s\n", (unsigned)seq, err.c_str());
   } else refused(seq, err);
@@ -317,8 +386,11 @@ static void onUndone(JsonDocument &doc) {
   bool ok = doc["ok"] | false, retry = doc["retry"] | false;
   String err = doc["error"] | "";
   if (out.kind == 'U' && out.seq == seq) out.kind = 0;
-  if (!ok && retry) { holdUntil = millis() + 3000; book.retried(seq, millis()); Serial.printf("UNDONE seq=%u retry: %s\n", (unsigned)seq, err.c_str()); return; }
-  dropUndoOp(seq); book.answered(seq); needMenu = true;
+  if (!ok && retry) { pauseAfterRetry(); book.retried(seq, millis()); Serial.printf("UNDONE seq=%u retry: %s\n", (unsigned)seq, err.c_str()); return; }
+  book.answered(seq); needMenu = true;
+  Cancel *c = findCancel(seq);
+  if (ok) dropCancel(seq);
+  else if (c) { c->refused = true; c->no = err; saveCancels(); }  // kept until the knob has shown it
   if (err == "case_closed") err = "Not undone: case closed";
   nav::Input u; u.type = nav::Input::UNDO_ACK; u.seq = seq; u.ok = ok; u.error = err; feedNav(u);
   if (!ok) { logLine(String("seq ") + seq + " undo refused: " + err); ledFlash(3); }
@@ -333,6 +405,7 @@ static void onFrame(const char *txt) {
   if (type == "welcome") onWelcome(doc);
   else if (type == "menu") {
     if (out.kind == 'M') out.kind = 0;
+    late = doc["late"] | false;
     adoptMenu(doc);
   } else if (type == "no_case") {
     if (out.kind == 'M') out.kind = 0;
@@ -345,23 +418,27 @@ static void onFrame(const char *txt) {
     String err = doc["error"] | "", f = doc["for"] | "";
     Serial.printf("net: gateway error%s%s: %s\n", f.length() ? " for " : "", f.c_str(), err.c_str());
     if (out.kind == 'E' || out.kind == 'U') {  // counts as a retry, so no single entry or undo can block the ones behind it for good
-      if (!f.length()) holdUntil = millis() + 3000;
+      if (!f.length()) pauseAfterRetry();
       book.retried(out.seq, millis());
     }
     if (out.kind) out.kind = 0;
   }
 }
 
+/** False when the socket did not take the frame: nothing waits for a reply, and nothing counts as sent or tried. */
 static bool sendReq(char kind, uint32_t seq, const String &caseId, int navReq, const String &json) {
   out.kind = kind; out.seq = seq; out.caseId = caseId; out.navReq = navReq; out.sentAt = millis();
-  return sendFrame(json);
+  if (sendFrame(json)) return true;
+  out.kind = 0;
+  return false;
 }
 
-/** Sends the next entry or undo (hold.h chooses, from RAM). False when there is nothing to send. */
-static bool sendNext(uint32_t now) {
-  std::vector<uint32_t> v; Q.seqs(v);
+/** Sends the next entry or cancel (hold.h chooses, from RAM; `aside`: what goes once a minute). False when there is nothing to send. */
+static bool sendNext(uint32_t now, bool aside) {
+  std::vector<uint32_t> v, u; Q.seqs(v);
+  for (auto &c : cancels) if (!c.refused) u.push_back(c.seq);
   for (;;) {  // every entry that cannot be sent is taken out of the choice, so this ends
-    hold::Pick p = book.next(v, undoOps, now);
+    hold::Pick p = book.next(v, u, now, late, aside);
     if (p.kind == hold::NONE) return false;
     uint32_t s = p.seq;
     JsonDocument m; String js;
@@ -389,33 +466,47 @@ static void tickProtocol(uint32_t now) {
     if (out.kind == 'E' || out.kind == 'U') book.retried(out.seq, now);  // counts as a retry
     out.kind = 0;
   }
-  if (out.kind || now < holdUntil || now - lastSendAt < MIN_GAP_MS) return;
-  if (now - qCheckAt >= 200) {
-    qCheckAt = now;
-    if (sendNext(now)) return;
+  if (paused && now - pauseAt >= PAUSE_MS) paused = false;
+  if (out.kind || paused || now - lastSendAt < MIN_GAP_MS) return;
+  if (now - qCheckAt < 200) return;
+  qCheckAt = now;
+  if (sendNext(now, false)) return;
+  if (needMenu || (int32_t)(now - nextMenuAt) >= 0) {
+    nextMenuAt = now + MENU_EVERY_MS;
+    needMenu = !sendReq('M', 0, "", 0, "{\"type\":\"menu\"}");  // the gateway answers with the menu of this knob's active case, or no_case
+    return;
   }
-  if (needMenu || now >= nextMenuAt) {
-    needMenu = false; nextMenuAt = now + MENU_EVERY_MS;
-    sendReq('M', 0, "", 0, "{\"type\":\"menu\"}");  // the gateway answers with the menu of this knob's active case, or no_case
-  }
+  sendNext(now, true);
 }
 
 // ---- what a press does on the knob ----
-/** The entries still on the knob, newest first, for nav::initial: waiting ones as queued, held ones with their reason, one with an undo waiting as undone. */
+/** The entries still on the knob, newest first, for nav::initial: waiting ones as queued, held ones with their reason, one with an undo waiting as undone,
+ *  and a cancel whose entry has left the queue (undone while it waits). */
 static std::vector<nav::Done> restoreDone(int tzMin) {
   std::vector<uint32_t> v; Q.seqs(v);
   std::vector<nav::Done> r;
-  for (size_t i = v.size(); i-- > 0;) {
-    JsonDocument d; if (!Q.get(v[i], d) || demoEntry(d)) continue;
+  for (uint32_t s : v) {
+    JsonDocument d;
     nav::Done x;
-    x.seq = (int)v[i];
-    x.caseId = (const char *)(d["caseId"] | ""); x.line = (const char *)(d["line"] | ""); x.label = (const char *)(d["label"] | "");
-    x.clock = d["t_ms"].is<long long>() ? nav::clockOf(d["t_ms"].as<long long>(), tzMin) : String(NO_CLOCK);
-    x.status = (d["held"] | false) ? 3 : 0;
-    x.error = (const char *)(d["why"] | "");
-    x.undone = undoWaits(v[i]);
+    x.seq = (int)s;
+    if (!Q.get(s, d)) { x.line = "An entry that cannot be read"; x.clock = NO_CLOCK; x.status = 3; x.error = "cannot be read"; }
+    else {
+      if (demoEntry(d)) continue;
+      x.caseId = (const char *)(d["caseId"] | ""); x.line = (const char *)(d["line"] | ""); x.label = (const char *)(d["label"] | "");
+      x.clock = d["t_ms"].is<long long>() ? nav::clockOf(d["t_ms"].as<long long>(), tzMin) : String(NO_CLOCK);
+      x.status = (d["held"] | false) ? 3 : 0;
+      x.error = (const char *)(d["why"] | "");
+    }
+    x.undone = undoWaits(s);
     r.push_back(x);
   }
+  for (auto &c : cancels) {
+    if (std::binary_search(v.begin(), v.end(), c.seq)) continue;
+    nav::Done x;
+    x.seq = (int)c.seq; x.caseId = c.caseId; x.line = c.line; x.label = c.label; x.clock = c.clock; x.status = 1; x.undone = !c.refused;
+    r.push_back(x);
+  }
+  std::sort(r.begin(), r.end(), [](const nav::Done &a, const nav::Done &b) { return a.seq > b.seq; });
   return r;
 }
 /** nav's store effect: write the entry to the queue. */
@@ -430,16 +521,21 @@ static void storeEffect(const nav::Effect &e) {
   }
   String label;
   for (auto &dn : ns.done) if (dn.seq == e.seq) label = dn.label;
-  if ((uint32_t)e.seq > Q.seq()) Q.p.putUInt("seq", e.seq);  // counter committed before the entry file is written; it only grows
-  bool ok = Q.push(e.seq, e.caseId, e.body, e.line, e.t_offset_min, millis(), synced ? (long long)(nowMs() - (int64_t)e.t_offset_min * 60000) : 0LL, label);
-  if (!synced) setClock(e.seq, NO_CLOCK);
-  if (ok) qCheckAt = 0;
+  // The number counter is committed before the entry file is written; it only grows.
+  bool ok = (uint32_t)e.seq <= Q.seq() || Q.p.putUInt("seq", e.seq) > 0;
+  ok = ok && Q.push(e.seq, e.caseId, e.body, e.line, e.t_offset_min, millis(), synced ? (long long)(nowMs() - (int64_t)e.t_offset_min * 60000) : 0LL, label);
   Serial.printf("STORE seq=%d ok=%d off=%d line=\"%s\"\n", e.seq, ok, e.t_offset_min, e.line.c_str());
-  if (ok) ledFlash(2);
-  else {
-    book.hold(e.seq, millis()); book.never(e.seq);
-    nav::Input a; a.type = nav::Input::ACK; a.seq = e.seq; a.ok = false; a.error = "Could not store on the knob."; feedNav(a); ledFlash(3);
+  if (ok) {
+    if (!synced) setClock(e.seq, NO_CLOCK);
+    qCheckAt = 0; ledFlash(2);
+    return;
   }
+  // Not kept: no row in Last, and the Result says so.
+  for (size_t i = 0; i < ns.done.size(); i++) if (ns.done[i].seq == e.seq) { ns.done.erase(ns.done.begin() + i); break; }
+  nav::Mode m; m.kind = nav::Mode::RESULT; m.result = 2; m.line = "Not sent: the knob could not keep it. Enter it again."; m.entrySeq = e.seq; m.until = nowMs() + nav::RESULT_MS;
+  ns.mode = m;
+  logLine(String("seq ") + e.seq + " could not be written, not kept");
+  ledFlash(3);
 }
 
 static void kick() { qCheckAt = 0; }
@@ -533,11 +629,11 @@ static void wsStop() { if (!wsWant) return; wsWant = false; if (!wsCtl(2)) wsSto
 /** Main loop side: take what the ws task posted. Never blocks. */
 static void wsPump() {
   wsq::WsEv e;
-  while (rxr.pop(e)) {
+  while (rxr.pop(e)) {   // while no connection is wanted, what is still in the ring is from an old one and is thrown away
     if (wsWant) {
-      if (e.type == 1) { linkUp = true; helloTries = 0; note("wss connected"); sendHello(); }
+      if (e.type == 1) { linkUp = true; late = false; helloTries = 0; note("wss connected"); sendHello(); }
       else if (e.type == 2) { if (linkUp || welcomed) linkDown("wss closed"); linkUp = false; }
-      else if (e.type == 3 && e.data) onFrame(e.data);
+      else if (e.type == 3 && e.data && linkUp) onFrame(e.data);
     }
     free(e.data);
   }
@@ -650,6 +746,9 @@ static void wifiTick(uint32_t now) {
 // ---- driver ----
 static void tick() {
   uint32_t now = millis();
+  uptimeMs();
+  if (cancelsDirty && now - cancelsTriedAt >= CANCELS_AGAIN_MS) saveCancels();
+  if (!wsWant) wsPump();
   if (mode == OFF) return;
   if (mode == SERIAL_BR) {
     bool bridgeUp = bridgeAt != 0 && now - bridgeAt < 3500;
@@ -679,8 +778,15 @@ static void setMode(Mode m, bool persist) {
 }
 static const char *modeName() { return mode == SERIAL_BR ? "serial" : mode == WIFI_WSS ? "wifi" : "off"; }
 
-/** Before nav starts: the undo requests, the unknown-time marks and what is held. Needs the file system only. */
-static void loadState() { loadUndoOps(); markOldUnknown(); loadBook(); }
+/** Before nav starts: the cancels, the unknown-time marks, what is held, and the number counter. Needs the file system only. */
+static void loadState() {
+  loadCancels(); markOldUnknown(); loadBook();
+  uint32_t top = 0;   // the counter is never lower than a number that flash still holds
+  std::vector<uint32_t> v; Q.seqs(v);
+  if (!v.empty()) top = v.back();
+  for (auto &c : cancels) top = max(top, c.seq);
+  if (top > Q.seq()) Q.p.putUInt("seq", top);
+}
 
 static void begin() {
   int m = cfg.getInt("net", 0);
