@@ -32,6 +32,7 @@ int main(int argc, char **argv) {
     falseSaved("settled"); long e = srv.entries; waitFor(60000); if (srv.entries > e + 1) violation("SENT AGAIN AND AGAIN", std::to_string(srv.entries - e));
     powerCycle(3000); left = settle(25); if (!left.empty()) violation("BLOCKED", left + " (after a restart)"); judgePresses("after a restart"); falseSaved("after a restart"); if (flash.files.count(Queue::path(1).c_str())) violation("THE FILE IS STILL THERE AFTER A RESTART WITH A GOOD FLASH", "");
     runs++;
+    if (found.count("CANCELLED, STANDS IN THE RECORD, NOBODY TOLD")) { bool restartFirst = false; for (int k : evs) { if (k == 1) restartFirst = true; if (k == 0) break; } if (!restartFirst) violation("  of these, with no restart before the cancel", ""); }
     for (auto &f : found) { auto &h = hits[f.first]; if (!h.first++) { h.second = late ? "(before the ok) " : "(after the ok) "; for (int k : evs) h.second += std::string(EV[k]) + "; "; h.second += "=> " + f.second; } }
   }
   printf("%ld sequences%s\n", runs, unreadable ? ", file unreadable too" : ""); for (auto &h : hits) printf("  %6ld x %s\n           first: %s\n", h.second.first, h.first.c_str(), h.second.second.c_str()); if (hits.empty()) printf("  nothing wrong\n");
