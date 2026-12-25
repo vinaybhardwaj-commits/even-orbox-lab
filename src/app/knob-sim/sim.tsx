@@ -262,7 +262,7 @@ export default function KnobSim({ caseId, ot, transport, now, refreshMs }: { cas
             {view.value !== undefined && <div data-knob-value style={{ fontSize: (view.items.length ? 12 : 17) * k, fontWeight: 700, textAlign: "center", margin: `${(view.items.length ? 4 : 18) * k}px 0`, padding: `0 ${10 * k}px`, color: "#fde68a", whiteSpace: "pre-line" }}>{view.value}</div>}
             <div style={{ display: "flex", flexDirection: "column", gap: 2 * k, width: "100%", marginTop: 4 * k }}>
               {view.items.map((item) => (
-                <div key={item.index} data-index={item.index} data-selected={item.selected} style={{ fontSize: 12 * k, padding: `${3 * k}px ${10 * k}px`, borderRadius: 999, background: item.selected ? "#2563eb" : "transparent", color: item.selected ? "#fff" : "#cbd5e1", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", textAlign: "center", cursor: "pointer" }}>{item.text}</div>
+                <div key={item.index} data-index={item.index} data-selected={item.selected} style={{ fontSize: 12 * k, padding: `${3 * k}px ${10 * k}px`, borderRadius: 999, background: item.selected ? (item.held ? "#92400e" : "#2563eb") : "transparent", color: item.held ? "#fbbf24" : item.selected ? "#fff" : "#cbd5e1", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", textAlign: "center", cursor: "pointer" }}>{item.text}</div>
               ))}
             </div>
             {view.buttons.length > 0 && (

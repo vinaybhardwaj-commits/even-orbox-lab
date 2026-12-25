@@ -4,6 +4,7 @@ import { readNoteContext } from "@/lib/read-case";
 import { knownCaseId, readRecord, readUsual, writeRecord, writeUsual } from "@/lib/anaes-record/store";
 import type { Action } from "@/lib/anaes-record/apply";
 import { activeOf, hostAllowed, madeWhileActive, otShaped } from "@/lib/knob/active";
+import { thingOf } from "@/lib/knob/late-rule";
 import { cleanEntry } from "@/lib/anaes-record/model";
 import { OFFSETS_MIN } from "@/lib/anaes-record/vocab";
 import { knobDevices } from "./active/knobs";
@@ -147,6 +148,14 @@ async function ownTabLastWithin10s(body: Record<string, unknown>, device: string
   return ids.every((id) => { const hit = mine.find((m) => m.e.id === id); return !!hit && hit.seq === newest && Date.now() - Date.parse(hit.e.made_at) <= 10000 && Date.now() - Date.parse(hit.e.made_at) >= -1000; });
 }
 
+/** Knob adds take turns, from the check for "already in the record" to the write. The knob sends an entry again when an answer is late, and two sends of one entry at the same moment would both pass the check. */
+let turn: Promise<unknown> = Promise.resolve();
+function inTurn<T>(run: () => Promise<T>): Promise<T> {
+  const mine = turn.then(run, run);
+  turn = mine.catch(() => undefined);
+  return mine;
+}
+
 /** POST { caseId, action, ... }: add an entry, void one, set a set-up card, set a part of the close-out, sign, reopen, start over. The reply holds the record and `ids`, the ids this write created. */
 export async function POST(request: Request) {
   let text: string | null;
@@ -160,6 +169,12 @@ export async function POST(request: Request) {
     try { await writeUsual(typeof body.name === "string" ? body.name : "", body.orders); return NextResponse.json({ ok: true }); } catch (error) { return fail(error); }
   }
   if (typeof body.caseId !== "string" || !body.caseId || typeof body.action !== "string") return reply("Give the case and what to do.", 400);
+  const known = body as Body;
+  return body.action === "add" && isKnobAdd(body) ? inTurn(() => write(request, known)) : write(request, known);
+}
+
+type Body = Record<string, unknown> & { caseId: string; action: string };
+async function write(request: Request, body: Body) {
   try {
     if (!(await knownCaseId(body.caseId))) return reply("That case is not known.", 404);
     // The case window for a close-out time comes from the case itself; a window sent by the client is dropped.
@@ -181,14 +196,15 @@ export async function POST(request: Request) {
       // A signed record takes no entry. The knob gets a fixed word: the sentence of apply.ts names the signer.
       const record = await readRecord(body.caseId);
       if (record.signed) return reply("record_signed", 409);
-      // A knob entry is stored once: its `from` (knob:<device>:<seq>) may not already be on this case's record (cancelled or not), nor twice in this request.
+      // A knob entry is stored once: its `from` (knob:<device>:<seq>) may not already be on this case's record (cancelled or not), nor the same thing twice in this request.
       const seen = new Set(record.entries.flatMap((entry) => (entry.from?.toLowerCase().startsWith("knob:") ? [entry.from.trim().toLowerCase()] : [])));
+      const inRequest = new Set<string>();
       for (const item of Array.isArray(body.entries) ? body.entries : [body.entry]) {
         const raw = (item as { from?: unknown } | null)?.from;
         if (typeof raw !== "string" || !raw.trim().toLowerCase().startsWith("knob:")) continue;
         const key = raw.trim().slice(0, 60).toLowerCase();
-        if (seen.has(key)) return reply("That knob entry is already in the record.", 409);
-        seen.add(key);
+        if (seen.has(key) || inRequest.has(thingOf(key, item))) return reply("That knob entry is already in the record.", 409);
+        inRequest.add(thingOf(key, item));
       }
     }
     // A tablet add (the OR Box tablet page): the same guards as the knob's, with the tablet setting. A body of both kinds is refused.

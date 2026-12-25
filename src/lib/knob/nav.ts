@@ -14,11 +14,13 @@
 //     A refused entry is HELD: an ack with ok false, whatever the error ("case_closed", "record_signed" or a plain sentence), is final. The knob keeps the entry and never
 //     deletes it by itself. Only an ack with ok true (status saved) or a person on the held screen ends that. The host restores the entries still on the knob after a
 //     restart through initial(menu, { done }), newest first. `label` is the case on screen at the press.
-//     Last lists first every held entry that is not removed (newest first, any case, no limit), as "Not sent · <clock> <line>", then at most 5 entries of the case on
+//     Last lists first every held entry that is not removed (newest first, any case, no limit), marked `held` (the host draws the row in amber), then at most 5 entries of the case on
 //     screen that stand. The row that opens it says how many are not sent. A press or a tap on a held row opens the held screen, also with no active case. It shows the
 //     entry, the reason and the case. There the knob's hold removes; a press or a turn goes back (a press never removes: this may be the only copy). By touch: Remove
-//     twice within 3 s removes; Back or swipe right goes back. Remove marks the entry undone and emits { undo: seq }; for a held entry the host deletes its own copy and
-//     sends nothing. A later ack with ok true turns an open held screen into the "Saved" Result of that entry. A new menu or "no_case" leaves the held screen open.
+//     twice within 3 s removes; Back or swipe right goes back. Remove marks the entry undone and emits { undo: seq }. The host deletes its own copy by itself only when it is
+//     certain that the server does not have the entry (never sent, or refused and not sent again since). Else it keeps the undo until the next answer, and sends it after an ok.
+//     A later ack with ok true turns an open held screen into the "Saved" Result of that entry. A refusal turns an open Cancel screen of that entry into the held screen.
+//     A new menu or "no_case" leaves the held screen open. Last keeps its cursor on the same entry when an answer or a menu changes its rows.
 //  2. Every input but a tick on a Result that has passed its 10 s (now_ms >= until_ms) only leaves the Result: the undo window is checked at the moment of the input,
 //     never only on a tick, so a coarse tick cannot undo late.
 //  3. Answer an undo with { type: "undo_ack", seq, ok, error? }. A refusal (for example a signed record) puts the entry back in Last and shows a red "Not undone" Result
@@ -81,7 +83,7 @@ export const initial = (menu: Menu, opts: { tzMin?: number; seq?: number; done?:
 
 // ---- the items of a screen ----------------------------------------------------------------------------------------------------
 
-type Item = { text: string; node?: Node; back?: true };
+type Item = { text: string; node?: Node; back?: true; held?: true };
 const BACK: Item = { text: "‹ Back", back: true };
 
 /** True when every id of the path still names a list or section of the menu. */
@@ -131,8 +133,8 @@ function itemsOf(state: State): Item[] | null {
   if (m.kind === "home") return asItems(state.menu.home, state);
   if (m.kind === "list") return [BACK, ...asItems(listAt(state.menu, m.path), state)];
   if (m.kind === "offset") return state.menu.offsets.map((n) => ({ text: n === 0 ? "Now" : `${n} min ago` }));
-  // The round screen cuts a long row at its end, so "Not sent" comes first.
-  if (m.kind === "last") return lastRows(state).map((d) => ({ text: d.status === "held" ? `Not sent · ${d.clock} ${d.line}` : `${d.clock} ${d.line}` }));
+  // The round screen cuts a long row at its end, so a held row has no extra words: its colour, the title and the hint say that it was not sent.
+  if (m.kind === "last") return lastRows(state).map((d) => ({ text: `${d.clock} ${d.line}`, ...(d.status === "held" ? { held: true as const } : {}) }));
   return null;
 }
 
@@ -216,6 +218,8 @@ function ack(state: State, input: Extract<Input, { type: "ack" }>, now: number):
   // The held screen of this entry: stored after all, so it becomes the Result. Refused again, it stays and shows the new reason.
   if (m.kind === "held" && m.seq === input.seq && input.ok && entry)
     return to(next, { kind: "result", result: "saved", line: entry.line, clock: entry.clock, ids: entry.ids, entrySeq: entry.seq, until_ms: now + RESULT_MS });
+  // The Cancel screen of this entry: there is nothing on the server to cancel. It becomes the held screen, so the person sees what happened, and a press cannot remove the only copy.
+  if (m.kind === "cancel" && m.seq === input.seq && !input.ok) return to(next, { kind: "held", seq: m.seq });
   if (m.kind !== "result" || m.entrySeq !== input.seq) return to(next, m);
   // A Result that said "Not sent" gets the entry's own line back when the entry is stored after all.
   const line = !input.ok ? `Not sent: ${reasonOf(input.error)}` : m.result === "refused" && !m.undo && entry ? entry.line : m.line;
@@ -372,10 +376,20 @@ function button(state: State, id: Extract<Input, { type: "button" }>["id"], now:
   return out(state);
 }
 
+/** An answer or a menu can change the rows of Last while it is open: the cursor stays on the same entry (or on the nearest row when that entry has left the list). */
+function sameRow(before: State, after: Out): Out {
+  const m = after.state.mode;
+  if (before.mode.kind !== "last" || m.kind !== "last") return after;
+  const seq = lastRows(before)[before.mode.i]?.seq;
+  const rows = lastRows(after.state);
+  const at = rows.findIndex((d) => d.seq === seq);
+  return to(after.state, { kind: "last", i: at >= 0 ? at : Math.max(0, Math.min(m.i, rows.length - 1)) }, after.effect);
+}
+
 export function step(state: State, input: Input, now_ms: number): Out {
-  if (input.type === "ack") return ack(state, input, now_ms);
+  if (input.type === "ack") return sameRow(state, ack(state, input, now_ms));
   if (input.type === "undo_ack") return undoAck(state, input, now_ms);
-  if (input.type === "menu") return refresh(state, input.menu, now_ms);
+  if (input.type === "menu") return sameRow(state, refresh(state, input.menu, now_ms));
   if (input.type === "no_case") return noCase(state, now_ms);
   const m = state.mode;
   // "Case changed": ends by itself after 3 s; any input leaves it at once (and does nothing else).
@@ -456,7 +470,8 @@ export function step(state: State, input: Input, now_ms: number): Out {
 
 // ---- the screen -------------------------------------------------------------------------------------------------------------------
 
-export type ScreenItem = { index: number; text: string; selected: boolean };
+/** `held`: a row of Last that was not sent (drawn in amber). */
+export type ScreenItem = { index: number; text: string; selected: boolean; held?: true };
 /** A Home section for the icon ring. `total`: the current running total of a loss section (mL), shown in the centre as "so far N mL" while it is selected. */
 export type ScreenSection = { index: number; label: string; icon: string; selected: boolean; total?: number };
 export type ScreenButton = { id: Extract<Input, { type: "button" }>["id"]; label: string };
@@ -478,12 +493,14 @@ export type Screen = {
 };
 
 const WINDOW = 5;
+/** Under a refusal: where the entry is now. */
+const KEPT = "Kept in Case, Last 5 entries";
 export function screen(state: State): Screen {
   const m = state.mode;
   const header = state.noCase ? "" : state.menu.case.label;
   const windowOf = (all: Item[], sel: number): ScreenItem[] => {
     const start = Math.max(0, Math.min(all.length - WINDOW, sel - 2));
-    return all.slice(start, start + WINDOW).map((item, k) => ({ index: start + k, text: item.text, selected: start + k === sel }));
+    return all.slice(start, start + WINDOW).map((item, k) => ({ index: start + k, text: item.text, selected: start + k === sel, ...(item.held ? { held: true as const } : {}) }));
   };
   const base = { header, items: [] as ScreenItem[], selected: 0, buttons: [] as ScreenButton[], ring: null as Screen["ring"] };
   switch (m.kind) {
@@ -508,12 +525,19 @@ export function screen(state: State): Screen {
       return { ...base, title: "Confirm", hint: "press: store · hold: time", value, buttons: [...(node.kind === "adjust" && isTotal(node) ? STEPS : []), { id: "save", label: "Save" }, { id: "back", label: "Back" }] };
     }
     case "offset": return { ...base, title: "When?", items: windowOf(itemsOf(state) ?? [], m.i), selected: m.i, hint: "press: store · hold: back", value: m.pending.line, buttons: [{ id: "save", label: "Save" }] };
-    case "result": return { ...base, title: m.undo ? "Not undone" : m.result === "saved" ? "Saved" : m.result === "queued" ? "Queued" : "Not saved", hint: m.result === "refused" ? "press: leave" : "hold: undo", value: m.result === "refused" ? m.line : `${m.line} at ${m.clock}`, buttons: m.result === "refused" ? [] : [{ id: "undo", label: m.arm ? "Undo — sure?" : "Undo" }], ring: m.result === "saved" ? "green" : m.result === "queued" ? "amber" : "red" };
-    case "last": { const all = itemsOf(state) ?? []; return { ...base, title: "Last entries", items: all.length ? windowOf(all, m.i) : [{ index: 0, text: "None yet", selected: true }], selected: m.i, hint: "press: choose · hold: leave" }; }
+    case "result": {
+      const kept = m.result === "refused" && !m.undo && state.done.some((d) => d.seq === m.entrySeq && d.status === "held" && !d.undone);
+      return { ...base, title: m.undo ? "Not undone" : m.result === "saved" ? "Saved" : m.result === "queued" ? "Queued" : "Not saved", hint: m.result === "refused" ? "press: leave" : "hold: undo", value: m.result === "refused" ? (kept ? `${m.line}\n${KEPT}` : m.line) : `${m.line} at ${m.clock}`, buttons: m.result === "refused" ? [] : [{ id: "undo", label: m.arm ? "Undo — sure?" : "Undo" }], ring: m.result === "saved" ? "green" : m.result === "queued" ? "amber" : "red" };
+    }
+    case "last": {
+      const all = itemsOf(state) ?? [];
+      const held = heldRows(state).length;
+      return { ...base, title: held ? `Last entries · ${held} not sent` : "Last entries", items: all.length ? windowOf(all, m.i) : [{ index: 0, text: "None yet", selected: true }], selected: m.i, hint: all[m.i]?.held ? "not sent · press: open" : "press: choose · hold: leave" };
+    }
     case "cancel": { const d = state.done.find((x) => x.seq === m.seq); return { ...base, title: "Cancel this entry?", hint: "press: cancel entry", value: d ? `${d.clock} ${d.line}` : "", buttons: [{ id: "cancel", label: "Cancel entry" }, { id: "keep", label: "Back" }] }; }
     case "held": {
       const d = state.done.find((x) => x.seq === m.seq);
-      const value = d ? `${d.clock} ${d.line}\n${reasonOf(d.error)}${d.label ? `\nCase: ${d.label}` : ""}` : "";
+      const value = d ? `${d.clock} ${d.line}\nReason: ${reasonOf(d.error)}${d.label ? `\nCase: ${d.label}` : ""}` : "";
       return { ...base, title: "Not sent", hint: "press: back · hold: remove", value, buttons: [{ id: "undo", label: m.arm ? "Remove, sure?" : "Remove" }, { id: "keep", label: "Back" }] };
     }
     case "notice": return { ...base, title: m.text, hint: "", ring: "amber" };
