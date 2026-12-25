@@ -26,7 +26,8 @@ function lowerBound(steps: (Change | null)[], i: number, caseId: string): number
   for (let k = i - 1; k >= 0; k--) {
     const step = steps[k];
     if (!step || other(step.new)) return start - SWITCH_SLACK_MS; // cannot be read, or another case whose end was lost: it may have ended just now
-    if (other(step.old)) return Math.max(start - MADE_SLACK_MS, step.at - SWITCH_SLACK_MS);
+    // Its end can lie after this start when the clock of the server was put back in between. That must not lock this case out.
+    if (other(step.old)) return Math.max(start - MADE_SLACK_MS, Math.min(step.at, start) - SWITCH_SLACK_MS);
   }
   return start - MADE_SLACK_MS;
 }

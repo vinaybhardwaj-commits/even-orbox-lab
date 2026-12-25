@@ -347,7 +347,7 @@ export function createGateway(config: Config, options: Options = {}): Gateway {
           const menu = id === null ? null : await app.menu(id);
           const live = [...sessions].find((s) => s.socket === socket);
           if (live) live.last = id;
-          send(menuMessage(menu));
+          send({ ...menuMessage(menu), now: now().toISOString() }); // `now` only in an answer: the knob knows when it asked, so it can correct its clock with it
         } catch (error) { send({ type: "error", for: "menu", error: error instanceof AppError ? error.message : "The menu could not be read just now." }); }
         return;
       }

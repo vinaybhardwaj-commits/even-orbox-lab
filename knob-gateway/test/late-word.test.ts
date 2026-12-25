@@ -1,4 +1,4 @@
-// The word `late` on the `menu` message (SPEC knob-late): there when the app's menu answer says it, absent when it does not.
+// The words beside the menu (SPEC knob-late): `late`, there when the app's menu answer says it, and `now`, there in an answer to the knob's own request.
 import assert from "node:assert/strict";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { type Gateway } from "../src/gateway.js";
@@ -29,6 +29,19 @@ async function both() {
   const asked = await d.request({ type: "menu", caseId: "case-a" }, "menu");
   return [pushed, asked];
 }
+
+describe("the time in an answer to `menu`", () => {
+  it("is there in an answer, with an active case and without one, and not in a push", async () => {
+    const [pushed, asked] = await both();
+    assert.ok(!("now" in pushed!));
+    assert.ok(Math.abs(Date.parse(String(asked!.now)) - Date.now()) < 2000, String(asked!.now));
+    app.setActive(OT, null);
+    const push = await devices[0]!.next((f) => f.type === "no_case");
+    assert.ok(!("now" in push));
+    const answer = await devices[0]!.request({ type: "menu", caseId: "case-a" }, "no_case");
+    assert.ok(Math.abs(Date.parse(String(answer.now)) - Date.now()) < 2000, String(answer.now));
+  });
+});
 
 describe("the word late", () => {
   it("is beside `menu` when the app says it, after welcome and in answer to `menu`", async () => {

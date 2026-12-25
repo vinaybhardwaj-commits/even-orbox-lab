@@ -246,6 +246,34 @@ test("the clock of the server was put back: the case on the table is not locked 
   assert.equal(await made("X", now - 5000), false);
 });
 
+test("the clock of the server was put back between two cases: the new case takes its presses from its start on", async () => {
+  // Y from minute 100 to minute 200, then the clock goes back two hours, then X is set at minute 81
+  store({ OT3: "X" }, [line(100, null, "Y"), line(200, "Y", null), line(81, null, "X")]);
+  const real = Date.now;
+  Date.now = () => at(85);
+  try {
+    assert.equal(await made("X", at(85)), true);
+    assert.equal(await made("X", at(81) - 3000), true);
+    assert.equal(await made("X", at(81) - 3001), false);
+  } finally { Date.now = real; }
+});
+
+test("whatever the history says, a press of just now for the case on the table is taken, and a press for a case that was never active is not", () => {
+  let seed = 20261225;
+  const random = (n) => { seed = (seed + 0x6d2b79f5) | 0; let x = Math.imul(seed ^ (seed >>> 15), 1 | seed); x = (x + Math.imul(x ^ (x >>> 7), 61 | x)) ^ x; return (((x ^ (x >>> 14)) >>> 0) % n); };
+  const names = [null, "X", "Y", "Z"];
+  const now = at(1000);
+  for (let run = 0; run < 50000; run++) {
+    const steps = Array.from({ length: random(7) }, () => {
+      const kind = random(10);
+      const near = [0, 1, 2999, 3000, 3001, 14999, 15000, 15001, 60000, 7200000][random(10)] * (random(2) ? 1 : -1);
+      return kind === 0 ? null : { ot: "OT3", old: names[random(4)], new: names[random(4)], at: now + near };
+    });
+    assert.equal(R.wasActive(steps, "X", true, now, now, now), true, JSON.stringify(steps));
+    assert.equal(R.wasActive(steps, "W", false, now, now, now), false);
+  }
+});
+
 test("a setActive in progress: the question waits for both of its writes", async () => {
   store({}, null);
   await A.setActive("OT3", "X");
