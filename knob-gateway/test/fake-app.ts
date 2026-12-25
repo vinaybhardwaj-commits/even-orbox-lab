@@ -28,8 +28,9 @@ export type FakeApp = {
   /** The record of a case is emptied, as "Start over" does (the old one is kept aside by the real app). */
   wipe(caseId: string): void;
   /** "none": normal. "no-ids": an add is stored but the reply holds no ids. "hang": an add is stored and never answered. A refused add is answered as usual.
-   *  "stored-by-another-send": an earlier, slow send of the same entry is stored just before this one is judged, so this one is refused as already in the record (or, with `signed`, as signed since). */
-  setAddMode(mode: "none" | "no-ids" | "hang" | "stored-by-another-send", signed?: boolean): void;
+   *  "stored-by-another-send": an earlier, slow send of the same entry is stored just before this one is judged, so this one is refused as already in the record (or, with `signed`, as signed since).
+   *  "number-taken": ANOTHER entry under the same `from` is stored just before this one is judged, so this one is refused. */
+  setAddMode(mode: "none" | "no-ids" | "hang" | "stored-by-another-send" | "number-taken", signed?: boolean): void;
   /** After the next add, the record of a case cannot be read (500) while this is true. */
   setUnreadableAfterAdd(value: boolean): void;
   voidDirect(caseId: string, id: string): void;
@@ -53,7 +54,7 @@ export async function startFakeApp(cases: { id: string; label: string }[]): Prom
   let late = true;
   let addRefusal: { error: string; status: number } | null = null;
   let delay = 0;
-  let addMode: "none" | "no-ids" | "hang" | "stored-by-another-send" = "none";
+  let addMode: "none" | "no-ids" | "hang" | "stored-by-another-send" | "number-taken" = "none";
   let signedAfter = false;
   let unreadableAfterAdd = false;
   let unreadable = false;
@@ -140,6 +141,7 @@ export async function startFakeApp(cases: { id: string; label: string }[]): Prom
           if (unreadableAfterAdd) unreadable = true;
           if (addMode === "hang") return;
           if (addMode === "stored-by-another-send") { if (signedAfter) signed.add(c); send(409, { error: signedAfter ? "record_signed" : "That knob entry is already in the record." }); return; }
+          if (addMode === "number-taken") { records.set(c, [...list, ...made.map((m) => ({ ...m, name: "another drug" }))]); send(409, { error: "That knob entry is already in the record." }); return; }
           send(200, { record: { entries: records.get(c) }, ids: addMode === "no-ids" ? [] : made.map((m) => m.id) });
           return;
         }

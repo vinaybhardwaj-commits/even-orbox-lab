@@ -245,6 +245,29 @@ describe("late entries: the app decides", () => {
     assert.equal(stored(2).length, 0);
   });
 
+  it("half of a pair on the record is another entry: the pair is refused and nothing is written", async () => {
+    const d = await dev();
+    assert.equal((await ent(d, 1, { off: 0, body: { entry: pairBody.entries[0] } })).ok, true);
+    d.close();
+    await gateway.stop();
+    config.stateDir = plainConfig(app.url).stateDir; // the state is lost: only the record knows the number
+    ({ gateway, port } = await startGateway(config, logs));
+    const again = await dev();
+    const posts = adds().length;
+    assert.deepEqual(refusal(await ent(again, 1, { off: 0, body: pairBody })), { ok: false, error: "That entry number was already used for a different entry.", retry: undefined });
+    assert.equal(adds().length, posts);
+    assert.equal(stored(1).length, 1);
+  });
+
+  it("after a 409, another entry under the same number on the record is not taken for this one", async () => {
+    const d = await dev();
+    app.setAddMode("number-taken");
+    assert.deepEqual(refusal(await ent(d, 1, { off: 0 })), { ok: false, error: "That entry number was already used for a different entry.", retry: undefined });
+    assert.equal(adds().length, 1);
+    assert.equal(stored(1).length, 1);
+    assert.equal(stored(1)[0]!.name, "another drug");
+  });
+
   it("the route of a drug is passed on", async () => {
     const d = await dev();
     assert.equal((await ent(d, 1, { off: 0, body: { entry: { group: "drug", entry: "opioid", name: "Fentanyl", dose: 50, unit: "mcg", route: "iv", mode: "bolus" } } })).ok, true);

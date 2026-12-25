@@ -283,6 +283,24 @@ test("a setActive in progress: the question waits for both of its writes", async
   assert.equal(await late, false);
 });
 
+test("a question that fails does not block the next question or the next setActive", async () => {
+  const root = store({ OT3: "Y" }, null);
+  const path = join(root, "knob-active-audit.jsonl");
+  mkdirSync(path);
+  await assert.rejects(made("X", at(15)), /could not be read/);
+  assert.equal(await made("Y", at(15)), true);
+  await assert.rejects(made("X", at(15)), /could not be read/);
+  rmSync(path, { recursive: true });
+  await A.setActive("OT3", "Z"); // straight after a failed question
+  assert.equal(await A.activeOf("OT3"), "Z");
+});
+
+test("an interval whose end is before its start is dropped, also when the two are close enough for the slack to cover a press", async () => {
+  // no other case and nothing active: the two bounds are 15 s wide each, so without the check a press between them would count
+  store({}, [line(20, null, "X"), line(20 - 10 / 60, "X", null)]);
+  assert.equal(await made("X", at(20) - 10000), false);
+});
+
 test("no store dir: the history is kept in memory", async () => {
   delete process.env.ORBOX_NOTE_STORE_DIR;
   const real = Date.now, RealDate = globalThis.Date, log = console.log;
