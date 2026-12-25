@@ -57,6 +57,7 @@ JSON, one per frame, with a `type` field. The first frame must be `hello`; anyth
 | device | `hello { device, token, fw }`, `menu { caseId }`, `entry { seq, caseId, t, off?, body }`, `undo { seq }`, `cursor { seq, caseId, cursor }` |
 | gateway | `welcome { now }`, `menu { menu, late?, now? }`, `no_case { now? }`, `ack { seq, ok, ids, line, dup? }`, `ack { seq, ok: false, error, retry? }`, `undone { seq, ok, error?, retry? }`, `error { error, for?, retry? }` |
 
+- The gateway and the app run on one machine: the history of the active case has the app's clock, and the knob's clock comes from the gateway.
 - The gateway sends `menu` or `no_case` for the active case of the knob's OT after `welcome`, at each change, and in answer to `menu` (whatever case it names).
 - The `menu` message carries `late: true` beside `menu` when the app's menu answer says it: this app judges an entry by the moment of its press. The knob sends a refused entry again only after it has seen that word on the same link, so with an older app or gateway it sends none again.
 - An answer to `menu` (not a push) carries `now`, the time of the gateway. The knob asks every 30 s and knows when it asked, so it keeps its clock right on a link that stays up for days, and after a change of the clock on this machine. Entries are judged by the moment of the press, so a wrong clock on the knob means refused entries.
