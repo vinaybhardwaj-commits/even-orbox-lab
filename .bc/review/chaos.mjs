@@ -28,7 +28,7 @@ async function knob(dev, modern) {
       const final = reopened; e.tries++; // the last try counts only after every record was reopened
       k.send({ type: "entry", seq: e.seq, caseId: e.c, t: e.t, body: { entry: EV }, ...(modern ? { off: e.off } : {}) });
       const a = await k.next((f) => f.type === "ack" && f.seq === e.seq, 20000);
-      if (a.ok) e.state = "saved"; else if (a.retry) await sleep(100); else { if (e.state === "waiting") hit(`${dev} refused: ${a.error}`); e.state = modern ? "held" : "deleted"; e.why = a.error; e.again = Date.now() + 3000; e.last = final; }
+      if (a.ok) e.state = "saved"; else if (a.retry) await sleep(100); else { if (e.state === "waiting") hit(`${dev} refused: ${a.error}`); e.state = modern ? "held" : "deleted"; e.why = a.error; e.toldAt = Date.now(); e.again = Date.now() + 3000; e.last = final; }
     } catch { try { k?.close(); } catch { /* closed */ } k = null; await sleep(150); }
   }
   k?.close();
@@ -54,7 +54,8 @@ for (const e of entries.values()) {
   const inside = (spans[ot] ?? []).some((s) => s.c === e.c && e.press >= s.start && e.press < (s.end ?? Infinity));
   add(sum, `${e.dev === "k1" ? "new" : "older"} knob: ${e.state}${e.why && e.state !== "saved" ? ` (${e.why})` : ""}, ${inside ? "pressed in the time of its case" : "pressed after its case closed"}, on the record ${where.length}`);
   const fault = where.some((c) => c !== e.c) ? "IN ANOTHER CASE" : where.length > 1 ? "WRITTEN TWICE" : e.state === "saved" && !where.length ? "SAVED ON THE KNOB BUT NOT ON THE RECORD" : e.state !== "saved" && where.length ? "THE KNOB WAS TOLD NO, BUT IT IS ON THE RECORD" : e.dev === "k1" && e.state === "held" && inside ? "THE NEW KNOB CANNOT GET RID OF AN ENTRY THAT BELONGS HERE" : null;
-  if (fault) { add(bad, `${e.dev === "k1" ? "new" : "older"} knob: ${fault}`); show[fault] ??= { why: e.why, tries: e.tries }; }
+  if (fault) { add(bad, `${e.dev === "k1" ? "new" : "older"} knob: ${fault}`); const r = where.length ? recs[where[0]].find((x) => x.from === `knob:${e.dev}:${e.seq}`) : null, ago = (ms) => `${((ms - e.press) / 1000).toFixed(2)} s`;
+    show[fault] ??= { why: e.why, tries: e.tries, off: e.off, told: e.toldAt ? ago(e.toldAt) : null, storedAt: r ? ago(Date.parse(r.made_at)) : null, timesOfTheCase: (spans[ot] ?? []).filter((s) => s.c === e.c && Math.abs(s.start - e.press) < 60000).map((s) => `${ago(s.start)} to ${s.end ? ago(s.end) : "now"}`) }; }
 }
 console.log(`${SECONDS} s, ${entries.size} presses; faults ${JSON.stringify(count)}`); for (const k of Object.keys(sum).sort()) console.log(`  ${String(sum[k]).padStart(5)}  ${k}`);
 console.log(Object.keys(bad).length ? `BROKEN: ${JSON.stringify(bad)} first ${JSON.stringify(show)}` : "nothing broken");

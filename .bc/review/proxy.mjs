@@ -12,8 +12,14 @@ export async function startProxy(port, appPort, hooks = {}) {
     client.on("end", () => { chain = chain.then(() => toApp(() => app.end())); });
     client.on("close", () => { chain = chain.then(() => toApp(() => app.end())); });
     client.on("error", () => undefined);
-    app.on("data", (d) => { if (c.dropAnswer) { if (!c.dropped) { c.dropped = true; void hooks.onDropped?.(d.toString("utf8"), c, state); } return; } const pass = () => { if (!client.destroyed) client.write(d); }; if (hooks.onAnswer) Promise.resolve(hooks.onAnswer(d.toString("utf8"), c, state)).then((ok) => { if (ok !== false) pass(); }); else pass(); });
-    app.on("end", () => client.end()); app.on("error", () => client.destroy());
+    let back = Promise.resolve(); // answers and the end of the connection keep their order, also when an answer is held up
+    app.on("data", (d) => {
+      if (c.dropAnswer) { if (!c.dropped) { c.dropped = true; void hooks.onDropped?.(d.toString("utf8"), c, state); } return; }
+      const pass = () => { if (!client.destroyed) client.write(d); };
+      if (!hooks.onAnswer) { pass(); return; }
+      back = back.then(() => hooks.onAnswer(d.toString("utf8"), c, state)).then((ok) => { if (ok !== false) pass(); });
+    });
+    app.on("end", () => { back = back.then(() => client.end()); }); app.on("error", () => client.destroy());
   });
   await new Promise((r) => server.listen(port, "127.0.0.1", r));
   const state = { freeze() { frozen = true; }, thaw() { frozen = false; for (const fn of held.splice(0)) fn(); }, close: () => { server.close(); } };

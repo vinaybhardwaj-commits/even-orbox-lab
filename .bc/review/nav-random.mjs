@@ -1,7 +1,7 @@
 // Random walk through nav.ts (spec 1.3, version 4) beside a model of its own: the rows, what needs a look, what was told, and a host that behaves as the spec says (F4, 3.3).
 // Asked after every step: is every refused entry and every refused cancel still in Last, marked and counted; does only the right input remove, cancel or store, and only what the screen names; does an answer ever replace a screen it may not;
 // is each refusal told once; does the cursor stay on its entry; does the cap drop only old plain rows.
-// Run: node .bc/review/nav-random.mjs [steps] [seed]   (NAV_TS: another nav.ts; KEEPER=1: few cancels, so the cap of 60 works; RAW=1: also answers that nobody asked for; FIXED=1: the model with the three changes that this review proposes)
+// Run: node .bc/review/nav-random.mjs [steps] [seed]   (NAV_TS: another nav.ts; KEEPER=1: few cancels, so the cap of 60 works; RAW=1: also answers that nobody asked for; FIXED=1: the model with the changes of proposed.patch)
 import { createRequire } from "node:module"; import { join } from "node:path"; import { fileURLToPath } from "node:url";
 const REPO = fileURLToPath(new URL("../../", import.meta.url)).replace(/\/$/, ""); process.chdir(REPO);
 const { createJiti } = createRequire(join(REPO, "package.json"))("jiti"); const jiti = createJiti(import.meta.url, { alias: { "@": `${REPO}/src` }, interopDefault: true });
@@ -46,15 +46,18 @@ function feed(input) {
     const v = N.screen(S); if (after.kind !== "notice" || v.title !== "Not undone" || !v.value.includes(r0.text) || !v.value.includes(`Reason: ${r0.stands}`)) fault("a refused cancel opened without its words", { v }); if (r0) { r0.stands = null; r0.told = false; } count("refused cancel opened");
   }
   // ---- the model follows the input
+  const looked = rows.filter(look).length;
   if (input.type === "ack") {
     const r0 = rowOf(input.seq), watched = (m.kind === "result" && m.entrySeq === input.seq) || ((m.kind === "held" || m.kind === "cancel") && m.seq === input.seq);
     if (r0) { r0.status = input.ok ? "saved" : "held"; r0.why = input.ok ? undefined : input.error; r0.told = !input.ok && (watched || r0.told); }
     if (!input.ok && watched && r0 && !r0.undone) { const v = N.screen(S); if (v.title !== "Not sent" || !v.value.includes(r0.text) || !v.value.includes(`Reason: ${words(input.error)}`)) fault("a refusal counted as told, but the screen does not say it", { v, r0 }); count("refusal seen at once"); }
-    if (!watched && !(m.kind === "last" && after.kind === "last") && !same(m, after)) fault("an answer changed a screen that is not its own", { from: m, to: after });
+    const stale = FIXED && m.kind === "notice" && m.i !== undefined && rows.filter(look).length < looked; if (stale) { if (after.kind !== "home") fault("a message that is out of date stays"); for (const x of rows) if (look(x)) x.told = false; count("message out of date taken away"); }
+    if (!stale && !watched && !(m.kind === "last" && after.kind === "last") && !same(m, after)) fault("an answer changed a screen that is not its own", { from: m, to: after });
     if (watched && !same(m, after) && !["result", "held"].includes(after.kind)) fault("an answer led to a strange screen", { from: m, to: after });
   } else if (input.type === "undo_ack") {
     const r0 = rowOf(input.seq); if (r0?.undone || (FIXED && input.ok && r0 && r0.stands !== null && r0.status !== "held")) { if (input.ok) rows = rows.filter((x) => x !== r0); else { r0.undone = false; if (r0.status !== "held") { r0.stands = words(input.error); r0.told = false; count("cancel refused"); } } }
-    if (!(m.kind === "last" && after.kind === "last") && !same(m, after)) fault("the answer for a cancel changed a screen", { from: m, to: after });
+    const stale = FIXED && m.kind === "notice" && m.i !== undefined && rows.filter(look).length < looked; if (stale) { if (after.kind !== "home") fault("a message that is out of date stays"); for (const x of rows) if (look(x)) x.told = false; count("message out of date taken away"); }
+    if (!stale && !(m.kind === "last" && after.kind === "last") && !same(m, after)) fault("the answer for a cancel changed a screen", { from: m, to: after });
   } else if (input.type === "tick") {
     const news = rows.filter((x) => look(x) && !x.told);
     if (m.kind === "home") { if (news.length) { const v = N.screen(S); if (after.kind !== "notice" || after.body === undefined) fault("Home did not tell"); else if (news.length === 1 ? !(v.value.includes(news[0].text) && v.value.includes("Reason: ")) : v.title !== `${news.length} entries to check`) fault("Home told something else", { v, n: news.length }); if (v.ring !== "red") fault("Home told without the red ring"); for (const x of news) x.told = true; count(news.length === 1 ? "Home told one" : "Home told several"); } else if (after.kind !== "home" || after.i !== m.i) fault("a tick changed Home for nothing"); }

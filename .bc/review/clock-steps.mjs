@@ -9,13 +9,14 @@ import { fileURLToPath } from "node:url";
 const REPO = fileURLToPath(new URL("../../", import.meta.url)).replace(/\/$/, "");
 const { createJiti } = createRequire(join(REPO, "package.json"))("jiti");
 const jiti = createJiti(import.meta.url, { alias: { "@": `${REPO}/src` }, interopDefault: true });
-const A = await jiti.import(process.env.ACTIVE_TS ?? `${REPO}/src/lib/knob/active.ts`);
 const WANT = Number(process.argv[2] ?? 60000), RATE = Number(process.argv[4] ?? 0.15); let s = Number(process.argv[3] ?? 1) >>> 0;
 const rand = () => { s = (s + 0x6d2b79f5) >>> 0; let t = s; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
 const int = (a, b) => a + Math.floor(rand() * (b - a + 1)), pick = (l) => l[Math.floor(rand() * l.length)];
 const RealDate = globalThis.Date; let real = RealDate.parse("2026-12-25T02:00:00.000Z"), shift = 0; const server = () => real + shift;
 globalThis.Date = class extends RealDate { constructor(...a) { super(...(a.length ? a : [server()])); } static now() { return server(); } };
+const steady0 = real; performance.now = () => real - steady0; // the steady clock goes with real time, whatever is done to the wall clock
 const print = console.log.bind(console); console.log = () => undefined;
+const A = await jiti.import(process.env.ACTIVE_TS ?? `${REPO}/src/lib/knob/active.ts`);
 const MIN = 60000, base = existsSync("/dev/shm") ? "/dev/shm" : tmpdir(), tally = {}, examples = {}; const bump = (k) => { tally[k] = (tally[k] ?? 0) + 1; };
 let presses = 0, steps = 0;
 while (presses < WANT) {
