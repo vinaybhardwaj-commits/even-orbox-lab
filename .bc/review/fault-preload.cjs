@@ -5,6 +5,7 @@
 //   torn          half of the history line is written, then the append fails (the process lives)
 //   second        the rename of the case file fails once (after the history line was written)
 //   second-kill   the process dies in place of the rename of the case file
+//   fail-record   the next write of a record file fails once
 //   hang-read     the next read of a record file never settles
 //   hang-write    the next write of a record file never settles
 //   hang-history  the next read of the history never settles
@@ -44,6 +45,7 @@ fsp.readFile = async function (file, ...rest) {
   return real.readFile.call(this, file, ...rest);
 };
 fsp.writeFile = async function (file, ...rest) {
+  if (isRecord(file) && strike("fail-record")) throw full();
   if (isRecord(file) && strike("hang-write")) return never();
   return real.writeFile.call(this, file, ...rest);
 };
