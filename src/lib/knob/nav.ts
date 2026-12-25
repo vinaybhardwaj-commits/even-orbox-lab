@@ -18,8 +18,9 @@
 //     screen (so a press cannot remove the only copy), its held screen shows the new reason. A later ok turns an open held screen into the "Saved" Result.
 //     No other screen is ever replaced: a person may be in the middle of something there.
 //     NEEDS A LOOK: a row that is not undone and is held, or has `stands` (rule 3). HOME TELLS BY ITSELF, ONCE: on a tick on Home, the rows that need a look and are
-//     not `told` are all marked told and one red notice shows for 10 s (the row itself for one, their number for more). `told` is also set when a refusal arrives
-//     while the Result, held screen or Cancel screen of that entry is open, and when a held row is opened. A repeated refusal keeps it; an ok removes it.
+//     not `told` are all marked told and one red notice shows for 10 s (the row itself for one, their number for more). Then Home comes back with its cursor where
+//     it was. `told` is also set when a refusal arrives while the Result, held screen or Cancel screen of that entry is open, and when a held row is opened. A
+//     repeated refusal keeps it; an ok removes it.
 //     LAST lists first every row that needs a look (newest first, any case, no limit), marked `held` (the host draws it in amber), then at most 5 other entries of
 //     the case on screen that are not undone. The title, and the row that opens it, say how many need a look. A press or a tap on a held row opens the held screen
 //     (entry, reason, case). There the knob's hold removes; a press or a turn goes back (a press never removes). By touch: Remove twice within 3 s removes; Back or
@@ -81,7 +82,7 @@ export type Mode =
   /** A held (not sent) entry. `arm`: Remove was tapped once: a second tap before this time removes. */
   | { kind: "held"; seq: number; arm?: number | null }
   /** "Case changed" (or no active case) for 3 s; with a `body`, an entry that needs a look, for 10 s. Then Home on the section used. Any input leaves it early. */
-  | { kind: "notice"; text: string; until_ms: number; body?: string };
+  | { kind: "notice"; text: string; until_ms: number; body?: string; /** The place of the cursor on Home, when Home showed this by itself: it goes back there. */ i?: number };
 
 /** `sec`: the Home section last entered (the cursor returns to it after a store, an undo, a Result timeout, or leaving Last or Case). */
 export type State = { menu: Menu; tzMin: number; seq: number; done: Done[]; mode: Mode; sec: number; /** The gateway said there is no active case. */ noCase?: true };
@@ -269,13 +270,13 @@ function undoAck(state: State, input: Extract<Input, { type: "undo_ack" }>): Out
   return out({ ...state, done: state.done.map((d) => (mine(d) ? { ...d, undone: false, ...(d.status === "held" ? {} : { stands: reasonOf(input.error), told: undefined }) } : d)) });
 }
 
-/** Home tells by itself, once, that rows need a look. */
-function tell(state: State, now: number): Out {
+/** Home (with its cursor on `i`) tells by itself, once, that rows need a look. */
+function tell(state: State, i: number, now: number): Out {
   const news = state.done.filter((d) => needsLook(d) && !d.told);
   if (!news.length) return out(state);
   const next: State = { ...state, done: state.done.map((d): Done => (news.includes(d) ? { ...d, told: true } : d)) };
   const words = news.length === 1 ? noticeOf(news[0]) : { text: `${news.length} entries to check`, body: "See Case, Last 5 entries" };
-  return to(next, { kind: "notice", ...words, until_ms: now + RESULT_MS });
+  return to(next, { kind: "notice", ...words, until_ms: now + RESULT_MS, i });
 }
 
 const keyOf = (node: Node): string => (node.kind === "last" || node.kind === "case" ? node.kind : node.id);
@@ -440,11 +441,11 @@ export function step(state: State, input: Input, now_ms: number): Out {
   if (input.type === "no_case") return noCase(state, now_ms);
   const m = state.mode;
   // "Case changed": ends by itself after 3 s; any input leaves it at once (and does nothing else).
-  if (m.kind === "notice") return input.type === "tick" && now_ms < m.until_ms ? out(state) : home(state);
+  if (m.kind === "notice") return input.type === "tick" && now_ms < m.until_ms ? out(state) : home(state, m.i ?? state.sec);
   // The undo window is checked now, not only on a tick: after 10 s any input just leaves the Result (a hold does not undo).
   if (m.kind === "result" && input.type !== "tick" && now_ms >= m.until_ms) return home(state);
   if (input.type === "tick") {
-    if (m.kind === "home") return tell(state, now_ms);
+    if (m.kind === "home") return tell(state, m.i, now_ms);
     if (m.kind !== "result" && m.kind !== "held") return out(state);
     if (m.kind === "result" && now_ms >= m.until_ms) return home(state);
     return m.arm && now_ms >= m.arm ? to(state, { ...m, arm: null }) : out(state);
@@ -575,7 +576,7 @@ export function screen(state: State): Screen {
       // A refused entry stays on the knob: the words come from its row, so they are the newest. A refused Result without such a row (the host set it) shows its own line.
       const held = m.result === "refused" ? state.done.find((d) => d.seq === m.entrySeq && d.status === "held" && !d.undone) : undefined;
       if (held) { const words = noticeOf(held); return { ...base, title: words.text, hint: "press: leave", value: words.body, ring: "red" }; }
-      return { ...base, title: m.result === "saved" ? "Saved" : m.result === "queued" ? "Queued" : "Not saved", hint: m.result === "refused" ? "press: leave" : "hold: undo", value: m.result === "refused" ? m.line : `${m.line} at ${m.clock}`, buttons: m.result === "refused" ? [] : [{ id: "undo", label: m.arm ? "Undo — sure?" : "Undo" }], ring: m.result === "saved" ? "green" : m.result === "queued" ? "amber" : "red" };
+      return { ...base, title: m.result === "saved" ? "Saved" : m.result === "queued" ? "Queued" : "Not sent", hint: m.result === "refused" ? "press: leave" : "hold: undo", value: m.result === "refused" ? m.line : `${m.line} at ${m.clock}`, buttons: m.result === "refused" ? [] : [{ id: "undo", label: m.arm ? "Undo — sure?" : "Undo" }], ring: m.result === "saved" ? "green" : m.result === "queued" ? "amber" : "red" };
     }
     case "last": {
       const all = itemsOf(state) ?? [];

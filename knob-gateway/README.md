@@ -81,4 +81,6 @@ JSON, one per frame, with a `type` field. The first frame must be `hello`; anyth
     npm test                                   # build, then the fake-app tests (no network, no app)
     KNOB_GW_APP_URL=http://127.0.0.1:43142 KNOB_GW_CASE=sim-lap-chole node --test dist/test/integration.test.js
 
+`e2e/full-path.sh` runs the whole path on one machine: a knob, this gateway over TLS, the app in its production build and a throw-away store (about a minute). Run it after every merge that touches the record, the knob or the gateway. Build the app first with `npx next build --webpack`.
+
 `npm test` runs `node --test` over `dist/test/*.test.js`. The integration test is skipped unless `KNOB_GW_APP_URL` is set; run it only against a test server with its own port and store (`ORBOX_NOTE_STORE_DIR=/tmp/...`), never against live or the preview. On a worktree whose `node_modules` is a symlink, start the app with `next dev --webpack` (Turbopack refuses the symlink).

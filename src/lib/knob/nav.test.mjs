@@ -1390,7 +1390,7 @@ test("two refusals 260 ms apart are both told", () => {
 test("Home tells once: one row by name, several as a number; a restart row without told is told; no other screen is replaced", () => {
   const one = N.initial(GENERAL, { done: [standsRow(1)] });
   const n = tickAt(one);
-  assert.deepEqual(n.mode, { kind: "notice", text: "Not undone", body: `15:30 line 1\nStill in the record: ${SIGNED}\nCase: ${LABEL}`, until_ms: NOW + N.RESULT_MS });
+  assert.deepEqual(n.mode, { kind: "notice", text: "Not undone", body: `15:30 line 1\nStill in the record: ${SIGNED}\nCase: ${LABEL}`, until_ms: NOW + N.RESULT_MS, i: 0 });
   const sc = N.screen(n);
   assert.deepEqual([sc.title, sc.ring, sc.hint, sc.buttons], ["Not undone", "red", "press: leave", []]);
   assert.equal(sc.value, n.mode.body);
@@ -1399,6 +1399,9 @@ test("Home tells once: one row by name, several as a number; a restart row witho
   assert.equal(tickAt(n, NOW + 10000).mode.kind, "home");
   for (const input of [P, H, TH, turn(1), tap(0), swipeTo("left"), btn("back")]) assert.equal(N.step(n, input, NOW + 1).state.mode.kind, "home", JSON.stringify(input));
   assert.equal(tickAt(tickAt(n, NOW + 10000), NOW + 20000).mode.kind, "home", "told only once");
+  // a person was turning on Home: the cursor is where it was, not on the section used last
+  const turned = tickAt(run(one, T(4)).state);
+  for (const input of [P, { type: "tick" }]) assert.deepEqual(N.step(turned, input, NOW + 10000).state.mode, { kind: "home", i: 4 });
   assert.equal(tickAt(N.initial(GENERAL, { done: [standsRow(1, { told: true }), row(2, "saved"), row(3, "held", { undone: true })] })).mode.kind, "home");
   // no label: no Case line
   assert.equal(N.screen(tickAt(N.initial(GENERAL, { done: [standsRow(1, { label: undefined })] }))).value, `15:30 line 1\nStill in the record: ${SIGNED}`);
@@ -1478,9 +1481,9 @@ test("the refused Result: the row's words, 10 s from the refusal; a later ok giv
   assert.equal(N.screen(refuse(no, 1, "record_signed", NOW + 8100)).value.split("\n")[2], "Reason: record signed");
   const ok = N.step(no, { type: "ack", seq: 1, ok: true }, NOW + 9000).state;
   assert.deepEqual([N.screen(ok).title, N.screen(ok).value, ok.mode.until_ms], ["Saved", "Opioid, Fentanyl 100 mcg at 15:30", NOW + 8000 + N.RESULT_MS]);
-  const host = { ...fresh(), mode: { kind: "result", result: "refused", line: "Not sent: no link yet", clock: "", entrySeq: 0, until_ms: NOW + 1000 } };
+  const host = { ...fresh(), mode: { kind: "result", result: "refused", line: "No link yet. Nothing was stored.", clock: "", entrySeq: 0, until_ms: NOW + 1000 } };
   const sc = N.screen(host);
-  assert.deepEqual([sc.title, sc.value, sc.ring, sc.hint, sc.buttons], ["Not saved", "Not sent: no link yet", "red", "press: leave", []]);
+  assert.deepEqual([sc.title, sc.value, sc.ring, sc.hint, sc.buttons], ["Not sent", "No link yet. Nothing was stored.", "red", "press: leave", []]);
 });
 
 test("undo_ack ok removes only an undone row; Last keeps its cursor on the same entry when the answer of a cancel changes the rows", () => {
