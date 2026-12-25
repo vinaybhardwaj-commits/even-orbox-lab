@@ -2,7 +2,8 @@
 // The device "e2e" is bound to the OT in OT (default OT3); the test app's active case for that OT is set here through the app's POST /api/anaes-record/active (test app only).
 // Env: GW_URL, CA_FILE, TOKEN_FILE, APP_URL, CASE_ID, OT, RESTART (path of gw-restart.sh; needs GW_PIDFILE and KNOB_GATEWAY_CONFIG in the env).
 // The app takes a knob entry only when the press was while the case was active, so every entry states a time of now (less its `off`).
-// Run it on a fresh test store: step 1 wants an empty record, and step 10 signs it. About 70 s of it is waiting.
+// Run it on a fresh test store: step 1 wants an empty record, and step 10 signs it. About 45 s of it is waiting.
+// It sends up to 80 messages a second, so the gateway of the test needs a high limit ("max_messages_per_second": 100 is the most a config may ask for).
 // No patient data: case ids only. Exit code 0 when every check passes.
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -82,10 +83,12 @@ class Dev {
     }
   }
   send(m) { this.ws.send(JSON.stringify(m)); }
+  /** A short gap before each request: without it this script is faster than any limit a gateway config allows. */
+  async pace() { await sleep(12); }
   // `off` undefined: as the older knob software, which does not say when the press was.
-  async entry(seq, caseId, t, body, off) { this.send({ type: "entry", seq, caseId, t, body, ...(off === undefined ? {} : { off }) }); return this.next((f) => f.type === "ack" && f.seq === seq); }
-  async undo(seq) { this.send({ type: "undo", seq }); return this.next((f) => f.type === "undone" && f.seq === seq); }
-  async menu(caseId = CASE) { this.send({ type: "menu", caseId }); const f = await this.next((f) => f.type === "menu" || f.type === "no_case" || f.type === "error"); return f.type === "menu" ? f.menu : f; }
+  async entry(seq, caseId, t, body, off) { await this.pace(); this.send({ type: "entry", seq, caseId, t, body, ...(off === undefined ? {} : { off }) }); return this.next((f) => f.type === "ack" && f.seq === seq); }
+  async undo(seq) { await this.pace(); this.send({ type: "undo", seq }); return this.next((f) => f.type === "undone" && f.seq === seq); }
+  async menu(caseId = CASE) { await this.pace(); this.send({ type: "menu", caseId }); const f = await this.next((f) => f.type === "menu" || f.type === "no_case" || f.type === "error"); return f.type === "menu" ? f.menu : f; }
   close() { try { this.ws.close(); } catch {} }
 }
 
