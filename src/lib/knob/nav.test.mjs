@@ -1390,7 +1390,7 @@ test("two refusals 260 ms apart are both told", () => {
 test("Home tells once: one row by name, several as a number; a restart row without told is told; no other screen is replaced", () => {
   const one = N.initial(GENERAL, { done: [standsRow(1)] });
   const n = tickAt(one);
-  assert.deepEqual(n.mode, { kind: "notice", text: "Not undone", body: `15:30 line 1\nStill in the record: ${SIGNED}\nCase: ${LABEL}`, until_ms: NOW + N.RESULT_MS, i: 0 });
+  assert.deepEqual(n.mode, { kind: "notice", text: "Not undone", body: `15:30 line 1\nReason: ${SIGNED}\nCase: ${LABEL}`, until_ms: NOW + N.RESULT_MS, i: 0 });
   const sc = N.screen(n);
   assert.deepEqual([sc.title, sc.ring, sc.hint, sc.buttons], ["Not undone", "red", "press: leave", []]);
   assert.equal(sc.value, n.mode.body);
@@ -1404,7 +1404,7 @@ test("Home tells once: one row by name, several as a number; a restart row witho
   for (const input of [P, { type: "tick" }]) assert.deepEqual(N.step(turned, input, NOW + 10000).state.mode, { kind: "home", i: 4 });
   assert.equal(tickAt(N.initial(GENERAL, { done: [standsRow(1, { told: true }), row(2, "saved"), row(3, "held", { undone: true })] })).mode.kind, "home");
   // no label: no Case line
-  assert.equal(N.screen(tickAt(N.initial(GENERAL, { done: [standsRow(1, { label: undefined })] }))).value, `15:30 line 1\nStill in the record: ${SIGNED}`);
+  assert.equal(N.screen(tickAt(N.initial(GENERAL, { done: [standsRow(1, { label: undefined })] }))).value, `15:30 line 1\nReason: ${SIGNED}`);
   const many = tickAt(N.initial(GENERAL, { done: [standsRow(3), row(2, "held"), row(1, "held", { told: true })] }));
   assert.equal(many.mode.text, "2 entries to check", "the rows not told yet");
   assert.ok(many.done.every((d) => d.told));

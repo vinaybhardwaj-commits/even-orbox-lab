@@ -241,7 +241,7 @@ const KEPT = "Kept in Case, Last 5 entries";
 function noticeOf(d: Done): { text: string; body: string } {
   const head = `${d.clock} ${d.line}`;
   if (d.status === "held") return { text: "Not sent", body: `${head}\n${KEPT}\nReason: ${reasonOf(d.error)}` };
-  return { text: "Not undone", body: `${head}\nStill in the record: ${d.stands}${d.label ? `\nCase: ${d.label}` : ""}` };
+  return { text: "Not undone", body: `${head}\nReason: ${d.stands}${d.label ? `\nCase: ${d.label}` : ""}` };
 }
 /** The host's answer for an entry: ok stores it, anything else holds it on the knob. */
 function ack(state: State, input: Extract<Input, { type: "ack" }>, now: number): Out {

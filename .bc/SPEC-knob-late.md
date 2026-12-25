@@ -61,7 +61,7 @@ Order of the checks: Host (403), bound device (403), `ot` shaped (409 `case_clos
   Hint: on a held row `not sent · press: open`, on a row with `stands` `not undone · press: open`, on a queued row `waiting to send · press: choose`, else `press: choose · hold: leave`.
 - `notice` gets an optional `body`. With a body it is red, stays RESULT_MS (10 s), its hint is `press: leave`, and its value is the body. Any input leaves it, as today. `noticeOf(entry)`:
   held: text `Not sent`, body `<clock> <line>`, line break, `Kept in Case, Last 5 entries`, line break, `Reason: <reason>`.
-  stands: text `Not undone`, body `<clock> <line>`, line break, `Still in the record: <stands>`, and when the label is known a line break and `Case: <label>`.
+  stands: text `Not undone`, body `<clock> <line>`, line break, `Reason: <stands>`, and when the label is known a line break and `Case: <label>`.
 - A press or a tap on a row with `stands` (also with no active case) shows its notice, removes `stands` and `told` from the row, and gives the effect `{ seen: seq }`. The row is an ordinary one from then on.
 - Home tells by itself, once. `told` on a row says that the knob has shown it. On a tick with the mode `home`: when rows that need a look are not `told`, mark them all told and show one notice: `noticeOf` for one row, and for n rows text `<n> entries to check`, body `See Case, Last 5 entries`. No other screen is ever replaced by a refusal, because a person may be in the middle of something there.
   Then Home comes back with the cursor where it was.
