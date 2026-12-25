@@ -1184,7 +1184,7 @@ test("held: Last shows all 7 held entries first (newest first), then 5 of the ot
     const here = s.items.find((i) => i.selected);
     rows.push([here.text, here.held === true]);
     assert.equal(s.title, "Last entries · 7 not sent");
-    assert.equal(s.hint, here.held ? "not sent · press: open" : here.text.endsWith("line 13") ? "waiting to send · press: choose" : "press: choose · hold: leave");
+    assert.equal(s.hint, here.held ? "not sent · press: open" : here.text.endsWith("line 13") ? "waiting · press: choose" : "press: choose · hold: leave");
     state = N.step(state, turn(1), NOW).state;
   }
   assert.deepEqual(rows, [...[20, 16, 15, 14, 9, 8, 7].map((s) => [`15:30 line ${s}`, true]), ...[19, 18, 17, 13, 6].map((s) => [`15:30 line ${s}`, false])]);

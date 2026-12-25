@@ -58,7 +58,7 @@ Order of the checks: Host (403), bound device (403), `ot` shaped (409 `case_clos
 - An entry "needs a look" when it is not undone and is held or has `stands`.
 - Last: first every entry that needs a look (newest first, any case, no limit), then the other entries of the case on screen that are not undone, at most 5. Every row is `<clock> <line>`. A row that needs a look is marked `held` in the screen item and drawn in amber, because extra words would push the drug name off the round screen.
   Title `Last entries`, and with n rows that need a look `Last entries · <n> <word>`. The word is `not sent` when all n are held, `not undone` when none is held, else `to check`. The row that opens it in the Case section: `Last 5 entries`, with the same ending.
-  Hint: on a held row `not sent · press: open`, on a row with `stands` `not undone · press: open`, on a queued row `waiting to send · press: choose`, else `press: choose · hold: leave`.
+  Hint: on a held row `not sent · press: open`, on a row with `stands` `not undone · press: open`, on a queued row `waiting · press: choose`, else `press: choose · hold: leave`.
 - `notice` gets an optional `body`. With a body it is red, stays RESULT_MS (10 s), its hint is `press: leave`, and its value is the body. Any input leaves it, as today. `noticeOf(entry)`:
   held: text `Not sent`, body `<clock> <line>`, line break, `Kept in Case, Last 5 entries`, line break, `Reason: <reason>`.
   stands: text `Not undone`, body `<clock> <line>`, line break, `Reason: <stands>`, and when the label is known a line break and `Case: <label>`.
@@ -133,7 +133,7 @@ Cancels that wait are kept in the same way in `/undos.json`, one object each: `s
 - F7. Frames that wait in the event ring from an old connection were used after the next one (a `welcome` from before an outage set the clock back by the length of the outage). Empty the ring while no connection is wanted, and take frames only while the socket is up.
 - F8. When the flash or the number counter cannot be written, the entry is not kept: no row in Last, and the refused Result says `The knob could not keep it. Enter it again.` When the file of an undone entry cannot be deleted, the cancel is queued, so the entry cannot come back.
 - F9. After 49.7 days without a restart the pause after a `retry` lasted for weeks. The pause is a flag and a start time (`now - since < 3000`). The time of the next menu request is compared by signed difference.
-- F10. An entry file that cannot be read is shown as held: line `An entry that cannot be read`, clock `--:--`, reason `cannot be read`. It is never sent and can be removed.
+- F10. An entry file that cannot be read is shown as held: line `An entry that cannot be read`, clock `--:--`, reason `cannot be read`. It is never sent. Remove deletes the file and asks nobody: such a file was cut short while it was written for the first time, and nobody can tell what a cancel would hit.
 - F11. Unknown-time entries are counted only for `net status`, not after every answer (that opened every file).
 - F12. The mirror showed "saved" for a refused Result (cursor.h). It is "home", as in cursor.ts.
 - F13. The "Cancel entry" button was dark red. It gets the colour of Undo. Red stays for the Wi-Fi icon and for the ring of a refusal.
