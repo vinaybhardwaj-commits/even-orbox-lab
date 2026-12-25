@@ -54,7 +54,7 @@ static inline Cur fromNav(const nav::State &s) {
       c.offsetMin = (m.i >= 0 && m.i < (int)s.menu->offsets.size()) ? s.menu->offsets[m.i] : 0;
       break;
     }
-    case nav::Mode::RESULT: c.screen = "saved"; curSection(c, s); break;
+    case nav::Mode::RESULT: c.screen = m.result == 2 ? "home" : "saved"; curSection(c, s); break;   // a refused Result is not "saved"
     case nav::Mode::LAST: case nav::Mode::CANCEL: case nav::Mode::HELD: {   // the Case section's "Last entries" list
       c.screen = "list"; String sec = nav::caseSection(*s.menu);
       if (sec.length()) { c.hasSection = true; c.section = S(sec); c.path.push_back(S(sec)); }

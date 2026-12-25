@@ -347,7 +347,7 @@ static void uiBuild() {
 static uint32_t btnColour(const String &id) {
   if (id == "save") return 0x1B8E3E;
   if (id == "undo") return 0xB36B00;
-  if (id == "cancel") return 0x8A2B2B;
+  if (id == "cancel") return 0xB36B00;   // as Undo: red is kept for the Wi-Fi icon and the refusal ring
   if (id == "switch") return 0x1E6BFF;
   if (isStep(id)) return 0x24407A;
   return 0x3A3A3A;  // keep
@@ -415,8 +415,6 @@ static String shorten(const String &pre, const String &t, const String &post, in
   while (n > keep) { String c = t.substring(0, --n) + "..."; if (textH(pre + c + post, f, w) <= room) return c; }
   return t.substring(0, keep) + "...";
 }
-/** The held screen: the entry line, the reason, the case, between the title and the buttons. The small font before any cut; then the case label is cut,
- *  then the reason; the entry line never. */
 /** A text that may be long, in the large font if it fits between `top` and `top + room`, centred there. */
 static void uiValuePlace(const String &t, const lv_font_t *f, int w, int top, int room) {
   lv_obj_set_style_text_font(uiValue, f, 0);
@@ -424,26 +422,32 @@ static void uiValuePlace(const String &t, const lv_font_t *f, int w, int top, in
   lv_label_set_text(uiValue, t.c_str());
   lv_obj_align(uiValue, LV_ALIGN_TOP_MID, 0, top + max(0, (room - textH(t, f, w)) / 2));
 }
-/** The refused Result: the server's sentence is cut to fit; the line that says where the entry is kept never is. It stays above the hint and on the glass. */
-static void uiRefusedValue(const String &value) {
+/** The room for a long value: from under the title down to the buttons, or else the hint, and never below the part of the round glass that is wide enough. */
+static int uiValueRoom(int top) {
+  if (nBtns) return btnR[0].y - 4 - top;
   lv_obj_update_layout(uiHint);
-  int top = (int)(SH * 82 / 360.0f), bottom = min((int)lv_obj_get_y(uiHint) - 4, (int)(SH * 0.8f)), room = bottom - top, w = (int)(SW * 0.74f);
-  int a = value.indexOf('\n');
-  String line = a < 0 ? value : value.substring(0, a), tail = a < 0 ? String("") : value.substring(a);
-  const lv_font_t *f = textH(value, fBig, w) <= room ? fBig : fSmall;
-  line = shorten("", line, tail, 10, f, w, room);
-  uiValuePlace(line + tail, f, w, top, room);
+  return min((int)lv_obj_get_y(uiHint) - 4, (int)(SH * 0.8f)) - top;
 }
-static void uiHeldValue(const String &value) {
-  int top = (int)(SH * 82 / 360.0f), room = (nBtns ? btnR[0].y : (int)(0.69f * SH)) - 4 - top, w = (int)(SW * 0.74f);
-  int a = value.indexOf('\n'), b = -1;
-  for (int k = (int)value.length() - 7; k > a; k--) if (value[k] == '\n' && value.substring(k + 1, k + 7) == "Case: ") { b = k; break; }
-  String line = value.substring(0, a), why = b < 0 ? value.substring(a + 1) : value.substring(a + 1, b), cas = b < 0 ? String("") : value.substring(b + 1);
-  auto all = [&]() { return line + "\n" + why + (cas.length() ? String("\n") + cas : String("")); };
-  const lv_font_t *f = textH(all(), fBig, w) <= room ? fBig : fSmall;
-  if (cas.length()) cas = shorten(line + "\n" + why + "\n", cas, "", 6, f, w, room);
-  why = shorten(line + "\n", why, cas.length() ? String("\n") + cas : String(""), 8, f, w, room);  // 8: "Reason: " stays
-  uiValuePlace(all(), f, w, top, room);
+/** A value of one line under a refusal: cut to fit. */
+static void uiRefusedValue(const String &value) {
+  int top = (int)(SH * 82 / 360.0f), room = uiValueRoom(top), w = (int)(SW * 0.74f);
+  const lv_font_t *f = textH(value, fBig, w) <= room ? fBig : fSmall;
+  uiValuePlace(shorten("", value, "", 10, f, w, room), f, w, top, room);
+}
+/** A value of up to three lines (held screen, refused Result, notices). The small font before any cut; then the last line is cut, then the middle one,
+ *  and the words before ": " stay; the first line is never cut. */
+static void uiLinesValue(const String &value) {
+  int top = (int)(SH * 82 / 360.0f), room = uiValueRoom(top), w = (int)(SW * 0.74f);
+  int a = value.indexOf('\n'), b = a;
+  for (int k = (int)value.length() - 1; k > a; k--) if (value[k] == '\n') { b = k; break; }
+  String first = value.substring(0, a), mid = b > a ? value.substring(a + 1, b) : String(""), last = value.substring(b + 1);
+  mid.replace("\n", " ");
+  auto join = [](const String &x, const String &y, const String &z) { return x + (y.length() ? String("\n") + y : String("")) + "\n" + z; };
+  auto keep = [](const String &t) { int i = t.indexOf(": "); return i < 0 ? 0 : i + 2; };
+  const lv_font_t *f = textH(join(first, mid, last), fBig, w) <= room ? fBig : fSmall;
+  last = shorten(join(first, mid, String("")), last, "", keep(last), f, w, room);
+  if (mid.length()) mid = shorten(first + "\n", mid, String("\n") + last, keep(mid), f, w, room);
+  uiValuePlace(join(first, mid, last), f, w, top, room);
 }
 
 static void uiRender(const nav::Screen &s) {
@@ -491,8 +495,8 @@ static void uiRender(const nav::Screen &s) {
   bool showVal = s.hasValue && s.items.empty();
   if (showVal) {
     lv_obj_remove_flag(uiValue, LV_OBJ_FLAG_HIDDEN);
-    if (s.ring == 3) uiRefusedValue(asciiFy(s.value));
-    else if (s.value.indexOf('\n') >= 0) uiHeldValue(asciiFy(s.value));  // the held screen
+    if (s.value.indexOf('\n') >= 0) uiLinesValue(asciiFy(s.value));
+    else if (s.ring == 3) uiRefusedValue(asciiFy(s.value));
     else {
       lv_obj_set_style_text_font(uiValue, fBig, 0);
       lv_obj_set_width(uiValue, (int)(SW * 0.72f));
@@ -731,7 +735,8 @@ static void runCmd(String line) {
     if (rest == "menu") { net::needMenu = true; Serial.println("net: menu refresh requested"); }
     else if (rest == "serial" || rest == "wifi" || rest == "off") { net::setMode(rest == "serial" ? net::SERIAL_BR : rest == "wifi" ? net::WIFI_WSS : net::OFF, true); Serial.printf("net mode %s (saved)\n", net::modeName()); }
     else {
-      Serial.printf("net: mode=%s link=%d welcomed=%d clock=%s queue=%d unknown=%d undo_ops=%u acked=%u refused=%u retried=%u menus=%u dropped=%u\n", net::modeName(), net::linkUp, net::welcomed, net::synced ? "synced" : "unsynced", Q.length(), net::unknownCount, (unsigned)net::undoOps.size(), (unsigned)net::cAcked, (unsigned)net::cRefused, (unsigned)net::cRetried, (unsigned)net::cMenus, (unsigned)net::cMenusDropped);
+      net::countUnknown();
+      Serial.printf("net: mode=%s link=%d welcomed=%d clock=%s queue=%d unknown=%d undo_ops=%u acked=%u refused=%u retried=%u menus=%u dropped=%u\n", net::modeName(), net::linkUp, net::welcomed, net::synced ? "synced" : "unsynced", Q.length(), net::unknownCount, (unsigned)net::cancels.size(), (unsigned)net::cAcked, (unsigned)net::cRefused, (unsigned)net::cRetried, (unsigned)net::cMenus, (unsigned)net::cMenusDropped);
       Serial.printf("net: case=%s nocase=%d device=%s gw=%s last=\"%s\"\n", ns.menu->caseId.c_str(), (int)ns.noCase, cfg.isKey("name") ? "set" : "unset", cfg.isKey("gw_url_1") ? "set" : "unset", net::lastNote.c_str());
       Serial.printf("loop: max gap %u ms since the last status\n", (unsigned)loopMaxGap); loopMaxGap = 0;
       if (net::synced) Serial.printf("net: time now %s\n", net::isoOf(nowMs()).c_str());
@@ -844,8 +849,10 @@ void setup() {
   if (!mok) { mok = loadMenu(FIXTURE_JSON, menus[0]); if (mok) msrc = "baked fixture.json"; }
   if (!mok) { JsonDocument d; if (!deserializeJson(d, GOLDEN_JSON, DeserializationOption::NestingLimit(32))) mok = loadMenuVar(d["menus"]["general"], menus[0]); msrc = "embedded golden fixture"; }
   Serial.printf("queue %s, menu %s from %s (%u home nodes, case \"%s\")\n", qok ? "ok" : "FAILED", mok ? "ok" : "FAILED", msrc, (unsigned)menus[0].home.size(), menus[0].caseLabel.c_str());
+  // ---- state from flash (tools/host runs these lines) ----
   net::loadState();
   ns = nav::initial(&menus[0], TZ_MIN, (int)Q.seq(), net::restoreDone(TZ_MIN));
+  // ---- end of state from flash ----
 
   lv_init();
   lv_tick_set_cb(millis);
