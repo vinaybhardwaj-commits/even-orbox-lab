@@ -26,7 +26,7 @@ const HOST = ["ack", "undo_ack", "menu", "no_case", "tick"], CASEROW = "Kept in 
 /** The words of a message for one row, as the spec has them. */
 const wordsOf = (r) => r.status === "held" ? { text: "Not sent", body: `${r.text}\n${r.c !== onScreen(S) ? `Case: ${r.label}` : CASEROW}\nReason: ${words(r.why)}` } : { text: "Not undone", body: `${r.text}\nReason: ${r.stands}\nCase: ${r.label}` };
 const onScreen = (st) => (st.noCase ? null : st.menu.caseId);
-let hand; const quiet = () => hand === undefined || hand > now || now - hand >= QUIET, left = (m) => hand !== undefined && now - hand >= IDLE && (m.kind === "list" || m.kind === "last" || (m.kind === "held" && (m.since === undefined || hand > m.since)));
+let hand; const quiet = () => hand === undefined || hand > now || now - hand >= QUIET, left = (m) => hand !== undefined && now - hand >= IDLE && (m.kind === "list" || m.kind === "last" || (m.kind === "held" && (m.since === undefined || hand >= m.since + READ)));
 const cameUp = (m) => (m.kind === "notice" ? m.until_ms - (m.body === undefined ? 3000 : 10000) : m.kind === "result" && m.result === "refused" ? m.until_ms - 10000 : m.kind === "held" ? m.since : undefined);
 const homeAt = (i) => ({ kind: "home", i: Math.max(0, Math.min(i, S.menu.home.length - 1)) });
 /** What the hands do on a message once READ_MS is over: the mode after it. `undefined`: this model does not say (not a message). */

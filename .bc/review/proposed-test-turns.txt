@@ -1,4 +1,4 @@
-
+// Proposed for src/lib/knob/late.test.mjs, to go behind "an add of one case whose write never ends ...". It fails when a case leaves the list of turns while others wait (turns.delete without the check).
 test("an add that comes while others of its case still wait joins the end of the turns, also just after one of them has ended", async () => {
   world(Y, XY);
   /** The next write of X stops here until it is let go. */
