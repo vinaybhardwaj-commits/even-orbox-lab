@@ -231,7 +231,7 @@ static void undoReq(uint32_t seq) {
     cancelledHere(seq);
     return;
   }
-  bool never = got ? (book.isNever(seq) || (d["unk"] | false) || demoEntry(d)) : (!exists && book.isNever(seq));
+  bool never = !book.isStored(seq) && (got ? (book.isNever(seq) || (d["unk"] | false) || demoEntry(d)) : (!exists && book.isNever(seq)));
   if (hold::undoAct(never, exists && got, out.kind == 'E' && out.seq == seq, book.wasSent(seq), held) == hold::DELETE_LOCAL) {
     if (exists && !Q.remove(seq)) {  // the file stays: the cancel is queued, so the entry cannot come back
       queueCancel(seq, got ? &d : nullptr);
@@ -319,10 +319,11 @@ static void shiftWindows(int64_t delta) {
 }
 
 /** The server's time `ms`, read between the request that went out at millis() == `askedAt` and now (F14). So the true offset lies from `low` to `high`.
- *  The first time takes `low`; later the offset moves only when it is more than 1 s outside, to the nearer end, and every open window with it. */
+ *  The first time takes `high`: a clock that is behind can put a press made just after a change of case into the case before, one that is ahead can only be
+ *  refused. Later the offset moves only when it is more than 1 s outside, to the nearer end, and every open window with it. */
 static void takeTime(int64_t ms, uint32_t askedAt) {
   int64_t low = ms - uptimeMs(), high = low + (uint32_t)(millis() - askedAt);
-  int64_t want = !synced || offsetMs < low - 1000 ? low : offsetMs > high + 1000 ? high : offsetMs;
+  int64_t want = !synced ? high : offsetMs < low - 1000 ? low : offsetMs > high + 1000 ? high : offsetMs;
   if (synced && want == offsetMs) return;
   int64_t before = nowMs();   // before the first: uptime ms
   offsetMs = want;
@@ -398,7 +399,9 @@ static void onAck(JsonDocument &doc) {
   String err = doc["error"] | "";
   if (out.kind == 'E' && out.seq == seq) out.kind = 0;
   if (ok) {
-    Q.remove(seq); book.forget(seq); cAcked++; needMenu = true;
+    bool left = !Q.remove(seq) && Q.has(seq);
+    book.forget(seq); cAcked++; needMenu = true;
+    if (left) { book.stored(seq); logLine(String("seq ") + seq + " stored, its file could not be deleted"); }  // else it would be sent for ever
     nav::Input a; a.type = nav::Input::ACK; a.seq = seq; a.ok = true; feedNav(a);
     ledFlash(1);
     Serial.printf("ACK seq=%u ok%s\n", (unsigned)seq, (doc["dup"] | false) ? " dup" : "");
@@ -416,8 +419,10 @@ static void onUndone(JsonDocument &doc) {
   if (!ok && retry) { pauseAfterRetry(); book.retried(seq, millis()); Serial.printf("UNDONE seq=%u retry: %s\n", (unsigned)seq, err.c_str()); return; }
   book.answered(seq); needMenu = true;
   Cancel *c = findCancel(seq);
-  if (ok) dropCancel(seq);
-  else if (c) { c->refused = true; c->no = err; saveCancels(); }  // kept until the knob has shown it
+  if (ok) {
+    dropCancel(seq);
+    if (book.isStored(seq) && Q.remove(seq)) book.forget(seq);  // tried once more: a file that stays is sent again after a restart
+  } else if (c) { c->refused = true; c->no = err; saveCancels(); }  // kept until the knob has shown it
   nav::Input u; u.type = nav::Input::UNDO_ACK; u.seq = seq; u.ok = ok; u.error = err; feedNav(u);
   if (!ok) { logLine(String("seq ") + seq + " undo refused: " + err); ledFlash(3); }
   if (ok) Serial.printf("UNDONE seq=%u ok\n", (unsigned)seq); else Serial.printf("UNDONE seq=%u REFUSED: %s\n", (unsigned)seq, err.c_str());

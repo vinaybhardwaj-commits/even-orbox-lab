@@ -20,7 +20,7 @@ class Book {
   struct Aside { uint32_t seq; int tries; bool waiting; uint32_t since; };
   std::vector<Held> held_;
   std::vector<Aside> aside_;
-  std::vector<uint32_t> never_, sent_;
+  std::vector<uint32_t> never_, sent_, stored_;
 
   static bool in(const std::vector<uint32_t> &v, uint32_t s) { return std::find(v.begin(), v.end(), s) != v.end(); }
   static void drop(std::vector<uint32_t> &v, uint32_t s) { v.erase(std::remove(v.begin(), v.end(), s), v.end()); }
@@ -49,6 +49,9 @@ class Book {
   /** Never sent: time unknown, the demo menu, or not stored at all. */
   void never(uint32_t s) { if (!in(never_, s)) never_.push_back(s); }
   bool isNever(uint32_t s) const { return in(never_, s); }
+  /** The server has stored it, and its file could not be deleted: not sent again from this power-on, and a cancel for it asks the server. */
+  void stored(uint32_t s) { never(s); markSent(s); if (!in(stored_, s)) stored_.push_back(s); }
+  bool isStored(uint32_t s) const { return in(stored_, s); }
   /** The file could not be used just now: look again in a minute. */
   void later(uint32_t s, uint32_t now) { Aside &a = asideOf(s); a.waiting = true; a.since = now; }
   /** An entry or a cancel (counted under its entry's number) got `retry`, no reply or an `error`. From the 10th in a row on, it goes once a minute. */
@@ -62,7 +65,7 @@ class Book {
   void answered(uint32_t s) { for (size_t i = 0; i < aside_.size(); i++) if (aside_[i].seq == s) { aside_.erase(aside_.begin() + i); return; } }
   /** The entry is gone (stored, or removed). */
   void forget(uint32_t s) {
-    answered(s); drop(never_, s); drop(sent_, s);
+    answered(s); drop(never_, s); drop(sent_, s); drop(stored_, s);
     for (size_t i = 0; i < held_.size(); i++) if (held_[i].seq == s) { held_.erase(held_.begin() + i); return; }
   }
   /** After a welcome, and when the active case or its signed state changes. */
@@ -91,7 +94,7 @@ class Book {
                            : t < bestTries || (t == bestTries && (k != best.kind ? k == UNDO : s < best.seq)));
       if (better) { best = {k, s}; bestTries = t; bestAge = age; }
     };
-    for (uint32_t s : undos) if (!std::binary_search(seqs.begin(), seqs.end(), s)) offer(UNDO, s);
+    for (uint32_t s : undos) if (!std::binary_search(seqs.begin(), seqs.end(), s) || in(stored_, s)) offer(UNDO, s);
     for (uint32_t s : seqs) if (!in(never_, s) && !findHeld(s)) offer(ENTRY, s);
     if (!aside && best.kind != NONE) return best;
     if (late) for (uint32_t s : seqs) { Held *h = findHeld(s); if (h && h->due && !in(never_, s)) offer(ENTRY, s); }

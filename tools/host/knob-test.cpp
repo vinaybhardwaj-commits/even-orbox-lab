@@ -21,6 +21,18 @@ int main() {
     in(nav::Input::PRESS); run(1000);
     check(ns.mode.kind == nav::Mode::HELD && sends("entry", a, n) == 1, "opening the held screen tries the entry once more");
   }
+  for (int which = 0; which < 2; which++) {  // the host's own refused Results stand until a hand touches the knob, like the others (version 6)
+    boot();
+    if (which == 0) restart(FIXTURE_JSON);   // the practice menu, no link yet
+    else { link(); flash.openFails = true; }  // the entry cannot be written
+    store(); flash.openFails = false;
+    check(ns.mode.kind == nav::Mode::RESULT && ns.mode.result == 2 && has(nav::screen(ns).value.c_str(), which ? "could not keep" : "No link yet"), "the host's refused Result");
+    int64_t hand = ns.hand;
+    pass(3600000); nav::Input t; t.type = nav::Input::TICK; nav::step(ns, t, nowMs());   // loop()'s tick
+    check(ns.hand == hand && ns.mode.kind == nav::Mode::RESULT && ns.mode.calm && nav::screen(ns).ring == 0, "an hour later it is still there without the red ring, and the host did not set `hand`");
+    in(nav::Input::PRESS);
+    check(ns.mode.kind == nav::Mode::HOME, "a press leaves it");
+  }
   {  // setup(): the state from flash
     boot(); link(); int64_t at = wall; uint32_t a = store(); run(500); ackNo(a); uint32_t b = store(); run(500); ackOk(b); cancel(b);
     unlink(); uint32_t c = store(); restart();

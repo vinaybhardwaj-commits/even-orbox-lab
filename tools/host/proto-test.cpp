@@ -314,7 +314,7 @@ int main() {
     boot(); net::mode = net::WIFI_WSS; net::txq = xQueueCreate(8, sizeof(net::WsTx)); net::linkUp = true; net::wsWant = true;
     net::sendHello(); int64_t asked = wall; pass(3000);
     frame(std::string("{\"type\":\"welcome\",\"now\":\"") + net::isoOf(asked).c_str() + "\"}");   // read when the hello arrived
-    check(nowMs() == asked, "first time: the low end, the time in the welcome");
+    check(nowMs() == asked + 3000, "first time: the high end, so the clock is never behind");
   }
   {  // the clock on a link that stays up (F14)
     int64_t told = 0;                 // the server's time when it read the last request
@@ -378,6 +378,38 @@ int main() {
       JsonDocument d; d["type"] = "menu"; while (answeredUpTo < sock.sent.size()) { JsonDocument s; deserializeJson(s, sock.sent[answeredUpTo++]); if (std::string(s["type"] | "") == "menu") gateway(s); }
       check(llabs(off()) <= 100 && ns.mode.kind == nav::Mode::RESULT && ns.mode.until - nowMs() == left, "the clock moved 40 min, the Result keeps its remaining time");
     }
+  }
+  {  // the clock moves: the held screen's `since` and the last hand move with it (version 6)
+    boot(); link(); uint32_t a = store(); run(500);
+    ns.mode = nav::Mode(); ns.mode.kind = nav::Mode::HELD; ns.mode.seq = a; ns.mode.since = nowMs(); ns.mode.hasSince = true;
+    int64_t since = ns.mode.since, hand = ns.hand;
+    wall += 40 * 60000LL; net::sendHello(); welcome();
+    int64_t moved = ns.mode.since - since;
+    check(llabs(moved - 40 * 60000LL) <= 100 && ns.hand - hand == moved, "since and hand moved with the clock");
+    ns.mode = nav::Mode(); hand = ns.hand; wall -= 20 * 60000LL; net::sendHello(); welcome();
+    check(llabs(ns.hand - hand + 20 * 60000LL) <= 100, "on a screen without a window, hand moves too");
+  }
+  {  // stored, and its file cannot be deleted
+    boot(); link(); uint32_t a = store(); flash.unremovable = Queue::path(a).c_str(); size_t n = sock.sent.size(); run(500); ackOk(a); ns.mode = nav::Mode();
+    uint32_t b = store(); run(60000);
+    check(sends("entry", a, n) == 1, "not sent again from this power-on");
+    check(sends("entry", b, n) >= 1, "and the younger entry goes");
+    ackOk(b); run(500); n = sock.sent.size(); cancel(a); run(1000);
+    check(sends("undo", a, n) == 1 && entry(a) != "<none>", "a cancel asks the server, although the file is still there");
+    undoneOk(a); run(500);
+    check(!row(a) && !net::findCancel(a), "cancelled: the row goes");
+    boot(); link(); a = store(); flash.unremovable = Queue::path(a).c_str(); run(500); ackOk(a); flash.unremovable = ""; restart(); link(); n = sock.sent.size(); run(1000);
+    check(sends("entry", a, n) == 1, "after a restart it is sent once more");
+    frame("{\"type\":\"ack\",\"seq\":" + num(a) + ",\"ok\":true,\"dup\":true}"); run(60000);
+    check(entry(a) == "<none>" && sends("entry", a, n) == 1, "answered as a copy and deleted");
+  }
+  {  // a cancel answered twice: first refused, then ok
+    boot(); link(); uint32_t a = store(); run(500); ackOk(a); cancel(a); run(1000); undoneNo(a, "record_signed");
+    check(row(a) && row(a)->hasStands && net::findCancel(a), "refused first");
+    undoneOk(a);
+    check(!row(a) && !net::findCancel(a) && file("/undos.json") == "[]", "then ok: the row and the cancel in /undos.json are both gone");
+    restart();
+    check(!row(a) && !net::findCancel(a), "and stay gone after a restart");
   }
   {  // 49.7 days
     boot(); hostMillis = 0xFFFFFFFFu - 1500; net::uptimeMs(); link(); uint32_t a = store(); run(500);
