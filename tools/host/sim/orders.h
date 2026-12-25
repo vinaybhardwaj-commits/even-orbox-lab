@@ -14,5 +14,7 @@ static std::vector<std::vector<Action>> fixedOrders() {
       all.push_back(l);
     }
   all.push_back({{A_SIGN, 1, 1, 0}, {A_SERVER, B_SILENT, 1, 0}, {A_STORE, 0, 0, 0}, {A_UNDO, 0, 0, 0}, {A_WAIT, 4, 0, 0}, {A_WAIT, 2, 0, 0}});
+  // Slow answers and two entries: the ok of the first one comes while the second is on its way. It must go to its own number.
+  all.push_back({{A_SERVER, B_NORMAL, 2, 4}, {A_STORE, 0, 0, 0}, {A_STORE, 1, 0, 0}, {A_WAIT, 4, 0, 0}, {A_SIGN, 1, 1, 0}, {A_WAIT, 4, 0, 0}, {A_WAIT, 4, 0, 0}});
   return all;
 }

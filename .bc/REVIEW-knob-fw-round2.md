@@ -15,3 +15,15 @@ Going back to 9f07869 or ff256e3: held entries are deleted without a word, undon
 Memory and time: with 100 held entries an ok opens 1 file (100 in round 1). 52 days without a restart: clock right, lists small. No memory errors in 4,000 checked runs.
 Mutations: 72. The seven that matter are in F2; the other 12 survivors change order, double safety or comfort.
 Not checked: the device, real flash, the real gateway process, a finger resting on the glass.
+
+# Last look: 773c570 against cc6f9d5 (the same independent reviewer, 26 Dec 2026)
+
+**GO for 773c570.** No blocker and no SHOULD FIX.
+
+- `assignTime` is right: it opens only one file, counts the time from the press, sends at once when the flash takes it, and tries again after a minute when it does not.
+- 50,000 random runs gave 3 hits, and 34,806 runs with a power cut at each of 33,306 flash changes gave 6. All 9 are accepted notes. Longest wait of a new dose: 20.1 s.
+- `real flash` reports 108 of 4,000 runs. 28 are accepted notes (27 cancels that were only in RAM when the power went, 1 with two late menu answers). 80 are harmless: in 61 the flash did not delete the file of a stored entry, so the file stays until a restart; in 19 an entry was refused while the flash took no writes, so only the mark in the file is missing until the next refusal.
+- The simulation in `tools/host/sim` is the reviewer's own, not weakened. `run.sh` fails for each of the seven planted faults and for two of three new ones. The third (a late ok credited to the entry in flight) is caught since the order that was added after this review.
+- The mirror (`cursor.h`) gives the same answer as `cursorOf()` in 180,000 random states. In 5 of them the app kept the amount of an item that had left the menu. The app now sends none, as the knob does.
+- Accepted: with a menu from `menu load` and a failing flash, a cancelled entry with no known time can come back as "Not sent" and must be removed again (11 of 20,000 such runs).
+- Not checked: the device, real flash, the real gateway process.
