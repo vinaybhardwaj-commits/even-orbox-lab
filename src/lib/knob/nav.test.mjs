@@ -1768,15 +1768,20 @@ test("Confirm, Offset and Cancel stay however long; after the store or the way b
   }
 });
 
-test("the held screen that replaced the Cancel screen stands for ever while untouched; after one ignored input and a minute it goes Home", () => {
+test("the held screen that replaced the Cancel screen stands for ever while nobody touches it; an input that came too early to have read it does not count", () => {
   const cancel = N.step(inLast(stored().state), P, NOW).state;
   const held = refuse(cancel, 1, "case_closed", NOW);
   const news = { ...held, done: [...held.done, heldRow(9)] };
   for (const state of [news, { ...news, hand: undefined }]) assert.equal(tickAt(state, NOW + 3600000).mode, news.mode);
-  const touched = N.step(news, P, NOW + 100).state;
-  assert.equal(touched.mode, news.mode, "ignored");
-  assert.equal(tickAt(touched, NOW + 100 + N.IDLE_MS - 1).mode, news.mode);
-  assert.equal(tickAt(touched, NOW + 100 + N.IDLE_MS).mode.kind, "home");
+  // The press was on its way for "cancel entry": nobody has read the message.
+  const early = N.step(news, P, NOW + N.READ_MS - 1).state;
+  assert.equal(early.mode, news.mode, "ignored");
+  assert.equal(tickAt(early, NOW + 3600000).mode, news.mode);
+  // A hand that comes later has seen it. (A touch hold does nothing on this screen, so it stays open.)
+  const touched = N.step(early, { type: "touchHold" }, NOW + N.READ_MS).state;
+  assert.equal(touched.mode, news.mode);
+  assert.equal(tickAt(touched, NOW + N.READ_MS + N.IDLE_MS - 1).mode, news.mode);
+  assert.equal(tickAt(touched, NOW + N.READ_MS + N.IDLE_MS).mode.kind, "home");
 });
 
 test("a message names the case when it is another one: the held row on Home after a case change, no active case, and back", () => {

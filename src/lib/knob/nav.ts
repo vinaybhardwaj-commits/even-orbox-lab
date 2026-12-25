@@ -25,7 +25,7 @@
 //     left, in the right words. A KNOB LEFT on a list, Last or a held screen tells too: on a tick, when a row that needs a look is not `told` and now - `hand` is
 //     IDLE_MS (60 s) or more (so not when `hand` is not set or lies in the future), the mode is Home with its cursor on `sec`, and the next tick tells. Confirm, Offset
 //     and Cancel stay however long: they are begun and not finished, and an empty Home would look as if it had been done. A held screen with `since` that no hand has
-//     touched since then (`hand` not set or not later than `since`) is a message and stays.
+//     touched after its first READ_MS (`hand` not set, or earlier than `since` + READ_MS) is a message and stays.
 //     A MESSAGE NAMES THE CASE when it is another one: for a held row whose case is not on screen (or with no active case) and whose label is known, the line
 //     "Kept in Case, Last 5 entries" is "Case: <label>" instead, in the notice and in the refused Result (which reads its row at each drawing). `told` is also set when a refusal arrives while the Result, held screen or Cancel screen of that entry is open, and when a held row is opened. A
 //     repeated refusal keeps it; an ok removes it.
@@ -185,9 +185,9 @@ export const QUIET_MS = 1500;
 export const IDLE_MS = 60000;
 /** No hand touched the knob for `ms`. A time in the future means that the clock was put back. */
 const noHand = (state: State, now: number, ms: number): boolean => state.hand === undefined || state.hand > now || now - state.hand >= ms;
-/** A list, Last or a held screen that was touched and then left for IDLE_MS. A held screen that replaced the Cancel screen and was not touched since is a message. */
+/** A list, Last or a held screen that was touched and then left for IDLE_MS. A held screen that replaced the Cancel screen and was not touched since it could be read is a message. */
 const leftAlone = ({ mode: m, hand }: State, now: number): boolean =>
-  hand !== undefined && now - hand >= IDLE_MS && (m.kind === "list" || m.kind === "last" || (m.kind === "held" && (m.since === undefined || hand > m.since)));
+  hand !== undefined && now - hand >= IDLE_MS && (m.kind === "list" || m.kind === "last" || (m.kind === "held" && (m.since === undefined || hand >= m.since + READ_MS)));
 /** This mode is a message, and the input of the hands began before it had stood for READ_MS. */
 function justCameUp(m: Mode, input: Input, now: number): boolean {
   const since = m.kind === "notice" ? m.until_ms - (m.body === undefined ? NOTICE_MS : RESULT_MS) : m.kind === "result" && m.result === "refused" ? m.until_ms - RESULT_MS : m.kind === "held" ? m.since : undefined;
