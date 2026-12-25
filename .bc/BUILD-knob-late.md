@@ -22,3 +22,13 @@ Phase 4 wrote the tools/host files again. nav-diff comes with the nav port.
 - ESP32 build on the Yoga of knob/ at 4ce6f9a: 65 warnings, the same set as at 9f07869; 1775307 bytes of program, 54560 bytes of RAM;
   knob.ino.bin sha256 b70bd5324b7dd41d89d08609fe8a1862b35f4f85c16c681c385925563ddd2bbd.
 - Not run on a device.
+
+## Phase 4 part C (app at 8c11ebf)
+
+- F14: `takeTime()` in `knob/net.h` serves `welcome` and the answers to the knob's `menu` request. The range starts at the oldest request of its kind still unanswered on the link (`helloOpenAt`, `menuOpenAt`), not at `out.sentAt`: after the 20 s reply timeout a second request goes out, and the first answer would get too narrow a range. A `welcome` with no `hello` out changes nothing, except the first.
+- F10: Remove on an unreadable entry deletes the file; no cancel.
+- Hint of a waiting row: `waiting · press: choose`.
+- Host fakes: the fake gateway's answer to `menu` now has `now`; a push has none.
+- Checks: golden 11/11, touch 13/13, extras 38/38, fuzz clean; cursor 32, contract 16, hold 46, queue 21, proto 122, knob 17, ui 32; nav-diff seeds 6-10, 3000 x 60: 0 differences; 42 planted faults caught.
+- ESP32 build (Yoga, code at 53014a8): EXIT 0, 1775931 bytes (10%), RAM 54576 (16%), 65 warnings, same set as the 9f07869 baseline; bin sha256 d9b6e7208532d753255553c1a3718714d2bd116a9f398d629fe82ae24d87b0eb.
+- Not checked: any device, the real gateway, a real server clock change.
