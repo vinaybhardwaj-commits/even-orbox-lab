@@ -29,7 +29,7 @@ export async function startApp({ dir = NEW_APP, port, store, env = {}, preload }
   await wait();
   return { child, url, port, store, wait, log: () => out, stop: () => new Promise((r) => { child.on("exit", r); try { process.kill(child.pid, "SIGKILL"); } catch { r(); } }) };
 }
-export async function startGw({ dir = NEW_GW, port, appUrl, state = tmp("gwstate"), rate = 100, timeoutMs } = {}) {
+export async function startGw({ dir = NEW_GW, port, appUrl, state = tmp("gwstate"), rate = 100, timeoutMs, preload, env = {} } = {}) {
   const cfgDir = tmp("gwcfg"), cfg = join(cfgDir, "config.json");
   const tokenHash = `sha256:${createHash("sha256").update(TOKEN).digest("hex")}`;
   writeFileSync(cfg, JSON.stringify({ listen: { host: "127.0.0.1", port }, plain_ws: true, app_base_url: appUrl, state_dir: state, max_messages_per_second: rate, devices: { [DEV]: { tokenHash, ot: OT }, k2: { tokenHash, ot: "OT1" } } }));
@@ -40,7 +40,7 @@ export async function startGw({ dir = NEW_GW, port, appUrl, state = tmp("gwstate
   }
   let child, out = "";
   for (let n = 0; n < 8; n++) { // a port of the range can be taken for a moment by an outgoing connection of another program
-    out = ""; child = track(spawn(process.execPath, [entry], { cwd: dir, env: { ...cleanEnv(), KNOB_GATEWAY_CONFIG: cfg }, stdio: ["ignore", "pipe", "pipe"] }));
+    out = ""; child = track(spawn(process.execPath, [...(preload ? ["--require", preload] : []), entry], { cwd: dir, env: { ...cleanEnv(), KNOB_GATEWAY_CONFIG: cfg, ...env }, stdio: ["ignore", "pipe", "pipe"] }));
     child.stdout.on("data", (d) => { out += d; }); child.stderr.on("data", (d) => { out += d; });
     for (let i = 0; i < 100 && !out.includes("listening") && child.exitCode === null; i++) await sleep(50);
     if (out.includes("listening")) break; await sleep(700);

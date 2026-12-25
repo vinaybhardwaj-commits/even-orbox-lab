@@ -1,6 +1,6 @@
 // The server's clock is stepped (put back or forward, by seconds, minutes or hours) while cases change, knobs lose their link and entries arrive late. The history is undamaged and `made` is known.
 // The knob takes the server's clock at each link only (as the firmware does), so an off-line knob keeps the old clock and the old case. Truth is kept in real time.
-// Run: node .bc/review/clock-steps.mjs [presses] [seed] [steps per case change, 0.15 by default]   (ACTIVE_TS: another active.ts, for example one with a fix)
+// Run: node .bc/review/clock-steps.mjs [presses] [seed] [steps per case change, 0.15 by default]   (ACTIVE_TS: another active.ts, for example one with a fix; RETELL=1: the gateway tells a linked knob the time again)
 import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
@@ -35,7 +35,7 @@ while (presses < WANT) {
   };
   for (let n = int(4, 14); n > 0; n--) {
     real += pick([int(1000, 30000), int(1, 40) * MIN, int(40, 200) * MIN]);
-    if (rand() < RATE) { const by = pick([int(-5000, 5000), int(-60, 60) * MIN, pick([-330, 330]) * MIN, int(-600, 600) * MIN]); shift += by; steps++; log.push({ at: real, by }); if (rand() < 0.5) { real += int(1, 90) * MIN; shift -= by; log.push({ at: real, by: -by }); } }
+    if (rand() < RATE) { const by = pick([int(-5000, 5000), int(-60, 60) * MIN, pick([-330, 330]) * MIN, int(-600, 600) * MIN]); shift += by; steps++; log.push({ at: real, by }); if (rand() < 0.5) { real += int(1, 90) * MIN; shift -= by; log.push({ at: real, by: -by }); } if (process.env.RETELL && linked) clock = shift + int(-1000, 1000); } // RETELL: the gateway tells a linked knob the time again after a clock step
     if (rand() < 0.6) { const c = rand() < 0.25 ? null : pick(["X", "Y", "Z"]); await A.setActive("OT3", c); if (c !== active) { if (active) times.at(-1).end = real; if (c) times.push({ c, start: real, end: null }); active = c; if (linked) shown = c; } }
     if (rand() < 0.35) { if (linked) linked = false; else { link(); for (const e of waiting.splice(0)) await judge(e); } }
     for (let k = int(0, 6); k > 0; k--) { real += pick([int(0, 3000), int(0, 60000), int(0, 20) * MIN]); if (!shown) continue; const e = { c: shown, at: real, made: real + clock }; if (linked) await judge(e); else waiting.push(e); }

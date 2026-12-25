@@ -64,6 +64,9 @@ for (const kind of ["second", "second-kill"]) {
 { const n = Date.now(), w = await world({ OT3: X }, [line(null, Y, n - 60 * MIN), line(Y, X, n + 120 * MIN)]);
   is(await w.press(X, 0), "stored", "clock put back 2 h: a press now for X"); is(await w.press(X, 0, { without: true }), "stored", "clock put back 2 h: a press now for X from the older knob"); is(await w.press(X, 30 * MIN), "case_closed", "clock put back 2 h: a press for X from the time of Y"); is(await w.press(Y, 0), "case_closed", "clock put back 2 h: a press now for Y");
   is(await w.set(Y), 200, "then Y is set"); is(await w.press(Y, 0), "stored", "then a press now for Y"); is(await w.press(X, 0), "case_closed", "then a press now for X"); await w.stop(); }
+// The clock was put back 2 h between two cases: Y was cleared at the old clock, then X was set. X is on the table and its opening line has the right time.
+{ const n = Date.now(), w = await world({ OT3: X }, [line(null, Y, n - 60 * MIN), line(Y, null, n + 115 * MIN), line(null, X, n - 2 * MIN)]);
+  is(await w.press(X, 0), "stored", "clock put back 2 h between two cases (Y cleared, then X set): a press now for X"); is(await w.press(X, 0, { without: true }), "stored", "the same from the older knob"); await w.stop(); }
 // ---- 6. X, Y for 15 minutes, X again; and a direct switch a few seconds ago
 { const n = Date.now(), w = await world({ OT3: X }, [line(null, X, n - 60 * MIN), line(X, Y, n - 20 * MIN), line(Y, X, n - 5 * MIN)]);
   is(await w.press(X, 12 * MIN), "case_closed", "X, Y, X: a press for X while Y was on"); is(await w.press(Y, 12 * MIN), "stored", "X, Y, X: a late press for Y from its own time"); is(await w.press(X, 12 * MIN, { without: true }), ["case_closed", "stored"], "X, Y, X: the same from the older knob (its press time is not known)"); await w.stop(); }

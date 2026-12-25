@@ -1,0 +1,4 @@
+// Loaded before the built app and the gateway (node --require): the wall clock of the process is moved by the ms in the file RV_CLOCK, read again at most every 50 ms. The monotonic clock (performance.now, timers) stays as it is, as with a real step.
+const fs = require("node:fs"); const RealDate = Date; const file = process.env.RV_CLOCK; let readAt = -1e9, by = 0;
+const shift = () => { const m = performance.now(); if (file && m - readAt > 50) { readAt = m; try { by = Number(fs.readFileSync(file, "utf8")) || 0; } catch { by = 0; } } return by; };
+globalThis.Date = class extends RealDate { constructor(...a) { super(...(a.length ? a : [RealDate.now() + shift()])); } static now() { return RealDate.now() + shift(); } static parse(x) { return RealDate.parse(x); } static UTC(...a) { return RealDate.UTC(...a); } }; // parse and UTC as own members: Next copies only those
