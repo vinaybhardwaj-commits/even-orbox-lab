@@ -157,6 +157,9 @@ static std::string doUndo(uint32_t seq, int kind) {
   if (it == srv.rec.end()) { srv.unknownUndo++; no = "That entry is not known."; }
   else {
     Stored &r = it->second; Case &c = srv.cases[r.caseId];
+#ifndef UNDO_OLD_ORDER   // gateway 629e94e: first, does anything still stand? -DUNDO_OLD_ORDER: the order before it
+    if (r.voided && srv.newGw) ; else
+#endif
     if (r.caseId != srv.activeCase && !(srv.lastSeq == seq && S() - r.at >= 0 && S() - r.at <= 10000)) no = "case_closed";
     else if (r.voided) ;
     else if (c.isSigned) no = "The record is signed, so nothing was cancelled.";

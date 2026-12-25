@@ -51,6 +51,7 @@ static void watchWaits() {
     else if (T - p.clearAt > 300000 && inQueue(p.seq)) violation("A NEW DOSE WAITED MORE THAN 25 s", std::to_string(p.seq) + " waits since 5 min");
   }
 }
+static void (*eachLoop)() = nullptr;      // for classify.cpp
 static void iterate(uint32_t dt) {
   T += dt; hostMillis = millisAtBoot + (uint32_t)(T - bootT);
   wsTaskStep();
@@ -64,6 +65,7 @@ static void iterate(uint32_t dt) {
   net::tick();
   watchClock(); watchWaits();
   cursor::Cur cc = cursor::fromNav(ns); (void)cc;
+  if (eachLoop) eachLoop();
   serialText.clear();
 }
 

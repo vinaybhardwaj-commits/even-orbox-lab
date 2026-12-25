@@ -15,14 +15,16 @@ struct ReviewFlash {
   bool full = false;                    // no room: a write lands nothing
   bool failRename = false;
   std::set<std::string> cannotRemove;   // these files cannot be removed
+  std::set<std::string> refusedRemoves; // a removal of these failed at least once (for classify.cpp)
+  std::string lastStep, cutBefore;      // the change before a power cut, and the one it prevented
   long opens = 0, changes = 0;          // counters: files opened for reading, changes
   std::map<std::string, long> kinds;
   std::vector<std::string> *trace = nullptr;
   void step(const std::string &what) {
     if (!on) throw PowerCut();
-    if (cutAfter == 0) { on = false; if (trace) trace->push_back("      ** power cut before: " + what); throw PowerCut(); }
+    if (cutAfter == 0) { cutBefore = what; on = false; if (trace) trace->push_back("      ** power cut before: " + what); throw PowerCut(); }
     if (cutAfter > 0) cutAfter--;
-    changes++; kinds[what.substr(0, what.find(' '))]++;
+    lastStep = what; changes++; kinds[what.substr(0, what.find(' '))]++;
     if (trace) trace->push_back("      flash: " + what);
   }
 };
@@ -58,7 +60,7 @@ struct ReviewLittleFS {
   bool begin(bool = false) { return true; }
   bool exists(const String &path) { return flash.files.count(path.c_str()) || flash.dirs.count(path.c_str()); }
   bool mkdir(const String &path) { flash.step("mkdir"); flash.dirs.insert(path.c_str()); return true; }
-  bool remove(const String &path) { if (!flash.files.count(path.c_str()) || flash.cannotRemove.count(path.c_str())) return false; flash.step(std::string("remove ") + path.c_str()); flash.files.erase(path.c_str()); return true; }
+  bool remove(const String &path) { if (flash.files.count(path.c_str()) && flash.cannotRemove.count(path.c_str())) flash.refusedRemoves.insert(path.c_str()); if (!flash.files.count(path.c_str()) || flash.cannotRemove.count(path.c_str())) return false; flash.step(std::string("remove ") + path.c_str()); flash.files.erase(path.c_str()); return true; }
   bool rename(const char *from, const char *to) { if (!flash.files.count(from) || flash.failRename) return false; flash.step(std::string("rename to ") + to); flash.files[to] = flash.files[from]; flash.files.erase(from); return true; }
   File open(const String &path, const char *mode = "r") {
     std::string k = path.c_str();

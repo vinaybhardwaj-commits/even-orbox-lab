@@ -31,8 +31,10 @@ static std::string show(const Action &x) {
 }
 static std::map<uint32_t, int> poisoned; static bool flashFailed = false;
 static void waitFor(uint32_t ms) { uint32_t t = 0; while (t < ms) { uint32_t d = t < 3000 ? 50 : t < 40000 ? 100 : 500; if (d > ms - t) d = ms - t; iterate(d); t += d; } }
+static void (*atPowerLoss)() = nullptr;   // for classify.cpp: the RAM is still as it was
 /** Power fails and comes back after `off` ms; a cut inside the start itself starts again. */
 static void powerCycle(int64_t off) {
+  if (atPowerLoss) atPowerLoss();
   hasOpenPress = false;
   if (openUndo) { Press *p = pressOf(openUndo); if (p) p->undoOpen = true; openUndo = 0; }
   decided = 0; lastSynced = false;
