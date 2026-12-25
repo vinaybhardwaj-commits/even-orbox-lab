@@ -1,6 +1,8 @@
 // End-to-end check: a headless knob device against the real gateway (wss, test CA) and the real app (record API).
 // The device "e2e" is bound to the OT in OT (default OT3); the test app's active case for that OT is set here through the app's POST /api/anaes-record/active (test app only).
 // Env: GW_URL, CA_FILE, TOKEN_FILE, APP_URL, CASE_ID, OT, RESTART (path of gw-restart.sh; needs GW_PIDFILE and KNOB_GATEWAY_CONFIG in the env).
+// The app takes a knob entry only when the press was while the case was active, so every entry states a time of now (less its `off`).
+// Run it on a fresh test store: step 1 wants an empty record, and step 10 signs it. About 70 s of it is waiting.
 // No patient data: case ids only. Exit code 0 when every check passes.
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -46,10 +48,11 @@ async function setActive(caseId) {
   const res = await fetch(`${APP}/api/anaes-record/active`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ ot: OT, caseId }) });
   if (!res.ok) throw new Error(`active: ${res.status} ${await res.text()}`);
 }
-async function appSetup(card, data) {
-  const res = await fetch(`${APP}/api/anaes-record`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ caseId: CASE, action: "setup", card, data, by: "E2E setup" }) });
-  if (!res.ok) throw new Error(`setup ${card}: ${res.status} ${await res.text()}`);
+async function appWrite(body) {
+  const res = await fetch(`${APP}/api/anaes-record`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ caseId: CASE, by: "E2E setup", ...body }) });
+  if (!res.ok) throw new Error(`${body.action} ${body.card ?? body.part ?? ""}: ${res.status} ${await res.text()}`);
 }
+const appSetup = (card, data) => appWrite({ action: "setup", card, data });
 
 // ---- the device ----
 class Dev {
@@ -79,17 +82,15 @@ class Dev {
     }
   }
   send(m) { this.ws.send(JSON.stringify(m)); }
-  async entry(seq, caseId, t, body) { this.send({ type: "entry", seq, caseId, t, body }); return this.next((f) => f.type === "ack" && f.seq === seq); }
+  // `off` undefined: as the older knob software, which does not say when the press was.
+  async entry(seq, caseId, t, body, off) { this.send({ type: "entry", seq, caseId, t, body, ...(off === undefined ? {} : { off }) }); return this.next((f) => f.type === "ack" && f.seq === seq); }
   async undo(seq) { this.send({ type: "undo", seq }); return this.next((f) => f.type === "undone" && f.seq === seq); }
   async menu(caseId = CASE) { this.send({ type: "menu", caseId }); const f = await this.next((f) => f.type === "menu" || f.type === "no_case" || f.type === "error"); return f.type === "menu" ? f.menu : f; }
   close() { try { this.ws.close(); } catch {} }
 }
 
-// ---- time: spread inside the case window ----
-const manifest = JSON.parse(readFileSync(path.join(env("PRIVATE_CASES_DIR", path.join(process.env.HOME, "eta-data/orbox-staging/demo-three/cases")), CASE, "manifest.json"), "utf8"));
-const T0 = Date.parse(manifest.clock.t0), DUR = manifest.clock.duration_ms;
-let slot = 0;
-const nextT = (offsetMin = 0) => { slot++; return new Date(T0 + Math.round((slot * DUR) / 80) + offsetMin * 60000).toISOString(); };
+// ---- time: the event `offsetMin` minutes before now, the moment of the press ----
+const nextT = (offsetMin = 0) => new Date(Date.now() - offsetMin * 60000).toISOString();
 
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const fieldsMatch = (rec, want) => Object.entries(want).every(([k, v]) => rec[k] === v);
@@ -113,7 +114,7 @@ async function play(sc, label) {
       const s = r.effect.store;
       seq = Math.max(seq, s.seq);
       const t = nextT(s.t_offset_min);
-      const ack = await dev.entry(s.seq, s.caseId, t, s.body);
+      const ack = await dev.entry(s.seq, s.caseId, t, s.body, s.t_offset_min);
       check(ack.ok === true && Array.isArray(ack.ids) && ack.ids.length >= 1, `${label}: ack ok`, ack);
       sent.set(s.seq, { t, body: s.body, caseId: s.caseId, ids: ack.ids });
       state = N.step(state, { type: "ack", seq: s.seq, ok: ack.ok, ids: ack.ids, error: ack.error }, now).state;
@@ -281,24 +282,39 @@ try {
   check((await getRecord()).entries.length === recPost.entries.length, "second replay wrote nothing");
   console.log(`   record GETs so far ${recordGets}: ${recPost.entries.length} entries, ${standing(recPost).length} standing`);
 
-  step("9. the OR Box changes the active case: no_case, case_closed, the 10 s void exception, and the push back");
+  step("9. the OR Box changes the active case: no_case, a late entry, the 10 s void exception, and a press after the close");
   const noCaseFrame = async (ms = 15000) => dev.next((f) => f.type === "no_case", ms);
   const menuFrame = async (ms = 15000) => dev.next((f) => f.type === "menu", ms);
-  const w1 = await dev.entry(1100, CASE, nextT(), { entry: { group: "event", entry: "induction" } });
+  const induction = { entry: { group: "event", entry: "induction" } };
+  const PAST_SLACK_MS = 16000; // the app allows 15 s around the time the case was active
+  const closedRefusal = (ack) => ack.ok === false && ack.error === "case_closed" && ack.retry === undefined;
+  const w1 = await dev.entry(1100, CASE, nextT(), induction, 0);
   check(w1.ok === true, "an entry is stored while the case is active", w1);
+  const held = nextT(2); // pressed now for an event 2 minutes ago, and sent only after the close
   await setActive(null);
   check((await noCaseFrame()).type === "no_case", "no_case is pushed when the OT's active case is cleared");
-  const closed = await dev.entry(1101, CASE, nextT(), { entry: { group: "event", entry: "induction" } });
-  check(closed.ok === false && closed.error === "case_closed", "an entry for the closed case is refused case_closed", closed);
-  check(byFrom(await getRecord(), FROM(1101)).length === 0, "the refused entry was not written");
-  const lastVoid = await dev.undo(1100);
+  const sentLate = await dev.entry(1101, CASE, held, induction, 2);
+  check(sentLate.ok === true && sentLate.dup !== true, "an entry made before the close and sent after it is stored", sentLate);
+  check(byFrom(await getRecord(), FROM(1101)).length === 1, "the late entry is in its own case, once");
+  const lateDup = await dev.entry(1101, CASE, held, induction);
+  check(lateDup.ok === true && lateDup.dup === true && same(lateDup.ids, sentLate.ids), "its resend without `off` is a duplicate", lateDup);
+  const lastVoid = await dev.undo(1101);
   check(lastVoid.ok === true, "the void of the device's own last entry within 10 s of its store is allowed", lastVoid);
   // an older entry cannot be undone once the case is closed
   const oldUndo = await dev.undo(1001);
   check(oldUndo.ok === false && oldUndo.error === "case_closed", "an older entry of the closed case cannot be undone", oldUndo);
+  await sleep(PAST_SLACK_MS);
+  const afterT = nextT();
+  const after = await dev.entry(1103, CASE, afterT, induction, 0);
+  check(closedRefusal(after), "an entry made after the close is refused case_closed, with no retry", after);
+  await sleep(PAST_SLACK_MS); // the case opens again well after that press
   await setActive(CASE);
   check((await menuFrame()).menu.caseId === CASE, "the menu is pushed when the active case is set again");
-  const w2 = await dev.entry(1102, CASE, nextT(), { entry: { group: "event", entry: "induction" } });
+  const afterAgain = await dev.entry(1103, CASE, afterT, induction, 0);
+  check(closedRefusal(afterAgain), "it is refused also after the case is active again", afterAgain);
+  check(byFrom(await getRecord(), FROM(1103)).length === 0, "the refused entry was not written");
+  const t2 = nextT();
+  const w2 = await dev.entry(1102, CASE, t2, induction, 0);
   check(w2.ok === true, "an entry is stored again", w2);
   await setActive(null);
   await noCaseFrame();
@@ -307,6 +323,23 @@ try {
   check(late.ok === false && late.error === "case_closed", "the void exception ends after 10 s", late);
   await setActive(CASE);
   await menuFrame();
+
+  step("10. sign the record: no entry is taken");
+  await appSetup("technique", { techniques: ["spinal"] });
+  await appSetup("airway", {});
+  const ago = (min) => ({ t: nextT(min), source: "E2E" });
+  await appWrite({ action: "closeout", part: "times", data: { anaes_start: ago(40), surgery_start: ago(30), surgery_end: ago(20), anaes_end: ago(10) } });
+  await appWrite({ action: "closeout", part: "totals", data: Object.fromEntries(["crystalloid", "red_cells", "plasma", "platelets", "urine", "loss"].map((k) => [k, { measured: false, source: "E2E" }])) });
+  await appWrite({ action: "closeout", part: "transfer", data: { to: "Recovery", t: nextT() } });
+  await appWrite({ action: "sign", name: "E2E signer" });
+  const signedCount = (await getRecord()).entries.length;
+  const s1 = await dev.entry(1200, CASE, nextT(), induction, 0);
+  check(s1.ok === false && s1.error === "record_signed" && s1.retry === undefined, "a signed record answers record_signed", s1);
+  const s2 = await dev.entry(1201, CASE, nextT(), induction);
+  check(s2.ok === false && s2.error === "The record is signed, so nothing was stored." && s2.retry === undefined, "older knob software gets the sentence", s2);
+  const s3 = await dev.entry(1102, CASE, t2, induction, 0);
+  check(s3.ok === true && s3.dup === true, "a resend of a stored entry is still a duplicate", s3);
+  check((await getRecord()).entries.length === signedCount, "the signed record took nothing");
 
   const final = await getRecord();
   console.log(`\nFINAL record: ${final.entries.length} entries, ${standing(final).length} standing, ${voided(final).size} cancelled; record GETs ${recordGets}`);
