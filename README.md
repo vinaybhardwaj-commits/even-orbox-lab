@@ -37,7 +37,7 @@ It captures what happens in EHRC OT2 and OT3 and turns it into a case record:
 | `demo/or-box-demo-preview/` | EMR demo as on the preview: every screen, incl. knob path, knob mirror and status, tablet page, full-film playback with captions. Branch `demo/film-merge` at `ed85bf4` | t4 (43128) | `orbox-preview.service` |
 | `demo/VERSIONS.md` | Map of every demo version: live, frozen copies, preview, unreleased branches. Full demo git history is in this repo as branches `or-box-demo/*` and tags `or-box-demo/*` | — | — |
 | `demo/tooling/` | t4 check scripts (six-check, full-film, tablet page, surgeon, lap shot, probe) and the preview build script | t4 | manual |
-| `knob/firmware/` | CrowPanel rotary knob firmware (ESP32, Arduino), branch `k1-cursor` at `9f07869`. Full history as branches `knob-fw/*` | knob (built on the Yoga) | `tools/build.sh`, flash over USB |
+| `knob/firmware/` | CrowPanel rotary knob firmware (ESP32, Arduino), version 1.1, branch `knob-late` at `0d558b7`. Full history as branches `knob-fw/*` | knob (built on the Yoga) | `tools/build.sh`, flash over USB |
 | `knob/case/` | 3D-printed knob case scripts, measurements and renders | Yoga | manual |
 | `video/` | Surgery-to-text lab code: Drive film survey, PeskaVLP scorer. See `video/README.md` | t4, Mini | manual |
 | `docs/ANSWERS-ASHMIT-2026-12-17.md` | Answers on box configs, surgery-to-text code, t4 access and network, room recorder server protocol | — | — |
