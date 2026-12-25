@@ -47,7 +47,7 @@ export default function KnobSim({ caseId, ot, transport, now, refreshMs }: { cas
         dispatchRef.current(ack.ok ? { type: "ack", seq: s.seq, ok: true, ids: ack.ids } : { type: "ack", seq: s.seq, ok: false, error: ack.error });
         refreshRef.current();
       });
-    } else if ("undo" in effect) {
+    } else if ("undo" in effect) { // the effect `seen` needs nothing here: the simulator keeps no refused cancel
       void tp.undo(effect.undo).then((ack) => {
         note(`undo #${effect.undo} ${ack.ok ? "ok" : `refused: ${ack.error}`}`);
         dispatchRef.current({ type: "undo_ack", seq: effect.undo, ok: ack.ok, ...(ack.error ? { error: ack.error } : {}) });

@@ -220,7 +220,7 @@ test("Result: any way out lands on the section just used (store, undo, timeout, 
   assert.deepEqual(N.step(e.state, { type: "tick" }, NOW + 10000).state.mode, { kind: "home", i: 8 });
   // an ack and a refused undo do not move the section
   const refusedUndo = N.step(N.step(r.state, H, NOW + 100).state, { type: "undo_ack", seq: 1, ok: false, error: "no" }, NOW + 200).state;
-  assert.deepEqual(N.step(refusedUndo, P, NOW + 300).state.mode, { kind: "home", i: 5 });
+  assert.deepEqual(refusedUndo.mode, { kind: "home", i: 5 });
   // leaving Last or Case also lands on the Case section; a new case starts again at Drugs
   assert.deepEqual(run(fresh(), [...toLast(), H]).state.mode, { kind: "list", path: ["case"], i: 2 });
 });
@@ -279,7 +279,8 @@ test("a result lasts 10 s; any turn or press leaves; ack changes the ring", () =
   assert.equal(N.screen(acked).ring, "green");
   const refused = N.step(stored.state, { type: "ack", seq: 1, ok: false, error: "The record was signed." }, NOW + 50).state;
   assert.equal(N.screen(refused).ring, "red");
-  assert.equal(N.screen(refused).value, "Not sent: The record was signed.\nKept in Case, Last 5 entries");
+  assert.equal(N.screen(refused).title, "Not sent");
+  assert.equal(N.screen(refused).value, "15:30 Opioid, Fentanyl 100 mcg\nKept in Case, Last 5 entries\nReason: The record was signed.");
   assert.deepEqual(run(refused, [H]).effects, []);
 });
 
@@ -789,21 +790,22 @@ test("A5.4 the Events row is built by eventsRow (bodies.ts): the menu has its me
   }
 });
 
-test("A5.5 an undo the server refuses (a signed record): the entry stands, red Not undone Result with the server's line, never ok", () => {
+test("A5.5 an undo the server refuses (a signed record): the entry stands, the row says so, no screen changes, never ok", () => {
   const r = stored();
   const undone = N.step(r.state, H, NOW + 1000);
   assert.deepEqual(undone.effect, { undo: 1 });
   const line = "The record was signed by Dr X. Reopen it to change it.";
   const refused = N.step(undone.state, { type: "undo_ack", seq: 1, ok: false, error: line }, NOW + 1500).state;
-  const sc = N.screen(refused);
-  assert.equal(sc.ring, "red");
-  assert.equal(sc.title, "Not undone");
-  assert.equal(sc.value, line);
+  assert.deepEqual(refused.mode, undone.state.mode);
   assert.equal(refused.done[0].undone, false);
-  // the entry is back in Last
-  assert.equal(N.screen(run(refused, [P, ...toLast()]).state).items[0].text.includes("Fentanyl 100 mcg"), true);
-  // a good undo changes nothing on screen
-  assert.equal(N.step(undone.state, { type: "undo_ack", seq: 1, ok: true }, NOW + 1500).state.mode.kind, "home");
+  assert.equal(refused.done[0].stands, line);
+  // the entry is back in Last, marked
+  const item = N.screen(run(refused, toLast()).state).items[0];
+  assert.ok(item.text.includes("Fentanyl 100 mcg") && item.held === true);
+  // a good undo changes nothing on screen and the row is gone
+  const good = N.step(undone.state, { type: "undo_ack", seq: 1, ok: true }, NOW + 1500).state;
+  assert.equal(good.mode.kind, "home");
+  assert.deepEqual(good.done, []);
 });
 
 test("A5.5b the direct transport answers an undo refusal with the server's line, and only 'already cancelled' is ok", async () => {
@@ -1026,7 +1028,7 @@ test("A10 a case change during a Result and after it: the undo of the last entry
   // an undo ack for the old entry changes nothing in the new case's list
   const undone = N.step(N.step(ch, H, NOW + 2000).state, { type: "undo_ack", seq: 1, ok: true }, NOW + 2100).state;
   assert.equal(undone.menu.caseId, "other");
-  assert.equal(undone.done.find((d) => d.seq === 1).undone, true);
+  assert.equal(undone.done.find((d) => d.seq === 1), undefined);
   // later (after the window) it is Last 5 of the new case: empty
   const later = N.step(ch, P, NOW + 20000).state;
   assert.equal(N.screen(run(later, toLast(OTHERM())).state).items[0].text, "None yet");
@@ -1051,7 +1053,7 @@ test("A10 an entry the gateway refused as case_closed is held, not re-sent, and 
   assert.equal(acked.done[0].error, "case_closed");
   assert.equal(acked.mode.kind, "result");
   assert.equal(acked.mode.result, "refused");
-  assert.equal(N.screen(acked).value, "Not sent: case closed\nKept in Case, Last 5 entries");
+  assert.equal(N.screen(acked).value, "15:30 Opioid, Fentanyl 100 mcg\nKept in Case, Last 5 entries\nReason: case closed");
   // it stays on the knob (even after the case changed) and Last lists it, marked as held
   const ch = menuIn(acked, OTHERM(), NOW + 200).state;
   const lastScr = N.screen(run({ ...ch, mode: { kind: "home", i: 0 } }, toLast(OTHERM())).state);
@@ -1182,7 +1184,7 @@ test("held: Last shows all 7 held entries first (newest first), then 5 of the ot
     const here = s.items.find((i) => i.selected);
     rows.push([here.text, here.held === true]);
     assert.equal(s.title, "Last entries · 7 not sent");
-    assert.equal(s.hint, here.held ? "not sent · press: open" : "press: choose · hold: leave");
+    assert.equal(s.hint, here.held ? "not sent · press: open" : here.text.endsWith("line 13") ? "waiting to send · press: choose" : "press: choose · hold: leave");
     state = N.step(state, turn(1), NOW).state;
   }
   assert.deepEqual(rows, [...[20, 16, 15, 14, 9, 8, 7].map((s) => [`15:30 line ${s}`, true]), ...[19, 18, 17, 13, 6].map((s) => [`15:30 line ${s}`, false])]);
@@ -1332,6 +1334,191 @@ test("the direct transport says when the press was (made = t + off) and undoes n
     assert.deepEqual(await undo, { ok: true });
     assert.deepEqual(calls, ["GET", "POST", "POST"]);
   } finally { globalThis.fetch = real; }
+});
+
+// ---- refused cancels, and Home telling about them (spec 1.3, version 4) ------------------------------------------------------
+const SIGNED = "The record is signed, so nothing was cancelled.";
+const tickAt = (state, ms = NOW) => N.step(state, { type: "tick" }, ms).state;
+const cancelNo = (state, seq, error = SIGNED, now = NOW) => N.step(state, { type: "undo_ack", seq, ok: false, error }, now);
+const standsRow = (seq, extra = {}) => row(seq, "saved", { stands: SIGNED, label: LABEL, ...extra });
+const caseRow = (state) => N.screen(run(sealed(state), [...goTo(GENERAL, "case"), P]).state).items.map((i) => i.text).find((t) => t.startsWith("Last 5"));
+const lastTitle = (state) => N.screen(inLast(state)).title;
+
+test("a refused cancel changes nothing on screen, whatever is open, and the next press in Confirm still stores", () => {
+  // seq 1 cancelled (waiting), seq 2 held
+  const undone = N.step(stored().state, H, NOW + 100).state;
+  const base = { ...undone, done: [row(2, "held"), ...undone.done], seq: 2 };
+  const screens = {
+    home: base, list: run(base, [P]).state, confirm: run(base, [P, ...T(2), P]).state,
+    offset: run(base, [P, ...T(2), P, H]).state, result: run(base, [P, ...T(2), P, P]).state,
+    held: N.step(inLast(base), P, NOW).state, last: inLast(base),
+  };
+  for (const [name, state] of Object.entries(screens)) {
+    const r = cancelNo(state, 1);
+    assert.equal(r.effect, undefined, name);
+    assert.deepEqual(r.state.mode.kind, state.mode.kind, name);
+    if (name !== "last") assert.deepEqual(N.screen(r.state), { ...N.screen(state), ...(name === "list" ? { items: N.screen(r.state).items } : {}) }, name);
+    assert.equal(r.state.done.find((d) => d.seq === 1).stands, SIGNED, name);
+  }
+  const after = cancelNo(screens.confirm, 1).state;
+  assert.equal(N.step(after, P, NOW + 200).effect.store.seq, 3);
+});
+
+test("two refusals 260 ms apart are both told", () => {
+  // both on Home before a tick: one notice with their number
+  const two = run(sealed(stored().state), [P, ...T(2), P, P]).state;
+  const home = sealed(two);
+  const both = refuse(refuse(home, 1, "case_closed", NOW), 2, "case_closed", NOW + 260);
+  const n = tickAt(both, NOW + 500);
+  assert.equal(N.screen(n).title, "2 entries to check");
+  assert.equal(N.screen(n).value, "See Case, Last 5 entries");
+  assert.ok(n.done.every((d) => d.told));
+  // one arrives, is told, and the second arrives while its notice is up
+  const first = tickAt(refuse(home, 1), NOW + 1);
+  assert.equal(N.screen(first).value, "15:30 Opioid, Fentanyl 100 mcg\nKept in Case, Last 5 entries\nReason: case closed");
+  const second = refuse(first, 2, "record_signed", NOW + 261);
+  assert.deepEqual(second.mode, first.mode);
+  const later = tickAt(tickAt(second, NOW + 10001), NOW + 10251);
+  assert.ok(N.screen(later).value.endsWith("Reason: record signed"), N.screen(later).value);
+  // the Result of 2 is up: 1 is not on screen, so Home tells it afterwards, and only it
+  const onResult = refuse(refuse(two, 1, "case_closed", NOW), 2, "record_signed", NOW + 260);
+  assert.ok(N.screen(onResult).value.endsWith("Reason: record signed"));
+  const told = tickAt(tickAt(onResult, NOW + 10260), NOW + 10510);
+  assert.ok(N.screen(told).value.endsWith("Reason: case closed"), N.screen(told).value);
+});
+
+test("Home tells once: one row by name, several as a number; a restart row without told is told; no other screen is replaced", () => {
+  const one = N.initial(GENERAL, { done: [standsRow(1)] });
+  const n = tickAt(one);
+  assert.deepEqual(n.mode, { kind: "notice", text: "Not undone", body: `15:30 line 1\nStill in the record: ${SIGNED}\nCase: ${LABEL}`, until_ms: NOW + N.RESULT_MS });
+  const sc = N.screen(n);
+  assert.deepEqual([sc.title, sc.ring, sc.hint, sc.buttons], ["Not undone", "red", "press: leave", []]);
+  assert.equal(sc.value, n.mode.body);
+  assert.equal(n.done[0].told, true);
+  assert.equal(tickAt(n, NOW + 9999).mode.kind, "notice");
+  assert.equal(tickAt(n, NOW + 10000).mode.kind, "home");
+  for (const input of [P, H, TH, turn(1), tap(0), swipeTo("left"), btn("back")]) assert.equal(N.step(n, input, NOW + 1).state.mode.kind, "home", JSON.stringify(input));
+  assert.equal(tickAt(tickAt(n, NOW + 10000), NOW + 20000).mode.kind, "home", "told only once");
+  assert.equal(tickAt(N.initial(GENERAL, { done: [standsRow(1, { told: true }), row(2, "saved"), row(3, "held", { undone: true })] })).mode.kind, "home");
+  // no label: no Case line
+  assert.equal(N.screen(tickAt(N.initial(GENERAL, { done: [standsRow(1, { label: undefined })] }))).value, `15:30 line 1\nStill in the record: ${SIGNED}`);
+  const many = tickAt(N.initial(GENERAL, { done: [standsRow(3), row(2, "held"), row(1, "held", { told: true })] }));
+  assert.equal(many.mode.text, "2 entries to check", "the rows not told yet");
+  assert.ok(many.done.every((d) => d.told));
+  // Home only: no other screen is replaced
+  const waiting = N.initial(GENERAL, { done: [standsRow(1)] });
+  for (const state of [run(waiting, [P]).state, run(waiting, [P, P]).state, inLast(waiting)]) assert.equal(tickAt(state).mode.kind, state.mode.kind);
+  // with no active case Home still tells
+  assert.equal(tickAt(N.step(waiting, { type: "no_case" }, NOW).state).mode.text, "Not undone");
+});
+
+test("told: set by a refusal on the Result, the held screen or the Cancel screen of that entry, and by opening a held row; a repeat keeps it, an ok removes it", () => {
+  const told = (state) => state.done[0].told;
+  const onResult = refuse(stored().state, 1);
+  assert.equal(told(onResult), true);
+  assert.equal(told(refuse(inLast(stored().state), 1)), undefined, "Last open: not told");
+  const cancel = N.step(inLast(stored().state), P, NOW).state;
+  assert.equal(told(refuse(cancel, 1)), true);
+  const unseen = refuse(sealed(stored().state), 1);
+  assert.equal(told(unseen), undefined);
+  const opened = openedHeld(unseen);
+  assert.equal(told(opened), true);
+  assert.equal(told(openedHeld(N.initial(GENERAL, { done: [row(1, "held")] }))), true);
+  assert.equal(told(refuse({ ...unseen, mode: { kind: "held", seq: 1 } }, 1, "record_signed")), true);
+  assert.equal(told(refuse(sealed(opened), 1)), true, "a repeated refusal keeps it");
+  assert.equal(told(N.step(sealed(opened), { type: "ack", seq: 1, ok: true }, NOW).state), undefined);
+  // a new stands starts without it
+  const undone = { ...stored().state, done: [{ ...stored().state.done[0], status: "saved", told: true, undone: true }] };
+  assert.equal(told(cancelNo(undone, 1).state), undefined);
+});
+
+test("opening a row with stands: its notice, seen once, an ordinary row after that; also with no active case and by touch", () => {
+  const list = inLast(N.initial(GENERAL, { done: [standsRow(1, { told: true })] }));
+  assert.equal(N.screen(list).hint, "not undone · press: open");
+  for (const input of [P, tap(0)]) {
+    const r = N.step(list, input, NOW + 50);
+    assert.deepEqual(r.effect, { seen: 1 });
+    assert.equal(r.state.mode.kind, "notice");
+    assert.equal(r.state.mode.until_ms, NOW + 50 + N.RESULT_MS);
+    assert.equal(r.state.done[0].stands, undefined);
+    assert.equal(r.state.done[0].told, undefined);
+    const again = inLast(N.step(r.state, P, NOW + 100).state);
+    assert.equal(N.screen(again).hint, "press: choose · hold: leave");
+    assert.equal(N.screen(again).items[0].held, undefined);
+    const next = N.step(again, P, NOW + 200);
+    assert.deepEqual([next.state.mode.kind, next.effect], ["cancel", undefined]);
+  }
+  const none = N.step(N.initial(GENERAL, { done: [standsRow(1)] }), { type: "no_case" }, NOW).state;
+  assert.deepEqual(N.step(run(none, toLast()).state, P, NOW).effect, { seen: 1 });
+  // a row of another case that stands is listed and opens too
+  assert.deepEqual(N.step(inLast(N.initial(GENERAL, { done: [standsRow(1, { caseId: "other" })] })), P, NOW).effect, { seen: 1 });
+});
+
+test("the title of Last and the row in Case: not sent, not undone, to check", () => {
+  const of = (...done) => N.initial(GENERAL, { done });
+  for (const [state, end] of [[of(row(1, "saved")), ""], [of(row(2, "held"), row(1, "held")), " · 2 not sent"], [of(standsRow(1)), " · 1 not undone"], [of(standsRow(2), standsRow(1)), " · 2 not undone"], [of(standsRow(2), row(1, "held")), " · 2 to check"]]) {
+    assert.equal(lastTitle(state), `Last entries${end}`);
+    assert.equal(caseRow(state), `Last 5 entries${end}`);
+  }
+  // rows that need a look come first, whatever their case, and do not count among the 5
+  const done = [...[9, 8, 7, 6, 5, 4].map((n) => row(n, "saved")), standsRow(3, { caseId: "other" }), row(2, "held"), row(1, "saved", { undone: true })];
+  let state = inLast(N.initial(GENERAL, { done }));
+  const rows = [];
+  for (let k = 0; k < 7; k++) { rows.push(N.screen(state).items.find((i) => i.selected).text); state = N.step(state, turn(1), NOW).state; }
+  assert.deepEqual(rows, [3, 2, 9, 8, 7, 6, 5].map((n) => `15:30 line ${n}`));
+});
+
+test("the refused Result: the row's words, 10 s from the refusal; a later ok gives the entry's own line; with no row the mode's line", () => {
+  const base = stored().state;
+  const no = refuse(base, 1, "case_closed", NOW + 8000);
+  assert.equal(no.mode.until_ms, NOW + 8000 + N.RESULT_MS);
+  assert.equal(no.mode.line, base.mode.line);
+  assert.equal(tickAt(no, NOW + 17999).mode.kind, "result");
+  assert.equal(tickAt(no, NOW + 18000).mode.kind, "home");
+  assert.equal(N.screen(refuse(no, 1, "record_signed", NOW + 8100)).value.split("\n")[2], "Reason: record signed");
+  const ok = N.step(no, { type: "ack", seq: 1, ok: true }, NOW + 9000).state;
+  assert.deepEqual([N.screen(ok).title, N.screen(ok).value, ok.mode.until_ms], ["Saved", "Opioid, Fentanyl 100 mcg at 15:30", NOW + 8000 + N.RESULT_MS]);
+  const host = { ...fresh(), mode: { kind: "result", result: "refused", line: "Not sent: no link yet", clock: "", entrySeq: 0, until_ms: NOW + 1000 } };
+  const sc = N.screen(host);
+  assert.deepEqual([sc.title, sc.value, sc.ring, sc.hint, sc.buttons], ["Not saved", "Not sent: no link yet", "red", "press: leave", []]);
+});
+
+test("undo_ack ok removes only an undone row; Last keeps its cursor on the same entry when the answer of a cancel changes the rows", () => {
+  const done = [row(3, "saved"), row(2, "saved"), row(1, "saved", { undone: true })];
+  const list = run(inLast(N.initial(GENERAL, { done })), T(1)).state;
+  const text = (state) => N.screen(state).items.find((i) => i.selected).text;
+  assert.equal(text(list), "15:30 line 2");
+  const back = cancelNo(list, 1).state;
+  assert.equal(text(back), "15:30 line 2");
+  assert.equal(back.mode.i, 2);
+  const gone = N.step(list, { type: "undo_ack", seq: 1, ok: true }, NOW).state;
+  assert.deepEqual(gone.done.map((d) => d.seq), [3, 2]);
+  assert.equal(text(gone), "15:30 line 2");
+  // not undone: neither answer touches the row
+  for (const ok of [true, false]) assert.deepEqual(N.step(list, { type: "undo_ack", seq: 3, ok, error: "x" }, NOW).state.done, list.done);
+  // a held entry whose removal was refused comes back held, with nothing to add
+  const held = cancelNo(N.initial(GENERAL, { done: [row(1, "held", { undone: true })] }), 1).state.done[0];
+  assert.deepEqual([held.undone, held.status, held.stands], [false, "held", undefined]);
+});
+
+test("done keeps the newest 60 plainly saved rows; queued, held, stands and undone rows all stay", () => {
+  const plain = Array.from({ length: 70 }, (_, k) => row(1000 - k, "saved"));
+  const others = [row(5, "queued"), row(4, "held"), standsRow(3), row(2, "saved", { undone: true }), row(1, "held", { undone: true })];
+  const before = N.initial(GENERAL, { done: [...plain, ...others], seq: 1000 });
+  const after = run(before, [P, ...T(2), P, P]).state;
+  assert.equal(after.done.length, 1 + 60 + others.length);
+  assert.deepEqual(after.done.map((d) => d.seq), [1001, ...plain.slice(0, 60).map((d) => d.seq), 5, 4, 3, 2, 1]);
+  // only a store cuts
+  assert.equal(N.step(before, { type: "ack", seq: 5, ok: true }, NOW).state.done.length, before.done.length);
+});
+
+test("control characters in the server's text become one space each run", () => {
+  assert.equal(N.reasonOf("one\r\n\ttwo\u007fthree\n"), "one two three ");
+  const sc = N.screen(refuse(stored().state, 1, "line one\nCase: another\tpatient"));
+  assert.equal(sc.value.split("\n").length, 3);
+  assert.ok(sc.value.endsWith("Reason: line one Case: another patient"));
+  const undone = N.step(stored().state, H, NOW + 100).state;
+  assert.equal(cancelNo(undone, 1, "a\n\nb").state.done[0].stands, "a b");
 });
 
 test("golden.json: compare to the fixture; write it only with KNOB_WRITE_GOLDEN=1", () => {
