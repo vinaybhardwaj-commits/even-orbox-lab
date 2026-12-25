@@ -13,10 +13,10 @@ const modeOf = (m) => {
     case "list": return { kind: m.kind, i: m.i, path: m.path };
     case "confirm": return { kind: m.kind, path: m.path, id: m.id, option: m.option, offsetMin: m.offsetMin, gone: !!m.gone };
     case "offset": return { kind: m.kind, i: m.i, line: m.pending.line, ...(m.src ? { srcPath: m.src.path, srcId: m.src.id } : {}), back: modeOf(m.back) };
-    case "result": return { kind: m.kind, result: { saved: 0, queued: 1, refused: 2 }[m.result], line: m.line, clock: m.clock, entrySeq: m.entrySeq, until: m.until_ms, arm: m.arm ?? 0 };
+    case "result": return { kind: m.kind, result: { saved: 0, queued: 1, refused: 2 }[m.result], line: m.line, clock: m.clock, entrySeq: m.entrySeq, until: m.until_ms, arm: m.arm ?? 0, calm: !!m.calm };
     case "cancel": return { kind: m.kind, seq: m.seq };
-    case "held": return { kind: m.kind, seq: m.seq, arm: m.arm ?? 0 };
-    case "notice": return { kind: m.kind, text: m.text, until: m.until_ms, ...(m.body !== undefined ? { body: m.body } : {}), i: m.i ?? -1 };
+    case "held": return { kind: m.kind, seq: m.seq, arm: m.arm ?? 0, ...(m.since !== undefined ? { since: m.since } : {}) };
+    case "notice": return { kind: m.kind, text: m.text, until: m.until_ms, ...(m.body !== undefined ? { body: m.body } : {}), i: m.i ?? -1, calm: !!m.calm };
   }
 };
 const STATUS = { queued: 0, saved: 1, held: 3 };
@@ -26,7 +26,7 @@ const snapshot = (state, effect) => {
   return {
     mode: modeOf(state.mode),
     done: state.done.map((d) => [d.seq, d.caseId, d.line, d.clock, STATUS[d.status], d.undone, d.error ?? "", d.label ?? "", d.stands ?? null, !!d.told]),
-    sec: state.sec, noCase: !!state.noCase, seq: state.seq, case: state.menu.caseId,
+    sec: state.sec, hand: state.hand ?? null, noCase: !!state.noCase, seq: state.seq, case: state.menu.caseId,
     ...(effect ? { effect: effect.store ? { store: { caseId: effect.store.caseId, body: effect.store.body, off: effect.store.t_offset_min, seq: effect.store.seq, line: effect.store.line } } : effect } : {}),
     screen: {
       header: s.header, title: s.title, hint: s.hint, selected: s.selected, ring: s.ring ? RING[s.ring] : 0,
@@ -77,9 +77,18 @@ if (what === "make") {
     let now = 1798200000000 + int(100000);
     const steps = [], out = [], queue = [];
     while (steps.length < Number(stepsArg)) {
-      now += pick([0, 1, 100, 300, 700, 1500, 2999, 3000, 3001, 9999, 10000, 10001, 250, 250, 500, 500]);
+      now += pick([0, 1, 100, 300, 700, 999, 1000, 1001, 1500, 1999, 2001, 2999, 3000, 3001, 9999, 10000, 10001, 250, 250, 500, 500]);
+      if (chance(0.012)) now += pick([59999, 60000, 60001, 90000, 600000]);        // minutes without a hand
+      if (chance(0.006)) now -= pick([500, 1000, 5000, 60000, 3600000]);           // the clock is put back
+      // Aimed at the edges of a message: 1 s after it came up, and for a hold 2 s; and at QUIET_MS and IDLE_MS after the last hand.
+      const md = state.mode;
+      const up = md.kind === "notice" ? md.until_ms - (md.body === undefined ? N.NOTICE_MS : N.RESULT_MS) : md.kind === "result" && md.result === "refused" ? md.until_ms - N.RESULT_MS : md.kind === "held" ? md.since : undefined;
+      if (up !== undefined && chance(0.3)) now = up + pick([-1, 0, 500, 999, 1000, 1001, 1999, 2000, 2001, 9999, 10000, 10001]);
+      else if (state.hand !== undefined && chance(0.05)) now = state.hand + pick([1499, 1500, 1501, 59999, 60000, 60001]);
+      if (!queue.length && chance(0.02)) for (let q = int(5) + 2; q > 0; q--) queue.push({ type: "tick" });   // nobody there
       const screen = N.screen(state);
       let input = queue.shift();
+      if (!input && state.mode.kind === "result" && state.mode.result === "refused" && chance(0.15)) input = { type: pick(["hold", "hold", "touchHold", "press"]) };
       if (!input) {
         const k = rnd();
         const someSeq = () => (state.done.length && !chance(0.05) ? pick(state.done).seq : int(80));
@@ -101,13 +110,22 @@ if (what === "make") {
         else if (k < 0.935) input = { type: "host", line: "No link yet. Nothing was stored." };
         else { input = { type: "tick" }; if (state.mode.kind !== "home") queue.push({ type: "swipe", dir: "right" }, { type: "swipe", dir: "right" }, { type: "tick" }); }
       }
+      // A case change, or an answer, while a message is up.
+      if (!queue.length && (state.mode.kind === "notice" || state.mode.kind === "result") && chance(0.06)) queue.push(chance(0.3) ? { type: "no_case" } : { type: "menu", menu: int(menus.length) }, { type: "tick" });
       input = clone(input);   // an undefined error is left out, as on the wire
       let effect;
+      const before = state.mode;
       if (input.type === "host") state = { ...state, mode: { kind: "result", result: "refused", line: input.line, clock: "", entrySeq: 0, until_ms: now + N.RESULT_MS } };
       else ({ state, effect } = N.step(state, input.type === "menu" ? { type: "menu", menu: menus[input.menu] } : input, now));
       steps.push({ now, in: input });
       out.push(snapshot(state, effect));
       count(state.mode.kind);
+      if (state.mode.calm && !before.calm) count("turned calm");
+      if (state.mode === before && !["tick", "ack", "undo_ack", "menu", "no_case", "host"].includes(input.type) && (before.kind === "notice" || (before.kind === "result" && before.result === "refused") || before.since !== undefined)) count("ignored on a message");
+      if (input.type === "tick" && before.kind !== "home" && before.kind !== "notice" && before.kind !== "result" && state.mode.kind === "home") count("left alone");
+      if ((input.type === "ack" || input.type === "undo_ack" || input.type === "menu" || input.type === "no_case") && before.kind === "notice" && before.i !== undefined && state.mode.kind === "home") count("out of date");
+      if (state.mode.kind === "held" && before.kind === "result") count("hold on refused");
+      if (state.mode.kind === "notice" && state.mode.body?.includes("\nCase: ") && state.mode.text === "Not sent") count("names another case");
       if (effect) count(`effect ${Object.keys(effect)[0]}`);
       if (state.mode.kind === "notice" && state.mode.body !== undefined) count(`body: ${state.mode.text.replace(/^\d+/, "n")}`);
     }

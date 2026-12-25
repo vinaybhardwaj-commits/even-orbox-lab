@@ -205,7 +205,7 @@ int main(int argc, char **argv) {
   }
 
   // ---- spec version 4: refused cancels, Home telling, the Cancel screen ----
-  auto home = [&]() { ns.mode = nav::Mode(); in(nav::Input::TICK); };
+  auto home = [&]() { hostMillis += 2000; ns.mode = nav::Mode(); in(nav::Input::TICK); };   // QUIET_MS after the last hand
   auto undone = [&](int seq, const char *err) { std::string f = "{\"type\":\"undone\",\"seq\":" + std::to_string(seq) + ",\"ok\":false,\"error\":\"" + err + "\"}"; net::onFrame(f.c_str()); };
   auto cancelFirst = [&]() { caseList(); tap(2); tap(0); };  // Case, Last 5 entries, the first row: the Cancel screen
   link(real.c_str()); shot("15-home-linked");
@@ -226,5 +226,24 @@ int main(int argc, char **argv) {
     undone(1, "The record was signed by the reviewing consultant before the cancel arrived, so nothing was cancelled and a correction has to be written by hand on the paper chart."); home(); shot("21-notice-not-undone-longest");
   }
   link(real.c_str()); flash.full = true; store(fent); shot("22-result-could-not-keep");
+
+  // ---- version 6: a message stands until a hand, and names another patient's case ----
+  auto tickAfter = [&](uint32_t ms) { hostMillis += ms; in(nav::Input::TICK); };
+  auto onHome = [&](int seq, const char *err) { ns.mode = nav::Mode(); ack(seq, err); };   // refused while nobody looks at the entry
+  {
+    JsonDocument m; deserializeJson(m, real);
+    m["case"]["label"] = "OT 3, laparoscopic anterior resection with diverting loop ileostomy, second on the list";
+    std::string longCase, next; serializeJson(m, longCase);
+    m["caseId"] = "c2"; m["case"]["label"] = "OT 3, the next patient"; serializeJson(m, next);
+    link(longCase.c_str()); store(fent); net::onFrame(("{\"type\":\"menu\",\"menu\":" + next + "}").c_str());
+    onHome(1, "record_signed"); home(); shot("v6-1-notice-other-case-long-name");
+    tickAfter(11000); shot("v6-2-notice-other-case-calm");
+    link(longCase.c_str()); store(fent); net::onFrame(("{\"type\":\"menu\",\"menu\":" + next + "}").c_str()); ack(1, "record_signed"); shot("v6-6-result-refused-other-case");
+  }
+  link(real.c_str()); for (int k = 0; k < 3; k++) store(fent);
+  for (int k = 1; k <= 3; k++) onHome(k, "record_signed");
+  home(); shot("v6-3-three-entries-to-check");
+  link(real.c_str()); store(fent); ack(1, "case_closed"); shot("v6-4-result-refused");
+  tickAfter(11000); shot("v6-5-result-refused-calm");
   return 0;
 }

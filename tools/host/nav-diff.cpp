@@ -20,10 +20,10 @@ static void modeOut(JsonObject o, const nav::Mode &m) {
       o["i"] = m.i; o["line"] = m.pending.line;
       if (m.hasSrc) { path("srcPath", m.srcPath); o["srcId"] = m.srcId; }
       modeOut(o["back"].to<JsonObject>(), *m.back); break;
-    case M::RESULT: o["result"] = m.result; o["line"] = m.line; o["clock"] = m.clock; o["entrySeq"] = m.entrySeq; o["until"] = m.until; o["arm"] = m.arm; break;
+    case M::RESULT: o["result"] = m.result; o["line"] = m.line; o["clock"] = m.clock; o["entrySeq"] = m.entrySeq; o["until"] = m.until; o["arm"] = m.arm; o["calm"] = m.calm; break;
     case M::CANCEL: o["seq"] = m.seq; break;
-    case M::HELD: o["seq"] = m.seq; o["arm"] = m.arm; break;
-    case M::NOTICE: o["text"] = m.text; o["until"] = m.until; if (m.hasBody) o["body"] = m.body; o["i"] = m.i; break;
+    case M::HELD: o["seq"] = m.seq; o["arm"] = m.arm; if (m.hasSince) o["since"] = m.since; break;
+    case M::NOTICE: o["text"] = m.text; o["until"] = m.until; if (m.hasBody) o["body"] = m.body; o["i"] = m.i; o["calm"] = m.calm; break;
   }
 }
 static void screenOut(JsonObject o, const nav::Screen &s) {
@@ -79,7 +79,7 @@ int main(int, char **argv) {
         if (d.hasStands) a.add(d.stands); else a.add(nullptr);
         a.add(d.told);
       }
-      o["sec"] = s.sec; o["noCase"] = s.noCase; o["seq"] = s.seq; o["case"] = s.menu->caseId;
+      o["sec"] = s.sec; if (s.hasHand) o["hand"] = s.hand; else o["hand"] = nullptr; o["noCase"] = s.noCase; o["seq"] = s.seq; o["case"] = s.menu->caseId;
       if (e.kind == nav::Effect::STORE) { JsonObject x = o["effect"]["store"].to<JsonObject>(); x["caseId"] = e.caseId; x["body"] = serialized(e.body); x["off"] = e.t_offset_min; x["seq"] = e.seq; x["line"] = e.line; }
       else if (e.kind == nav::Effect::UNDO) o["effect"]["undo"] = e.seq;
       else if (e.kind == nav::Effect::SEEN) o["effect"]["seen"] = e.seq;

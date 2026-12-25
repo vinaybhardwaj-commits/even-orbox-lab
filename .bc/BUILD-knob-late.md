@@ -32,3 +32,14 @@ Phase 4 wrote the tools/host files again. nav-diff comes with the nav port.
 - Checks: golden 11/11, touch 13/13, extras 38/38, fuzz clean; cursor 32, contract 16, hold 46, queue 21, proto 122, knob 17, ui 32; nav-diff seeds 6-10, 3000 x 60: 0 differences; 42 planted faults caught.
 - ESP32 build (Yoga, code at 53014a8): EXIT 0, 1775931 bytes (10%), RAM 54576 (16%), 65 warnings, same set as the 9f07869 baseline; bin sha256 d9b6e7208532d753255553c1a3718714d2bd116a9f398d629fe82ae24d87b0eb.
 - Not checked: any device, the real gateway, a real server clock change.
+
+## Version 6 (app at 7800c1d), 26 Dec
+
+- `knob/nav.h` ports nav.ts version 6. TS `HOLD_MS` is `HOLD_BEGAN_MS` here, because knob.ino has a macro `HOLD_MS`. `knob.ino` is unchanged.
+- `shiftWindows` moves `hand` and the held screen's `since`.
+- Stored entry whose file cannot be deleted: `Book::stored` (never sent again this power-on; a cancel for it asks the server and may go while the file is there). `book.never` alone would have made a cancel delete locally. If the file still cannot be deleted at the cancel's ok and the knob restarts, the entry is sent once more.
+- First welcome takes the later end of the range.
+- Checks: golden 11/11, touch 13/13, extras 42/42; cursor 32, contract 16, hold 46, queue 21, proto 133, knob 23, ui 32; nav-diff seeds 11-13, 2000 x 80 (480,000 inputs): 0 differences. Planted faults not run for this version.
+- Open: `EV_SWIPE` and `EV_TOUCHHOLD` are sent when the finger lifts. A finger that rested since before a message came up and lifts more than 1 s later counts as an input on it. The fix is in the input code, which was not to be changed.
+- Open (nav.ts too): after `seen` of a refused cancel, a later `undone` ok leaves the row.
+- ESP32 build: not done yet.
