@@ -2,6 +2,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import fsp from "node:fs/promises";
+import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createJiti } from "jiti";
@@ -12,6 +14,11 @@ process.env.ORBOX_PRIVATE_CASES_DIR ??= `${process.env.HOME}/eta-data/orbox-priv
 process.env.ORBOX_ALLOWED_HOSTS = "localhost,127.0.0.1";
 process.env.ORBOX_KNOBS = JSON.stringify({ OT3: "k1" });
 process.env.ORBOX_TABLETS = JSON.stringify({ OT3: "tab1" });
+// While `stuck` is set, the write of that case's record does not end. Patched before the modules are loaded, because the loader keeps the functions it finds then.
+let stuck = null;
+const realRename = fsp.rename;
+fsp.rename = async (from, to) => { if (stuck && String(to).endsWith(`anaes-record-${stuck.caseId}.json`)) { stuck.reached(); await stuck.released; } return realRename(from, to); };
+syncBuiltinESMExports();
 const stub = join(root, "empty.mjs");
 writeFileSync(stub, "export {};");
 const jiti = createJiti(import.meta.url, { alias: { "@": `${process.cwd()}/src`, "server-only": stub }, interopDefault: true });
@@ -169,6 +176,26 @@ test("one entry sent several times at once is stored once; different ones sent a
   assert.deepEqual((await entries(X)).filter((e) => four.includes(e.from)).map((e) => e.from).sort(), four);
   const [unknown, next] = await Promise.all([answer(knob("no-such-case", { made: iso(15), entry: ev(iso(15)) })), answer(knob(X, { made: iso(15), entry: ev(iso(15)) }))]);
   assert.deepEqual([unknown[0], next[0]], [404, 200]);
+});
+
+test("an add of one case whose write never ends does not stop an add of another case; the adds of that case wait their turn", async () => {
+  world(Y, XY);
+  let reached, release;
+  const atWrite = new Promise((done) => { reached = done; });
+  stuck = { caseId: X, reached, released: new Promise((done) => { release = done; }) };
+  const soon = (p) => Promise.race([p, new Promise((done) => setTimeout(done, 2000, ["still waiting"]))]);
+  let first, second;
+  try {
+    first = answer(knob(X, { made: iso(15), entry: ev(iso(15), "knob:k1:800") }));
+    await atWrite;
+    second = answer(knob(X, { made: iso(15), entry: ev(iso(15), "knob:k1:801") }));
+    assert.equal((await soon(answer(knob(Y, { made: iso(25), entry: ev(iso(25), "knob:k1:802") }))))[0], 200);
+    assert.equal((await soon(second))[0], "still waiting");
+  } finally { stuck = null; release(); }
+  assert.deepEqual([(await first)[0], (await second)[0]], [200, 200]);
+  // the list of turns is not visible from here: a later add to the same case is answered as before
+  assert.equal((await answer(knob(X, { made: iso(15), entry: ev(iso(15), "knob:k1:803") })))[0], 200);
+  assert.deepEqual((await entries(X)).filter((e) => /^knob:k1:80/.test(e.from)).map((e) => e.from), ["knob:k1:800", "knob:k1:801", "knob:k1:803"]);
 });
 
 test("a press just after a direct switch to the next patient does not get into the old case", async () => {

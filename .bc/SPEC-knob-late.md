@@ -1,8 +1,9 @@
-# SPEC knob-late: an entry that arrives after its case closed (25 Dec 2026, version 4)
+# SPEC knob-late: an entry that arrives after its case closed (25 Dec 2026, version 5)
 
 Owner: OR Box Knob thread (orchestrator). Settled. A builder does not change a rule here. If a rule cannot work, stop and report it.
 Version 3 takes in the first independent review of the app and the gateway: a short allowance next to another patient's case, turns for knob adds, the history written first, a second look before a refusal, and two screen rules.
 Version 4 takes in the first independent review of the firmware: a refused cancel is told properly (1.3), the choice of what goes next (3.3), waiting cancels survive a power cut (3.2), the word `late` (1.5, 2), and the faults F7 to F14 (3.4).
+Version 5 takes in the second review of the app: a message cannot be missed (1.3, the paragraph with that name), turns by case (1.2), and four more tests (1.6).
 
 ## 0. The ruling and the rules that follow from it
 V, 25 Dec 2026: an entry that reaches the server after its case has closed is still filed in the case it was made for, as long as that record is unsigned.
@@ -41,7 +42,7 @@ Order of the checks: Host (403), bound device (403), `ot` shaped (409 `case_clos
 - Without `made` (older knob software does not say when the press was): the press was between `t` and `t` + the largest time choice (`Math.max(...OFFSETS_MIN)` from vocab.ts, 10 minutes). earliest = t, latest = t + 10 minutes. Every entry of a pair must pass.
 - `made` is used for this check only. It is never stored. The stored entry stays byte for byte what it is today (apart from `id` and `made_at`).
 - `record_signed` replaces, for knob adds only, the sentence that holds the signer's name. Map the race too: when the write fails with a 409 RecordError and the record is signed now, answer 409 `record_signed`.
-- Knob adds take turns, from the check for "already on the record" to the write. The knob sends an entry again when an answer is late, and two sends of one entry at the same moment would both pass the check.
+- Knob adds to one case take turns, from the check for "already on the record" to the write. The knob sends an entry again when an answer is late, and two sends of one entry at the same moment would both pass the check. The turns are kept by case, so a file operation that never ends stops one case and not every knob. A case with nobody waiting leaves the list of turns.
 - One press can hold a pair (neostigmine with glycopyrrolate). Its entries share one `from`. Only the same thing twice under one `from` is a double entry. (A fault since the merge of 26 Nov: the app refused every pair from the knob.)
 - Knob voids, tablet adds, tablet voids and every other action stay exactly as they are.
 
@@ -49,17 +50,17 @@ Order of the checks: Host (403), bound device (403), `ot` shaped (409 `case_clos
 - `Done` gets `label?: string`, the label of the case on screen at the press (`state.menu.case.label`). `Done.status`: `"closed"` becomes `"held"`, and `"refused"` goes away as a Done status, because every final refusal is held. `error` keeps the server's text.
 - `RECORD_SIGNED = "record_signed"`. `reasonOf(error)`: `case_closed` gives "case closed", `record_signed` gives "record signed", any other text that is not empty gives that text, nothing gives "refused".
 - `reasonOf` also replaces each run of control characters (line breaks, tabs) in the server's text by one space.
-- `ack` with ok false: status `held`. When the Result of that entry is on screen it becomes result "refused": title `Not sent`, value `<clock> <line>`, a line break, `Kept in Case, Last 5 entries`, a line break, `Reason: <reason>`. The text comes from the entry's row in `done`, not from the mode. A refused Result with no such row (the host set it) shows the mode's own `line` under the same title. The refusal gives the Result a new `until_ms` = now + RESULT_MS, so there is time to read it. An open held screen of that entry stays (its reason may change).
+- `ack` with ok false: status `held`. When the Result of that entry is on screen it becomes result "refused": title `Not sent`, value `<clock> <line>`, a line break, `Kept in Case, Last 5 entries`, a line break, `Reason: <reason>`. The text comes from the entry's row in `done`, not from the mode. A refused Result with no such row (the host set it) shows the mode's own `line` under the same title. A Result that turns from queued or saved into refused gets a new `until_ms` = now + RESULT_MS. An open held screen of that entry stays (its reason may change).
 - `ack` with ok true: status `saved`, as today, also for an entry that was held, and `error` is cleared. When the held screen of that entry is open, it becomes the Result of that entry: result "saved", its line and clock, `until_ms` = now + RESULT_MS, no arm.
-- `ack` with ok false for an entry whose Cancel screen is open: that screen becomes the held screen, so a press cannot remove the only copy.
+- `ack` with ok false for an entry whose Cancel screen is open: that screen becomes the held screen, so a press cannot remove the only copy. The held mode then gets `since` = now (see "A message cannot be missed").
 - Last keeps its cursor on the same entry when an answer (of an entry or of a cancel) or a menu changes its rows. When the entry has left the list, the cursor goes to the nearest row that is left.
 - `initial(menu, { tzMin, seq, done })`: optional `done`, so a host can put back the entries that are still on the knob after a restart.
-- A refused cancel. `undo_ack` with ok true removes the row of an entry that is undone from `done`. `undo_ack` with ok false on an entry that is undone: `undone` false, and (unless the entry is held) `stands` = `reasonOf(error)`: the entry stands in the record although a person cancelled it. It changes no screen by itself. The old red "Not undone" Result, and `undo` in the result mode, are gone.
+- A refused cancel. `undo_ack` with ok true removes the row of an entry that is undone from `done`, and also a row with `stands` that is not held (the cancel went out twice, the first answer was a refusal and the second an ok). `undo_ack` with ok false on an entry that is undone: `undone` false, and (unless the entry is held) `stands` = `reasonOf(error)`: the entry stands in the record although a person cancelled it. It changes no screen by itself. The old red "Not undone" Result, and `undo` in the result mode, are gone.
 - An entry "needs a look" when it is not undone and is held or has `stands`.
 - Last: first every entry that needs a look (newest first, any case, no limit), then the other entries of the case on screen that are not undone, at most 5. Every row is `<clock> <line>`. A row that needs a look is marked `held` in the screen item and drawn in amber, because extra words would push the drug name off the round screen.
   Title `Last entries`, and with n rows that need a look `Last entries · <n> <word>`. The word is `not sent` when all n are held, `not undone` when none is held, else `to check`. The row that opens it in the Case section: `Last 5 entries`, with the same ending.
   Hint: on a held row `not sent · press: open`, on a row with `stands` `not undone · press: open`, on a queued row `waiting · press: choose`, else `press: choose · hold: leave`.
-- `notice` gets an optional `body`. With a body it is red, stays RESULT_MS (10 s), its hint is `press: leave`, and its value is the body. Any input leaves it, as today. `noticeOf(entry)`:
+- `notice` gets an optional `body`. With a body it is red, its hint is `press: leave`, and its value is the body. It stays RESULT_MS (10 s), or longer when Home showed it (see "A message cannot be missed"). Any input of the hands leaves it, after READ_MS. `noticeOf(entry)`:
   held: text `Not sent`, body `<clock> <line>`, line break, `Kept in Case, Last 5 entries`, line break, `Reason: <reason>`.
   stands: text `Not undone`, body `<clock> <line>`, line break, `Reason: <stands>`, and when the label is known a line break and `Case: <label>`.
 - A press or a tap on a row with `stands` (also with no active case) shows its notice, removes `stands` and `told` from the row, and gives the effect `{ seen: seq }`. The row is an ordinary one from then on.
@@ -67,7 +68,13 @@ Order of the checks: Host (403), bound device (403), `ot` shaped (409 `case_clos
   Then Home comes back with the cursor where it was.
   `told` is set when a refusal arrives while the Result, the held screen or the Cancel screen of that entry is open, and when a held row is opened. A repeated refusal keeps it. An ok removes it. A new `stands` starts without it.
 - `done` does not grow for as long as the knob is on. After a store, only the newest 60 entries that are saved, not undone and without `stands` stay. Every other row stays.
-- New mode `{ kind: "held"; seq: number; arm?: number | null }`. A press or a tap on a held row of Last opens it, also when there is no active case.
+- A message cannot be missed (version 5).
+  `READ_MS = 1200`. For that long after it came up, a message takes no input of the hands: a notice of any kind, a refused Result, and a held screen with `since`. Such an input was on its way for the screen before: a detent, a press, or a hold of 1 s that began before the message came up. Ticks and the host's events work as always. The start of a message is `until_ms - RESULT_MS` for a Result and for a notice with a body, `until_ms - NOTICE_MS` for a notice without one, and `since` for the held screen.
+  What Home tells by itself (a notice with `i`) and a refused Result stand until a hand touches the knob. A tick at or after `until_ms` only sets `calm: true` on the mode: the red ring goes (`ring: null`) and the words stay. The hands do the same before and after `until_ms`.
+  A hold on a refused Result opens the held screen of that entry when its row is still held (there a hold removes it), else it goes Home. The person held the knob to undo; going Home would look as if that had worked.
+  A refused Result whose entry is stored after all becomes "saved" with a new `until_ms` = now + RESULT_MS and without `calm`. A repeated refusal changes nothing in the mode; the words come from the row.
+  When an answer (`ack` or `undo_ack`) leaves fewer rows that need a look while a notice with `i` stands, that notice is out of date: every row that still needs a look loses `told`, and the mode is Home with the cursor on `i`. The next tick tells what is left.
+- New mode `{ kind: "held"; seq: number; arm?: number | null; since?: number }`. A press or a tap on a held row of Last opens it, also when there is no active case.
   - Screen: title "Not sent". value: `<clock> <line>`, a line break, `Reason: <reason>`, and when the label is known a line break and `Case: <label>`. hint "press: back · hold: remove". buttons `[{ id: "undo", label: "Remove" }, { id: "keep", label: "Back" }]`. After the first tap on Remove its label is "Remove, sure?". ring null.
   - Knob: hold removes. Press and turn go back to Last. A press never removes, because this may be the only copy of the entry.
   - Touch: the button "undo" twice within ARM_MS removes. "keep" goes back. Swipe right goes back. A touch hold, other swipes and a tap elsewhere do nothing. A tick ends the arm, as on a Result.
@@ -86,6 +93,7 @@ The answer of `GET /api/anaes-record/knob-menu` gets `late: true` beside the men
 
 ### 1.6 Tests (app)
 Every rule above has a test. every-item.test.mjs sends every menu item of every technique through the gateway's field list and the real route, and compares the stored entry with the page's own. golden.json: the 11 knob and 13 touch sequences keep their inputs, moves and bodies.
+Four more, for faults that a planted change showed nobody would catch: a question to `madeWhileActive` that fails does not block the next one or the next `setActive`; an interval whose end is before its start is dropped; the gateway answers rightly when half of a pair is on the record; and when, after a 409, the record holds another entry under the same number.
 
 ## 2. Gateway (`knob-gateway/`, base 65987dd, already on the branch)
 - `entry` may carry `off`: a whole number from 0 to 60. Absent is allowed. Anything else: "That is not an entry." and nothing is written.
@@ -100,7 +108,7 @@ Every rule above has a test. every-item.test.mjs sends every menu item of every 
 - A cancel on a signed record is refused with a sentence that does not name the signer.
 - Everything else stays: duplicate guard, reused numbers, the lost-reply re-read, limits, undo and its 10 s exception, cursor, status. When the app cannot answer, nothing is written and the knob gets `retry`.
 - The log line of a stored entry gets `late: true` when the case this knob was last told is another one, or none. Make no extra request for it.
-- README: the message table (no `cases`, add `off`, `record_signed`, `cursor`, `GET /status`, `ot` in `devices`), and R1 to R4 in plain words.
+- README: the message table (no `cases`, add `off`, `record_signed`, `cursor`, `GET /status`, `ot` in `devices`), and R1 to R4 in plain words. It also says that the gateway and the app run on one machine: the history of the active case has the app's clock, and the knob's clock comes from the gateway.
 - `test/fake-app.ts` runs the app's own late rule (bundled), and has the app's rules for `made`, signed records and double entries. `e2e/device.mjs`, step 9: an entry made before the close and sent after it is stored; one made after the close is refused, also after the case is active again; a signed record answers `record_signed`.
 
 ## 3. Firmware (branch knob-fw/knob-late from 9f07869)
@@ -137,7 +145,7 @@ Cancels that wait are kept in the same way in `/undos.json`, one object each: `s
 - F11. Unknown-time entries are counted only for `net status`, not after every answer (that opened every file).
 - F12. The mirror showed "saved" for a refused Result (cursor.h). It is "home", as in cursor.ts.
 - F13. The "Cancel entry" button was dark red. It gets the colour of Undo. Red stays for the Wi-Fi icon and for the ring of a refusal.
-- F14. The clock on a link that stays up. The knob asks for the menu every 30 s, and the answer carries `now`. The gateway read it between the moment the knob asked and the moment the answer came. So the true difference between the server's time and the knob's running time lies from `now` minus the running time at the answer to `now` minus the running time at the request. When the knob's difference is outside that range by more than 1 s, it moves to the nearer end, and every open window moves with it (F3). A `welcome` is used in the same way, from the moment the `hello` went out. A message with no `now`, or that answers no request of the knob, changes nothing. A late answer gives a wide range, so a slow network never moves the clock.
+- F14. The clock on a link that stays up. The knob asks for the menu every 30 s, and the answer carries `now`. The gateway read it between the moment the knob asked and the moment the answer came. So the true difference between the server's time and the knob's running time lies from `now` minus the running time at the answer to `now` minus the running time at the request. When the knob's difference is outside that range by more than 1 s, it moves to the nearer end, and every open window moves with it (F3). A `welcome` is used in the same way, from the moment the `hello` went out. The range starts at the oldest request that still waits for an answer on this link, because after 20 s without an answer the knob asks again and the first answer may still come. A message with no `now`, or that answers no request of the knob, changes nothing. A late answer gives a wide range, so a slow network never moves the clock.
 ### 3.5 The rest
 cursor.h: HELD is sent like LAST and CANCEL, and a notice with a body like Home. Version text: `knob-fw 1.1 2026-12-25`. Values with line breaks have at most three lines: the first is never cut, the last is cut first, then the middle one, and the words before `: ` always stay. They fit above the buttons or the hint and on the glass. A tool in tools/host draws the real screen code with LVGL 9.1.0 into PNG files, so the new screens can be looked at without the device. Settings, Wi-Fi, TLS, the network task, input and panel code stay as they are.
 

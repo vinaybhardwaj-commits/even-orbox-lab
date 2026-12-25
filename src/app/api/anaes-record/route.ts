@@ -148,11 +148,13 @@ async function ownTabLastWithin10s(body: Record<string, unknown>, device: string
   return ids.every((id) => { const hit = mine.find((m) => m.e.id === id); return !!hit && hit.seq === newest && Date.now() - Date.parse(hit.e.made_at) <= 10000 && Date.now() - Date.parse(hit.e.made_at) >= -1000; });
 }
 
-/** Knob adds take turns, from the check for "already in the record" to the write. The knob sends an entry again when an answer is late, and two sends of one entry at the same moment would both pass the check. */
-let turn: Promise<unknown> = Promise.resolve();
-function inTurn<T>(run: () => Promise<T>): Promise<T> {
-  const mine = turn.then(run, run);
-  turn = mine.catch(() => undefined);
+/** Knob adds to one case take turns, from the check for "already in the record" to the write. The knob sends an entry again when an answer is late, and two sends of one entry at the same moment would both pass the check. */
+const turns = new Map<string, Promise<unknown>>();
+function inTurn<T>(caseId: string, run: () => Promise<T>): Promise<T> {
+  const mine = (turns.get(caseId) ?? Promise.resolve()).then(run, run);
+  const tail = mine.catch(() => undefined);
+  turns.set(caseId, tail);
+  void tail.then(() => { if (turns.get(caseId) === tail) turns.delete(caseId); });
   return mine;
 }
 
@@ -170,7 +172,7 @@ export async function POST(request: Request) {
   }
   if (typeof body.caseId !== "string" || !body.caseId || typeof body.action !== "string") return reply("Give the case and what to do.", 400);
   const known = body as Body;
-  return body.action === "add" && isKnobAdd(body) ? inTurn(() => write(request, known)) : write(request, known);
+  return body.action === "add" && isKnobAdd(body) ? inTurn(known.caseId, () => write(request, known)) : write(request, known);
 }
 
 type Body = Record<string, unknown> & { caseId: string; action: string };
