@@ -19,7 +19,8 @@ export async function GET(request: Request) {
     const label = cases.find((item) => item.id === caseId)?.label ?? "Case";
     // The tray and the events follow the case's technique as the page reads it (Set-up card, else the pack, else the booking), so the knob and the page offer the same tray.
     const tech = techniqueOf(await readCase(caseId), record);
-    return NextResponse.json(buildMenu(caseId, label, record, { tech }), { headers: { "cache-control": "no-store" } });
+    // late: this app judges an entry by the moment of its press. Added here, not in buildMenu, so the baked menus do not change.
+    return NextResponse.json({ ...buildMenu(caseId, label, record, { tech }), late: true }, { headers: { "cache-control": "no-store" } });
   } catch (error) {
     if (error instanceof RecordError) return reply(error.message, error.status);
     console.error("knob-menu:", error instanceof Error ? error.message : "unknown");

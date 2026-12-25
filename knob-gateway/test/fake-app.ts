@@ -21,6 +21,8 @@ export type FakeApp = {
   /** An add is refused with this line and status (whatever the case and the time). */
   setAddRefusal(error: string | null, status?: number): void;
   setDown(down: boolean): void;
+  /** Whether the menu answer says `late: true` (it does by default, as the app). */
+  setLate(value: boolean): void;
   /** Every reply waits this long (ms). */
   setDelay(ms: number): void;
   /** The record of a case is emptied, as "Start over" does (the old one is kept aside by the real app). */
@@ -48,6 +50,7 @@ export async function startFakeApp(cases: { id: string; label: string }[]): Prom
   let cursorStatus = 200;
   let cursorHold = 0;
   let down = false;
+  let late = true;
   let addRefusal: { error: string; status: number } | null = null;
   let delay = 0;
   let addMode: "none" | "no-ids" | "hang" | "stored-by-another-send" = "none";
@@ -77,7 +80,7 @@ export async function startFakeApp(cases: { id: string; label: string }[]): Prom
       if (url.pathname === "/api/anaes-record/knob-menu") {
         const c = url.searchParams.get("caseId") ?? "";
         if (!known(c)) { send(404, { error: "That case is not known." }); return; }
-        send(200, { v: 1, vocab_version: "test", caseId: c, case: { label: cases.find((x) => x.id === c)?.label }, offsets: [0, 2, 5, 10], home: [{ kind: "last" }, { kind: "case" }] });
+        send(200, { v: 1, vocab_version: "test", caseId: c, case: { label: cases.find((x) => x.id === c)?.label }, offsets: [0, 2, 5, 10], home: [{ kind: "last" }, { kind: "case" }], ...(late ? { late: true } : {}) });
         return;
       }
       if (url.pathname === "/api/anaes-record") {
@@ -177,6 +180,7 @@ export async function startFakeApp(cases: { id: string; label: string }[]): Prom
     sign: (c, value = true) => { if (value) signed.add(c); else signed.delete(c); },
     setAddRefusal: (error, status = 409) => { addRefusal = error === null ? null : { error, status }; },
     setDown: (value) => { down = value; },
+    setLate: (value) => { late = value; },
     setDelay: (ms) => { delay = ms; },
     wipe: (c) => { records.set(c, []); },
     setAddMode: (mode, signed = false) => { addMode = mode; signedAfter = signed; },

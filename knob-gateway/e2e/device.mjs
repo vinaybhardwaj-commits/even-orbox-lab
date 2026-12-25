@@ -141,6 +141,7 @@ try {
   await setActive(CASE);
   await dev.connect();
   check(dev.first.type === "menu" && dev.first.menu.caseId === CASE, "after welcome the gateway pushes the menu of the OT's active case", dev.first.type);
+  check(dev.first.late === true, "the menu frame says late: true", dev.first.late);
   const menu0 = await dev.menu();
   check(menu0.caseId === CASE, "menu is for the case", menu0.caseId);
   check(menu0.v === 2 && Array.isArray(menu0.home) && menu0.home.length === 9 && menu0.home.every((n) => n.kind === "section" && n.icon), "real menu has the nine-section home ring", menu0.home?.length);

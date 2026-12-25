@@ -17,6 +17,8 @@ writeFileSync(stub, "export {};");
 const jiti = createJiti(import.meta.url, { alias: { "@": `${process.cwd()}/src`, "server-only": stub }, interopDefault: true });
 const rec = await jiti.import(`${process.cwd()}/src/app/api/anaes-record/route.ts`);
 const S = await jiti.import(`${process.cwd()}/src/lib/anaes-record/store.ts`);
+const menuRoute = await jiti.import(`${process.cwd()}/src/app/api/anaes-record/knob-menu/route.ts`);
+const { buildMenu } = await jiti.import(`${process.cwd()}/src/lib/knob/menu.ts`);
 const { listCases } = await jiti.import(`${process.cwd()}/src/lib/read-case.ts`);
 const cases = await listCases();
 const [X, Y] = [cases[0].id, cases[1].id];
@@ -205,4 +207,13 @@ test("tablet adds, knob voids and tablet voids are as before; a person's add to 
   await sign(X);
   assert.match((await answer(post({ caseId: X, action: "add", by: "Dr A", entry: { group: "event", entry: "induction", t: iso(30) } })))[1], /signed by Dr Signer/);
   await unsign(X);
+});
+
+test("the menu answer says `late: true` beside the menu's own fields; buildMenu does not", async () => {
+  const r = await menuRoute.GET(new Request(`http://127.0.0.1:43145/api/anaes-record/knob-menu?caseId=${X}`));
+  const body = await r.json();
+  assert.equal(r.status, 200, body.error);
+  assert.equal(body.late, true);
+  assert.equal(body.caseId, X);
+  assert.ok(!("late" in buildMenu(X, "A case", await S.readRecord(X))));
 });
