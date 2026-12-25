@@ -64,6 +64,16 @@ M = [
  ('v08', V, "if (d.status != 3) { d.stands", "{ d.stands", "a held entry gets `not undone` too"),
  ('v09', V, "sameRow(s, wasLast, seq);", "", "the cursor of Last stays on the row number, not on the entry"),
  ('v10', V, "if (in.type == Input::HOLD) return undoFromLast(s, m.seq);\n    return in.type == Input::PRESS || in.type == Input::TURN ? backToLast(s) : NOEFF;", "if (in.type == Input::HOLD || in.type == Input::PRESS) return undoFromLast(s, m.seq);\n    return in.type == Input::TURN ? backToLast(s) : NOEFF;", "a press on the held screen removes the only copy"),
+ # one for each question of the brief, to show that the simulation would see it
+ ('p01', N, "    book.retried(seq, millis());\n    Serial.printf(\"ACK seq=%u retry", "    book.retried(seq, millis()); if (book.failedTries(seq) >= 3) { Q.remove(seq); book.forget(seq); }\n    Serial.printf(\"ACK seq=%u retry", "an entry is given up after three `retry`"),
+ ('p02', N, "if (sendReq('E', s, \"\", 0, js)) book.markSent(s);", "if (sendReq('E', s, \"\", 0, js)) { book.markSent(s); for (auto &x : ns.done) if (x.seq == (int)s && x.status == 0) x.status = 1; }", "a row counts as saved as soon as the entry is sent"),
+ ('p03', N, "if (out.kind == 'E' || out.kind == 'U') book.retried(out.seq, now);  // counts as a retry", "if (out.kind == 'E') { JsonDocument d; uint32_t o = out.seq, n = (uint32_t)++ns.seq; if (Q.get(o, d)) { d[\"seq\"] = n; Q.p.putUInt(\"seq\", n); Q.put(n, d); Q.remove(o); book.forget(o); for (auto &x : ns.done) if (x.seq == (int)o) x.seq = (int)n; } } else if (out.kind == 'U') book.retried(out.seq, now);", "an entry without an answer gets a new number"),
+ ('p04', H, ": t < bestTries || (t == bestTries && (k != best.kind ? k == UNDO : s < best.seq)));", ": (k != best.kind ? k == UNDO : s < best.seq));", "failed tries do not count in the order: the oldest first"),
+ ('p05', N, "int64_t want = !synced || offsetMs < low - 1000 ? low : offsetMs > high + 1000 ? high : offsetMs;", "int64_t want = low;", "the clock takes every answer as if it had taken no time"),
+ ('p06', N, "m[\"caseId\"] = d[\"caseId\"]; m[\"t\"]", "m[\"caseId\"] = ns.menu->caseId; m[\"t\"]", "an entry goes to the case on the screen now, not to its own"),
+ ('p07', N, "if (!ok && retry) { pauseAfterRetry(); book.retried(seq, millis());", "if (!ok && retry) { pauseAfterRetry(); book.retried(seq, millis()); if (book.failedTries(seq) >= 3) dropCancel(seq);", "a cancel is given up after three `retry`"),
+ ('p08', N, "if (synced && want == offsetMs) return;", "if (synced && want == offsetMs) return;\n  if (synced) want += 400;", "every correction of the clock adds 0.4 s"),
+ ('p09', N, "book.markSent(s);\n    return true;", "book.markSent(s); else { out.kind = 'E'; }\n    return true;", "a frame the socket did not take still waits for its answer"),
  ('k01', K, "else if (e.kind == nav::Effect::SEEN) net::seen(e.seq);", "", "an opened `Not undone` is not told to the net layer"),
  ('k02', K, "net::heldOpened(was);", "", "opening a held entry does not try it again"),
 ]

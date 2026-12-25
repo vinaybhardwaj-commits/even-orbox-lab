@@ -16,6 +16,9 @@
 #endif
 #include "fw.h"
 #include "net.h"
+#ifdef NOCURSOR               // ff256e3: no cursor slot
+namespace net { static char *curSlot = nullptr; static SemaphoreHandle_t curMu = nullptr; }
+#endif
 
 static int64_t T = 0, bootT = 0;       // true time (epoch ms) now, and at power on
 static int64_t srvOff = 0;             // the server's clock minus the true time
