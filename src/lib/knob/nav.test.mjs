@@ -279,7 +279,7 @@ test("a result lasts 10 s; any turn or press leaves; ack changes the ring", () =
   assert.equal(N.screen(acked).ring, "green");
   const refused = N.step(stored.state, { type: "ack", seq: 1, ok: false, error: "The record was signed." }, NOW + 50).state;
   assert.equal(N.screen(refused).ring, "red");
-  assert.equal(N.screen(refused).value, "The record was signed.");
+  assert.equal(N.screen(refused).value, "Not sent: The record was signed.");
   assert.deepEqual(run(refused, [H]).effects, []);
 });
 
@@ -390,6 +390,7 @@ const tap = (index) => ({ type: "tap", index });
 const sw = (dir) => ({ type: "swipe", dir });
 const btn = (id) => ({ type: "button", id });
 const SAVE = btn("save");
+const swipeTo = (dir) => ({ type: "swipe", dir });
 const TH = { type: "touchHold" };
 const wordT = (i) => (i.type === "turn" ? `turn${i.dir > 0 ? "+" : "-"}` : i.type === "tap" ? `tap:${i.index}` : i.type === "swipe" ? `swipe:${i.dir}` : i.type === "button" ? `button:${i.id}` : i.type);
 const measureT = (inputs) => { let moves = 0, prev = false; for (const i of inputs) { const t = i.type === "turn"; if (!(t && prev)) moves++; prev = t; } return moves; };
@@ -814,7 +815,7 @@ test("A5.5b the direct transport answers an undo refusal with the server's line,
   try {
     const t = T2.directTransport("sim");
     globalThis.fetch = async (url, init) => (init?.method === "POST" ? reply(200)() : { ok: true, status: 200, json: async () => ({ record: { entries: [] } }) });
-    await t.entry({ seq: 9, caseId: "c", t: "2026-11-25T10:00:00Z", body: { entry: { group: "event", entry: "induction" } } });
+    await t.entry({ seq: 9, caseId: "c", t: "2026-11-25T10:00:00Z", off: 0, body: { entry: { group: "event", entry: "induction" } } });
     globalThis.fetch = reply(409, "The record was signed by Dr X. Reopen it to change it.");
     assert.deepEqual(await t.undo(9), { ok: false, error: "The record was signed by Dr X. Reopen it to change it." });
     globalThis.fetch = reply(409, "That entry is already cancelled.");
@@ -1042,25 +1043,28 @@ test("A10 a menu for another case on Home or in a list keeps the section; same-c
   assert.equal(same.state.mode.kind, "confirm"); // the same case: Confirm stays
 });
 
-test("A10 an entry the gateway refused as case_closed is kept, not re-sent, and Last 5 shows 'Not sent: case closed'", () => {
+test("A10 an entry the gateway refused as case_closed is held, not re-sent, and Last shows it as Not sent", () => {
   const r = stored();
   const sq = r.effects[0].store.seq;
   const acked = N.step(r.state, { type: "ack", seq: sq, ok: false, error: "case_closed" }, NOW + 100).state;
-  assert.equal(acked.done[0].status, "closed");
+  assert.equal(acked.done[0].status, "held");
+  assert.equal(acked.done[0].error, "case_closed");
   assert.equal(acked.mode.kind, "result");
   assert.equal(acked.mode.result, "refused");
-  assert.equal(N.screen(acked).value.includes("Not sent: case closed"), true);
-  // it stays on the knob (even after the case changed) and Last 5 lists it with the words
+  assert.equal(N.screen(acked).value, "Not sent: case closed");
+  // it stays on the knob (even after the case changed) and Last lists it with the words first
   const ch = menuIn(acked, OTHERM(), NOW + 200).state;
   const lastScr = N.screen(run({ ...ch, mode: { kind: "home", i: 0 } }, toLast(OTHERM())).state);
-  assert.ok(lastScr.items[0].text.endsWith("Not sent: case closed"), lastScr.items[0].text);
-  // an ordinary refusal does not show in Last
+  assert.ok(lastScr.items[0].text.startsWith("Not sent · "), lastScr.items[0].text);
+  // any other refusal is held the same way
   const refused = N.step(r.state, { type: "ack", seq: sq, ok: false, error: "no" }, NOW + 100).state;
-  assert.equal(N.screen(run({ ...refused, mode: { kind: "home", i: 0 } }, toLast()).state).items[0].text, "None yet");
-  // the closed entry cannot be cancelled (nothing was stored)
-  const cancelTry = N.step(run({ ...ch, mode: { kind: "home", i: 0 } }, toLast(OTHERM())).state, P, NOW);
-  assert.equal(cancelTry.state.mode.kind, "last");
-  assert.equal(cancelTry.effect, undefined);
+  assert.equal(refused.done[0].status, "held");
+  assert.ok(N.screen(run({ ...refused, mode: { kind: "home", i: 0 } }, toLast()).state).items[0].text.startsWith("Not sent · "));
+  // a held entry is not cancelled (nothing was stored): a press opens it, and a second press only goes back
+  const open = N.step(run({ ...ch, mode: { kind: "home", i: 0 } }, toLast(OTHERM())).state, P, NOW);
+  assert.equal(open.state.mode.kind, "held");
+  assert.equal(open.effect, undefined);
+  assert.equal(N.step(open.state, P, NOW).effect, undefined);
 });
 
 test("A10 the baked demo menu says demo: true and carries a demo: case id", () => {
@@ -1108,6 +1112,169 @@ test("F2 'Cancel entry' is only the void of a stored entry; leaving a screen is 
   // the Back on the void screen leaves without voiding
   assert.equal(N.step(cancelScreen, btn("keep"), NOW).effect, undefined);
   assert.equal(N.step(cancelScreen, btn("cancel"), NOW).effect.undo, 1);
+});
+
+// ---- held entries (an entry the server refused) -----------------------------------------------------------------------------
+const refuse = (state, seq, error = "case_closed", now = NOW) => N.step(state, { type: "ack", seq, ok: false, error }, now).state;
+/** One held entry (Fentanyl, seq 1), the knob back on Home. */
+const heldOne = (error) => sealed(refuse(stored().state, 1, error));
+const inLast = (state, menu = GENERAL) => run(sealed(state), toLast(menu)).state;
+const openedHeld = (state = heldOne()) => N.step(inLast(state), P, NOW).state;
+const row = (seq, status, extra = {}) => ({ seq, caseId: "fixture", line: `line ${seq}`, clock: "15:30", status, undone: false, ...extra });
+
+test("held: the Case row counts the entries not sent", () => {
+  const text = (state) => N.screen(run(sealed(state), [...goTo(GENERAL, "case"), P]).state).items.map((i) => i.text).find((t) => t.startsWith("Last 5"));
+  assert.equal(text(fresh()), "Last 5 entries");
+  assert.equal(text(heldOne()), "Last 5 entries · 1 not sent");
+});
+
+test("held by knob: a press opens it; press and turn go back and never remove; hold removes once", () => {
+  const open = openedHeld();
+  assert.deepEqual(open.mode, { kind: "held", seq: 1 });
+  const s = N.screen(open);
+  assert.equal(s.title, "Not sent");
+  assert.equal(s.value, `15:30 Opioid, Fentanyl 100 mcg\ncase closed\nCase: ${LABEL}`);
+  assert.equal(s.hint, "press: back · hold: remove");
+  assert.deepEqual(s.buttons, [{ id: "undo", label: "Remove" }, { id: "keep", label: "Back" }]);
+  assert.equal(s.ring, null);
+  for (const input of [P, turn(1), turn(-1)]) {
+    const r = N.step(open, input, NOW);
+    assert.deepEqual(r.state.mode, { kind: "last", i: 0 });
+    assert.equal(r.effect, undefined);
+    assert.equal(r.state.done[0].undone, false);
+  }
+  const gone = run(open, [H, H, P]);
+  assert.deepEqual(gone.effects, [{ undo: 1 }]);
+  assert.equal(gone.state.done[0].undone, true);
+  const removed = N.step(open, H, NOW).state;
+  assert.deepEqual(removed.mode, { kind: "last", i: 0 });
+  assert.equal(N.screen(removed).items[0].text, "None yet");
+});
+
+test("held by touch: Remove twice within 3 s; Back and swipe right go back; nothing else does anything", () => {
+  const open = N.step(inLast(heldOne()), tap(0), NOW).state;
+  assert.equal(open.mode.kind, "held");
+  const armed = N.step(open, btn("undo"), NOW);
+  assert.equal(armed.effect, undefined);
+  assert.equal(N.screen(armed.state).buttons[0].label, "Remove, sure?");
+  assert.deepEqual(N.step(armed.state, btn("undo"), NOW + 2999).effect, { undo: 1 });
+  assert.equal(N.step(armed.state, btn("undo"), NOW + 3000).effect, undefined, "the arm ended: this tap arms again");
+  assert.equal(N.step(armed.state, { type: "tick" }, NOW + 2999).state.mode.arm, NOW + 3000);
+  assert.equal(N.screen(N.step(armed.state, { type: "tick" }, NOW + 3000).state).buttons[0].label, "Remove");
+  assert.equal(N.step(open, { type: "tick" }, NOW + 60000).state.mode.kind, "held", "no timeout");
+  for (const input of [btn("keep"), swipeTo("right")]) assert.deepEqual(N.step(open, input, NOW).state.mode, { kind: "last", i: 0 });
+  for (const input of [TH, swipeTo("left"), swipeTo("up"), swipeTo("down"), tap(0), btn("save"), btn("cancel")]) {
+    const r = N.step(open, input, NOW);
+    assert.deepEqual(r.state.mode, open.mode, JSON.stringify(input));
+    assert.equal(r.effect, undefined);
+  }
+});
+
+test("held: Last shows all 7 held entries first (newest first), then 5 of the others that stand", () => {
+  const done = [row(20, "held"), ...[19, 18, 17].map((s) => row(s, "saved")), ...[16, 15, 14].map((s) => row(s, "held")), row(13, "queued"), row(12, "saved", { undone: true }), row(11, "held", { undone: true }), row(10, "saved", { caseId: "other" }), ...[9, 8, 7].map((s) => row(s, "held", { caseId: "other" })), row(6, "saved"), row(5, "saved")];
+  let state = inLast(N.initial(GENERAL, { done, seq: 20 }));
+  const rows = [];
+  for (let k = 0; k < 12; k++) { const s = N.screen(state); rows.push(s.items.find((i) => i.selected).text); state = N.step(state, turn(1), NOW).state; }
+  assert.deepEqual(rows, [...[20, 16, 15, 14, 9, 8, 7].map((s) => `Not sent · 15:30 line ${s}`), ...[19, 18, 17, 13, 6].map((s) => `15:30 line ${s}`)]);
+  assert.equal(state.mode.i, 0, "12 rows, then it wraps");
+});
+
+test("held: a later ok with the held screen open shows Saved for that entry, with no arm", () => {
+  const armed = N.step(openedHeld(), btn("undo"), NOW).state;
+  const ok = N.step(armed, { type: "ack", seq: 1, ok: true, ids: ["a1"] }, NOW + 500).state;
+  assert.deepEqual(ok.mode, { kind: "result", result: "saved", line: "Opioid, Fentanyl 100 mcg", clock: "15:30", ids: ["a1"], entrySeq: 1, until_ms: NOW + 500 + N.RESULT_MS });
+  assert.equal(ok.done[0].status, "saved");
+  assert.equal(ok.done[0].error, undefined);
+  assert.equal(N.step(ok, btn("undo"), NOW + 600).effect, undefined, "one tap only arms");
+  assert.equal(N.screen(inLast(ok)).items[0].text, "15:30 Opioid, Fentanyl 100 mcg");
+});
+
+test("held: a later ok with the held screen not open only marks it saved; refused again the screen stays with the new reason", () => {
+  const home = N.step(heldOne(), { type: "ack", seq: 1, ok: true, ids: ["a1"] }, NOW + 500).state;
+  assert.equal(home.mode.kind, "home");
+  assert.equal(home.done[0].status, "saved");
+  assert.equal(home.done[0].error, undefined);
+  const again = refuse(openedHeld(), 1, "record_signed");
+  assert.equal(again.mode.kind, "held");
+  assert.ok(N.screen(again).value.includes("\nrecord signed\n"));
+  // while its "Not sent" Result is still up, an ok gives the Result its own line back
+  const onResult = N.step(refuse(stored().state, 1), { type: "ack", seq: 1, ok: true }, NOW + 200).state;
+  assert.equal(N.screen(onResult).value, "Opioid, Fentanyl 100 mcg at 15:30");
+  assert.equal(N.screen(onResult).ring, "green");
+});
+
+test("held: the reasons in words", () => {
+  assert.equal(N.reasonOf("case_closed"), "case closed");
+  assert.equal(N.reasonOf("record_signed"), "record signed");
+  assert.equal(N.reasonOf("That knob entry is already in the record."), "That knob entry is already in the record.");
+  assert.equal(N.reasonOf(""), "refused");
+  assert.equal(N.reasonOf(undefined), "refused");
+});
+
+test("held: an entry of another case opens, also with no active case; a standing row does not", () => {
+  const moved = menuIn(heldOne(), OTHERM()).state;
+  const openOther = N.step(inLast(moved, OTHERM()), P, NOW).state;
+  assert.equal(openOther.mode.kind, "held");
+  assert.ok(N.screen(openOther).value.endsWith(`Case: ${LABEL}`), "the case of the press, not the case on screen");
+  const done = [row(2, "held", { caseId: "other" }), row(1, "saved")];
+  const none = N.step(N.initial(GENERAL, { done }), { type: "no_case" }, NOW).state;
+  const list = run(none, toLast()).state;
+  assert.equal(list.mode.kind, "last");
+  for (const input of [P, tap(0)]) assert.equal(N.step(list, input, NOW).state.mode.kind, "held");
+  assert.equal(N.step(N.step(list, turn(1), NOW).state, P, NOW).state.mode.kind, "last");
+  assert.equal(N.step(list, tap(1), NOW).state.mode.kind, "last");
+  // no_case and a new menu leave the held screen as it is
+  const held = N.step(list, P, NOW).state;
+  assert.deepEqual(N.step(held, { type: "no_case" }, NOW).state.mode, held.mode);
+  assert.deepEqual(menuIn(held, GENERAL).state.mode, held.mode);
+  assert.deepEqual(menuIn(held, OTHERM()).state.mode, held.mode);
+  assert.deepEqual(N.step(held, H, NOW).effect, { undo: 2 });
+});
+
+test("held: initial takes the entries still on the knob; a new entry keeps its case label", () => {
+  const done = [row(5, "held", { error: "case_closed", label: "OT old case" })];
+  const state = N.initial(GENERAL, { seq: 5, done });
+  assert.equal(state.done, done);
+  assert.deepEqual(N.initial(GENERAL).done, []);
+  assert.equal(N.screen(openedHeld(state)).value, "15:30 line 5\ncase closed\nCase: OT old case");
+  const next = run(state, [P, P, P]);
+  assert.equal(next.effects[0].store.seq, 6);
+  assert.equal(next.state.done[0].label, LABEL);
+});
+
+test("hint on an entry in a list: press opens (it does not store)", () => {
+  const list = run(fresh(), [...goTo(GENERAL, "events"), P]).state;
+  assert.equal(N.screen(list).hint, "press: open · hold: time");
+  assert.equal(run(list, [P]).effects.length, 0);
+});
+
+test("the direct transport says when the press was (made = t + off) and undoes nothing it never stored", async () => {
+  const T2 = await jiti.import(`${process.cwd()}/src/lib/knob/transport.ts`);
+  const request = { seq: 3, caseId: "c", t: "2026-11-25T10:00:00.000Z", off: 5, body: { entry: { group: "event", entry: "induction" } } };
+  assert.equal(T2.recordBody("sim", request).made, "2026-11-25T10:05:00.000Z");
+  assert.equal(T2.recordBody("sim", { ...request, off: 0 }).made, request.t);
+  const real = globalThis.fetch;
+  const calls = [];
+  try {
+    const t = T2.directTransport("sim");
+    globalThis.fetch = async (url, init) => { calls.push(init?.method ?? "GET"); return init?.method === "POST" ? { ok: false, status: 409, json: async () => ({ error: "case_closed" }) } : { ok: true, status: 200, json: async () => ({ record: { entries: [] } }) }; };
+    assert.deepEqual(await t.undo(77), { ok: true });
+    assert.deepEqual(calls, []);
+    assert.deepEqual(await t.entry(request), { ok: false, error: "case_closed" });
+    calls.length = 0;
+    assert.deepEqual(await t.undo(3), { ok: true });
+    assert.deepEqual(calls, []);
+    // an undo while the entry is still on its way waits for the answer, then cancels what was stored
+    let release;
+    const gate = new Promise((done) => { release = done; });
+    globalThis.fetch = async (url, init) => { calls.push(init?.method ?? "GET"); if (init?.method === "POST") { await gate; return { ok: true, status: 200, json: async () => ({ ids: ["a"] }) }; } return { ok: true, status: 200, json: async () => ({ record: { entries: [] } }) }; };
+    const sending = t.entry({ ...request, seq: 4 });
+    const undo = t.undo(4);
+    release();
+    assert.deepEqual(await sending, { ok: true, ids: ["a"] });
+    assert.deepEqual(await undo, { ok: true });
+    assert.deepEqual(calls, ["GET", "POST", "POST"]);
+  } finally { globalThis.fetch = real; }
 });
 
 test("golden.json: compare to the fixture; write it only with KNOB_WRITE_GOLDEN=1", () => {

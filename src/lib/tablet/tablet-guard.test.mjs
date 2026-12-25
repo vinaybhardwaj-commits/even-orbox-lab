@@ -24,7 +24,8 @@ const [X, Y] = [cases[0].id, cases[1].id];
 const URL_ = "http://127.0.0.1:43145/api/anaes-record";
 const post = (handler, url, body, headers = {}) => handler.POST(new Request(url, { method: "POST", headers: { "content-type": "application/json", host: "127.0.0.1:43145", ...headers }, body: JSON.stringify(body) }));
 const setActive = (ot, caseId) => post(act, `${URL_}/active`, { ot, caseId });
-const ev = (from) => ({ group: "event", entry: "induction", t: "2026-11-26T10:00:00Z", ...(from ? { from } : {}) });
+// `t` is now: a knob add with no `made` is filed only when `t` + 10 min reaches the time its case became active.
+const ev = (from) => ({ group: "event", entry: "induction", t: new Date().toISOString(), ...(from ? { from } : {}) });
 const add = (body, headers) => post(rec, URL_, { action: "add", by: "Tablet tab1", ot: "OT3", ...body }, headers);
 const voidIt = (caseId, ids, extra = {}, headers) => post(rec, URL_, { action: "void", caseId, by: "Tablet tab1", ids, ...extra }, headers);
 const errOf = async (r) => (await r.json()).error;

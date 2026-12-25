@@ -42,7 +42,7 @@ export default function KnobSim({ caseId, ot, transport, now, refreshMs }: { cas
       window.localStorage.setItem(SEQ_KEY, String(s.seq));
       const t = new Date(clock() - s.t_offset_min * 60000).toISOString();
       note(`store #${s.seq} ${s.line} (${s.t_offset_min} min ago)`);
-      void tp.entry({ seq: s.seq, caseId: s.caseId, t, body: s.body }).then((ack) => {
+      void tp.entry({ seq: s.seq, caseId: s.caseId, t, off: s.t_offset_min, body: s.body }).then((ack) => {
         note(ack.ok ? `ack #${s.seq} ok${ack.dup ? " (duplicate)" : ""} ${ack.ids.length} id` : `ack #${s.seq} refused: ${ack.error}`);
         dispatchRef.current(ack.ok ? { type: "ack", seq: s.seq, ok: true, ids: ack.ids } : { type: "ack", seq: s.seq, ok: false, error: ack.error });
         refreshRef.current();
@@ -259,7 +259,7 @@ export default function KnobSim({ caseId, ot, transport, now, refreshMs }: { cas
           <div style={{ position: "absolute", inset: 0, display: "flex", flexDirection: "column", alignItems: "center", padding: `${24 * k}px ${22 * k}px ${16 * k}px` }}>
             <div data-knob-header style={{ fontSize: 9 * k, lineHeight: 1.15, color: "#94a3b8", maxWidth: "64%", textAlign: "center", display: "-webkit-box", WebkitLineClamp: 2, WebkitBoxOrient: "vertical", overflow: "hidden" }}>{view.header}</div>
             <div data-knob-title style={{ fontSize: 13 * k, fontWeight: 700, color: "#f8fafc", marginTop: 2 * k }}>{view.title}</div>
-            {view.value !== undefined && <div data-knob-value style={{ fontSize: (view.items.length ? 12 : 17) * k, fontWeight: 700, textAlign: "center", margin: `${(view.items.length ? 4 : 18) * k}px 0`, padding: `0 ${10 * k}px`, color: "#fde68a" }}>{view.value}</div>}
+            {view.value !== undefined && <div data-knob-value style={{ fontSize: (view.items.length ? 12 : 17) * k, fontWeight: 700, textAlign: "center", margin: `${(view.items.length ? 4 : 18) * k}px 0`, padding: `0 ${10 * k}px`, color: "#fde68a", whiteSpace: "pre-line" }}>{view.value}</div>}
             <div style={{ display: "flex", flexDirection: "column", gap: 2 * k, width: "100%", marginTop: 4 * k }}>
               {view.items.map((item) => (
                 <div key={item.index} data-index={item.index} data-selected={item.selected} style={{ fontSize: 12 * k, padding: `${3 * k}px ${10 * k}px`, borderRadius: 999, background: item.selected ? "#2563eb" : "transparent", color: item.selected ? "#fff" : "#cbd5e1", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", textAlign: "center", cursor: "pointer" }}>{item.text}</div>

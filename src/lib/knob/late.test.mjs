@@ -1,0 +1,172 @@
+// Late knob entries at the record route: filed in the case they were made for while it is unsigned, never in another. Run: node --test src/lib/knob/late.test.mjs
+import test from "node:test";
+import assert from "node:assert/strict";
+import { mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { createJiti } from "jiti";
+
+const root = mkdtempSync(join(tmpdir(), "knob-late-"));
+process.env.ORBOX_NOTE_STORE_DIR = root;
+process.env.ORBOX_PRIVATE_CASES_DIR ??= `${process.env.HOME}/eta-data/orbox-private-cases`;
+process.env.ORBOX_ALLOWED_HOSTS = "localhost,127.0.0.1";
+process.env.ORBOX_KNOBS = JSON.stringify({ OT3: "k1" });
+process.env.ORBOX_TABLETS = JSON.stringify({ OT3: "tab1" });
+const stub = join(root, "empty.mjs");
+writeFileSync(stub, "export {};");
+const jiti = createJiti(import.meta.url, { alias: { "@": `${process.cwd()}/src`, "server-only": stub }, interopDefault: true });
+const rec = await jiti.import(`${process.cwd()}/src/app/api/anaes-record/route.ts`);
+const S = await jiti.import(`${process.cwd()}/src/lib/anaes-record/store.ts`);
+const { listCases } = await jiti.import(`${process.cwd()}/src/lib/read-case.ts`);
+const cases = await listCases();
+const [X, Y] = [cases[0].id, cases[1].id];
+
+const URL_ = "http://127.0.0.1:43145/api/anaes-record";
+const post = (body) => rec.POST(new Request(URL_, { method: "POST", headers: { "content-type": "application/json", host: "127.0.0.1:43145" }, body: JSON.stringify(body) }));
+const T0 = Date.now() - 3600000;
+const iso = (min) => new Date(T0 + min * 60000).toISOString();
+const line = (min, old, next) => JSON.stringify({ ev: "active-set", ot: "OT3", old, new: next, at: iso(min) });
+/** X from minute 10 to minute 20, then Y. */
+const XY = [line(10, null, X), line(20, X, Y)];
+function world(active, lines) {
+  writeFileSync(join(root, "knob-active-cases.json"), JSON.stringify(active ? { OT3: active } : {}));
+  writeFileSync(join(root, "knob-active-audit.jsonl"), lines.map((l) => `${l}\n`).join(""));
+}
+let seq = 0;
+const ev = (t, from = `knob:k1:${++seq}`) => ({ group: "event", entry: "induction", t, from });
+const knob = (caseId, extra) => post({ caseId, action: "add", by: "Knob k1", ot: "OT3", ...extra });
+const answer = async (p) => { const r = await p; const body = await r.json(); return [r.status, body.error, body]; };
+const entries = async (caseId) => (await S.readRecord(caseId)).entries;
+/** Every record file of the store, as text: to see that no other case was written. */
+const files = () => Object.fromEntries(readdirSync(root).filter((f) => f.startsWith("anaes-record-")).sort().map((f) => [f, readFileSync(join(root, f), "utf8")]));
+const sign = async (caseId) => {
+  const held = await S.readRecord(caseId);
+  writeFileSync(join(root, `anaes-record-${caseId}.json`), JSON.stringify({ ...held, signed: { name: "Dr Signer", at: new Date().toISOString() } }));
+};
+const unsign = async (caseId) => writeFileSync(join(root, `anaes-record-${caseId}.json`), JSON.stringify({ ...(await S.readRecord(caseId)), signed: null }));
+
+test("a late entry is stored in its own case, byte for byte as one stored on time (apart from id and made_at), with no `made`; no other case is written", async () => {
+  world(X, [line(10, null, X)]);
+  const entry = ev(iso(14), "knob:k1:100");
+  const onTime = await answer(knob(X, { made: iso(15), entry }));
+  assert.equal(onTime[0], 200, onTime[1]);
+  const first = (await entries(X)).at(-1);
+  writeFileSync(join(root, `anaes-record-${X}.json`), JSON.stringify({ ...(await S.readRecord(X)), entries: [] }));
+  world(Y, XY); // X closed
+  const before = files();
+  const late = await answer(knob(X, { made: iso(15), entry }));
+  assert.equal(late[0], 200, late[1]);
+  const second = (await entries(X)).at(-1);
+  const bare = ({ id, made_at, ...rest }) => { assert.ok(id && made_at); return JSON.stringify(rest); };
+  assert.equal(bare(second), bare(first));
+  assert.equal("made" in second, false);
+  assert.doesNotMatch(readFileSync(join(root, `anaes-record-${X}.json`), "utf8"), /"made"/);
+  const after = files();
+  for (const name of new Set([...Object.keys(before), ...Object.keys(after)])) if (name !== `anaes-record-${X}.json`) assert.equal(after[name], before[name], name);
+});
+
+test("an entry made after the close is refused, also after that case is active again, and also when its `t` is before the close", async () => {
+  world(Y, XY);
+  const before = files();
+  for (const t of [iso(30), iso(18)]) assert.deepEqual((await answer(knob(X, { made: iso(30), entry: ev(t) }))).slice(0, 2), [409, "case_closed"]);
+  world(X, [...XY, line(40, Y, X)]); // X again
+  for (const t of [iso(30), iso(18)]) assert.deepEqual((await answer(knob(X, { made: iso(30), entry: ev(t) }))).slice(0, 2), [409, "case_closed"]);
+  assert.deepEqual(files(), before, "no case was written");
+  // and never into the case that is active instead
+  assert.equal((await answer(knob(Y, { made: iso(15), entry: ev(iso(15)) })))[1], "case_closed");
+  assert.deepEqual(files(), before);
+});
+
+test("`made` decides: inside, with a `t` ten minutes before the start, it is stored", async () => {
+  world(X, [line(20, null, X)]);
+  assert.equal((await answer(knob(X, { made: iso(20), entry: ev(iso(10)) })))[0], 200);
+});
+
+test("`made` that is not a time is 400 and nothing is stored", async () => {
+  world(X, [line(10, null, X)]);
+  const before = files();
+  for (const made of ["", "soon", "2026-12-25", 5, null, `${iso(15)}${" ".repeat(20)}`]) {
+    assert.deepEqual((await answer(knob(X, { made, entry: ev(iso(15)) }))).slice(0, 2), [400, "The entry has no time."], JSON.stringify(made));
+  }
+  assert.deepEqual(files(), before);
+});
+
+test("without `made`, active case: a `t` up to 10 minutes before the start is stored, an older one is not; both entries of a pair must pass", async () => {
+  world(X, [line(30, null, X)]);
+  assert.equal((await answer(knob(X, { entry: ev(iso(20)) })))[0], 200);
+  assert.equal((await answer(knob(X, { entry: ev(iso(19)) })))[1], "case_closed");
+  const n = (await entries(X)).length;
+  assert.equal((await answer(knob(X, { entries: [ev(iso(31), "knob:k1:900"), ev(iso(1), "knob:k1:901")] })))[1], "case_closed");
+  assert.equal((await answer(knob(X, { entry: ev("no time") })))[1], "case_closed");
+  assert.equal((await entries(X)).length, n);
+});
+
+test("without `made`, closed case: stored only when `t` + 10 minutes is not after the end (with the slack)", async () => {
+  world(Y, [line(0, null, X), line(20, X, Y)]);
+  const at = (ms) => new Date(T0 + ms).toISOString();
+  assert.equal((await answer(knob(X, { entry: ev(at(10 * 60000 + 15000)) })))[0], 200);
+  assert.equal((await answer(knob(X, { entry: ev(at(10 * 60000 + 15001)) })))[1], "case_closed");
+  assert.equal((await answer(knob(X, { entry: ev(iso(19)) })))[1], "case_closed");
+});
+
+test("a signed record answers 409 record_signed with no name, for the active case and for a closed one; an entry made after the close still says case_closed", async () => {
+  for (const [active, lines] of [[X, [line(10, null, X)]], [Y, XY]]) {
+    world(active, lines);
+    await sign(X);
+    const before = files();
+    const [code, error, body] = await answer(knob(X, { made: iso(15), entry: ev(iso(15)) }));
+    assert.deepEqual([code, error], [409, "record_signed"]);
+    assert.deepEqual(body, { error: "record_signed" });
+    assert.deepEqual(files(), before);
+    await unsign(X);
+  }
+  await sign(X);
+  assert.equal((await answer(knob(X, { made: iso(30), entry: ev(iso(30)) })))[1], "case_closed");
+  await unsign(X);
+});
+
+test("signed is checked before `already in the record`: a resend to a signed record answers record_signed", async () => {
+  world(X, [line(10, null, X)]);
+  const entry = ev(iso(15), "knob:k1:500");
+  assert.equal((await answer(knob(X, { made: iso(15), entry })))[0], 200);
+  assert.equal((await answer(knob(X, { made: iso(15), entry })))[1], "That knob entry is already in the record.");
+  await sign(X);
+  assert.deepEqual((await answer(knob(X, { made: iso(15), entry }))).slice(0, 2), [409, "record_signed"]);
+  await unsign(X);
+});
+
+test("a record signed between the check and the write also answers record_signed", async () => {
+  world(X, [line(10, null, X)]);
+  // The route reads the record, then writes. A sign queued on the same record just before the write makes apply.ts refuse.
+  const file = join(root, `anaes-record-${X}.json`);
+  const held = await S.readRecord(X);
+  let reads = 0;
+  const realParse = JSON.parse;
+  JSON.parse = (text, ...rest) => {
+    const value = realParse(text, ...rest);
+    // the first read of the record is the route's own check: sign the file right after it
+    if (value?.caseId === X && Array.isArray(value.entries) && ++reads === 1) writeFileSync(file, JSON.stringify({ ...held, signed: { name: "Dr Signer", at: iso(16) } }));
+    return value;
+  };
+  try {
+    const [code, error] = await answer(knob(X, { made: iso(15), entry: ev(iso(15)) }));
+    assert.deepEqual([code, error], [409, "record_signed"]);
+  } finally { JSON.parse = realParse; }
+  await unsign(X);
+});
+
+test("tablet adds, knob voids and tablet voids are as before; a person's add to a signed record keeps the sentence with the name", async () => {
+  world(Y, XY);
+  const person = await answer(post({ caseId: X, action: "add", by: "Dr A", entry: { group: "event", entry: "induction", t: iso(30) } }));
+  assert.equal(person[0], 200);
+  const tab = (caseId) => post({ caseId, action: "add", by: "Tablet tab1", ot: "OT3", made: iso(15), entry: ev(iso(15), `tab:tab1:${++seq}`) });
+  assert.equal((await answer(tab(X)))[1], "case_closed", "a tablet add has no late rule: `made` is not read");
+  assert.equal((await answer(tab(Y)))[0], 200);
+  const knobEntry = (await entries(X)).find((e) => e.from?.startsWith("knob:"));
+  const realNow = Date.now; Date.now = () => realNow() + 11000; // past the knob's own 10 s exception
+  try { assert.equal((await answer(post({ caseId: X, action: "void", by: "Knob k1", ot: "OT3", ids: [knobEntry.id] })))[1], "case_closed", "knob void on a closed case"); } finally { Date.now = realNow; }
+  assert.equal((await answer(post({ caseId: X, action: "void", by: "Tablet tab1", ot: "OT3", ids: [knobEntry.id] })))[1], "case_closed", "tablet void on a closed case");
+  await sign(X);
+  assert.match((await answer(post({ caseId: X, action: "add", by: "Dr A", entry: { group: "event", entry: "induction", t: iso(30) } })))[1], /signed by Dr Signer/);
+  await unsign(X);
+});

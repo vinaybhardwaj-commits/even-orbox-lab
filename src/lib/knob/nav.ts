@@ -1,5 +1,5 @@
 // The navigation of the OR Box Knob, as pure code with no I/O. The firmware follows this file rule for rule; golden.json (written by nav.test.mjs) holds the sequences it is checked against.
-// initial(menu) -> State; step(state, input, now_ms) -> { state, effect? }; screen(state) -> what the round screen draws.
+// initial(menu, { done }) -> State; step(state, input, now_ms) -> { state, effect? }; screen(state) -> what the round screen draws.
 //
 // FIRMWARE RULES for the host (the gateway link) around this file:
 //  1. The knob is bound to one OT and never switches case. The gateway pushes { type: "menu" } for the OT's active case (and again after a change), or { type: "no_case" }.
@@ -9,8 +9,16 @@
 //     if that item is no longer in the menu the Confirm says "This item changed, go back" and cannot be saved.
 //     A menu for ANOTHER caseId is a case change: an open Confirm or Offset is dropped, "Case changed" shows for 3 s, then Home on the same section. Nothing confirmed for the old case
 //     is stored after that. The Result of the last entry keeps its undo window; the undo goes by the entry's own seq and case.
-//     { type: "no_case" }: Home says "No active case" and nothing opens into anything that can store (only the Case section, read only). Turning still works.
-//     An ack with error "case_closed" means the gateway refused the entry because its case is no longer active: the knob keeps it and Last 5 shows "Not sent: case closed".
+//     { type: "no_case" }: Home says "No active case" and nothing opens into anything that can store (only the Case section, read only; a held entry in Last still opens).
+//     Turning still works.
+//     A refused entry is HELD: an ack with ok false, whatever the error ("case_closed", "record_signed" or a plain sentence), is final. The knob keeps the entry and never
+//     deletes it by itself. Only an ack with ok true (status saved) or a person on the held screen ends that. The host restores the entries still on the knob after a
+//     restart through initial(menu, { done }), newest first. `label` is the case on screen at the press.
+//     Last lists first every held entry that is not removed (newest first, any case, no limit), as "Not sent · <clock> <line>", then at most 5 entries of the case on
+//     screen that stand. The row that opens it says how many are not sent. A press or a tap on a held row opens the held screen, also with no active case. It shows the
+//     entry, the reason and the case. There the knob's hold removes; a press or a turn goes back (a press never removes: this may be the only copy). By touch: Remove
+//     twice within 3 s removes; Back or swipe right goes back. Remove marks the entry undone and emits { undo: seq }; for a held entry the host deletes its own copy and
+//     sends nothing. A later ack with ok true turns an open held screen into the "Saved" Result of that entry. A new menu or "no_case" leaves the held screen open.
 //  2. Every input but a tick on a Result that has passed its 10 s (now_ms >= until_ms) only leaves the Result: the undo window is checked at the moment of the input,
 //     never only on a tick, so a coarse tick cannot undo late.
 //  3. Answer an undo with { type: "undo_ack", seq, ok, error? }. A refusal (for example a signed record) puts the entry back in Last and shows a red "Not undone" Result
@@ -44,7 +52,7 @@ export type Input =
 export type StoreEffect = { caseId: string; body: KnobBody; t_offset_min: number; seq: number; line: string };
 export type Effect = { store: StoreEffect } | { undo: number };
 
-export type Done = { seq: number; caseId: string; line: string; clock: string; status: "queued" | "saved" | "refused" | "closed"; ids?: string[]; error?: string; undone: boolean };
+export type Done = { seq: number; caseId: string; line: string; clock: string; status: "queued" | "saved" | "held"; ids?: string[]; error?: string; undone: boolean; /** The label of the case on screen at the press. */ label?: string };
 export type Pending = { label: string; line: string; body: KnobBody };
 
 export type Mode =
@@ -58,6 +66,8 @@ export type Mode =
   | { kind: "result"; result: "saved" | "queued" | "refused"; line: string; clock: string; ids?: string[]; entrySeq: number; until_ms: number; /** The refusal of an undo (red ring, "Not undone"). */ undo?: true; /** The Undo button was tapped once: a second tap before this time undoes. */ arm?: number | null }
   | { kind: "last"; i: number }
   | { kind: "cancel"; seq: number }
+  /** A held (not sent) entry. `arm`: Remove was tapped once: a second tap before this time removes. */
+  | { kind: "held"; seq: number; arm?: number | null }
   /** "Case changed" (or no active case) for 3 s; then Home on the section used. Any input leaves it early. */
   | { kind: "notice"; text: string; until_ms: number };
 
@@ -65,8 +75,9 @@ export type Mode =
 export type State = { menu: Menu; tzMin: number; seq: number; done: Done[]; mode: Mode; sec: number; /** The gateway said there is no active case. */ noCase?: true };
 
 export const NOTICE_MS = 3000;
-export const initial = (menu: Menu, opts: { tzMin?: number; seq?: number } = {}): State =>
-  ({ menu, tzMin: opts.tzMin ?? 330, seq: opts.seq ?? 0, done: [], mode: { kind: "home", i: 0 }, sec: 0 });
+/** `done`: the entries still on the knob after a restart, newest first. */
+export const initial = (menu: Menu, opts: { tzMin?: number; seq?: number; done?: Done[] } = {}): State =>
+  ({ menu, tzMin: opts.tzMin ?? 330, seq: opts.seq ?? 0, done: opts.done ?? [], mode: { kind: "home", i: 0 }, sec: 0 });
 
 // ---- the items of a screen ----------------------------------------------------------------------------------------------------
 
@@ -94,11 +105,14 @@ function listAt(menu: Menu, path: string[]): Node[] {
 }
 /** The Case section's own id: the section that holds Last 5 entries. */
 const caseSection = (menu: Menu): string | undefined => menu.home.find((n) => n.children.some((c) => c.kind === "last"))?.id;
-const nodeText = (node: Node, state: State): string => (node.kind === "last" ? "Last 5 entries" : node.kind === "case" ? (state.noCase ? "No active case" : state.menu.case.label) : node.kind === "list" ? `${node.label} ›` : node.label);
+/** The entries that were refused and are still on the knob. */
+const heldRows = (state: State): Done[] => state.done.filter((d) => d.status === "held" && !d.undone);
+const lastText = (held: number) => (held ? `Last 5 entries · ${held} not sent` : "Last 5 entries");
+const nodeText = (node: Node, state: State): string => (node.kind === "last" ? lastText(heldRows(state).length) : node.kind === "case" ? (state.noCase ? "No active case" : state.menu.case.label) : node.kind === "list" ? `${node.label} ›` : node.label);
 const asItems = (nodes: Node[], state: State): Item[] => nodes.map((node) => ({ text: nodeText(node, state), node }));
 
-/** Last: the entries of the case on screen that stand (not undone, not refused), and the entries the gateway refused because their case was closed (kept here, never re-sent). */
-const standing = (state: State) => state.done.filter((d) => (d.status === "closed" ? !d.undone : d.caseId === state.menu.caseId && !d.undone && d.status !== "refused")).slice(0, 5);
+/** Last: first every held entry (any case, no limit), then at most 5 entries of the case on screen that stand (not held, not undone). Both newest first. */
+const lastRows = (state: State): Done[] => [...heldRows(state), ...state.done.filter((d) => d.status !== "held" && !d.undone && d.caseId === state.menu.caseId).slice(0, 5)];
 const wrap = (i: number, n: number) => (n <= 0 ? 0 : ((i % n) + n) % n);
 const pad = (n: number) => String(n).padStart(2, "0");
 export function clockOf(ms: number, tzMin: number): string {
@@ -117,7 +131,8 @@ function itemsOf(state: State): Item[] | null {
   if (m.kind === "home") return asItems(state.menu.home, state);
   if (m.kind === "list") return [BACK, ...asItems(listAt(state.menu, m.path), state)];
   if (m.kind === "offset") return state.menu.offsets.map((n) => ({ text: n === 0 ? "Now" : `${n} min ago` }));
-  if (m.kind === "last") return standing(state).map((d) => ({ text: d.status === "closed" ? `${d.clock} ${d.line} · Not sent: case closed` : `${d.clock} ${d.line}` }));
+  // The round screen cuts a long row at its end, so "Not sent" comes first.
+  if (m.kind === "last") return lastRows(state).map((d) => ({ text: d.status === "held" ? `Not sent · ${d.clock} ${d.line}` : `${d.clock} ${d.line}` }));
   return null;
 }
 
@@ -138,7 +153,7 @@ function store(state: State, pending: Pending, offsetMin: number, now: number): 
   if (state.noCase) return out(state); // no active case: nothing stores
   const seq = state.seq + 1;
   const clock = clockOf(now - offsetMin * 60000, state.tzMin);
-  const done: Done = { seq, caseId: state.menu.caseId, line: pending.line, clock, status: "queued", undone: false };
+  const done: Done = { seq, caseId: state.menu.caseId, line: pending.line, clock, status: "queued", undone: false, label: state.menu.case.label };
   const next: State = { ...state, seq, done: [done, ...state.done] };
   return to(next, { kind: "result", result: "queued", line: pending.line, clock, entrySeq: seq, until_ms: now + RESULT_MS },
     { store: { caseId: state.menu.caseId, body: pending.body, t_offset_min: offsetMin, seq, line: pending.line } });
@@ -188,14 +203,23 @@ function pressItem(state: State, item: Item, path: string[] | null, now: number,
 }
 
 export const CASE_CLOSED = "case_closed";
-function ack(state: State, input: Extract<Input, { type: "ack" }>): Out {
-  const closed = !input.ok && input.error === CASE_CLOSED;
-  const status: Done["status"] = input.ok ? "saved" : closed ? "closed" : "refused";
-  const done = state.done.map((d) => (d.seq === input.seq ? { ...d, status, ids: input.ids ?? d.ids, error: input.error } : d));
+export const RECORD_SIGNED = "record_signed";
+/** The reason of a refusal in the words of the screen. */
+export const reasonOf = (error?: string): string => (error === CASE_CLOSED ? "case closed" : error === RECORD_SIGNED ? "record signed" : error || "refused");
+/** The host's answer for an entry: ok stores it, anything else holds it on the knob. */
+function ack(state: State, input: Extract<Input, { type: "ack" }>, now: number): Out {
+  const status: Done["status"] = input.ok ? "saved" : "held";
+  const done = state.done.map((d) => (d.seq === input.seq ? { ...d, status, ids: input.ids ?? d.ids, error: input.ok ? undefined : input.error } : d));
+  const next: State = { ...state, done };
+  const entry = done.find((d) => d.seq === input.seq);
   const m = state.mode;
-  const line = closed ? "Not sent: case closed" : input.error;
-  const mode: Mode = m.kind === "result" && m.entrySeq === input.seq ? { ...m, result: input.ok ? "saved" : "refused", ids: input.ids ?? m.ids, line: input.ok ? m.line : line ?? m.line } : m;
-  return to({ ...state, done }, mode);
+  // The held screen of this entry: stored after all, so it becomes the Result. Refused again, it stays and shows the new reason.
+  if (m.kind === "held" && m.seq === input.seq && input.ok && entry)
+    return to(next, { kind: "result", result: "saved", line: entry.line, clock: entry.clock, ids: entry.ids, entrySeq: entry.seq, until_ms: now + RESULT_MS });
+  if (m.kind !== "result" || m.entrySeq !== input.seq) return to(next, m);
+  // A Result that said "Not sent" gets the entry's own line back when the entry is stored after all.
+  const line = !input.ok ? `Not sent: ${reasonOf(input.error)}` : m.result === "refused" && !m.undo && entry ? entry.line : m.line;
+  return to(next, { ...m, result: input.ok ? "saved" : "refused", ids: input.ids ?? m.ids, line });
 }
 
 /** The server refused an undo: the entry stands again (it is back in Last) and the person sees the server's plain line on a red Result. */
@@ -271,7 +295,18 @@ function offsetBack(state: State, m: Extract<Mode, { kind: "offset" }>): Out {
   return home(state);
 }
 
-const undoSeq = (state: State, seq: number): Out => to({ ...state, done: state.done.map((d) => (d.seq === seq ? { ...d, undone: true } : d)) }, { kind: "home", i: Math.max(0, Math.min(state.sec, state.menu.home.length - 1)) }, { undo: seq });
+const markUndone = (state: State, seq: number): State => ({ ...state, done: state.done.map((d) => (d.seq === seq ? { ...d, undone: true } : d)) });
+const undoSeq = (state: State, seq: number): Out => to(markUndone(state, seq), { kind: "home", i: Math.max(0, Math.min(state.sec, state.menu.home.length - 1)) }, { undo: seq });
+/** Back to the top of Last. */
+const backToLast = (state: State): Out => to(state, { kind: "last", i: 0 });
+/** Cancel a stored entry, or remove a held one: mark it undone, back to Last, tell the host. */
+const undoFromLast = (state: State, seq: number): Out => to(markUndone(state, seq), { kind: "last", i: 0 }, { undo: seq });
+/** A press or a tap on a row of Last. A held entry opens its screen, also with no active case; a standing one can be cancelled only with an active case. */
+function openRow(state: State, d: Done | undefined): Out {
+  if (!d) return out(state);
+  if (d.status === "held") return to(state, { kind: "held", seq: d.seq });
+  return state.noCase ? out(state) : to(state, { kind: "cancel", seq: d.seq });
+}
 
 /** The node a Confirm shows: an adjust node (amount) or an entry node (tapped). */
 function confirmNode(menu: Menu, path: string[], id: string): AdjustNode | EntryNode | undefined {
@@ -289,7 +324,7 @@ function swipe(state: State, dir: "left" | "right" | "up" | "down"): Out {
     if (m.kind === "list") return backFrom(state, m.path);
     if (m.kind === "confirm") return backFromConfirm(state, m);
     if (m.kind === "offset") return to(state, m.back);
-    if (m.kind === "cancel") return to(state, { kind: "last", i: 0 });
+    if (m.kind === "cancel" || m.kind === "held") return backToLast(state);
     if (m.kind === "home") return state.menu.home.length ? home(state, wrap(m.i + 1, state.menu.home.length)) : out(state); // next section
     if (m.kind === "last") return backToCase(state, "last");
     if (m.kind === "result") return home(state);
@@ -328,14 +363,17 @@ function button(state: State, id: Extract<Input, { type: "button" }>["id"], now:
   } else if (m.kind === "result") {
     if (id === "undo" && m.result !== "refused") return m.arm && now < m.arm ? undoSeq(state, m.entrySeq) : to(state, { ...m, arm: now + ARM_MS });
   } else if (m.kind === "cancel") {
-    if (id === "cancel") return to({ ...state, done: state.done.map((d) => (d.seq === m.seq ? { ...d, undone: true } : d)) }, { kind: "last", i: 0 }, { undo: m.seq });
-    if (id === "keep") return to(state, { kind: "last", i: 0 });
+    if (id === "cancel") return undoFromLast(state, m.seq);
+    if (id === "keep") return backToLast(state);
+  } else if (m.kind === "held") {
+    if (id === "undo") return m.arm && now < m.arm ? undoFromLast(state, m.seq) : to(state, { ...m, arm: now + ARM_MS });
+    if (id === "keep") return backToLast(state);
   }
   return out(state);
 }
 
 export function step(state: State, input: Input, now_ms: number): Out {
-  if (input.type === "ack") return ack(state, input);
+  if (input.type === "ack") return ack(state, input, now_ms);
   if (input.type === "undo_ack") return undoAck(state, input, now_ms);
   if (input.type === "menu") return refresh(state, input.menu, now_ms);
   if (input.type === "no_case") return noCase(state, now_ms);
@@ -345,8 +383,8 @@ export function step(state: State, input: Input, now_ms: number): Out {
   // The undo window is checked now, not only on a tick: after 10 s any input just leaves the Result (a hold does not undo).
   if (m.kind === "result" && input.type !== "tick" && now_ms >= m.until_ms) return home(state);
   if (input.type === "tick") {
-    if (m.kind !== "result") return out(state);
-    if (now_ms >= m.until_ms) return home(state);
+    if (m.kind !== "result" && m.kind !== "held") return out(state);
+    if (m.kind === "result" && now_ms >= m.until_ms) return home(state);
     return m.arm && now_ms >= m.arm ? to(state, { ...m, arm: null }) : out(state);
   }
   if (input.type === "swipe") return swipe(state, input.dir);
@@ -369,8 +407,14 @@ export function step(state: State, input: Input, now_ms: number): Out {
   }
 
   if (m.kind === "cancel") {
-    if (input.type === "press") return to({ ...state, done: state.done.map((d) => (d.seq === m.seq ? { ...d, undone: true } : d)) }, { kind: "last", i: 0 }, { undo: m.seq });
-    return input.type === "turn" || input.type === "hold" ? to(state, { kind: "last", i: 0 }) : out(state);
+    if (input.type === "press") return undoFromLast(state, m.seq);
+    return input.type === "turn" || input.type === "hold" ? backToLast(state) : out(state);
+  }
+
+  // The held screen: hold removes; a press or a turn goes back. A press never removes, because this may be the only copy of the entry.
+  if (m.kind === "held") {
+    if (input.type === "hold") return undoFromLast(state, m.seq);
+    return input.type === "press" || input.type === "turn" ? backToLast(state) : out(state);
   }
 
   const items = itemsOf(state) ?? [];
@@ -386,7 +430,7 @@ export function step(state: State, input: Input, now_ms: number): Out {
     if (m.kind === "home") return pressItem(base, items[pos], null, now_ms, true);
     if (m.kind === "list") return pressItem(base, items[pos], m.path, now_ms, true);
     if (m.kind === "offset") return to(state, setI(pos)); // selects; "Save" stores
-    if (m.kind === "last") { const d = standing(state)[pos]; return d && d.status !== "closed" && !state.noCase ? to(state, { kind: "cancel", seq: d.seq }) : out(state); }
+    if (m.kind === "last") return openRow(state, lastRows(state)[pos]);
     return out(state);
   }
 
@@ -394,7 +438,7 @@ export function step(state: State, input: Input, now_ms: number): Out {
     if (m.kind === "home") return pressItem(state, items[i], null, now_ms, false);
     if (m.kind === "list") return pressItem(state, items[i], m.path, now_ms, false);
     if (m.kind === "offset") return offsetGone(state, m) ? offsetBack(state, m) : store(state, m.pending, state.menu.offsets[i] ?? 0, now_ms);
-    if (m.kind === "last") { const d = standing(state)[i]; return d && d.status !== "closed" && !state.noCase ? to(state, { kind: "cancel", seq: d.seq }) : out(state); }
+    if (m.kind === "last") return openRow(state, lastRows(state)[i]);
     return out(state);
   }
 
@@ -426,7 +470,7 @@ export type Screen = {
   items: ScreenItem[];
   selected: number;
   hint: string;
-  /** The big line of Confirm, Result and CancelConfirm. */
+  /** The big line of Confirm, Result, CancelConfirm and the held screen (which has line breaks). */
   value?: string;
   /** On-screen buttons (the only touch targets that store, undo or cancel). */
   buttons: ScreenButton[];
@@ -446,7 +490,7 @@ export function screen(state: State): Screen {
     case "home": case "list": {
       const all = itemsOf(state) ?? [];
       const node = all[m.i]?.node;
-      const hint = state.noCase && m.kind === "home" ? "waiting for the OR Box" : state.menu.signed && m.kind === "home" ? "entries are refused" : !node ? "press: back" : node.kind === "entry" ? "press: store · hold: time" : node.kind === "adjust" ? "press: set amount" : "press: open";
+      const hint = state.noCase && m.kind === "home" ? "waiting for the OR Box" : state.menu.signed && m.kind === "home" ? "entries are refused" : !node ? "press: back" : node.kind === "entry" ? "press: open · hold: time" : node.kind === "adjust" ? "press: set amount" : "press: open";
       const title = m.kind === "home" ? (state.noCase ? "No active case" : state.menu.signed ? "Record signed" : "Menu") : (listAt(state.menu, m.path.slice(0, -1)).find((n) => (n.kind === "list" || n.kind === "section") && n.id === m.path[m.path.length - 1]) as ListNode | SectionNode | undefined)?.label ?? "Menu";
       if (m.kind === "home") {
         const total = (s: SectionNode) => { const c = s.direct ? s.children[0] : undefined; return c && c.kind === "adjust" ? { value: c.options[c.index], unit: c.unit_label } : undefined; };
@@ -467,6 +511,11 @@ export function screen(state: State): Screen {
     case "result": return { ...base, title: m.undo ? "Not undone" : m.result === "saved" ? "Saved" : m.result === "queued" ? "Queued" : "Not saved", hint: m.result === "refused" ? "press: leave" : "hold: undo", value: m.result === "refused" ? m.line : `${m.line} at ${m.clock}`, buttons: m.result === "refused" ? [] : [{ id: "undo", label: m.arm ? "Undo — sure?" : "Undo" }], ring: m.result === "saved" ? "green" : m.result === "queued" ? "amber" : "red" };
     case "last": { const all = itemsOf(state) ?? []; return { ...base, title: "Last entries", items: all.length ? windowOf(all, m.i) : [{ index: 0, text: "None yet", selected: true }], selected: m.i, hint: "press: choose · hold: leave" }; }
     case "cancel": { const d = state.done.find((x) => x.seq === m.seq); return { ...base, title: "Cancel this entry?", hint: "press: cancel entry", value: d ? `${d.clock} ${d.line}` : "", buttons: [{ id: "cancel", label: "Cancel entry" }, { id: "keep", label: "Back" }] }; }
+    case "held": {
+      const d = state.done.find((x) => x.seq === m.seq);
+      const value = d ? `${d.clock} ${d.line}\n${reasonOf(d.error)}${d.label ? `\nCase: ${d.label}` : ""}` : "";
+      return { ...base, title: "Not sent", hint: "press: back · hold: remove", value, buttons: [{ id: "undo", label: m.arm ? "Remove, sure?" : "Remove" }, { id: "keep", label: "Back" }] };
+    }
     case "notice": return { ...base, title: m.text, hint: "", ring: "amber" };
   }
 }

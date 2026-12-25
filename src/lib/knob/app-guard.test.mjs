@@ -23,7 +23,8 @@ const post = (handler, url, body, headers = {}) => handler.POST(new Request(url,
 const setActive = (ot, caseId, headers) => post(act, "http://127.0.0.1:43145/api/anaes-record/active", { ot, caseId }, headers);
 const add = (body, headers) => post(rec, "http://127.0.0.1:43145/api/anaes-record", { action: "add", by: "Knob t", ...body }, headers);
 const bind = (device) => { process.env.ORBOX_KNOBS = JSON.stringify({ OT3: device }); }; // the knob setting: which device is bound to OT3
-const ev = (from) => ({ group: "event", entry: "induction", t: "2026-11-26T10:00:00Z", ...(from ? { from } : {}) });
+// `t` is now: a knob add with no `made` is filed only when `t` + 10 min reaches the time its case became active.
+const ev = (from) => ({ group: "event", entry: "induction", t: new Date().toISOString(), ...(from ? { from } : {}) });
 
 test("A10c 1: a knob add is checked on the trimmed `from` (a leading space or capitals do not bypass it)", async () => {
   bind("t");

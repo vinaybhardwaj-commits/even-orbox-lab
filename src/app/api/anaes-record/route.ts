@@ -3,8 +3,9 @@ import { RecordError } from "@/lib/anaes-record/model";
 import { readNoteContext } from "@/lib/read-case";
 import { knownCaseId, readRecord, readUsual, writeRecord, writeUsual } from "@/lib/anaes-record/store";
 import type { Action } from "@/lib/anaes-record/apply";
-import { activeOf, hostAllowed, otShaped } from "@/lib/knob/active";
+import { activeOf, hostAllowed, madeWhileActive, otShaped } from "@/lib/knob/active";
 import { cleanEntry } from "@/lib/anaes-record/model";
+import { OFFSETS_MIN } from "@/lib/anaes-record/vocab";
 import { knobDevices } from "./active/knobs";
 import { tabletDevices } from "./active/tablets";
 
@@ -92,6 +93,19 @@ async function namesBoundDevice(body: Record<string, unknown>): Promise<boolean>
   return !!bound && named.every((device) => device === bound);
 }
 const NOT_BOUND = "That knob is not set up for this operating room, so nothing was stored.";
+/** The longest time a person can put between the event and the press. */
+const MAX_OFF_MS = Math.max(...OFFSETS_MIN) * 60000;
+const ISO_TIME = /^\d{4}-\d\d-\d\dT\d\d:\d\d(:\d\d(\.\d+)?)?(Z|[+-]\d\d:?\d\d)$/;
+/** When the press of a knob add may have happened, as [earliest, latest] pairs: all must be inside the case's time. `made` says it exactly; without it (older knob software) the press was between each entry's `t` and `t` + the largest time choice. Null: `made` is there and is not a time. `made` is used for this check only and is never stored. */
+function pressTimes(body: Record<string, unknown>): [number, number][] | null {
+  if (body.made !== undefined) {
+    const made = typeof body.made === "string" && body.made.length <= 40 && ISO_TIME.test(body.made) ? Date.parse(body.made) : NaN;
+    return Number.isFinite(made) ? [[made, made]] : null;
+  }
+  const items = Array.isArray(body.entries) ? body.entries : [body.entry];
+  const times = new Set(items.map((item) => { const t = (item as { t?: unknown } | null)?.t; return typeof t === "string" ? Date.parse(t) : NaN; }));
+  return [...times].map((t) => [t, t + MAX_OFF_MS]);
+}
 /** Every target is an entry of this device (`from` knob:<device>:<seq>), made less than 10 s ago, and the device's newest entry in this record. */
 async function ownLastWithin10s(body: Record<string, unknown>): Promise<boolean> {
   const device = typeof body.by === "string" ? /^knob\s+([a-z0-9-]{1,16})$/i.exec(body.by.trim())?.[1]?.toLowerCase() : undefined;
@@ -155,13 +169,20 @@ export async function POST(request: Request) {
       const start = found ? Date.parse(found.manifest.clock.t0) : NaN;
       if (Number.isFinite(start)) body.window = { from: start - 3600000, to: start + found!.manifest.clock.duration_ms + 12 * 3600000 };
     }
-    // A knob write goes only to the case that is active for the knob's OT, which the gateway (or the sim) passes as `ot`. The Host must be on the list.
-    if (body.action === "add" && isKnobAdd(body)) {
+    // A knob entry goes only to the case that was active for the knob's OT at the press; the gateway (or the sim) passes the OT as `ot`. The Host must be on the list.
+    const knobAdd = body.action === "add" && isKnobAdd(body);
+    if (knobAdd) {
       if (!hostAllowed(request.headers.get("host"))) return reply("That request is not allowed from there.", 403);
       if (!(await namesBoundDevice(body))) return reply(NOT_BOUND, 403);
-      if (!otShaped(body.ot) || (await activeOf(body.ot)) !== body.caseId) return reply("case_closed", 409);
+      if (!otShaped(body.ot)) return reply("case_closed", 409);
+      const times = pressTimes(body);
+      if (!times) return reply("The entry has no time.", 400);
+      for (const [earliest, latest] of times) if (!(await madeWhileActive(body.ot, body.caseId, earliest, latest))) return reply("case_closed", 409);
+      // A signed record takes no entry. The knob gets a fixed word: the sentence of apply.ts names the signer.
+      const record = await readRecord(body.caseId);
+      if (record.signed) return reply("record_signed", 409);
       // A knob entry is stored once: its `from` (knob:<device>:<seq>) may not already be on this case's record (cancelled or not), nor twice in this request.
-      const seen = new Set((await readRecord(body.caseId)).entries.flatMap((entry) => (entry.from?.toLowerCase().startsWith("knob:") ? [entry.from.trim().toLowerCase()] : [])));
+      const seen = new Set(record.entries.flatMap((entry) => (entry.from?.toLowerCase().startsWith("knob:") ? [entry.from.trim().toLowerCase()] : [])));
       for (const item of Array.isArray(body.entries) ? body.entries : [body.entry]) {
         const raw = (item as { from?: unknown } | null)?.from;
         if (typeof raw !== "string" || !raw.trim().toLowerCase().startsWith("knob:")) continue;
@@ -208,7 +229,12 @@ export async function POST(request: Request) {
       }
     }
     // Any other void (voidKind "entry": no knob `from`, no knob `by`, and not a tablet void with an `ot`) is allowed on any case, as for any other entry.
-    const done = await writeRecord(body.caseId, body as unknown as Action);
+    let done;
+    try { done = await writeRecord(body.caseId, body as unknown as Action); } catch (error) {
+      // The record may have been signed between the check above and the write: the knob still gets the fixed word, not the signer's name.
+      if (knobAdd && error instanceof RecordError && error.status === 409 && (await readRecord(body.caseId)).signed) return reply("record_signed", 409);
+      throw error;
+    }
     return NextResponse.json(done, { headers: { "cache-control": "no-store" } });
   } catch (error) { return fail(error); }
 }

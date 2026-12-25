@@ -3,7 +3,7 @@
 
 import type { KnobBody, Menu } from "./types";
 
-export type EntryRequest = { seq: number; caseId: string; /** ISO, made by the device. */ t: string; body: KnobBody };
+export type EntryRequest = { seq: number; caseId: string; /** ISO, made by the device. */ t: string; /** Minutes the person put `t` before the press, so the press was at `t` + `off`. */ off: number; body: KnobBody };
 export type EntryAck = { ok: true; ids: string[]; dup?: boolean } | { ok: false; error: string };
 export type UndoAck = { ok: boolean; error?: string };
 
@@ -28,15 +28,34 @@ export const fromOf = (device: string, seq: number) => `knob:${device}:${seq}`.s
 /** The body the gateway builds for an entry message. */
 export function recordBody(device: string, request: EntryRequest, ot?: string): Record<string, unknown> {
   const stamp = (entry: Record<string, unknown>) => ({ ...entry, t: request.t, from: fromOf(device, request.seq) });
+  // `made`: the moment of the press. The app files the entry only in the case that was active then; it does not store it.
+  const head = { caseId: request.caseId, action: "add", by: `Knob ${device}`, ...(ot ? { ot } : {}), made: new Date(Date.parse(request.t) + request.off * 60000).toISOString() };
   return "entries" in request.body
-    ? { caseId: request.caseId, action: "add", by: `Knob ${device}`, ...(ot ? { ot } : {}), entries: request.body.entries.map((entry) => stamp(entry)) }
-    : { caseId: request.caseId, action: "add", by: `Knob ${device}`, ...(ot ? { ot } : {}), entry: stamp(request.body.entry) };
+    ? { ...head, entries: request.body.entries.map((entry) => stamp(entry)) }
+    : { ...head, entry: stamp(request.body.entry) };
 }
 
 /** In-page transport: calls the app's routes directly. Behind a flag in the simulator; not the knob's real path. */
 export function directTransport(device = "sim", ot = ""): KnobTransport {
   const name = deviceName(device);
-  const made = new Map<number, { caseId: string; ids: string[] }>();
+  const stored = new Map<number, { caseId: string; ids: string[] }>();
+  const sending = new Map<number, Promise<EntryAck>>();
+  async function send(request: EntryRequest): Promise<EntryAck> {
+    try {
+      // The duplicate guard of the gateway: an entry (cancelled or not) that already holds this `from` is answered with its ids and nothing is written.
+      const held = await fetch(`${ROUTE}?caseId=${encodeURIComponent(request.caseId)}`, { cache: "no-store" });
+      const record = (await plain(held)) as { record?: { entries: { id: string; from?: string }[] } };
+      const from = fromOf(name, request.seq);
+      const twins = record.record?.entries.filter((e) => e.from === from).map((e) => e.id) ?? [];
+      if (twins.length) { stored.set(request.seq, { caseId: request.caseId, ids: twins }); return { ok: true, ids: twins, dup: true }; }
+      const res = await fetch(ROUTE, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(recordBody(name, request, ot)) });
+      const data = await plain(res);
+      if (!res.ok) return { ok: false, error: data.error ?? "The entry was not saved." };
+      const ids = (data as unknown as { ids: string[] }).ids;
+      stored.set(request.seq, { caseId: request.caseId, ids });
+      return { ok: true, ids };
+    } catch { return { ok: false, error: "The app could not be reached." }; }
+  }
   return {
     name: `direct (${name})`,
     async active(ot) {
@@ -51,25 +70,15 @@ export function directTransport(device = "sim", ot = ""): KnobTransport {
       if (!res.ok) throw new Error(data.error ?? "The menu could not be read.");
       return data as unknown as Menu;
     },
-    async entry(request) {
-      try {
-        // The duplicate guard of the gateway: an entry (cancelled or not) that already holds this `from` is answered with its ids and nothing is written.
-        const held = await fetch(`${ROUTE}?caseId=${encodeURIComponent(request.caseId)}`, { cache: "no-store" });
-        const record = (await plain(held)) as { record?: { entries: { id: string; from?: string }[] } };
-        const from = fromOf(name, request.seq);
-        const twins = record.record?.entries.filter((e) => e.from === from).map((e) => e.id) ?? [];
-        if (twins.length) { made.set(request.seq, { caseId: request.caseId, ids: twins }); return { ok: true, ids: twins, dup: true }; }
-        const res = await fetch(ROUTE, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(recordBody(name, request, ot)) });
-        const data = await plain(res);
-        if (!res.ok) return { ok: false, error: data.error ?? "The entry was not saved." };
-        const ids = (data as unknown as { ids: string[] }).ids;
-        made.set(request.seq, { caseId: request.caseId, ids });
-        return { ok: true, ids };
-      } catch { return { ok: false, error: "The app could not be reached." }; }
+    entry(request) {
+      const run = send(request);
+      sending.set(request.seq, run);
+      return run;
     },
     async undo(seq) {
-      const mine = made.get(seq);
-      if (!mine) return { ok: false, error: "That entry is not known here." };
+      await sending.get(seq); // an undo pressed while the entry is on its way waits for the answer
+      const mine = stored.get(seq);
+      if (!mine) return { ok: true }; // never stored here: there is nothing to cancel
       try {
         const res = await fetch(ROUTE, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ caseId: mine.caseId, action: "void", ids: mine.ids, by: `Knob ${name}`, ...(ot ? { ot } : {}) }) });
         const data = await plain(res);
