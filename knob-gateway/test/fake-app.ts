@@ -10,6 +10,10 @@ export type FakeApp = {
   entries: (caseId: string) => Entry[];
   posts: Record<string, unknown>[];
   gets: string[];
+  /** Cursor POSTs received, with the headers that matter. */
+  cursors: { body: Record<string, unknown>; headers: Record<string, string | undefined> }[];
+  /** The status the cursor route answers with (200 by default) and how long it holds each answer (ms). */
+  setCursorReply(status: number, holdMs?: number): void;
   /** The active case of an OT (null: none), as the app's active route keeps it. */
   setActive(ot: string, caseId: string | null): void;
   /** An add is refused with 409 and this line (as the app does for a case that is not active for the knob). */
@@ -30,6 +34,9 @@ export async function startFakeApp(cases: { id: string; label: string }[]): Prom
   const active = new Map<string, string | null>();
   const posts: Record<string, unknown>[] = [];
   const gets: string[] = [];
+  const cursors: FakeApp["cursors"] = [];
+  let cursorStatus = 200;
+  let cursorHold = 0;
   let down = false;
   let addRefusal: string | null = null;
   let delay = 0;
@@ -65,6 +72,15 @@ export async function startFakeApp(cases: { id: string; label: string }[]): Prom
         return;
       }
       send(404, { error: "Not found." });
+      return;
+    }
+    if (req.method === "POST" && url.pathname === "/api/anaes-record/knob-cursor") {
+      let text = "";
+      req.on("data", (chunk) => { text += chunk; });
+      req.on("end", () => {
+        cursors.push({ body: JSON.parse(text) as Record<string, unknown>, headers: { host: req.headers.host, "content-type": req.headers["content-type"], origin: req.headers.origin } });
+        setTimeout(() => send(cursorStatus, cursorStatus < 400 ? { ok: true } : { error: "No." }), cursorHold);
+      });
       return;
     }
     if (req.method === "POST" && url.pathname === "/api/anaes-record") {
@@ -113,7 +129,8 @@ export async function startFakeApp(cases: { id: string; label: string }[]): Prom
   return {
     url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
     entries: (c) => records.get(c) ?? [],
-    posts, gets,
+    posts, gets, cursors,
+    setCursorReply: (status, holdMs = 0) => { cursorStatus = status; cursorHold = holdMs; },
     setActive: (ot, caseId) => { active.set(ot, caseId); },
     setAddRefusal: (error) => { addRefusal = error; },
     setDown: (value) => { down = value; },

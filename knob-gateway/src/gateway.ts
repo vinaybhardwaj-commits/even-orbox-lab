@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { createServer as createHttp, type Server as HttpServer } from "node:http";
+import { createServer as createHttp, type IncomingMessage, type Server as HttpServer, type ServerResponse } from "node:http";
 import { createServer as createHttps } from "node:https";
 import type { AddressInfo } from "node:net";
 import { WebSocketServer, type RawData, type WebSocket } from "ws";
@@ -86,6 +86,46 @@ export function createGateway(config: Config, options: Options = {}): Gateway {
   /** The last seq stored per device (memory only: it serves the 10 s void of the previous case). */
   const lastSeq = new Map<string, number>();
   const nowMs = () => now().getTime();
+  /** Per device: the last message of any kind (ISO) and the firmware named in the last hello. Memory only. */
+  const seenAt = new Map<string, { at: string; fw: string | null }>();
+  const touch = (device: string, fw?: string | null) => { const held = seenAt.get(device); seenAt.set(device, { at: now().toISOString(), fw: fw === undefined ? held?.fw ?? null : fw }); };
+  /** Cursor pass-through. The limit caps POSTs (at most 12 per second per device, own limit, apart from entries), never the information: every valid cursor replaces the pending slot (latest wins) and the newest is sent as soon as nothing is in flight and the rate allows. */
+  const CURSOR_PER_SECOND = 12;
+  const CURSOR_MAX_BYTES = 4096;
+  type CursorLane = { inflight: boolean; pending: string | null; sent: number[]; timer: ReturnType<typeof setTimeout> | null };
+  const cursorLanes = new Map<string, CursorLane>();
+  function pumpCursor(device: string, lane: CursorLane): void {
+    if (lane.inflight || lane.pending === null || lane.timer) return;
+    const t = nowMs();
+    lane.sent = lane.sent.filter((at) => t - at < 1000);
+    if (lane.sent.length >= CURSOR_PER_SECOND) {
+      const wait = Math.max(5, lane.sent[0]! + 1000 - t);
+      lane.timer = setTimeout(() => { lane.timer = null; pumpCursor(device, lane); }, wait);
+      lane.timer.unref?.();
+      return;
+    }
+    const json = lane.pending;
+    lane.pending = null;
+    lane.inflight = true;
+    lane.sent.push(t);
+    void app.cursor(json).catch(() => ({ ok: false, status: 0 })).then((result) => {
+      if (!result.ok) log({ ev: "cursor", device, ok: false, status: result.status });
+      lane.inflight = false;
+      pumpCursor(device, lane);
+    });
+  }
+  function forwardCursor(device: string, msg: Record<string, unknown>): void {
+    const ot = config.devices[device]?.ot ?? null;
+    if (ot === null || !isObject(msg.cursor)) return;
+    // A case id is the active case's id, or null on the no-case screen (the app takes null only there).
+    if (msg.caseId !== null && (typeof msg.caseId !== "string" || !CASE_ID.test(msg.caseId))) return;
+    const json = JSON.stringify({ ot, device, caseId: msg.caseId, cursor: msg.cursor, at: now().toISOString() });
+    if (Buffer.byteLength(json, "utf8") > CURSOR_MAX_BYTES) { log({ ev: "cursor", device, ok: false, error: "too long" }); return; }
+    let lane = cursorLanes.get(device);
+    if (!lane) { lane = { inflight: false, pending: null, sent: [], timer: null }; cursorLanes.set(device, lane); }
+    lane.pending = json;
+    pumpCursor(device, lane);
+  }
   /** The active case of the OT the device is bound to (null: none, or a device with no OT). Read from the app each time: nothing is cached for a write. */
   const activeOf = async (device: string): Promise<string | null> => { const ot = config.devices[device]?.ot ?? null; return ot === null ? null : app.active(ot); };
   
@@ -113,6 +153,21 @@ export function createGateway(config: Config, options: Options = {}): Gateway {
     recent.push(t);
     failures.set(key, recent);
     return recent.length > 10;
+  };
+
+  /** GET /status: who is linked now. No tokens, hashes, addresses or case data. */
+  const statusBody = () => {
+    const linked = new Set([...sessions].map((s) => s.device));
+    const devices: Record<string, { linked: boolean; lastSeenAt: string | null; fw: string | null }> = {};
+    for (const name of Object.keys(config.devices)) { const held = seenAt.get(name); devices[name] = { linked: linked.has(name), lastSeenAt: held?.at ?? null, fw: held?.fw ?? null }; }
+    return { devices, now: now().toISOString() };
+  };
+  const onRequest = (req: IncomingMessage, res: ServerResponse) => {
+    if (req.method === "GET" && (req.url ?? "").split("?")[0] === "/status") {
+      res.statusCode = 200; res.setHeader("content-type", "application/json"); res.setHeader("cache-control", "no-store"); res.end(JSON.stringify(statusBody()));
+      return;
+    }
+    res.statusCode = 404; res.end();
   };
 
   let server: HttpServer | null = null;
@@ -337,11 +392,18 @@ export function createGateway(config: Config, options: Options = {}): Gateway {
           }
           clearTimeout(helloTimer);
           session.device = name;
+          touch(name, typeof msg.fw === "string" ? msg.fw.slice(0, 32) : null);
           log({ ev: "hello", device: name, ok: true, fw: typeof msg.fw === "string" ? msg.fw.slice(0, 32) : undefined });
           send({ type: "welcome", now: now().toISOString() });
           live = { socket, device: name, last: undefined };
           sessions.add(live);
           void follow(live, true); // the knob learns its OT's active case at once
+          return;
+        }
+        touch(session.device);
+        // A cursor has its own limit (on POSTs, not on state) and no reply, and never uses up the entry limit.
+        if (msg.type === "cursor") {
+          if (typeof msg.seq === "number" && Number.isSafeInteger(msg.seq)) forwardCursor(session.device, msg);
           return;
         }
         if (!allowed(session.device)) {
@@ -365,9 +427,9 @@ export function createGateway(config: Config, options: Options = {}): Gateway {
     async start() {
       if (!config.tls && !(config.plainWs && isLoopback(config.host))) throw new Error("Plain ws is for local tests only: it must bind a loopback address.");
       if (config.tls) {
-        server = createHttps({ cert: readFileSync(config.tls.certFile), key: readFileSync(config.tls.keyFile), minVersion: "TLSv1.2" }, (_req, res) => { res.statusCode = 404; res.end(); });
+        server = createHttps({ cert: readFileSync(config.tls.certFile), key: readFileSync(config.tls.keyFile), minVersion: "TLSv1.2" }, onRequest);
       } else {
-        server = createHttp((_req, res) => { res.statusCode = 404; res.end(); });
+        server = createHttp(onRequest);
       }
       void seenSeqs().catch(() => undefined); // build the index now; a failure is retried by the first entry
       wss = new WebSocketServer({ server, maxPayload: MAX_FRAME });
@@ -379,6 +441,7 @@ export function createGateway(config: Config, options: Options = {}): Gateway {
     },
     async stop() {
       if (follower) { clearInterval(follower); follower = null; }
+      for (const lane of cursorLanes.values()) { if (lane.timer) clearTimeout(lane.timer); lane.timer = null; lane.pending = null; }
       sessions.clear();
       for (const client of wss?.clients ?? []) client.terminate();
       await new Promise<void>((resolve) => (wss ? wss.close(() => resolve()) : resolve()));

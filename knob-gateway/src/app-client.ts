@@ -48,6 +48,14 @@ export function createAppClient(baseUrl: string, timeoutMs = 10000) {
       const entries = (json?.record?.entries ?? []).filter((item) => ids.includes(item.id));
       return { ids, entries };
     },
+    /** The knob's cursor, for display only: one POST, no retry, a short timeout. Resolves true when the app took it; never throws. */
+    async cursor(json: string): Promise<{ ok: boolean; status: number }> {
+      try {
+        const res = await fetch(baseUrl + "/api/anaes-record/knob-cursor", { method: "POST", headers: { "content-type": "application/json" }, body: json, signal: AbortSignal.timeout(Math.min(timeoutMs, 1000)), cache: "no-store" });
+        void res.body?.cancel().catch(() => undefined);
+        return { ok: res.ok, status: res.status };
+      } catch { return { ok: false, status: 0 }; }
+    },
     async voidIds(caseId: string, by: string, ids: string[], ot?: string | null): Promise<void> { await call("POST", "/api/anaes-record", { caseId, action: "void", by, ...(ot ? { ot } : {}), ids }); },
   };
 }
