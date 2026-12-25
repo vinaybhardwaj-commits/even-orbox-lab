@@ -15,9 +15,14 @@ static void loopOnce() {
   if (!n && inNotice) { inNotice = false; noticeEndedByTime.push_back(T - noticeFrom); }
   if (drawn.kind != now_.kind) now_ = {drawn.kind, T};
 }
+static long swallowed = 0;
 static void hand(nav::Input::Type t, int a = 0) {     // one event reaches the loop
-  bool n = ns.mode.kind == nav::Mode::NOTICE && ns.mode.hasBody; if (n) { (t == nav::Input::TURN ? eatenTurns : eatenPress)++; noticeEndedByHand.push_back(T - noticeFrom); inNotice = false; say("the notice is ended by the hand after " + std::to_string((long long)(T - noticeFrom)) + " ms"); }
-  nav::Input in; in.type = t; if (t == nav::Input::TURN) in.dir = a; hasOpenPress = false; openUndo = 0; feed(in); if (hasOpenPress) { presses[openPressAt].confirmed = true; } if (openUndo) { Press *p = pressOf(openUndo); if (p) p->undone = true; } hasOpenPress = false; openUndo = 0; loopOnce();
+  bool n = ns.mode.kind == nav::Mode::NOTICE && ns.mode.hasBody, msg = n || (ns.mode.kind == nav::Mode::RESULT && ns.mode.result == 2);
+  nav::Input in; in.type = t; if (t == nav::Input::TURN) in.dir = a; hasOpenPress = false; openUndo = 0; feed(in); if (hasOpenPress) { presses[openPressAt].confirmed = true; } if (openUndo) { Press *p = pressOf(openUndo); if (p) p->undone = true; } hasOpenPress = false; openUndo = 0;
+  bool still = (ns.mode.kind == nav::Mode::NOTICE && ns.mode.hasBody) || (ns.mode.kind == nav::Mode::RESULT && ns.mode.result == 2);
+  if (msg && still) swallowed++;                       // version 5: the message was too young, the input does nothing
+  if (n && !still) { (t == nav::Input::TURN ? eatenTurns : eatenPress)++; noticeEndedByHand.push_back(T - noticeFrom); inNotice = false; say("the notice is ended by the hand after " + std::to_string((long long)(T - noticeFrom)) + " ms"); }
+  loopOnce();
 }
 static void idle(int ms) { int64_t e = T + ms; while (T < e) loopOnce(); }
 static void turn(int detents) { int d = detents < 0 ? -1 : 1; for (int k = 0; k < abs(detents); k++) { if (k) idle(rnd(60, 150)); hand(nav::Input::TURN, d); } }
@@ -55,7 +60,7 @@ int main(int argc, char **argv) {
   long runs = argc > 1 ? atol(argv[1]) : 1000; blind = argc > 2 && std::string(argv[2]) == "blind"; uint32_t seed0 = argc > 3 ? (uint32_t)atol(argv[3]) : 1;
   long refusedAll = 0, short250 = 0, short500 = 0, short1000 = 0, never = 0, onResult = 0; std::vector<std::string> t; long tr = getenv("TRACE") ? atol(getenv("TRACE")) : -1;
   for (int scenario = 1; scenario <= 3; scenario++) {
-    refusedAll = short250 = short500 = short1000 = never = onResult = 0; wantStored = gotStored = wrongStored = notStored = replans = 0; eatenTurns = eatenPress = 0; noticeEndedByHand.clear(); noticeEndedByTime.clear();
+    refusedAll = short250 = short500 = short1000 = never = onResult = 0; wantStored = gotStored = wrongStored = notStored = replans = 0; eatenTurns = eatenPress = swallowed = 0; noticeEndedByHand.clear(); noticeEndedByTime.clear();
     for (long r = 0; r < runs; r++) {
       rng.seed(seed0 * 1000003u + (uint32_t)r * 7 + scenario); freshWorldLite(); if (r == tr) { t.clear(); traceTo = &t; } else traceTo = nullptr;
       inNotice = false; now_ = {0, T}; bootOnce(); drawn = lookAt(); idle(3000);
@@ -84,7 +89,7 @@ int main(int argc, char **argv) {
     const char *name[] = {"", "linked, the record is signed while doses go in", "the link comes back while doses go in", "linked, cancels are refused"};
     printf("%d. %s (%s person, %ld runs)\n", scenario, name[scenario], blind ? "blind" : "looking", runs);
     printf("   rows that need a look at the end: %ld; counted as told but on the glass for less than 250 ms: %ld, 500 ms: %ld, 1 s: %ld; not told yet: %ld\n", refusedAll, short250, short500, short1000, never);
-    printf("   notices of Home ended by the hand: %zu (median %lld ms, a tenth under %lld ms), by their time: %zu; events eaten: %ld detents, %ld presses\n", noticeEndedByHand.size(), pct(.5), pct(.1), noticeEndedByTime.size(), eatenTurns, eatenPress);
+    printf("   notices of Home ended by the hand: %zu (median %lld ms, a tenth under %lld ms), by their time: %zu; events eaten: %ld detents, %ld presses; inputs swallowed by a young message: %ld\n", noticeEndedByHand.size(), pct(.5), pct(.1), noticeEndedByTime.size(), eatenTurns, eatenPress, swallowed);
     printf("   doses wanted %ld, stored as wanted %ld, another entry stored %ld, not stored %ld, started again %ld\n", wantStored, gotStored, wrongStored, notStored, replans);
   }
 }
