@@ -94,7 +94,7 @@ class Book {
                            : t < bestTries || (t == bestTries && (k != best.kind ? k == UNDO : s < best.seq)));
       if (better) { best = {k, s}; bestTries = t; bestAge = age; }
     };
-    for (uint32_t s : undos) if (!std::binary_search(seqs.begin(), seqs.end(), s) || in(stored_, s)) offer(UNDO, s);
+    for (uint32_t s : undos) if (!std::binary_search(seqs.begin(), seqs.end(), s) || in(never_, s)) offer(UNDO, s);   // an entry that is never sent gets no answer to wait for
     for (uint32_t s : seqs) if (!in(never_, s) && !findHeld(s)) offer(ENTRY, s);
     if (!aside && best.kind != NONE) return best;
     if (late) for (uint32_t s : seqs) { Held *h = findHeld(s); if (h && h->due && !in(never_, s)) offer(ENTRY, s); }

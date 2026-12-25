@@ -224,7 +224,7 @@ static void undoReq(uint32_t seq) {
   JsonDocument d;
   bool exists = Q.has(seq), got = exists && Q.get(seq, d);
   bool held = book.isHeld(seq);
-  if (exists && !got) {  // F10: cut short while it was first written. Nobody can tell what a cancel would hit, so nobody is asked.
+  if (exists && !got && !book.isStored(seq)) {  // F10: cut short while it was first written. Nobody can tell what a cancel would hit, so nobody is asked.
     if (Q.remove(seq)) { book.forget(seq); logLine(String("seq ") + seq + " removed on the knob (could not be read)"); }
     else logLine(String("seq ") + seq + " could not be read or deleted");
     dropCancel(seq);
@@ -291,21 +291,24 @@ static void setClock(uint32_t seq, const String &clock) {
   Cancel *c = findCancel(seq); if (c && c->clock != clock) { c->clock = clock; saveCancels(); }
   if (ns.mode.kind == nav::Mode::RESULT && ns.mode.entrySeq == (int)seq) ns.mode.clock = clock;
 }
+/** Gives the queued entry `s` (in `d`) its time, when it has none. True: the time is in its file now. */
+static bool assignTime(uint32_t s, JsonDocument &d) {
+  if (d["t_ms"].is<long long>() || (d["unk"] | false)) return false;
+  if ((d["boot"] | (uint32_t)0) == Q.bootId) {
+    // The press was (millis() - up_ms) ago, which holds across a wrap of millis().
+    long long t = (long long)nowMs() - (long long)(uint32_t)(millis() - (d["up_ms"] | (uint32_t)0)) - (long long)(d["off"] | 0) * 60000LL;
+    d["t_ms"] = t; d["clock"] = true;
+    bool written = Q.put(s, d);
+    setClock(s, nav::clockOf(t, ns.tzMin));
+    return written;
+  }
+  markUnknown(d); Q.put(s, d); book.hold(s, millis()); book.never(s);
+  nav::Input a; a.type = nav::Input::ACK; a.seq = s; a.ok = false; a.error = UNKNOWN_WHY; feedNav(a);
+  return false;
+}
 static void assignTimes() {
   std::vector<uint32_t> v; Q.seqs(v);
-  for (uint32_t s : v) {
-    JsonDocument d; if (!Q.get(s, d)) continue;
-    if (d["t_ms"].is<long long>() || (d["unk"] | false)) continue;
-    if ((d["boot"] | (uint32_t)0) == Q.bootId) {
-      // The press was (millis() - up_ms) ago, which holds across a wrap of millis().
-      long long t = (long long)nowMs() - (long long)(uint32_t)(millis() - (d["up_ms"] | (uint32_t)0)) - (long long)(d["off"] | 0) * 60000LL;
-      d["t_ms"] = t; d["clock"] = true; Q.put(s, d);
-      setClock(s, nav::clockOf(t, ns.tzMin));
-    } else {
-      markUnknown(d); Q.put(s, d); book.hold(s, millis()); book.never(s);
-      nav::Input a; a.type = nav::Input::ACK; a.seq = s; a.ok = false; a.error = UNKNOWN_WHY; feedNav(a);
-    }
-  }
+  for (uint32_t s : v) { JsonDocument d; if (Q.get(s, d)) assignTime(s, d); }
 }
 /** The nav time base moved by `delta`: every open time window moves with it (Result, notice, the armed second tap,
  *  the held screen's `since`), and the time of the last input of the hands. */
@@ -474,6 +477,7 @@ static bool sendNext(uint32_t now, bool aside) {
   for (;;) {  // every entry that cannot be sent is taken out of the choice, so this ends
     hold::Pick p = book.next(v, u, now, late, aside);
     if (p.kind == hold::NONE) return false;
+    if (!aside && book.failedTries(p.seq) && (int32_t)(now - nextMenuAt) >= 60000) return false;   // a menu request a minute late goes before what has failed
     uint32_t s = p.seq;
     JsonDocument m; String js;
     if (p.kind == hold::UNDO) {
@@ -484,7 +488,8 @@ static bool sendNext(uint32_t now, bool aside) {
     JsonDocument d;
     if (!Q.get(s, d)) { book.later(s, now); continue; }
     if ((d["unk"] | false) || demoEntry(d)) { book.never(s); continue; }  // nothing from the demo menu is ever sent
-    if (!d["t_ms"].is<long long>()) { book.later(s, now); continue; }
+    // No time: the flash took no writes at the first welcome. It gets one when its turn comes; only this file is opened.
+    if (!d["t_ms"].is<long long>() && !(synced && assignTime(s, d))) { book.later(s, now); continue; }
     m["type"] = "entry"; m["seq"] = s; m["caseId"] = d["caseId"]; m["t"] = isoOf(d["t_ms"].as<long long>()); m["off"] = d["off"] | 0; m["body"] = d["body"];
     serializeJson(m, js);
     Serial.printf("SEND entry seq=%u\n", (unsigned)s);
