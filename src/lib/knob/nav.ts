@@ -218,7 +218,7 @@ function ack(state: State, input: Extract<Input, { type: "ack" }>, now: number):
   // The held screen of this entry: stored after all, so it becomes the Result. Refused again, it stays and shows the new reason.
   if (m.kind === "held" && m.seq === input.seq && input.ok && entry)
     return to(next, { kind: "result", result: "saved", line: entry.line, clock: entry.clock, ids: entry.ids, entrySeq: entry.seq, until_ms: now + RESULT_MS });
-  // The Cancel screen of this entry: there is nothing on the server to cancel. It becomes the held screen, so the person sees what happened, and a press cannot remove the only copy.
+  // The Cancel screen of an entry that is refused just now: it becomes the held screen, so the person sees what happened and a press cannot remove the only copy.
   if (m.kind === "cancel" && m.seq === input.seq && !input.ok) return to(next, { kind: "held", seq: m.seq });
   if (m.kind !== "result" || m.entrySeq !== input.seq) return to(next, m);
   // A Result that said "Not sent" gets the entry's own line back when the entry is stored after all.
@@ -526,6 +526,7 @@ export function screen(state: State): Screen {
     }
     case "offset": return { ...base, title: "When?", items: windowOf(itemsOf(state) ?? [], m.i), selected: m.i, hint: "press: store · hold: back", value: m.pending.line, buttons: [{ id: "save", label: "Save" }] };
     case "result": {
+      // A refused entry stays on the knob: say where.
       const kept = m.result === "refused" && !m.undo && state.done.some((d) => d.seq === m.entrySeq && d.status === "held" && !d.undone);
       return { ...base, title: m.undo ? "Not undone" : m.result === "saved" ? "Saved" : m.result === "queued" ? "Queued" : "Not saved", hint: m.result === "refused" ? "press: leave" : "hold: undo", value: m.result === "refused" ? (kept ? `${m.line}\n${KEPT}` : m.line) : `${m.line} at ${m.clock}`, buttons: m.result === "refused" ? [] : [{ id: "undo", label: m.arm ? "Undo — sure?" : "Undo" }], ring: m.result === "saved" ? "green" : m.result === "queued" ? "amber" : "red" };
     }
