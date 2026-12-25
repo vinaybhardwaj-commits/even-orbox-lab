@@ -7,6 +7,19 @@
 #include <vector>
 #include <algorithm>
 
+/** Writes a whole JSON file: a temporary file, its size checked after close, then renamed over `dest` (one step), so a power cut leaves the old file or
+ *  the new one, never an empty or a short one. */
+static inline bool writeWholeFile(const char *tmp, const char *dest, const JsonDocument &d) {
+  File f = LittleFS.open(tmp, "w");
+  if (!f) return false;
+  size_t want = measureJson(d), n = serializeJson(d, f);
+  f.close();
+  bool whole = n == want && n > 0;
+  if (whole) { File r = LittleFS.open(tmp, "r"); whole = r && r.size() == want; if (r) r.close(); }  // a full flash can fail at close
+  if (!whole || !LittleFS.rename(tmp, dest)) { LittleFS.remove(tmp); return false; }
+  return true;
+}
+
 class Queue {
  public:
   Preferences p;
@@ -63,16 +76,9 @@ class Queue {
     f.close();
     return !e;
   }
-  /** Writes a temporary file and renames it over the entry (one step), so a power cut leaves the old entry or the new one, never an empty file.
-   *  An entry file may also hold label, held and why. */
+  /** An entry file may also hold label, held and why. */
   bool put(uint32_t s, JsonDocument &d) {
-    File f = LittleFS.open(TMP, "w");
-    if (!f) return false;
-    size_t want = measureJson(d), n = serializeJson(d, f);
-    f.close();
-    bool whole = n == want && n > 0;
-    if (whole) { File r = LittleFS.open(TMP, "r"); whole = r && r.size() == want; if (r) r.close(); }  // a full flash can fail at close
-    if (!whole || !LittleFS.rename(TMP, path(s).c_str())) { LittleFS.remove(TMP); return false; }
+    if (!writeWholeFile(TMP, path(s).c_str(), d)) return false;
     auto at = std::lower_bound(idx.begin(), idx.end(), s);
     if (at == idx.end() || *at != s) idx.insert(at, s);
     return true;

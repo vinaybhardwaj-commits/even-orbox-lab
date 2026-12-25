@@ -1,5 +1,5 @@
-// Which queued entry goes to the server next, and what an undo does (spec knob-late 3.3, fault F4). RAM only: no file is opened to make the choice.
-// Pure C++, no Arduino headers (like wsq.h), so tools/host tests it. Time is a millis() value that wraps: compared by signed difference.
+// Which entry or cancel goes to the server next, and what an undo does (spec knob-late 3.3, fault F4). RAM only: no file is opened to make the choice.
+// Pure C++, no Arduino headers (like wsq.h), so tools/host tests it. Time is a millis() value that wraps: a wait is a start time, compared by unsigned difference.
 #pragma once
 #include <stddef.h>
 #include <stdint.h>
@@ -9,18 +9,15 @@
 namespace hold {
 
 static const uint32_t HELD_AGAIN_MS = 600000;  // a held entry is due again after 10 minutes
-static const uint32_t ASIDE_MS = 60000;        // an entry that only gets `retry` is tried once a minute
-static const int RETRY_LIMIT = 10;
+static const uint32_t ASIDE_MS = 60000;        // what has failed RETRY_LIMIT times in a row is tried once a minute
+static const int RETRY_LIMIT = 10;              // failed tries: `retry`, no reply in 20 s, or an `error` frame
 
 enum Kind { NONE = 0, ENTRY = 1, UNDO = 2 };
 struct Pick { Kind kind; uint32_t seq; };
 
-/** True when `now` is at or past `at`. */
-static inline bool reached(uint32_t now, uint32_t at) { return (int32_t)(now - at) >= 0; }
-
 class Book {
   struct Held { uint32_t seq, since; bool due; };
-  struct Aside { uint32_t seq; int retries; bool aside; uint32_t until; };
+  struct Aside { uint32_t seq; int tries; bool waiting; uint32_t since; };
   std::vector<Held> held_;
   std::vector<Aside> aside_;
   std::vector<uint32_t> never_, sent_;
@@ -30,11 +27,12 @@ class Book {
   Held *findHeld(uint32_t s) { for (auto &h : held_) if (h.seq == s) return &h; return nullptr; }
   Aside *findAside(uint32_t s) { for (auto &a : aside_) if (a.seq == s) return &a; return nullptr; }
   Aside &asideOf(uint32_t s) { Aside *a = findAside(s); if (a) return *a; aside_.push_back({s, 0, false, 0}); return aside_.back(); }
-  bool waits(uint32_t s, uint32_t now) {   // stepped aside and its minute is not over
+  int triesOf(uint32_t s) { Aside *a = findAside(s); return a ? a->tries : 0; }
+  bool waits(uint32_t s, uint32_t now) {   // its minute is not over
     Aside *a = findAside(s);
-    if (!a || !a->aside) return false;
-    if (reached(now, a->until)) a->aside = false;
-    return a->aside;
+    if (!a || !a->waiting) return false;
+    if (now - a->since >= ASIDE_MS) a->waiting = false;
+    return a->waiting;
   }
 
  public:
@@ -52,13 +50,14 @@ class Book {
   void never(uint32_t s) { if (!in(never_, s)) never_.push_back(s); }
   bool isNever(uint32_t s) const { return in(never_, s); }
   /** The file could not be used just now: look again in a minute. */
-  void later(uint32_t s, uint32_t now) { Aside &a = asideOf(s); a.aside = true; a.until = now + ASIDE_MS; }
-  /** An entry or an undo (which is counted under its entry's number) got `retry`, no reply or an `error`. The 10th in a row, and each one after it, sets it aside for a minute. */
+  void later(uint32_t s, uint32_t now) { Aside &a = asideOf(s); a.waiting = true; a.since = now; }
+  /** An entry or a cancel (counted under its entry's number) got `retry`, no reply or an `error`. From the 10th in a row on, it goes once a minute. */
   void retried(uint32_t s, uint32_t now) {
     Aside &a = asideOf(s);
-    if (a.retries < RETRY_LIMIT) a.retries++;
-    if (a.retries >= RETRY_LIMIT) { a.aside = true; a.until = now + ASIDE_MS; }
+    if (a.tries < RETRY_LIMIT) a.tries++;
+    if (a.tries >= RETRY_LIMIT) { a.waiting = true; a.since = now; }
   }
+  int failedTries(uint32_t s) { return triesOf(s); }
   /** Any other answer ends the count. */
   void answered(uint32_t s) { for (size_t i = 0; i < aside_.size(); i++) if (aside_[i].seq == s) { aside_.erase(aside_.begin() + i); return; } }
   /** The entry is gone (stored, or removed). */
@@ -74,19 +73,29 @@ class Book {
   void markSent(uint32_t s) { if (!in(sent_, s)) sent_.push_back(s); }
   bool wasSent(uint32_t s) const { return in(sent_, s); }
 
-  /** What to send now. `seqs`: the queued entries, ascending. `undos`: the undo requests that wait, oldest first.
-   *  1. the oldest entry that is not held; 2. else the oldest undo whose entry has left the queue; 3. else the oldest held entry that is due.
-   *  What stepped aside is passed over until its minute ends. */
-  Pick next(const std::vector<uint32_t> &seqs, const std::vector<uint32_t> &undos, uint32_t now) {
-    for (uint32_t s : seqs) if (!in(never_, s) && !findHeld(s) && !waits(s, now)) return {ENTRY, s};
-    for (uint32_t s : undos) if (!std::binary_search(seqs.begin(), seqs.end(), s) && !waits(s, now)) return {UNDO, s};
-    for (uint32_t s : seqs) {
-      Held *h = findHeld(s);
-      if (!h || in(never_, s)) continue;
-      if (!h->due && reached(now, h->since + HELD_AGAIN_MS)) h->due = true;
-      if (h->due && !waits(s, now)) return {ENTRY, s};
-    }
-    return {NONE, 0};
+  /** What to send now. `seqs`: the queued entries, ascending. `undos`: the cancels that wait to be sent. `late`: the gateway said `late` on this link.
+   *  aside false: A, the cancels whose entry has left the queue and the entries that are not held, with fewer than 10 failed tries (the fewest tries first,
+   *    then cancels before entries, then the oldest); else B, the held entries that are due, only with `late` (the fewest tries, then the oldest).
+   *  aside true: C, what has 10 failed tries or more, once a minute each (the one whose minute ended first).
+   *  The caller asks with false, sends the menu request when one is due, then asks with true. */
+  Pick next(const std::vector<uint32_t> &seqs, const std::vector<uint32_t> &undos, uint32_t now, bool late, bool aside) {
+    for (auto &h : held_) if (!h.due && now - h.since >= HELD_AGAIN_MS) h.due = true;
+    Pick best = {NONE, 0};
+    int bestTries = 0; uint32_t bestAge = 0;
+    auto offer = [&](Kind k, uint32_t s) {
+      int t = triesOf(s);
+      if ((t >= RETRY_LIMIT) != aside || waits(s, now)) return;
+      uint32_t age = aside ? now - findAside(s)->since : 0;
+      bool better = best.kind == NONE ||
+                    (aside ? age > bestAge || (age == bestAge && s < best.seq)
+                           : t < bestTries || (t == bestTries && (k != best.kind ? k == UNDO : s < best.seq)));
+      if (better) { best = {k, s}; bestTries = t; bestAge = age; }
+    };
+    for (uint32_t s : undos) if (!std::binary_search(seqs.begin(), seqs.end(), s)) offer(UNDO, s);
+    for (uint32_t s : seqs) if (!in(never_, s) && !findHeld(s)) offer(ENTRY, s);
+    if (!aside && best.kind != NONE) return best;
+    if (late) for (uint32_t s : seqs) { Held *h = findHeld(s); if (h && h->due && !in(never_, s)) offer(ENTRY, s); }
+    return best;
   }
 };
 
