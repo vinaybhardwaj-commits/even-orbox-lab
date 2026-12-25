@@ -1,0 +1,10 @@
+Review tests for knob-fw 4a6899b (refuter, 25 Dec 2026).
+The cloud machine was replaced at 21:35 IST, before these files were committed. They were written again from the review conversation at about 21:50 IST.
+Since then they have NOT been compiled or run. The results in the report come from the first versions, run before 21:35 IST.
+Not the same as the first versions: directed.cpp test 10 and Server::oldApp in model.h are new and never ran.
+
+Place: copy this folder to <firmware repo>/.bc/review/ (the paths inside expect that place), then
+  bash build.sh sim.cpp /tmp/rev-sim && /tmp/rev-sim 1 40000            random runs
+  bash build.sh directed.cpp /tmp/rev-directed && /tmp/rev-directed     directed tests
+  bash build.sh flashwork.cpp /tmp/rev-flashwork && /tmp/rev-flashwork  file operations per event
+  python3 -I mutate.py ../.. <ArduinoJson src> <LVGL dir>               mutations
