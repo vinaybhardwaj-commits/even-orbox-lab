@@ -8,15 +8,14 @@ static void mark() { w0 = {flash.opens, flash.changes}; }
 static std::string work() { char b[60]; snprintf(b, sizeof b, "%ld/%ld", flash.opens - w0.o, flash.changes - w0.c); return b; }
 template <class F> static std::string of(F f) { mark(); f(); return work(); }
 static void until(std::function<bool()> f, int64_t ms = 60000) { for (int64_t e = T + ms; T < e && !f();) iterate(10); }
-int main() {
+int main(int argc, char **argv) {
   std::map<std::string, std::vector<std::string>> t; std::vector<std::string> order;
   auto put = [&](const std::string &k, const std::string &v) { if (!t.count(k)) order.push_back(k); t[k].push_back(v); };
   for (int held : {0, 10, 100}) {
     start(); srv.cases["c1"].isSigned = true; for (int k = 0; k < held; k++) { goHome(); doStore(0, 0); until([&] { return net::book.isHeld((uint32_t)k + 1); }); }
-    srv.cases["c1"].isSigned = false; srv.cases["c2"].isSigned = true; waitFor(2000);
     // keep them held: the server refuses every number up to `held`
-    srv.poison = [held](uint32_t s) { return s <= (uint32_t)held ? (int)B_REFUSE : 0; }; waitFor(400000);
-    put("nothing to do, 60 s", of([] { waitFor(29000); }));
+    srv.poison = [held](uint32_t s) { return s <= (uint32_t)held ? (int)B_REFUSE : 0; }; srv.cases["c1"].isSigned = false; waitFor(400000);
+    put("nothing to do, 29 s", of([] { waitFor(29000); }));
     goHome(); hasOpenPress = false;
     uint32_t n = 0; auto seqNow = [&] { return (uint32_t)ns.seq; };
     put("a press stores an entry", of([&] { { nav::Input i; i.type = nav::Input::TAP; i.index = 0; feed(i); i.index = 1; feed(i); i.type = nav::Input::PRESS; feed(i); } n = seqNow(); }));
@@ -45,6 +44,7 @@ int main() {
     srv.cases["c1"].isSigned = true; goHome(); mark(); size_t before = net::cancels.size(); for (int k = 0; k < n; k++) { net::undoReq((uint32_t)k + 1); nav::markUndone(ns, k + 1); }
     printf("  %d cancels at once: %s, /undos.json %zu bytes\n", n, work().c_str(), flash.files["/undos.json"].size()); (void)before;
   }
+  if (argc > 1) return 0;   // the table only
   // a long time without a restart: 40 presses an hour, a third undone, now and then no link, a signed record, retries
   start(false); std::mt19937 r(7); size_t mDone = 0, mAside = 0, mSent = 0, mNever = 0, mHeld = 0, mCancels = 0; struct mallinfo2 m1 = mallinfo2(); int64_t t0 = T; long pressesMade = 0; size_t atDay1 = 0;
   for (int hour = 0; hour < 24 * 52; hour++) {

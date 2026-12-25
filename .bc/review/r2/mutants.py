@@ -3,9 +3,9 @@
 usage: mutants.py [ids...] [--only shipped|sim]     results go to /tmp/r2-mut/results.jsonl
 AJ, LVGL as for tools/host/run.sh."""
 import json, os, re, shutil, subprocess, sys, time
-HERE = os.path.dirname(os.path.abspath(__file__)); REPO = os.path.abspath(HERE + '/../../..')
+HERE = os.path.dirname(os.path.abspath(__file__)); REPO = os.environ.get('FWREPO', os.path.abspath(HERE + '/../../..'))   # FWREPO: another checkout of the firmware
 AJ = os.environ.get('AJ', '/home/claude/fw-deps/ArduinoJson/src'); LVGL = os.environ.get('LVGL', '/home/claude/fw-deps/lvgl')
-OUT = '/tmp/r2-mut'
+OUT = os.environ.get('MUTOUT', '/tmp/r2-mut')
 N, H, Q, V, K = 'knob/net.h', 'knob/hold.h', 'knob/queue.h', 'knob/nav.h', 'knob/knob.ino'
 # (id, file, old text, new text, what it does)
 M = [
@@ -74,6 +74,13 @@ M = [
  ('p07', N, "if (!ok && retry) { pauseAfterRetry(); book.retried(seq, millis());", "if (!ok && retry) { pauseAfterRetry(); book.retried(seq, millis()); if (book.failedTries(seq) >= 3) dropCancel(seq);", "a cancel is given up after three `retry`"),
  ('p08', N, "if (synced && want == offsetMs) return;", "if (synced && want == offsetMs) return;\n  if (synced) want += 400;", "every correction of the clock adds 0.4 s"),
  ('p09', N, "book.markSent(s);\n    return true;", "book.markSent(s); else { out.kind = 'E'; }\n    return true;", "a frame the socket did not take still waits for its answer"),
+ # for cc6f9d5
+ ('s01', N, "bool never = !book.isStored(seq) && (", "bool never = (", "a cancel of a stored entry whose file stays asks nobody"),
+ ('s02', H, " || in(stored_, s)) offer(UNDO, s);", ") offer(UNDO, s);", "the cancel of such an entry never goes out"),
+ ('s03', N, "if (left) { book.stored(seq);", "if (left) { book.never(seq);", "such an entry is only marked as never sent"),
+ ('s04', N, "if (book.isStored(seq) && Q.remove(seq)) book.forget(seq);", "", "its file is not tried again at the ok of the cancel"),
+ ('s05', N, "  if (ns.hasHand) ns.hand += delta;", "", "the last hand does not move with the clock"),
+ ('s06', N, "int64_t want = !synced ? high :", "int64_t want = !synced ? low :", "the first welcome takes the earlier end again"),
  ('k01', K, "else if (e.kind == nav::Effect::SEEN) net::seen(e.seq);", "", "an opened `Not undone` is not told to the net layer"),
  ('k02', K, "net::heldOpened(was);", "", "opening a held entry does not try it again"),
 ]

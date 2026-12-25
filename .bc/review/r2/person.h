@@ -142,6 +142,9 @@ static void doLastRow(int k, int how) {
 }
 
 // ---- checks ----
+/** Newer firmware keeps a stored entry whose file cannot be deleted in Book::stored. */
+template <class B> static auto isStoredOf(B &b, uint32_t s, int) -> decltype(b.isStored(s)) { return b.isStored(s); }
+template <class B> static bool isStoredOf(B &, uint32_t, long) { return false; }
 /** The list on screen, the flash and the RAM book agree. "" when they do. */
 static std::string agree() {
   std::set<uint32_t> files, held;
@@ -152,6 +155,7 @@ static std::string agree() {
     bool h = bad || (d["held"] | false); if (h) held.insert(s);
     const nav::Done *row = nullptr; for (auto &x : ns.done) if (x.seq == (int)s) { row = &x; break; }
     bool waits = net::undoWaits(s);
+    if (isStoredOf(net::book, s, 0)) { if (row && !row->undone && row->status != 1) return "stored entry " + N(s) + " (file stays): row status " + N(row->status); if (row && row->undone != waits) return "stored entry " + N(s) + " (file stays): row undone=" + N(row->undone) + ", cancel waits=" + N(waits); held.erase(s); continue; }
     if (!row) return "entry " + N(s) + " is on flash and has no row";
     if (row->undone != waits) return "entry " + N(s) + ": row undone=" + N(row->undone) + ", cancel waits=" + N(waits);
     if (!waits && row->status != (h ? 3 : 0)) return "entry " + N(s) + ": row status " + N(row->status) + ", held on flash " + N(h);
@@ -200,6 +204,7 @@ static bool activeAtPress(const Press &p) {
 static bool clockStepped = false, slowNet = false;
 /** What each press must have come to, once everything has settled. */
 static void judgePresses(const char *when) {
+  for (auto &r : srv.rec) if (!pressOf(r.first)) violation("STORED WITHOUT A PRESS OF ITS OWN (TWICE)", "number " + std::to_string(r.first) + " (" + when + ")");
   for (auto &p : presses) {
     if (!p.confirmed && &p != pressOf(p.seq)) continue;   // the power failed before its number was committed; a later press has the number
     std::string who = std::to_string(p.seq) + " \"" + p.line + "\" (" + when + ")";
