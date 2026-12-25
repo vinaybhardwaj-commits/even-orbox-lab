@@ -186,11 +186,15 @@ static std::string agree() {
   }
   return "";
 }
-/** Was the case active at the true moment of the press, or as near to it as the rule allows (15 s, 3 s next to another case; 2 s more for the clock of the knob)? */
+/** Was the case active at the true moment of the press, or as near to it as the rule of the app allows (15 s; 3 s next to another case; 2 s more for the clock of the knob)? */
 static bool activeAtPress(const Press &p) {
-  bool other = false; for (auto &c : srv.cases) if (c.first != p.caseId) for (auto &i : c.second.active) if (p.made >= i.first && p.made < i.second) other = true;
-  int64_t slack = other ? 5000 : 17000;
-  for (auto &i : srv.cases[p.caseId].active) if (p.made >= i.first - slack && (i.second == FOREVER || p.made <= i.second + slack)) return true;
+  int64_t otherFrom = -1, otherTo = -1;   // the other case that was active at the press
+  for (auto &c : srv.cases) if (c.first != p.caseId) for (auto &i : c.second.active) if (p.made >= i.first && p.made < i.second) { otherFrom = i.first; otherTo = i.second; }
+  for (auto &i : srv.cases[p.caseId].active) {
+    if (p.made >= i.first && p.made < i.second) return true;
+    if (p.made >= i.second && p.made - i.second <= 17000 && (otherFrom < 0 || p.made - otherFrom <= 5000)) return true;
+    if (p.made < i.first && i.first - p.made <= 17000 && (otherTo < 0 || otherTo == FOREVER || otherTo - p.made <= 5000)) return true;
+  }
   return false;
 }
 static bool clockStepped = false, slowNet = false;
@@ -215,7 +219,7 @@ static void judgePresses(const char *when) {
       if (!stored && onFlash && !(row && row->status == 3 && !row->undone)) violation("ON FLASH BUT NOT SHOWN AS HELD", who);
       if (row && row->status == 1 && !stored) violation("SHOWN AS SAVED, NOT STORED", who);
       if (stored && r->second.voided) violation("VOIDED WITHOUT AN UNDO", who);
-      if (stored && onFlash && net::late) violation("STORED AND STILL ON THE KNOB", who);
+      if (stored && onFlash && net::late) violation(srv.refusedBefore.count(p.seq) ? "(weak) REFUSED, THEN STORED WITHOUT AN ANSWER: HELD UNTIL THE NEXT LINK" : "STORED AND STILL ON THE KNOB", who);
     }
     if (p.undone) {
       bool waits = net::undoWaits(p.seq);

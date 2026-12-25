@@ -58,6 +58,7 @@ struct Server {
   std::map<uint32_t, int> undoRefused;   // cancels refused for good
 } static srv;
 
+static long heldToOld = 0;              // held entries sent while the server is an old one
 static std::string esc(const std::string &s) { std::string o; for (char c : s) { if (c == '"' || c == '\\') o += '\\'; o += c; } return o; }
 static std::string menuJson(const std::string &id, const std::string &label, bool isSigned, bool demo) {
   return "{\"v\":2,\"vocab_version\":1,\"caseId\":\"" + id + "\",\"case\":{\"label\":\"" + esc(label) + "\"},\"signed\":" + (isSigned ? "true" : "false") + ",\"demo\":" + (demo ? "true" : "false") + ",\"offsets\":[0,2,5,10],\"home\":["
@@ -176,7 +177,12 @@ static void gatewayGets(int conn, const std::string &json) {
   }
   if (!c.hello) return;
   Behaviour b = srv.b; if (srv.b.left > 0) srv.b.left--; else b = Behaviour();
-  if (type == "entry") { JsonDocument d; deserializeJson(d, json); srv.firstSent.insert({d["seq"] | (uint32_t)0, T}); }
+  if (type == "entry") {
+    JsonDocument d; deserializeJson(d, json); uint32_t s = d["seq"] | (uint32_t)0; srv.firstSent.insert({s, T});
+#ifndef OLDFW
+    if (net::book.isHeld(s) && !(srv.newGw && srv.newApp)) heldToOld++;
+#endif
+  }
   c.in.push_back({json, b});
 }
 static void work(int conn, Conn &c) {

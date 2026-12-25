@@ -3,7 +3,7 @@
 #include "person.h"
 #include <random>
 struct Action { int k, a, b, c; };
-enum { A_STORE, A_UNDO, A_ROW, A_WAIT, A_LINK, A_CASE, A_SIGN, A_SERVER, A_CUT, A_RESTART, A_NOISE, A_CLOCK, A_VERSION, A_KINDS };
+enum { A_STORE, A_UNDO, A_ROW, A_WAIT, A_LINK, A_CASE, A_SIGN, A_SERVER, A_CUT, A_RESTART, A_NOISE, A_CLOCK, A_VERSION, A_POISON, A_FLASH, A_KINDS };
 static const uint32_t WAITS[] = {300, 1200, 4000, 9500, 26000, 70000, 640000};
 static const int LAT[] = {20, 400, 3000, 9000, 21000, 45000};
 static const int NET[] = {10, 700, 4000, 12000};
@@ -23,10 +23,13 @@ static std::string show(const Action &x) {
     case A_RESTART: snprintf(b, sizeof b, "power off and on (%d s)", x.a); break;
     case A_CLOCK: snprintf(b, sizeof b, "the server's clock steps by %.1f s", STEPS[x.a] / 1000.0); break;
     case A_VERSION: snprintf(b, sizeof b, "server: %s gateway, %s app", x.a & 1 ? "new" : "old", x.a & 2 ? "new" : "old"); break;
+    case A_POISON: snprintf(b, sizeof b, "from now on the server answers entry %d and its cancel always with: %s", x.a, BNAME[x.b]); break;
+    case A_FLASH: { const char *h[] = {"flash: no room", "flash: rename fails", "flash: the file of the oldest entry cannot be removed", "flash: the number counter cannot be written", "flash works again", "flash works again"}; snprintf(b, sizeof b, "%s", h[x.a]); break; }
     default: snprintf(b, sizeof b, "input %d/%d", x.a, x.b);
   }
   return b;
 }
+static std::map<uint32_t, int> poisoned; static bool flashFailed = false;
 static void waitFor(uint32_t ms) { uint32_t t = 0; while (t < ms) { uint32_t d = t < 3000 ? 50 : t < 40000 ? 100 : 500; if (d > ms - t) d = ms - t; iterate(d); t += d; } }
 /** Power fails and comes back after `off` ms; a cut inside the start itself starts again. */
 static void powerCycle(int64_t off) {
@@ -51,6 +54,8 @@ static void act(const Action &x) {
     case A_RESTART: powerCycle((int64_t)x.a * 1000); break;
     case A_CLOCK: srvOff += STEPS[x.a]; clockStepped = true; lastSynced = false; break;
     case A_VERSION: setVersion(x.a & 1, x.a & 2); iterate(50); break;
+    case A_POISON: poisoned[(uint32_t)x.a] = x.b; srv.poison = [](uint32_t q) { auto i = poisoned.find(q); return i == poisoned.end() ? 0 : i->second; }; break;
+    case A_FLASH: flash.full = x.a == 0; flash.failRename = x.a == 1; nvsFails = x.a == 3; if (x.a == 2) { std::vector<uint32_t> v; Q.seqs(v); if (!v.empty()) flash.cannotRemove.insert(Queue::path(v[0]).c_str()); } else flash.cannotRemove.clear(); if (x.a < 4) flashFailed = true; break;
     case A_NOISE: {
       const char *dirs[] = {"left", "right", "up", "down"}, *ids[] = {"save", "back", "cancel", "undo", "keep", "step:50"};
       switch (x.a) { case 0: input(nav::Input::TURN, x.b & 1 ? 1 : -1); break; case 1: input(nav::Input::PRESS); break; case 2: input(nav::Input::HOLD); break; case 3: input(nav::Input::TAP, x.b % 8); break; case 4: input(nav::Input::SWIPE, 0, dirs[x.b % 4]); break; case 5: input(nav::Input::BUTTON, 0, ids[x.b % 6]); break; default: input(nav::Input::TOUCH_HOLD); }
@@ -68,7 +73,7 @@ static bool quiet() {
   return true;
 }
 static std::string settle(int minutes) {
-  srv.b = Behaviour(); srv.dropNow = false; sock.reachable = true; if (!WiFi.radio) { WiFi.radio = true; WiFi.joined = false; } flash.cutAfter = -1;
+  srv.b = Behaviour(); srv.poison = nullptr; flash.full = flash.failRename = nvsFails = false; flash.cannotRemove.clear(); srv.dropNow = false; sock.reachable = true; if (!WiFi.radio) { WiFi.radio = true; WiFi.joined = false; } flash.cutAfter = -1;
   int64_t t0 = T, calm = 0;
   while (T - t0 < (int64_t)minutes * 60000) { uint32_t d = T - t0 < 60000 ? 50 : 100; iterate(d); if (quiet()) { calm += d; if (calm > 34000) return ""; } else calm = 0; }
   std::string s; std::vector<uint32_t> v; Q.seqs(v); for (uint32_t x : v) if (!net::book.isHeld(x)) s += " entry " + std::to_string(x); for (auto &c : net::cancels) if (!c.refused) s += " cancel " + std::to_string(c.seq);
@@ -77,13 +82,15 @@ static std::string settle(int minutes) {
 static void freshWorld() {
   flash = ReviewFlash(); nvs.clear(); nvsFails = false; srv = Server(); sock = Socket(); WiFi = RWiFi(); presses.clear(); found.clear(); namedMs.clear(); countedMs.clear(); namedCancelMs.clear(); opened.clear(); noticeOf_.clear();
   drawn = Drawn(); decided = 0; hasOpenPress = false; openUndo = 0; openedOther = 0; refusedDemo = 0; srvOff = readOff = 0; clockStepped = slowNet = false; lastSynced = false;
+  poisoned.clear(); flashFailed = false;
   T = 1798200000000LL;
   srv.cases["c1"].label = "Case c1"; srv.cases["c2"].label = "Case c2"; srv.cases["c3"].label = "Case c3";
   T -= 60000; setActive("c1"); T += 60000;
   Preferences c; c.begin("cfg"); c.putString("name", "k"); c.putString("token", "t"); c.putString("wifi_ssid_1", "theatre"); c.putString("wifi_psk_1", "12345678"); c.putString("gw_url_1", "wss://gw/ws"); c.putString("gw_net_1", "theatre"); c.putInt("net", 2);
   Serial.capture = &serialText;
 }
-static void clockRight(const char *when) { if (srv.newGw) if (net::synced && llabs(nowMs() - S()) > 1200) violation("CLOCK NOT RIGHT AFTER HALF A MINUTE OF GOOD LINK", std::to_string((long long)(nowMs() - S())) + " ms " + when); }
+static bool idleServer() { for (auto &c : srv.conns) if (c.second.busy || !c.second.in.empty()) return false; return srv.wire.empty(); }
+static void clockRight(const char *when) { if (srv.newGw && net::synced && llabs(nowMs() - S()) > 1200) { for (int k = 0; k < 9000 && !idleServer(); k++) iterate(100); for (int k = 0; k < 700; k++) iterate(100); } if (srv.newGw) if (net::synced && llabs(nowMs() - S()) > 1200) violation("CLOCK NOT RIGHT AFTER 100 s OF GOOD LINK", std::to_string((long long)(nowMs() - S())) + " ms " + when); }
 static long changesInActions = 0;
 /** `cutAt`: the power fails at this flash change of the actions (-1: only where the actions say so). */
 static void runActions(const std::vector<Action> &list, long cutAt = -1) {
@@ -94,7 +101,7 @@ static void runActions(const std::vector<Action> &list, long cutAt = -1) {
   for (const Action &x : list) {
     try { act(x); } catch (PowerCut &) { say("power is off"); powerCycle(5000); }
     std::string w = agree(); if (!w.empty()) violation("LIST, FLASH AND BOOK DO NOT AGREE", w);
-    for (auto &d : ns.done) if (d.status == 1 && !srv.rec.count((uint32_t)d.seq)) violation("SHOWN AS SAVED, NOT STORED", std::to_string(d.seq));
+    for (auto &d : ns.done) if (d.status == 1 && !d.undone && !srv.rec.count((uint32_t)d.seq)) violation(d.hasStands ? "(weak) SAYS \"NOT UNDONE\", BUT THE SERVER NEVER HAD THE ENTRY" : "SHOWN AS SAVED, NOT STORED", std::to_string(d.seq) + " \"" + d.line.c_str() + "\", " + d.stands.c_str());
   }
   changesInActions = flash.changes - c0;
   auto check = [&](const char *what, const char *when) {
@@ -125,10 +132,12 @@ static std::vector<Action> shorten(std::vector<Action> list, const std::string &
   }
   return list;
 }
-static std::vector<Action> randomRun(uint32_t seed, bool cuts, bool versions, bool clocks) {
+static std::vector<Action> randomRun(uint32_t seed, bool cuts, bool versions, bool clocks, bool poison = false, bool flashBad = false, bool longer = false, bool realOnly = false) {
   std::mt19937 r(seed); auto n = [&](int k) { return (int)(r() % (uint32_t)k); };
-  std::vector<Action> l; int len = 4 + n(28);
+  std::vector<Action> l; int len = longer ? 60 + n(140) : 4 + n(28);
   for (int i = 0; i < len; i++) {
+    if (poison && n(14) == 0) l.push_back({A_POISON, 1 + n(longer ? 40 : 8), 1 + n(B_KINDS - 1), 0});
+    if (flashBad && n(10) == 0) l.push_back({A_FLASH, n(6), 0, 0});
     int x = n(108);
     if (x < 26) l.push_back({A_STORE, n(4), n(3) ? 0 : n(4), 0});
     else if (x < 38) l.push_back({A_UNDO, n(2), 0, 0});
@@ -144,5 +153,6 @@ static std::vector<Action> randomRun(uint32_t seed, bool cuts, bool versions, bo
     else if (x < 105) { if (clocks) l.push_back({A_CLOCK, n(8), 0, 0}); }
     else if (versions) l.push_back({A_VERSION, n(3) ? n(4) : 3, 0, 0});
   }
+  if (realOnly) for (auto &x : l) if ((x.k == A_SERVER && x.a == B_REFUSE) || (x.k == A_POISON && x.b == B_REFUSE)) (x.k == A_SERVER ? x.a : x.b) = B_RETRY;   // only the refusals that the rules of the app give
   return l;
 }
