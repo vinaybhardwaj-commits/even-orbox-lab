@@ -1,1 +1,1 @@
-demo/knob-late @ 8c11ebf, copy 2026-12-25 (nav.ts, types.ts, menu.ts, golden.json v4). golden_data.h is made from golden.json.
+demo/knob-late @ 7800c1d, copy 2026-12-26 (nav.ts, types.ts, menu.ts, golden.json v4). golden_data.h is made from golden.json.

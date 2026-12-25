@@ -1,7 +1,7 @@
-// C++ port of src/lib/knob/nav.ts (t4 demo/knob-late @ 8c11ebf: A10, A10b, held entries, refused cancels), rule for rule. Pure logic, no I/O.
+// C++ port of src/lib/knob/nav.ts (t4 demo/knob-late @ 7800c1d: A10, A10b, held entries, refused cancels, version 6 "a message cannot be missed"), rule for rule. Pure logic, no I/O.
 // Function and rule order follow the TypeScript file so the two can be diffed by eye. ref/nav.ts is the reference.
 // Differences forced by C++: the state is mutated in place (TS builds new objects); times are int64 ms; the menu is a pointer owned by the host; a missing
-// arm time is 0 (TS null); a String cannot be absent ("" for no error or label; `stands` has the flag hasStands, because an empty reason is still one);
+// arm time is 0 (TS null); times that TS may leave out have a flag (hasSince, hasHand); TS HOLD_MS is HOLD_BEGAN_MS here (knob.ino has a macro HOLD_MS); a String cannot be absent ("" for no error or label; `stands` has the flag hasStands, because an empty reason is still one);
 // a notice without a body has hasBody false, one that Home did not show by itself has i = -1; Done has no `ids` (the knob never shows them).
 // The rules for the host are in the header of ref/nav.ts. tools/host/nav-diff.sh compares this file with ref/nav.ts.
 #pragma once
@@ -14,6 +14,8 @@
 namespace nav {
 
 static const int64_t RESULT_MS = 10000, ARM_MS = 3000, NOTICE_MS = 3000;
+static const int64_t READ_MS = 1000, QUIET_MS = 1500, IDLE_MS = 60000;
+static const int64_t HOLD_BEGAN_MS = 1000;  // TS HOLD_MS: a hold or touchHold began this long before its event
 static const int PAGE = 5, WINDOW = 5;
 static const int KEEP = 60;  // rows of plainly stored entries the knob keeps
 
@@ -34,6 +36,8 @@ struct Mode {
   int entrySeq = 0;                // result
   int64_t until = 0;               // result, notice: until_ms
   int64_t arm = 0;                 // result, held: Undo or Remove armed until this time (0 = not armed)
+  bool calm = false;               // refused result, Home's own notice: past `until`, the words stay and the red ring goes
+  int64_t since = 0; bool hasSince = false;  // held: it replaced the Cancel screen by itself
   int seq = 0;                     // cancel, held
   String text;                     // notice: its title
   String body; bool hasBody = false;  // notice: an entry (or entries) that need a look
@@ -49,6 +53,7 @@ struct State {
   Mode mode;
   int sec = 0;                     // the Home section last entered; Home returns to it after a store, an undo, a Result timeout, or leaving Last or Case
   bool noCase = false;             // the gateway said there is no active case (also set by the host when linked with only the baked demo menu)
+  int64_t hand = 0; bool hasHand = false;  // the time of the last input of the hands; only step() sets it
 };
 
 struct Input {
@@ -101,6 +106,23 @@ static const std::vector<Node> &listAt(const Menu &menu, const std::vector<Strin
 static String caseSection(const Menu &menu) {
   for (const Node &n : menu.home) for (const Node &c : n.children) if (c.kind == Node::LAST) return n.id;
   return String("");
+}
+/** No hand touched the knob for `ms`. A time in the future means that the clock was put back. */
+static bool noHand(const State &s, int64_t now, int64_t ms) { return !s.hasHand || s.hand > now || now - s.hand >= ms; }
+/** A list, Last or a held screen that was touched and then left for IDLE_MS. A held screen that replaced the Cancel screen and was not touched since it could be read is a message. */
+static bool leftAlone(const State &s, int64_t now) {
+  const Mode &m = s.mode;
+  return s.hasHand && now - s.hand >= IDLE_MS && (m.kind == Mode::LIST || m.kind == Mode::LAST || (m.kind == Mode::HELD && (!m.hasSince || s.hand >= m.since + READ_MS)));
+}
+/** This mode is a message, and the input of the hands began before it had stood for READ_MS. */
+static bool justCameUp(const Mode &m, const Input &in, int64_t now) {
+  int64_t since;
+  if (m.kind == Mode::NOTICE) since = m.until - (m.hasBody ? RESULT_MS : NOTICE_MS);
+  else if (m.kind == Mode::RESULT && m.result == 2) since = m.until - RESULT_MS;
+  else if (m.kind == Mode::HELD && m.hasSince) since = m.since;
+  else return false;
+  const int64_t began = in.type == Input::HOLD || in.type == Input::TOUCH_HOLD ? now - HOLD_BEGAN_MS : now;
+  return now >= since && began < since + READ_MS;
 }
 /** The entry was not sent, or it stands in the record although it was cancelled. */
 static bool needsLook(const Done &d) { return !d.undone && (d.status == 3 || d.hasStands); }
@@ -289,10 +311,15 @@ static String reasonOf(const String &error) {
 }
 /** Under a refusal: where the entry is now. */
 static const char *KEPT = "Kept in Case, Last 5 entries";
-/** The words for a row that needs a look: the heading and three lines. */
-static void noticeOf(const Done &d, String &text, String &body) {
+/** The words for a row that needs a look: the heading and three lines. A held row of another case names it, so nobody enters the dose again for the patient on the table. */
+static void noticeOf(const Done &d, const State &s, String &text, String &body) {
   String head = d.clock + " " + d.line;
-  if (d.status == 3) { text = "Not sent"; body = head + "\n" + KEPT + "\nReason: " + reasonOf(d.error); return; }
+  if (d.status == 3) {
+    text = "Not sent";
+    const bool other = s.noCase || d.caseId != s.menu->caseId;
+    body = head + "\n" + (other && d.label.length() ? String("Case: ") + d.label : String(KEPT)) + "\nReason: " + reasonOf(d.error);
+    return;
+  }
   text = "Not undone"; body = head + "\nReason: " + d.stands + (d.label.length() ? String("\nCase: ") + d.label : String(""));
 }
 /** The host's answer for an entry: ok stores it, anything else holds it on the knob. */
@@ -311,17 +338,26 @@ static Effect ack(State &s, const Input &in, int64_t now) {
     return toMode(s, r);
   }
   // The Cancel screen of an entry that is refused just now: it becomes the held screen, so the person sees what happened and a press cannot remove the only copy.
-  if (m.kind == Mode::CANCEL && m.seq == in.seq && !in.ok) { Mode h; h.kind = Mode::HELD; h.seq = m.seq; return toMode(s, h); }
+  if (m.kind == Mode::CANCEL && m.seq == in.seq && !in.ok) { Mode h; h.kind = Mode::HELD; h.seq = m.seq; h.since = now; h.hasSince = true; return toMode(s, h); }
   if (m.kind != Mode::RESULT || m.entrySeq != in.seq) return NOEFF;
-  // A refusal starts the 10 s again, so there is time to read it.
-  m.result = in.ok ? 0 : 2;
-  if (!in.ok) m.until = now + RESULT_MS;
+  // A refusal starts the 10 s again, so there is time to read it. A repeated one changes nothing: the words come from the row.
+  if (!in.ok) {
+    if (m.result != 2) { m.result = 2; m.until = now + RESULT_MS; }
+    return NOEFF;
+  }
+  // Stored after all: a new Result with the whole 10 s, without what the refused one had (`calm`, `arm`).
+  if (m.result == 2) {
+    Mode r; r.kind = Mode::RESULT; r.result = 0; r.line = m.line; r.clock = m.clock; r.entrySeq = m.entrySeq; r.until = now + RESULT_MS;
+    return toMode(s, r);
+  }
+  m.result = 0;
   return NOEFF;
 }
 /** The answer for a cancel. ok: the row is finished with. Refused: the entry stands although a person cancelled it, so the row comes back. No screen changes here. */
 static Effect undoAck(State &s, const Input &in) {
+  // An ok also ends a refused cancel: the cancel went out twice and the second send worked.
   if (in.ok) {
-    for (size_t k = s.done.size(); k-- > 0;) if (s.done[k].seq == in.seq && s.done[k].undone) s.done.erase(s.done.begin() + k);
+    for (size_t k = s.done.size(); k-- > 0;) { const Done &d = s.done[k]; if (d.seq == in.seq && (d.undone || (d.hasStands && d.status != 3))) s.done.erase(s.done.begin() + k); }
     return NOEFF;
   }
   // A held entry is not in the record: it comes back as held, with nothing to add.
@@ -338,7 +374,7 @@ static Effect tell(State &s, int i, int64_t now) {
   for (size_t k = 0; k < s.done.size(); k++) if (needsLook(s.done[k]) && !s.done[k].told) news.push_back(k);
   if (news.empty()) return NOEFF;
   Mode n; n.kind = Mode::NOTICE; n.until = now + RESULT_MS; n.i = i; n.hasBody = true;
-  if (news.size() == 1) noticeOf(s.done[news[0]], n.text, n.body);
+  if (news.size() == 1) noticeOf(s.done[news[0]], s, n.text, n.body);
   else { n.text = String((int)news.size()) + " entries to check"; n.body = "See Case, Last 5 entries"; }
   for (size_t k : news) s.done[k].told = true;
   return toMode(s, n);
@@ -452,7 +488,7 @@ static Effect openRow(State &s, const Done *d, int64_t now) {
   }
   // A refused cancel is said once more in full; after that the row is an ordinary one.
   if (d->hasStands) {
-    n.kind = Mode::NOTICE; n.i = -1; n.hasBody = true; n.until = now + RESULT_MS; noticeOf(*d, n.text, n.body);
+    n.kind = Mode::NOTICE; n.i = -1; n.hasBody = true; n.until = now + RESULT_MS; noticeOf(*d, s, n.text, n.body);
     for (Done &x : s.done) if (x.seq == seq) { x.stands = ""; x.hasStands = false; x.told = false; }
     toMode(s, n);
     Effect e; e.kind = Effect::SEEN; e.seq = seq; return e;
@@ -545,23 +581,53 @@ static void sameRow(State &s, bool wasLast, int seq) {
   s.mode.i = at >= 0 ? at : max(0, min(s.mode.i, (int)rows.size() - 1));
 }
 
+/** Cases on screen are told apart as in TS: none with no active case. */
+static int looks(const State &s) { int n = 0; for (const Done &d : s.done) if (needsLook(d)) n++; return n; }
+/** Home's own message is out of date when a row is settled or another case (or none) is on screen: Home tells again what is left. */
+static void upToDate(State &s, bool wasNoCase, const String &wasCase, int wasLooks) {
+  const Mode &m = s.mode;
+  if (m.kind != Mode::NOTICE || m.i < 0) return;
+  const bool sameCase = s.noCase == wasNoCase && (s.noCase || s.menu->caseId == wasCase);
+  if (sameCase && looks(s) >= wasLooks) return;
+  for (Done &d : s.done) if (needsLook(d)) d.told = false;
+  goHome(s, m.i);
+}
+
 static Effect step(State &s, const Input &in, int64_t now) {
-  if (in.type == Input::ACK || in.type == Input::UNDO_ACK || in.type == Input::MENU) {
+  if (in.type == Input::ACK || in.type == Input::UNDO_ACK || in.type == Input::MENU || in.type == Input::NO_CASE) {
+    const bool wasNoCase = s.noCase; const String wasCase = s.menu->caseId; const int wasLooks = looks(s);
     const bool wasLast = s.mode.kind == Mode::LAST; const int seq = lastSeq(s);
-    Effect e = in.type == Input::ACK ? ack(s, in, now) : in.type == Input::UNDO_ACK ? undoAck(s, in) : refresh(s, in.menu, now);
-    sameRow(s, wasLast, seq);
+    Effect e = in.type == Input::ACK ? ack(s, in, now) : in.type == Input::UNDO_ACK ? undoAck(s, in) : in.type == Input::MENU ? refresh(s, in.menu, now) : noCaseInput(s, now);
+    if (in.type != Input::NO_CASE) sameRow(s, wasLast, seq);
+    upToDate(s, wasNoCase, wasCase, wasLooks);
     return e;
   }
-  if (in.type == Input::NO_CASE) return noCaseInput(s, now);
   Mode &m = s.mode;
-  // "Case changed": ends by itself after 3 s; any input leaves it at once (and does nothing else).
-  if (m.kind == Mode::NOTICE) return (in.type == Input::TICK && now < m.until) ? NOEFF : goHome(s, m.i);
+  if (in.type != Input::TICK) {
+    s.hand = now; s.hasHand = true;  // the one place: every input of the hands, also one that does nothing
+    if (justCameUp(m, in, now)) return NOEFF;
+  }
+  // Any input of the hands leaves a notice (and does nothing else). By itself it ends at `until`, but what Home told stays: it may be the only message of a refusal.
+  if (m.kind == Mode::NOTICE) {
+    if (in.type != Input::TICK) return goHome(s, m.i);
+    if (now < m.until || m.calm) return NOEFF;
+    if (m.i < 0) return goHome(s);
+    m.calm = true;
+    return NOEFF;
+  }
   // The undo window is checked now, not only on a tick: after 10 s any input just leaves the Result (a hold does not undo).
-  if (m.kind == Mode::RESULT && in.type != Input::TICK && now >= m.until) return goHome(s);
+  if (m.kind == Mode::RESULT && m.result != 2 && in.type != Input::TICK && now >= m.until) return goHome(s);
   if (in.type == Input::TICK) {
-    if (m.kind == Mode::HOME) return tell(s, m.i, now);
+    if (m.kind == Mode::HOME) return noHand(s, now, QUIET_MS) ? tell(s, m.i, now) : NOEFF;
+    // Left for a minute with something untold: Home, where the next tick tells it.
+    if (leftAlone(s, now)) for (const Done &d : s.done) if (needsLook(d) && !d.told) return goHome(s);
     if (m.kind != Mode::RESULT && m.kind != Mode::HELD) return NOEFF;
-    if (m.kind == Mode::RESULT && now >= m.until) return goHome(s);
+    // A refused Result stays until a hand touches the knob, too.
+    if (m.kind == Mode::RESULT && now >= m.until) {
+      if (m.result != 2) return goHome(s);
+      m.calm = true;
+      return NOEFF;
+    }
     if (m.arm && now >= m.arm) m.arm = 0;
     return NOEFF;
   }
@@ -588,7 +654,12 @@ static Effect step(State &s, const Input &in, int64_t now) {
 
   // The result screen: hold undoes, any turn, press or tap leaves.
   if (m.kind == Mode::RESULT) {
-    if (in.type == Input::HOLD) return m.result == 2 ? goHome(s) : undoSeq(s, m.entrySeq);
+    if (in.type == Input::HOLD) {
+      if (m.result != 2) return undoSeq(s, m.entrySeq);
+      // The hold was meant to undo. A refused entry is still on the knob, so its own screen opens: there a hold removes it.
+      for (const Done &d : s.done) if (d.seq == m.entrySeq && d.status == 3 && !d.undone) { Mode h; h.kind = Mode::HELD; h.seq = m.entrySeq; return toMode(s, h); }
+      return goHome(s);
+    }
     if (in.type == Input::TURN || in.type == Input::PRESS || in.type == Input::TAP) return goHome(s);
     return NOEFF;
   }
@@ -747,13 +818,13 @@ static Screen screen(const State &s) {
     case Mode::RESULT: {
       // A refused entry stays on the knob: the words come from its row, so they are the newest. A refused Result without such a row (the host set it) shows its own line.
       if (m.result == 2) for (const Done &d : s.done) if (d.seq == m.entrySeq && d.status == 3 && !d.undone) {
-        noticeOf(d, sc.title, sc.value); sc.hint = "press: leave"; sc.hasValue = true; sc.ring = 3; return sc;
+        noticeOf(d, s, sc.title, sc.value); sc.hint = "press: leave"; sc.hasValue = true; sc.ring = m.calm ? 0 : 3; return sc;
       }
       sc.title = m.result == 0 ? "Saved" : m.result == 1 ? "Queued" : "Not sent";
       sc.hint = m.result == 2 ? "press: leave" : "hold: undo";
       sc.value = m.result == 2 ? m.line : m.line + " at " + m.clock; sc.hasValue = true;
       if (m.result != 2) sc.buttons.push_back({"undo", m.arm ? String("Undo \xE2\x80\x94 sure?") : String("Undo")});
-      sc.ring = m.result == 0 ? 1 : m.result == 1 ? 2 : 3;
+      sc.ring = m.result == 0 ? 1 : m.result == 1 ? 2 : m.calm ? 0 : 3;
       return sc;
     }
     case Mode::LAST: {
@@ -781,7 +852,7 @@ static Screen screen(const State &s) {
     }
     case Mode::NOTICE:
       sc.title = m.text;
-      if (m.hasBody) { sc.hint = "press: leave"; sc.value = m.body; sc.hasValue = true; sc.ring = 3; } else { sc.hint = ""; sc.ring = 2; }
+      if (m.hasBody) { sc.hint = "press: leave"; sc.value = m.body; sc.hasValue = true; sc.ring = m.calm ? 0 : 3; } else { sc.hint = ""; sc.ring = 2; }
       return sc;
   }
   return sc;

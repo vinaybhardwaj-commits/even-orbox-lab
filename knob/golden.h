@@ -301,7 +301,7 @@ static void extras(const Menu &gen, Counts &c) {
     bool ok = true;
     for (State *o : {&conf, &off, &lst}) {
       State x = *o; Effect e = step(x, nc, NOW);
-      Effect e2 = step(x, W("press"), NOW + 100);
+      Effect e2 = step(x, W("press"), NOW + READ_MS);
       ok = ok && !e.kind && x.noCase && !e2.kind && x.mode.kind == Mode::HOME;
     }
     State r = initial(&gen); for (const char **w = FENT; *w; w++) step(r, W(*w), NOW);
@@ -339,7 +339,7 @@ static void extras(const Menu &gen, Counts &c) {
     for (const char *w : {"press", "hold", "touchhold", "tap:0", "tap:1", "button:save", "tick", "turn+"}) { State x = conf; if (step(x, W(w), NOW + 1500).kind != Effect::NONE) inert = false; }
     State t1 = conf; step(t1, W("tick"), NOW + 3999); State t2 = conf; step(t2, W("tick"), NOW + 4000);
     bool timed = t1.mode.kind == Mode::NOTICE && t2.mode.kind == Mode::HOME && t2.mode.i == sec;
-    State lv = conf; step(lv, W("press"), NOW + 1200);
+    State lv = conf; step(lv, W("press"), NOW + 1000 + READ_MS);
     bool left = lv.mode.kind == Mode::HOME && lv.mode.i == sec;
     State nx = lv; Effect st = step(nx, W("press"), NOW); (void)st;
     Effect sv; for (const char *w : {"press", "press"}) sv = step(nx, W(w), NOW);
@@ -373,7 +373,7 @@ static void extras(const Menu &gen, Counts &c) {
     Input same; same.type = Input::MENU; same.menu = &gen; step(conf, same, NOW);
     report(c, a && conf.mode.kind == Mode::CONFIRM, "ext: A10 other-case menu in a list keeps the section; same-case menu keeps Confirm", String(a) + String(conf.mode.kind == Mode::CONFIRM));
   }
-  // ---- knob-late (t4 demo/knob-late 8c11ebf): every refused entry is held until the server stores it or a person removes it ----
+  // ---- knob-late (t4 demo/knob-late 7800c1d): every refused entry is held until the server stores it or a person removes it ----
   auto ACK = [](int seq, bool ok, const char *err = "") { Input i; i.type = Input::ACK; i.seq = seq; i.ok = ok; i.error = err; return i; };
   auto toLast = [&](State &st) { st.mode = Mode(); play(st, {"tap:1", "tap:2"}); };  // Case section, Last 5 entries
   auto held1 = [&](const char *err) { State r = initial(&gen); for (const char **w = FENT; *w; w++) step(r, W(*w), NOW); step(r, ACK(1, false, err), NOW + 100); return r; };
@@ -447,15 +447,55 @@ static void extras(const Menu &gen, Counts &c) {
     Input no; no.type = Input::UNDO_ACK; no.seq = 1; no.ok = false; no.error = "a\r\n\tb";
     Mode::Kind was = r.mode.kind; step(r, no, NOW + 200);
     bool quiet = r.mode.kind == was && !r.done[0].undone && r.done[0].hasStands && r.done[0].stands == "a b";
-    r.mode = Mode(); r.mode.i = 4; step(r, W("tick"), NOW + 300); Screen n = screen(r);
+    r.mode = Mode(); r.mode.i = 4; step(r, W("tick"), NOW + 2000); Screen n = screen(r);
     bool told = r.mode.kind == Mode::NOTICE && n.title == "Not undone" && n.ring == 3 && n.value == String("15:30 ") + r.done[0].line + "\nReason: a b\nCase: " + gen.caseLabel;
-    step(r, W("press"), NOW + 400); bool back = r.mode.kind == Mode::HOME && r.mode.i == 4;
-    step(r, W("tick"), NOW + 500); bool once = r.mode.kind == Mode::HOME;
+    step(r, W("press"), NOW + 3100); bool back = r.mode.kind == Mode::HOME && r.mode.i == 4;
+    step(r, W("tick"), NOW + 5000); bool once = r.mode.kind == Mode::HOME;
     toLast(r); bool title = screen(r).title == "Last entries \xC2\xB7 1 not undone" && screen(r).hint == "not undone \xC2\xB7 press: open";
-    Effect e = step(r, W("press"), NOW + 600);
+    Effect e = step(r, W("press"), NOW + 6000);
     bool seen = e.kind == Effect::SEEN && e.seq == 1 && r.mode.kind == Mode::NOTICE && !r.done[0].hasStands;
-    step(r, W("press"), NOW + 700); bool sec = r.mode.kind == Mode::HOME && r.mode.i == r.sec;
+    step(r, W("press"), NOW + 7100); bool sec = r.mode.kind == Mode::HOME && r.mode.i == r.sec;
     report(c, quiet && told && back && once && title && seen && sec, "ext: refused cancel: told once on Home, seen on opening", String(quiet) + String(told) + String(back) + String(once) + String(title) + String(seen) + String(sec));
+  }
+  {  // version 6 (a, b, c): a message takes no input for 1 s, Home's and a refused Result stand until a hand, and Home waits for a quiet knob
+    State r = held1("no"); r.done[0].told = false; r.mode = Mode(); r.hasHand = true; r.hand = NOW + 1000;
+    step(r, W("tick"), NOW + 1000 + QUIET_MS - 1); bool waits = r.mode.kind == Mode::HOME;
+    const int64_t up = NOW + 1000 + QUIET_MS; step(r, W("tick"), up); bool told = r.mode.kind == Mode::NOTICE;
+    State a = r; step(a, W("press"), up + READ_MS - 1); bool early = a.mode.kind == Mode::NOTICE; step(a, W("press"), up + READ_MS); early = early && a.mode.kind == Mode::HOME;
+    State h = r; step(h, W("hold"), up + READ_MS + HOLD_BEGAN_MS - 1); bool began = h.mode.kind == Mode::NOTICE; step(h, W("hold"), up + READ_MS + HOLD_BEGAN_MS); began = began && h.mode.kind == Mode::HOME;
+    State b = r; step(b, W("press"), up - 5000); bool back = b.mode.kind == Mode::HOME;  // the clock was put back: nothing is ignored
+    step(r, W("tick"), up + 3600000); bool calm = r.mode.kind == Mode::NOTICE && screen(r).ring == 0 && screen(r).title == "Not sent";
+    State q = initial(&gen); for (const char **w = FENT; *w; w++) step(q, W(*w), NOW); step(q, ACK(1, false, "no"), NOW + 100);
+    step(q, W("press"), NOW + 500); bool res = q.mode.kind == Mode::RESULT && screen(q).ring == 3;
+    step(q, W("tick"), NOW + 100000); res = res && q.mode.kind == Mode::RESULT && screen(q).ring == 0 && screen(q).title == "Not sent";
+    step(q, W("press"), NOW + 100001); res = res && q.mode.kind == Mode::HOME;
+    report(c, waits && told && early && began && back && calm && res, "ext: v6 a message cannot be missed: 1 s, a hold from its beginning, stands until a hand, Home waits", String(waits) + told + early + began + back + calm + res);
+  }
+  {  // version 6 (d): a list left for a minute tells; Cancel stays
+    State r = held1("no"); r.done[0].told = false; r.mode = Mode(); play(r, {"tap:1"}, NOW + 200); bool list = r.mode.kind == Mode::LIST;
+    step(r, W("tick"), NOW + 200 + IDLE_MS - 1); list = list && r.mode.kind == Mode::LIST;
+    step(r, W("tick"), NOW + 200 + IDLE_MS); bool home = r.mode.kind == Mode::HOME && r.mode.i == r.sec;
+    step(r, W("tick"), NOW + 300 + IDLE_MS); bool told = r.mode.kind == Mode::NOTICE;
+    State k = held1("no"); k.done[0].told = false; k.mode = Mode(); k.mode.kind = Mode::CANCEL; k.mode.seq = 1; k.hasHand = true; k.hand = NOW; step(k, W("tick"), NOW + 10 * IDLE_MS);
+    report(c, list && home && told && k.mode.kind == Mode::CANCEL, "ext: v6 a knob left on a list tells; Cancel stays", String(list) + home + told);
+  }
+  {  // version 6 (e, f): another patient's case is named; Home's message goes out of date and tells what is left
+    State r = initial(&gen); for (int k = 0; k < 2; k++) { r.mode = Mode(); for (const char **w = FENT; *w; w++) step(r, W(*w), NOW); }
+    step(r, ACK(1, false, "no"), NOW + 100); step(r, ACK(2, false, "no"), NOW + 200); r.mode = Mode(); for (Done &d : r.done) d.told = false;
+    step(r, W("tick"), NOW + 5000); bool two = r.mode.kind == Mode::NOTICE && screen(r).title == "2 entries to check";
+    step(r, ACK(2, true), NOW + 5100); bool stale = r.mode.kind == Mode::HOME && !r.done[1].told;
+    step(r, W("tick"), NOW + 5200); bool one = screen(r).title == "Not sent" && screen(r).value.indexOf("\nKept in Case, Last 5 entries\n") >= 0;
+    Input m; m.type = Input::MENU; m.menu = &other; step(r, m, NOW + 5300); bool gone = r.mode.kind == Mode::HOME;
+    step(r, W("tick"), NOW + 5400); bool named = screen(r).value.indexOf(String("\nCase: ") + gen.caseLabel + "\n") >= 0;
+    report(c, two && stale && one && gone && named, "ext: v6 the message names another patient's case, and is told again when out of date", String(two) + stale + one + gone + named);
+  }
+  {  // version 6 (g, h): a hold on a refused Result opens the held screen; stored after all gives 10 s again; a repeated refusal changes nothing
+    State r = held1("no"); State g = r; Effect e = step(g, W("hold"), NOW + 100 + READ_MS + HOLD_BEGAN_MS);
+    bool opened = !e.kind && g.mode.kind == Mode::HELD && g.mode.seq == 1 && !g.done[0].undone;
+    State again = r; step(again, ACK(1, false, "other"), NOW + 3000); bool same = again.mode.until == r.mode.until && screen(again).value.indexOf("\nReason: other") >= 0;
+    step(r, W("tick"), NOW + 60000); step(r, ACK(1, true), NOW + 70000);
+    bool saved = r.mode.kind == Mode::RESULT && r.mode.result == 0 && !r.mode.calm && r.mode.until == NOW + 70000 + RESULT_MS && screen(r).ring == 1;
+    report(c, opened && same && saved, "ext: v6 hold on a refused Result, refused then stored, refused twice", String(opened) + same + saved);
   }
   {  // only the newest 60 plainly saved rows stay
     State st = initial(&gen);
