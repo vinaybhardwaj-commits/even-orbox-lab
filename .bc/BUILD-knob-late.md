@@ -42,4 +42,24 @@ Phase 4 wrote the tools/host files again. nav-diff comes with the nav port.
 - Checks: golden 11/11, touch 13/13, extras 42/42; cursor 32, contract 16, hold 46, queue 21, proto 133, knob 23, ui 32; nav-diff seeds 11-13, 2000 x 80 (480,000 inputs): 0 differences. Planted faults not run for this version.
 - Open: `EV_SWIPE` and `EV_TOUCHHOLD` are sent when the finger lifts. A finger that rested since before a message came up and lifts more than 1 s later counts as an input on it. The fix is in the input code, which was not to be changed.
 - Open (nav.ts too): after `seen` of a refused cancel, a later `undone` ok leaves the row.
-- ESP32 build: not done yet.
+- ESP32 build: done with round 2, below.
+
+## Review round 2 (GO for cc6f9d5), 26 Dec
+
+Commits: 6444076 (net.h, hold.h), 09cf232 (cursor.h), 773c570 (tests; the code that was built).
+
+- The four lines of the review are in. One differs from the reviewer's tested line: in `sendNext` an entry with no time gets it through `assignTime(seq)`, which opens only that file. `assignTimes()` there would open every file each minute while the flash stays full. `sendNext` walks local copies of the list.
+- `cursor.h`: with no active case the mirror is `no_case` with no section on every screen.
+- The review's simulation is in `tools/host/sim/` with its judgement unchanged; `orders.h` adds five fixed orders, each also with a power cut at every flash change. `run.sh` runs the orders and `NOSHORT=1 ... random 1 4000 real`.
+- Checks on 773c570: `run.sh` exit 0; golden 11/11, touch 13/13, extras 42/42; cursor 33, contract 16, hold 46, queue 21, proto 140, knob 23, ui 32; sim orders 70 runs and 4,000 random runs, 0 violations; nav-diff against nav.ts 7800c1d, seeds 21 22, 1000 x 60 each (120,000 inputs): 0 differences.
+- Planted faults, one at a time: `run.sh` fails for all seven (a to g). The simulation alone also reports all seven: bad runs a 679 of 4,000, b 3,140, c 228, d 2, e 17 (random); f 1 (only the fixed order); g 4 (fixed orders). The catch of d by random runs is thin; f depends on the fixed order.
+- Not part of `run.sh`, same counts on cc6f9d5 and 773c570: without `real` 1 run of 4,000 ends "cancelled, stands, nobody told" (needs a refusal that the app's rules never give); `real flash` 108 of 4,000 runs report (flash that refuses writes or deletes; they read as the review's accepted notes, not each one proved).
+
+### ESP32 build of 773c570 (Yoga, `~/crowpanel/build-late-773c570`)
+
+- Exit 0. Program 1,786,647 bytes (10%), RAM 54,616 bytes (16%). 65 warnings, the same set as the build before.
+- sha256 `knob.ino.bin` 8b53a0a4493f3303780328fbc1c7e08aad3ac48620dffd9594a29cd2b3783f7f
+- sha256 bootloader b68c1ed33c43a4290375213f24d608c125e31e22880d16d4a5dcba89e083716d
+- sha256 partitions 9449a7020364b6a821261c8962f7683850809e13a8cd6c31dde7fe53308126b5
+- `strings`: the version text `knob-fw 1.1 2026-12-25` is there. No known Wi-Fi name, no JWT-like word. The four `PRIVATE KEY` matches are header lines with no key data after them. No long hex or base64 word that the build before did not have. No ssid, password or token literal in `knob/`.
+- Not flashed. No USB port opened.
