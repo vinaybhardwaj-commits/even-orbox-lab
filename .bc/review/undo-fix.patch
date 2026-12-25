@@ -1,0 +1,80 @@
+diff --git a/knob-gateway/src/gateway.ts b/knob-gateway/src/gateway.ts
+index 90203e5..d87a7fa 100644
+--- a/knob-gateway/src/gateway.ts
++++ b/knob-gateway/src/gateway.ts
+@@ -308,22 +308,27 @@ export function createGateway(config: Config, options: Options = {}): Gateway {
+       return await withLock(`${device}`, async () => {
+         const info = await seqs.get(device, seq);
+         if (!info) return fail("That entry is not known.");
+-        // First: does anything still stand? A cancel that worked and whose answer was lost comes again, maybe after its case closed; "case_closed" would tell the person it was not undone.
+-        const standing = async () => {
++        // First: was all of it cancelled already? A cancel that worked and whose answer was lost comes again, maybe after its case closed; "case_closed" would tell the person it was not undone.
++        const look = async () => {
+           const record = await app.record(info.caseId);
+           const cancelled = new Set(record.entries.flatMap((item) => (item.voids ? [item.voids] : [])));
+-          return info.ids.filter((id) => !cancelled.has(id) && record.entries.some((item) => item.id === id && !item.voids));
++          // By its number too: the ids kept here can be older than the record (it was started over and the knob sent the entry again).
++          const parts = record.entries.filter((item) => !item.voids && (info.ids.includes(item.id) || item.from === fromOf(device, seq)));
++          return { shown: parts.length > 0, live: parts.flatMap((item) => (cancelled.has(item.id) ? [] : [item.id])) };
+         };
+-        const live = await standing();
+-        if (live.length === 0) { log({ ev: "undo", device, seq, case: info.caseId, ok: true, already: true }); return { type: "undone", seq, ok: true }; }
++        const already = () => { log({ ev: "undo", device, seq, case: info.caseId, ok: true, already: true }); return { type: "undone", seq, ok: true }; };
++        const { shown, live } = await look();
++        // Only a record that shows the entry as cancelled proves it. One that does not show it at all can be an empty store (a disk that is not there, a wrong setting): a closed case then gets "case_closed", as before.
++        if (shown && live.length === 0) return already();
+         // Only the active case takes a void too. One exception: the device's own last entry from the previous case, within 10 s of its store.
+         if ((await activeOf(device)) !== info.caseId) {
+           const own = lastSeq.get(device) === seq && info.at !== undefined && nowMs() - info.at >= 0 && nowMs() - info.at <= LAST_VOID_MS;
+           if (!own) { log({ ev: "undo", device, seq, case: info.caseId, ok: false, closed: true }); return fail(CASE_CLOSED); }
+         }
++        if (live.length === 0) return already(); // started over: it is not on the record any more
+         try { await app.voidIds(info.caseId, `Knob ${device}`, live, config.devices[device]?.ot ?? null); } catch (error) {
+           // Cancelled by someone else between the read and the write: that is the wanted end state.
+-          if (error instanceof AppError && error.status === 409 && (await standing()).length === 0) return { type: "undone", seq, ok: true };
++          if (error instanceof AppError && error.status === 409 && (await look()).live.length === 0) return { type: "undone", seq, ok: true };
+           throw error;
+         }
+         log({ ev: "undo", device, seq, case: info.caseId, ok: true });
+diff --git a/knob-gateway/test/late.test.ts b/knob-gateway/test/late.test.ts
+index 81ddac5..a093edf 100644
+--- a/knob-gateway/test/late.test.ts
++++ b/knob-gateway/test/late.test.ts
+@@ -322,6 +322,37 @@ describe("late entries: the app decides", () => {
+     assert.equal(app.entries("case-a").filter((e) => e.voids).length, 1);
+   });
+ 
++  it("a record that does not show the entry: ok while the case is open (started over), not when it is closed (an empty store proves nothing)", async () => {
++    const k = await storedOne();
++    app.wipe("case-a");
++    assert.deepEqual(await k.undo(), done);
++    k.gone();
++    assert.deepEqual(await k.undo(), { ok: false, error: "case_closed", retry: undefined });
++    assert.equal(voidPosts(), 0);
++  });
++
++  /** The record was started over and holds the entry of the knob again, under another id than the gateway remembers. */
++  async function storedAgain() {
++    const k = await storedOne();
++    app.wipe("case-a");
++    const r = await fetch(`${app.url}/api/anaes-record`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ caseId: "case-a", action: "add", by: `Knob ${DEVICE}`, ot: OT, made: t0, entry: { t: t0, ...body().entry, from: `knob:${DEVICE}:1` } }) });
++    assert.equal(r.status, 200);
++    assert.notEqual(stored(1)[0]!.id, k.ids[0]);
++    return k;
++  }
++  it("stored again under another id, the case closed: it stands, so the cancel is refused", async () => {
++    const k = await storedAgain();
++    k.gone();
++    assert.deepEqual(await k.undo(), { ok: false, error: "case_closed", retry: undefined });
++    assert.equal(voidPosts(), 0);
++  });
++  it("stored again under another id, the case open: the cancel takes the one that stands", async () => {
++    const k = await storedAgain();
++    const id = stored(1)[0]!.id;
++    assert.deepEqual(await k.undo(), done);
++    assert.deepEqual(app.entries("case-a").flatMap((e) => (e.voids ? [e.voids] : [])), [id]);
++  });
++
+   it("the route of a drug is passed on", async () => {
+     const d = await dev();
+     assert.equal((await ent(d, 1, { off: 0, body: { entry: { group: "drug", entry: "opioid", name: "Fentanyl", dose: 50, unit: "mcg", route: "iv", mode: "bolus" } } })).ok, true);
