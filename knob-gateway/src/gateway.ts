@@ -37,6 +37,8 @@ const LAST_VOID_MS = 10000;
 const isObject = (value: unknown): value is Record<string, unknown> => !!value && typeof value === "object" && !Array.isArray(value);
 const refused = "That message is not allowed.";
 const tooFast = "Too many messages. Wait a moment and send again.";
+/** The message for the app's menu answer. `late: true` goes beside the menu only when the app says it: the knob sends a refused entry again only after it has seen that word on this link. */
+const menuMessage = (menu: unknown): Record<string, unknown> => (menu ? { type: "menu", menu, ...(isObject(menu) && menu.late === true ? { late: true } : {}) } : { type: "no_case" });
 
 /** The body of an `entry` message: exactly `{ entry }` or `{ entries }`. Returns the shape to send (t and from are added by the caller) or one plain line. */
 export function checkBody(body: unknown): { shape: "entry" | "entries"; items: Record<string, unknown>[] } | string {
@@ -345,7 +347,7 @@ export function createGateway(config: Config, options: Options = {}): Gateway {
           const menu = id === null ? null : await app.menu(id);
           const live = [...sessions].find((s) => s.socket === socket);
           if (live) live.last = id;
-          send(menu ? { type: "menu", menu } : { type: "no_case" });
+          send({ ...menuMessage(menu), now: now().toISOString() }); // `now` only in an answer: the knob knows when it asked, so it can correct its clock with it
         } catch (error) { send({ type: "error", for: "menu", error: error instanceof AppError ? error.message : "The menu could not be read just now." }); }
         return;
       }
@@ -377,7 +379,7 @@ export function createGateway(config: Config, options: Options = {}): Gateway {
       const menu = id === null ? null : await app.menu(id);
       if (live.socket.readyState !== live.socket.OPEN) return;
       live.last = id;
-      live.socket.send(JSON.stringify(menu ? { type: "menu", menu } : { type: "no_case" }));
+      live.socket.send(JSON.stringify(menuMessage(menu)));
       log({ ev: "active", device: live.device, case: id });
     } catch { /* the app is not reachable: the next round tries again */ }
   }

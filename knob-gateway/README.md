@@ -55,9 +55,11 @@ JSON, one per frame, with a `type` field. The first frame must be `hello`; anyth
 | from | message |
 |---|---|
 | device | `hello { device, token, fw }`, `menu { caseId }`, `entry { seq, caseId, t, off?, body }`, `undo { seq }`, `cursor { seq, caseId, cursor }` |
-| gateway | `welcome { now }`, `menu { menu }`, `no_case`, `ack { seq, ok, ids, line, dup? }`, `ack { seq, ok: false, error, retry? }`, `undone { seq, ok, error?, retry? }`, `error { error, for?, retry? }` |
+| gateway | `welcome { now }`, `menu { menu, late?, now? }`, `no_case { now? }`, `ack { seq, ok, ids, line, dup? }`, `ack { seq, ok: false, error, retry? }`, `undone { seq, ok, error?, retry? }`, `error { error, for?, retry? }` |
 
 - The gateway sends `menu` or `no_case` for the active case of the knob's OT after `welcome`, at each change, and in answer to `menu` (whatever case it names).
+- The `menu` message carries `late: true` beside `menu` when the app's menu answer says it: this app judges an entry by the moment of its press. The knob sends a refused entry again only after it has seen that word on the same link, so with an older app or gateway it sends none again.
+- An answer to `menu` (not a push) carries `now`, the time of the gateway. The knob asks every 30 s and knows when it asked, so it keeps its clock right on a link that stays up for days, and after a change of the clock on this machine. Entries are judged by the moment of the press, so a wrong clock on the knob means refused entries.
 - `off` is a whole number from 0 to 60: how many minutes before the press the stated time `t` is. Anything else is "That is not an entry." and nothing is written. It is not part of what makes an entry: a resend with or without it is the same entry.
 - `ack` errors that are final (no `retry`): `case_closed` (R1, and a knob with no OT) and `record_signed` (R2). A message without `off` gets "The record is signed, so nothing was stored." in place of `record_signed`, because older knob software prints the word.
 - `cursor` is what the knob's screen shows, passed to the app for the mirror. It gets no reply, has its own limit (at most 12 POSTs a second, the newest wins) and is never stored.
@@ -79,5 +81,7 @@ JSON, one per frame, with a `type` field. The first frame must be `hello`; anyth
 
     npm test                                   # build, then the fake-app tests (no network, no app)
     KNOB_GW_APP_URL=http://127.0.0.1:43142 KNOB_GW_CASE=sim-lap-chole node --test dist/test/integration.test.js
+
+`e2e/full-path.sh` runs the whole path on one machine: a knob, this gateway over TLS, the app in its production build and a throw-away store (about a minute). Run it after every merge that touches the record, the knob or the gateway. Build the app first with `npx next build --webpack`.
 
 `npm test` runs `node --test` over `dist/test/*.test.js`. The integration test is skipped unless `KNOB_GW_APP_URL` is set; run it only against a test server with its own port and store (`ORBOX_NOTE_STORE_DIR=/tmp/...`), never against live or the preview. On a worktree whose `node_modules` is a symlink, start the app with `next dev --webpack` (Turbopack refuses the symlink).
