@@ -70,9 +70,9 @@ JSON, one per frame, with a `type` field. The first frame must be `hello`; anyth
 - Before adding, the gateway reads the record. An entry (cancelled or not) with the same `from` means "written already": the ack is `ok: true, dup: true` with those ids, and nothing is written. So a replay after a lost ack, after a gateway restart or after an undo never writes twice.
 - When the app does not answer an add (timeout or dropped connection), the gateway reads the record for that `from` before replying: found means ack ok with those ids, not found means a `retry` ack. It looks once more after a refusal (409) too: an earlier, slow send of the same entry may have been stored in the meantime. Found means ack ok. When the record cannot be read then, the ack is a `retry`.
 - A cancel on a signed record is refused with "The record is signed, so nothing was cancelled.", without the name of the signer.
-- `undo` of an entry of a case that is not the active one is refused `case_closed`, except the device's own last entry within 10 s of its store (a late entry too).
+- `undo` of an entry of a case that is not the active one, of which something still stands, is refused `case_closed`, except the device's own last entry within 10 s of its store (a late entry too).
 - The log line of a stored entry has `late: true` when the case the knob was last told is another one, or none (also an entry that arrives before the first menu of a connection).
-- `undo` voids the ids stored for that seq that still stand. Nothing standing means `ok: true` and no write. An unknown seq is `ok: false` with a plain line.
+- `undo` voids the ids stored for that seq that still stand. Nothing standing means `ok: true` and no write, also when the case is closed or signed; this is looked at first. An unknown seq is `ok: false` with a plain line.
 - `ack.line` is a generic join of the stored fields ("Test drug 50 mcg"). The app's own words are in the menu's `line`, which the device shows first.
 - Added to the spec: `retry: true` on a refusal that is temporary (app unreachable, a 5xx, or the rate limit), so the device keeps the entry queued and resends; `error { for: "menu" }` when the menu cannot be read; the 4401 close code.
 - Rate limit: more than 5 messages in any 1000 ms from one device gets `retry: true` and is not processed. Replying costs the device nothing against the limit.
