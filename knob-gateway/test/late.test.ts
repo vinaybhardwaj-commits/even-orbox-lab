@@ -206,6 +206,60 @@ describe("late entries: the app decides", () => {
     assert.equal(adds().length, 1);
   });
 
+  it("a refusal because an earlier, slow send of the same entry was stored in the meantime is a yes, also when the record was signed since", async () => {
+    const d = await dev();
+    for (const [seq, signed] of [[1, false], [2, true]] as const) {
+      app.setAddMode("stored-by-another-send", signed);
+      const ack = await ent(d, seq, { off: 0 });
+      app.setAddMode("none");
+      assert.deepEqual({ ok: ack.ok, error: ack.error, ids: ack.ids }, { ok: true, error: undefined, ids: stored(seq).map((e) => e.id) }, `signed: ${signed}`);
+      assert.equal(stored(seq).length, 1);
+    }
+    // a refusal with nothing on the record stays a refusal
+    assert.deepEqual(refusal(await ent(d, 3, { off: 0 })), { ok: false, error: "record_signed", retry: undefined });
+    assert.equal(stored(3).length, 0);
+  });
+
+  it("a refusal, and the record cannot be read to check it: retry, never a wrong no", async () => {
+    const d = await dev();
+    app.setAddMode("stored-by-another-send");
+    app.setUnreadableAfterAdd(true);
+    const ack = await ent(d, 1, { off: 0 });
+    assert.deepEqual({ ok: ack.ok, retry: ack.retry }, { ok: false, retry: true });
+    app.setAddMode("none");
+    app.setUnreadableAfterAdd(false);
+    const again = await ent(d, 1, { off: 0 });
+    assert.deepEqual({ ok: again.ok, dup: again.dup }, { ok: true, dup: true });
+    assert.equal(stored(1).length, 1);
+  });
+
+  it("a pair is stored once, its resend is a duplicate, and the same drug twice in one press is refused", async () => {
+    const d = await dev();
+    const pair = { entries: [{ group: "drug", entry: "reversal", name: "neostigmine", dose: 2.5, unit: "mg" }, { group: "drug", entry: "reversal", name: "glycopyrrolate", dose: 0.4, unit: "mg" }] };
+    assert.equal((await ent(d, 1, { off: 0, body: pair })).ok, true);
+    assert.equal(stored(1).length, 2);
+    assert.equal((await ent(d, 1, { off: 0, body: pair })).dup, true);
+    assert.equal(stored(1).length, 2);
+    const twice = { entries: [pair.entries[0], { ...pair.entries[0], dose: 5 }] };
+    assert.deepEqual(refusal(await ent(d, 2, { off: 0, body: twice })), { ok: false, error: "That knob entry is already in the record.", retry: undefined });
+    assert.equal(stored(2).length, 0);
+  });
+
+  it("the route of a drug is passed on", async () => {
+    const d = await dev();
+    assert.equal((await ent(d, 1, { off: 0, body: { entry: { group: "drug", entry: "opioid", name: "Fentanyl", dose: 50, unit: "mcg", route: "iv", mode: "bolus" } } })).ok, true);
+    assert.equal(stored(1)[0]!.route, "iv");
+  });
+
+  it("a cancel on a signed record is refused without the name of the signer", async () => {
+    const d = await dev();
+    assert.equal((await ent(d, 1, { off: 0 })).ok, true);
+    app.sign("case-a");
+    const answer = await d.request({ type: "undo", seq: 1 }, "undone");
+    assert.deepEqual({ ok: answer.ok, error: answer.error, retry: answer.retry }, { ok: false, error: "The record is signed, so nothing was cancelled.", retry: undefined });
+    assert.equal(app.entries("case-a").filter((e) => e.voids).length, 0);
+  });
+
   it("a late entry can be undone within 10 s of its store, and not after", async () => {
     let clock = Date.parse("2026-12-25T10:00:00Z");
     await gateway.stop();

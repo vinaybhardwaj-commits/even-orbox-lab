@@ -2,7 +2,7 @@
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { randomBytes } from "node:crypto";
-import { cleanEntry } from "../vendor/app-model.js";
+import { cleanEntry, thingOf, wasActive, type Change } from "../vendor/app-model.js";
 
 type Entry = { id: string; t: string; group: string; entry: string; made_at: string; by: string; from?: string; voids?: string; [k: string]: unknown };
 export type FakeApp = {
@@ -25,21 +25,22 @@ export type FakeApp = {
   setDelay(ms: number): void;
   /** The record of a case is emptied, as "Start over" does (the old one is kept aside by the real app). */
   wipe(caseId: string): void;
-  /** "none": normal. "no-ids": an add is stored but the reply holds no ids. "hang": an add is stored and never answered. A refused add is answered as usual. */
-  setAddMode(mode: "none" | "no-ids" | "hang"): void;
+  /** "none": normal. "no-ids": an add is stored but the reply holds no ids. "hang": an add is stored and never answered. A refused add is answered as usual.
+   *  "stored-by-another-send": an earlier, slow send of the same entry is stored just before this one is judged, so this one is refused as already in the record (or, with `signed`, as signed since). */
+  setAddMode(mode: "none" | "no-ids" | "hang" | "stored-by-another-send", signed?: boolean): void;
+  /** After the next add, the record of a case cannot be read (500) while this is true. */
+  setUnreadableAfterAdd(value: boolean): void;
   voidDirect(caseId: string, id: string): void;
   close(): Promise<void>;
 };
 
-/** As the app's MADE_SLACK_MS (src/lib/knob/active.ts). */
-const MADE_SLACK_MS = 15000;
 /** The largest of the knob's time choices (OFFSETS_MIN): without `made`, the press was between `t` and `t` + this. */
 const MAX_OFFSET_MS = 10 * 60000;
 
 export async function startFakeApp(cases: { id: string; label: string }[]): Promise<FakeApp> {
   const records = new Map<string, Entry[]>();
   const active = new Map<string, string | null>();
-  const history: { ot: string; old: string | null; new: string | null; at: number }[] = [];
+  const history: Change[] = [];
   const signed = new Set<string>();
   const posts: Record<string, unknown>[] = [];
   const gets: string[] = [];
@@ -49,25 +50,15 @@ export async function startFakeApp(cases: { id: string; label: string }[]): Prom
   let down = false;
   let addRefusal: { error: string; status: number } | null = null;
   let delay = 0;
-  let addMode: "none" | "no-ids" | "hang" = "none";
+  let addMode: "none" | "no-ids" | "hang" | "stored-by-another-send" = "none";
+  let signedAfter = false;
+  let unreadableAfterAdd = false;
+  let unreadable = false;
   const id = () => randomBytes(4).toString("hex");
   const known = (c: string) => cases.some((item) => item.id === c);
-  /** The app's rule (madeWhileActive): was `c` the active case of `ot` when the press, somewhere from `earliest` to `latest`, happened? */
-  const madeWhileActive = (ot: string, c: string, earliest: number, latest: number): boolean => {
-    if (!Number.isFinite(earliest) || !Number.isFinite(latest)) return false;
-    const lines = history.filter((line) => line.ot === ot);
-    let open: number | null = null;
-    for (const line of lines) {
-      if (open !== null) {
-        if (line.old === c && line.at >= open && open - MADE_SLACK_MS <= earliest && latest <= line.at + MADE_SLACK_MS) return true;
-        open = null;
-      }
-      if (line.new === c) open = line.at;
-    }
-    if (active.get(ot) !== c) return false;
-    if (open !== null) return latest >= open - MADE_SLACK_MS;
-    return lines.length === 0 || latest >= lines[lines.length - 1]!.at - MADE_SLACK_MS;
-  };
+  /** The app's own rule (the real wasActive, bundled from src/lib/knob/late-rule.ts): was `c` the active case of `ot` when the press, somewhere from `earliest` to `latest`, happened? */
+  const madeWhileActive = (ot: string, c: string, earliest: number, latest: number): boolean =>
+    wasActive(history.filter((line) => line.ot === ot), c, active.get(ot) === c, earliest, latest, Date.now());
   const standing = (list: Entry[]) => { const cancelled = new Set(list.flatMap((e) => (e.voids ? [e.voids] : []))); return list.filter((e) => !e.voids && !cancelled.has(e.id)); };
 
   const handle = (req: import("node:http").IncomingMessage, res: import("node:http").ServerResponse) => {
@@ -93,6 +84,7 @@ export async function startFakeApp(cases: { id: string; label: string }[]): Prom
         const c = url.searchParams.get("caseId") ?? "";
         if (!c) { send(400, { error: "Give the case to read." }); return; }
         if (!known(c)) { send(404, { error: "That case is not known." }); return; }
+        if (unreadable) { send(500, { error: "The record could not be saved just now. Please try again." }); return; }
         send(200, { record: { entries: records.get(c) ?? [] }, now: new Date().toISOString() });
         return;
       }
@@ -133,15 +125,23 @@ export async function startFakeApp(cases: { id: string; label: string }[]): Prom
           if (!raw.every(passes)) { send(409, { error: "case_closed" }); return; }
           if (signed.has(c)) { send(409, { error: "record_signed" }); return; }
           const seen = new Set(list.flatMap((e) => (e.from ? [e.from] : [])));
-          for (const r of raw) if (typeof r.from === "string" && seen.has(r.from)) { send(409, { error: "That knob entry is already in the record." }); return; }
+          const inRequest = new Set<string>();
+          for (const r of raw) {
+            if (typeof r.from !== "string") continue;
+            if (seen.has(r.from) || inRequest.has(thingOf(r.from, r))) { send(409, { error: "That knob entry is already in the record." }); return; }
+            inRequest.add(thingOf(r.from, r));
+          }
           // The app's own cleaning (the real cleanEntry, bundled from src/lib/anaes-record/model.ts), as the real route applies it.
           const made = raw.map((r) => ({ ...cleanEntry(r), id: id(), made_at: new Date().toISOString(), by }) as Entry);
           records.set(c, [...list, ...made]);
+          if (unreadableAfterAdd) unreadable = true;
           if (addMode === "hang") return;
+          if (addMode === "stored-by-another-send") { if (signedAfter) signed.add(c); send(409, { error: signedAfter ? "record_signed" : "That knob entry is already in the record." }); return; }
           send(200, { record: { entries: records.get(c) }, ids: addMode === "no-ids" ? [] : made.map((m) => m.id) });
           return;
         }
         if (body.action === "void") {
+          if (signed.has(c)) { send(409, { error: "The record was signed by Dr Signer. Reopen it to change it." }); return; }
           const ids = (body.ids ?? [body.id]) as string[];
           const live = standing(list);
           const cancels: Entry[] = [];
@@ -179,7 +179,8 @@ export async function startFakeApp(cases: { id: string; label: string }[]): Prom
     setDown: (value) => { down = value; },
     setDelay: (ms) => { delay = ms; },
     wipe: (c) => { records.set(c, []); },
-    setAddMode: (mode) => { addMode = mode; },
+    setAddMode: (mode, signed = false) => { addMode = mode; signedAfter = signed; },
+    setUnreadableAfterAdd: (value) => { unreadableAfterAdd = value; if (!value) unreadable = false; },
     voidDirect(c, target) {
       const list = records.get(c) ?? [];
       const hit = list.find((e) => e.id === target)!;

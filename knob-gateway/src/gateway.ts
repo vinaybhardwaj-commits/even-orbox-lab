@@ -15,8 +15,9 @@ const HELLO_WITHIN_MS = 5000;
 const CASE_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$/;
 /** The `from` of an entry: "knob:<device>:<seq>", at most 60 characters (the record keeps 60). */
 export const fromOf = (device: string, seq: number) => `knob:${device}:${seq}`;
-/** The only fields of an entry the gateway passes on: what the app's `cleanEntry` reads (t and from are set by the gateway). Values must be text or numbers. */
-const COPIED = ["group", "entry", "name", "dose", "unit", "mode", "status", "volume_ml", "units", "site", "text"] as const;
+/** The only fields of an entry the gateway passes on: what the app's `cleanEntry` reads (t and from are set by the gateway). Values must be text or numbers.
+ *  It must hold every field a menu body can hold: src/lib/knob/every-item.test.mjs of the app reads this line and checks it. */
+const COPIED = ["group", "entry", "name", "dose", "unit", "route", "mode", "status", "volume_ml", "units", "site", "text"] as const;
 /** The fields compared when a seq comes again: does the entry on record equal the entry now sent? */
 const COMPARED = ["group", "entry", "name", "dose", "unit", "volume_ml", "units", "mode", "status", "t"] as const;
 const sha = (text: string) => createHash("sha256").update(text, "utf8").digest("hex");
@@ -26,6 +27,8 @@ export const CASE_CLOSED = "case_closed";
 /** The app's error for an entry on a signed record. Knob software that sends `off` knows the word; older software would print it, so it gets the sentence. */
 export const RECORD_SIGNED = "record_signed";
 const SIGNED_LINE = "The record is signed, so nothing was stored.";
+/** The refusal of a cancel in words for the knob: the app's sentence for a signed record names the signer. */
+const undoLine = (e: AppError): string => (e.status === 409 && e.message.startsWith("The record was signed") ? "The record is signed, so nothing was cancelled." : e.message);
 /** The largest `off`: how many minutes before the press the stated time of an event may be. */
 const MAX_OFF = 60;
 /** A knob may void its own last entry from the previous case for this long after the store. */
@@ -208,11 +211,15 @@ export function createGateway(config: Config, options: Options = {}): Gateway {
         // ... and neither is a seq the records already hold on another case, even with the state lost.
         const elsewhere = (await seenSeqs()).get(device)?.get(seq);
         if (elsewhere !== undefined && elsewhere !== caseId) return reused();
-        const record = await app.record(caseId);
-        // The same `from`, cancelled or not, means this entry was written once already: report it and write nothing (if it is the same entry).
-        const held = record.entries.filter((item) => item.from === from && !item.voids);
-        if (held.length) {
-          if (held.length !== items.length || held.some((item, i) => cleaned[i] === null || !matches(item as unknown as Record<string, unknown>, cleaned[i]!))) return reused();
+        // The same `from`, cancelled or not, means this entry was written once already: report it and write nothing (if it is the same entry; "other" when it is not).
+        const onRecord = (entries: AppEntry[]): AppEntry[] | "other" | null => {
+          const held = entries.filter((item) => item.from === from && !item.voids);
+          if (!held.length) return null;
+          return held.length !== items.length || held.some((item, i) => cleaned[i] === null || !matches(item as unknown as Record<string, unknown>, cleaned[i]!)) ? "other" : held;
+        };
+        const held = onRecord((await app.record(caseId)).entries);
+        if (held === "other") return reused();
+        if (held) {
           const ids = held.map((item) => item.id);
           await keep(device, seq, caseId, { caseId, t, h, ids, ...(known?.at !== undefined ? { at: known.at } : {}) }, false);
           log({ ev: "entry", device, seq, case: caseId, ok: true, dup: true });
@@ -226,11 +233,14 @@ export function createGateway(config: Config, options: Options = {}): Gateway {
         try {
           done = await app.add(caseId, `Knob ${device}`, body.shape === "entry" ? { entry: sent[0] } : { entries: sent }, ot, made);
         } catch (error) {
-          if (!(error instanceof AppError) || error.status !== 0) throw error;
-          // The answer never came (timeout, dropped connection): the app may have written the entry. Look for its `from` before telling the device to retry.
+          if (!(error instanceof AppError) || (error.status !== 0 && error.status !== 409)) throw error;
+          // The answer never came (timeout, dropped connection): the app may have written the entry. A refusal (409) can also come after an earlier, slow send of the same entry was
+          // stored in the meantime. A wrong "no" would make a person enter it again, so look for its `from` once more before the device gets an answer.
           const after = await app.record(caseId).catch(() => null);
-          const found = after?.entries.filter((item) => item.from === from && !item.voids) ?? [];
-          if (found.length !== sent.length) throw error;
+          if (!after && error.status === 409) throw new AppError("The entry could not be checked just now. Try again.", 0, true);
+          const found = after ? onRecord(after.entries) : null;
+          if (found === "other") return reused();
+          if (!found) throw error;
           done = { ids: found.map((item) => item.id), entries: found };
           log({ ev: "entry", device, seq, case: caseId, recovered: true });
         }
@@ -318,7 +328,7 @@ export function createGateway(config: Config, options: Options = {}): Gateway {
     } catch (error) {
       const e = error instanceof AppError ? error : new AppError("The entry could not be cancelled just now. Try again.", 0, true);
       log({ ev: "undo", device, seq, ok: false, status: e.status });
-      return fail(e.message, e.transient);
+      return fail(undoLine(e), e.transient);
     }
   }
 

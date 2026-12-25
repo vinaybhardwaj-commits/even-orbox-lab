@@ -8,7 +8,7 @@ import { DEVICE, login, OT, plainConfig, startGateway } from "./helpers.js";
 const url = process.env.KNOB_GW_APP_URL;
 const caseId = process.env.KNOB_GW_CASE ?? "sim-lap-chole";
 
-describe("integration against the app", { skip: !url }, () => {
+describe("integration against the app", { skip: url ? false : "NOT RUN: set KNOB_GW_APP_URL to a test app (README, Tests)" }, () => {
   it("add, pair, duplicate, undo, replay-after-undo, wrong case and the allow-list on the real record route", async () => {
     const app = createAppClient(url!);
     // the OR Box sets the active case of the knob's OT on the real app (a test server)

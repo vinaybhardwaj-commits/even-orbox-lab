@@ -1,7 +1,7 @@
 // Late knob entries at the record route: filed in the case they were made for while it is unsigned, never in another. Run: node --test src/lib/knob/late.test.mjs
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createJiti } from "jiti";
@@ -104,8 +104,8 @@ test("without `made`, active case: a `t` up to 10 minutes before the start is st
 test("without `made`, closed case: stored only when `t` + 10 minutes is not after the end (with the slack)", async () => {
   world(Y, [line(0, null, X), line(20, X, Y)]);
   const at = (ms) => new Date(T0 + ms).toISOString();
-  assert.equal((await answer(knob(X, { entry: ev(at(10 * 60000 + 15000)) })))[0], 200);
-  assert.equal((await answer(knob(X, { entry: ev(at(10 * 60000 + 15001)) })))[1], "case_closed");
+  assert.equal((await answer(knob(X, { entry: ev(at(10 * 60000 + 3000)) })))[0], 200);
+  assert.equal((await answer(knob(X, { entry: ev(at(10 * 60000 + 3001)) })))[1], "case_closed");
   assert.equal((await answer(knob(X, { entry: ev(iso(19)) })))[1], "case_closed");
 });
 
@@ -153,6 +153,42 @@ test("a record signed between the check and the write also answers record_signed
     assert.deepEqual([code, error], [409, "record_signed"]);
   } finally { JSON.parse = realParse; }
   await unsign(X);
+});
+
+test("one entry sent several times at once is stored once; different ones sent at once are all stored; a refusal does not block the next", async () => {
+  world(X, [line(10, null, X)]);
+  const from = "knob:k1:700";
+  const same = await Promise.all(Array.from({ length: 6 }, () => answer(knob(X, { made: iso(15), entry: ev(iso(15), from) }))));
+  assert.deepEqual(same.map(([code]) => code).sort(), [200, 409, 409, 409, 409, 409]);
+  assert.equal((await entries(X)).filter((e) => e.from === from).length, 1);
+  const four = [701, 702, 703, 704].map((n) => `knob:k1:${n}`);
+  const codes = await Promise.all(four.map((f) => answer(knob(X, { made: iso(15), entry: ev(iso(15), f) }))));
+  assert.deepEqual(codes.map(([code]) => code), [200, 200, 200, 200]);
+  assert.deepEqual((await entries(X)).filter((e) => four.includes(e.from)).map((e) => e.from).sort(), four);
+  const [unknown, next] = await Promise.all([answer(knob("no-such-case", { made: iso(15), entry: ev(iso(15)) })), answer(knob(X, { made: iso(15), entry: ev(iso(15)) }))]);
+  assert.deepEqual([unknown[0], next[0]], [404, 200]);
+});
+
+test("a press just after a direct switch to the next patient does not get into the old case", async () => {
+  world(Y, XY);
+  const at = (ms) => new Date(T0 + 20 * 60000 + ms).toISOString();
+  assert.equal((await answer(knob(X, { made: at(2000), entry: ev(at(2000)) })))[0], 200, "2 s: a difference between the clocks");
+  for (const ms of [4000, 12000]) assert.deepEqual((await answer(knob(X, { made: at(ms), entry: ev(at(ms)) }))).slice(0, 2), [409, "case_closed"], `${ms} ms`);
+});
+
+test("the history cannot be read: the case on the table takes its entry, another case gives 500, so the knob keeps the entry and tries again", async () => {
+  world(X, []);
+  const path = join(root, "knob-active-audit.jsonl");
+  rmSync(path);
+  mkdirSync(path);
+  try {
+    assert.equal((await answer(knob(X, { made: iso(15), entry: ev(iso(15)) })))[0], 200);
+    const n = (await entries(Y)).length;
+    const [code, error] = await answer(knob(Y, { made: iso(15), entry: ev(iso(15)) }));
+    assert.equal(code, 500);
+    assert.match(error, /try again/);
+    assert.equal((await entries(Y)).length, n);
+  } finally { rmSync(path, { recursive: true }); }
 });
 
 test("tablet adds, knob voids and tablet voids are as before; a person's add to a signed record keeps the sentence with the name", async () => {

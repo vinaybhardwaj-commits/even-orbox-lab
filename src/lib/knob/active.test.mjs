@@ -1,17 +1,26 @@
-// madeWhileActive (active.ts): was the case active for the OT when the knob was pressed? Run: node --test src/lib/knob/active.test.mjs
+// madeWhileActive (active.ts, with the rule in late-rule.ts): was the case active for the OT when the knob was pressed? Run: node --test src/lib/knob/active.test.mjs
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import fsp from "node:fs/promises";
+import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createJiti } from "jiti";
 
+// The second write of setActive (the case file) fails while this is true. Patched before the module is loaded, because the loader keeps the functions it finds then.
+let diskFull = false;
+const realRename = fsp.rename;
+fsp.rename = async (...args) => { if (diskFull) throw new Error("the disk is full"); return realRename(...args); };
+syncBuiltinESMExports();
+
 const jiti = createJiti(import.meta.url, { alias: { "@": `${process.cwd()}/src` }, interopDefault: true });
 const A = await jiti.import(`${process.cwd()}/src/lib/knob/active.ts`);
+const R = await jiti.import(`${process.cwd()}/src/lib/knob/late-rule.ts`);
 
 const T0 = Date.parse("2026-12-25T06:00:00.000Z");
 const at = (min) => T0 + min * 60000;
-const SLACK = A.MADE_SLACK_MS;
+const SLACK = R.MADE_SLACK_MS;
 const line = (min, old, next, ot = "OT3") => JSON.stringify({ ev: "active-set", ot, old, new: next, at: new Date(at(min)).toISOString() });
 /** A store dir with these active cases and these history lines (null: no history file). */
 function store(active, lines) {
@@ -25,8 +34,8 @@ const made = (caseId, earliest, latest = earliest, ot = "OT3") => A.madeWhileAct
 // X from minute 10 to minute 20, then Y (still active).
 const XY = [line(10, null, "X"), line(20, "X", "Y")];
 
-test("closed interval: before, inside, after, and both slack edges (15000 ms in, 15001 ms out)", async () => {
-  store({ OT3: "Y" }, XY);
+test("closed interval next to no active case: before, inside, after, and both slack edges (15000 ms in, 15001 ms out)", async () => {
+  store({}, [line(10, null, "X"), line(20, "X", null)]);
   assert.equal(SLACK, 15000);
   assert.equal(await made("X", at(15)), true);
   assert.equal(await made("X", at(5)), false);
@@ -39,8 +48,50 @@ test("closed interval: before, inside, after, and both slack edges (15000 ms in,
   assert.equal(await made("X", at(15), at(15), "OT2"), false, "another OT");
 });
 
-test("open interval: counts for the case that is active now, from its start on", async () => {
+test("next to another case the slack is 3 s, so a press that may belong to the next patient stays out", async () => {
+  assert.equal(R.SWITCH_SLACK_MS, 3000);
+  // a direct switch, X to Y
   store({ OT3: "Y" }, XY);
+  assert.equal(await made("X", at(20) + 3000), true);
+  assert.equal(await made("X", at(20) + 3001), false);
+  assert.equal(await made("Y", at(20) - 3000), true);
+  assert.equal(await made("Y", at(20) - 3001), false);
+  store({}, [...XY, line(30, "Y", null)]); // the same for Y as a closed interval
+  assert.equal(await made("Y", at(20) - 3000), true);
+  assert.equal(await made("Y", at(20) - 3001), false);
+  // X cleared, and Y set 5 s later: never more than 3 s into Y, and never more than 3 s before the end of X
+  const five = 5000 / 60000;
+  store({ OT3: "Y" }, [line(10, null, "X"), line(20, "X", null), line(20 + five, null, "Y")]);
+  assert.equal(await made("X", at(20) + 8000), true);
+  assert.equal(await made("X", at(20) + 8001), false);
+  assert.equal(await made("Y", at(20) - 3000), true);
+  assert.equal(await made("Y", at(20) - 3001), false);
+  // a longer gap than the slack: the full 15 s on both sides
+  store({ OT3: "Y" }, [line(10, null, "X"), line(20, "X", null), line(21, null, "Y")]);
+  assert.equal(await made("X", at(20) + 15000), true);
+  assert.equal(await made("X", at(20) + 15001), false);
+  assert.equal(await made("Y", at(21) - 15000), true);
+  assert.equal(await made("Y", at(21) - 15001), false);
+  // the same case comes back a little later: nobody else was on the table
+  store({ OT3: "X" }, [line(10, null, "X"), line(20, "X", null), line(20 + five, null, "X")]);
+  for (const ms of [1, 3001, 4999, 8001]) assert.equal(await made("X", at(20) + ms), true, `between the two: ${ms}`);
+  // a line that cannot be read, or another case whose other line was lost, may hide another patient right there
+  store({}, [line(10, null, "X"), line(20, "X", null), "damaged"]);
+  assert.equal(await made("X", at(20) + 3000), true);
+  assert.equal(await made("X", at(20) + 3001), false);
+  store({}, ["damaged", line(10, null, "X"), line(20, "X", null)]);
+  assert.equal(await made("X", at(10) - 3000), true);
+  assert.equal(await made("X", at(10) - 3001), false);
+  store({}, [line(10, null, "X"), line(20, "X", null), line(40, "Y", null)]); // the start of Y was lost
+  assert.equal(await made("X", at(20) + 3000), true);
+  assert.equal(await made("X", at(20) + 3001), false);
+  store({ OT3: "X" }, [line(5, null, "Y"), line(10, null, "X")]); // the end of Y was lost
+  assert.equal(await made("X", at(10) - 3000), true);
+  assert.equal(await made("X", at(10) - 3001), false);
+});
+
+test("open interval: counts for the case that is active now, from its start on", async () => {
+  store({ OT3: "Y" }, [line(20, null, "Y")]);
   assert.equal(await made("Y", at(20) - 15000), true);
   assert.equal(await made("Y", at(20) - 15001), false);
   assert.equal(await made("Y", at(500)), true);
@@ -90,14 +141,15 @@ test("history missing: the active case takes a press from the last readable line
   assert.equal(await made("X", at(0)), false);
   // the app stopped between the two writes: the last line of OT3 is Y's, X is active
   store({ OT3: "X" }, [line(10, null, "Y"), line(50, null, "Z", "OT1")]);
-  assert.equal(await made("X", at(10) - 15000), true);
-  assert.equal(await made("X", at(10) - 15001), false);
+  assert.equal(await made("X", at(10) - 3000), true);
+  assert.equal(await made("X", at(10) - 3001), false);
   assert.equal(await made("Y", at(30)), false, "Y is not active now and no line ended its interval");
   // X was active before, and the line of its second opening was lost: a press while Y was active stays out, a press after the last known change gets in
   store({ OT3: "X" }, [...XY, line(30, "Y", null)]);
   assert.equal(await made("X", at(15)), true);
   assert.equal(await made("X", at(25)), false, "while Y was active");
-  assert.equal(await made("X", at(30) - 15001), false);
+  assert.equal(await made("X", at(30) - 3001), false);
+  assert.equal(await made("X", at(30) - 3000), true);
   assert.equal(await made("X", at(40)), true);
 });
 
@@ -124,8 +176,8 @@ test("unknown press time (10 minutes wide): inside yes; straddling the end no; s
   assert.equal(await wide("X", 125), false, "straddles the end");
   assert.equal(await wide("X", 95), false, "straddles the start of a closed interval");
   assert.equal(await wide("Y", 125), true, "straddles the start of the open interval");
-  assert.equal(await made("Y", at(120) - 15000, at(130) - 15000), true);
-  assert.equal(await made("Y", at(120) - 15001, at(130) - 15001), false);
+  assert.equal(await made("Y", at(120) - 3000, at(130) - 3000), true);
+  assert.equal(await made("Y", at(120) - 3001, at(130) - 3001), false);
   assert.equal(await wide("X", 50), false, "wholly before");
   assert.equal(await wide("X", 150), false, "wholly after");
 });
@@ -135,10 +187,14 @@ test("a time that is not finite is refused", async () => {
   for (const [a, b] of [[NaN, at(1)], [at(1), NaN], [-Infinity, at(1)], [at(1), Infinity]]) assert.equal(await made("X", a, b), false);
 });
 
-test("a history file that is there but cannot be read throws; the queue goes on", async () => {
+test("a history file that is there but cannot be read: the case on the table still takes its entries, any other case throws, no case can be set; the queue goes on", async () => {
   const root = store({ OT3: "X" }, null);
   mkdirSync(join(root, "knob-active-audit.jsonl")); // reading a directory fails with EISDIR
-  await assert.rejects(made("X", at(0)), /history/);
+  assert.equal(await made("X", at(0)), true);
+  assert.equal(await made("X", NaN), false);
+  await assert.rejects(made("Y", at(0)), /history/);
+  await assert.rejects(A.setActive("OT3", "Y"));
+  assert.equal(await A.activeOf("OT3"), "X", "without its history line a change does not happen");
   rmSync(join(root, "knob-active-audit.jsonl"), { recursive: true });
   await A.setActive("OT3", "Y");
   assert.equal(await made("Y", Date.now()), true);
@@ -151,6 +207,43 @@ test("a setActive that fails does not block the next question", async () => {
   await assert.rejects(failed);
   writeFileSync(join(root, "knob-active-cases.json"), JSON.stringify({ OT3: "X" }));
   assert.equal(await made("X", at(0)), true);
+});
+
+test("the history is written first: when the case file cannot be written, the old case stays active and the history already ends it", async () => {
+  store({}, null);
+  await A.setActive("OT3", "X");
+  const t = Date.now();
+  diskFull = true;
+  try { await assert.rejects(A.setActive("OT3", "Y"), /disk is full/); } finally { diskFull = false; }
+  assert.equal(await A.activeOf("OT3"), "X");
+  assert.equal(await made("Y", Date.now()), false, "Y never became the active case");
+  assert.equal(await made("X", t), true, "made before the change that failed");
+  assert.equal(await made("X", Date.now() + 60000), true, "X is still on the table, so it is not locked out");
+});
+
+test("a line that was cut short (power lost in the middle of a write) does not take the next line with it", async () => {
+  const root = store({ OT3: "X" }, [line(10, null, "X")]);
+  const path = join(root, "knob-active-audit.jsonl");
+  writeFileSync(path, `${line(10, null, "X")}\n${line(20, "X", null).slice(0, 30)}`);
+  await A.setActive("OT3", "Y");
+  const lines = readFileSync(path, "utf8").split("\n").filter(Boolean);
+  assert.equal(lines.length, 3);
+  assert.equal(R.changeOf(lines[1]), null);
+  assert.equal(R.changeOf(lines[2]).new, "Y");
+  assert.equal(await made("Y", Date.now()), true);
+});
+
+test("the clock of the server was put back: the case on the table is not locked out, and a press from well before now stays out", async () => {
+  const now = Date.now();
+  const soon = (now + 3600000 - T0) / 60000; // its opening line is one hour in the future
+  store({ OT3: "X" }, [line(soon, null, "X")]);
+  assert.equal(await made("X", now), true);
+  assert.equal(await made("X", now - 14000), true);
+  assert.equal(await made("X", now - 16000 - 1000), false);
+  store({ OT3: "X" }, [line(soon, null, "Y")]); // the last known line is one hour in the future
+  assert.equal(await made("X", now), true);
+  assert.equal(await made("X", now - 2000), true);
+  assert.equal(await made("X", now - 5000), false);
 });
 
 test("a setActive in progress: the question waits for both of its writes", async () => {
