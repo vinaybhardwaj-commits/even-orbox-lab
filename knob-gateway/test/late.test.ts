@@ -322,6 +322,37 @@ describe("late entries: the app decides", () => {
     assert.equal(app.entries("case-a").filter((e) => e.voids).length, 1);
   });
 
+  it("a record that does not show the entry: ok while the case is open (started over), not when it is closed (an empty store proves nothing)", async () => {
+    const k = await storedOne();
+    app.wipe("case-a");
+    assert.deepEqual(await k.undo(), done);
+    k.gone();
+    assert.deepEqual(await k.undo(), { ok: false, error: "case_closed", retry: undefined });
+    assert.equal(voidPosts(), 0);
+  });
+
+  /** The record was started over and holds the entry of the knob again, under another id than the gateway remembers. */
+  async function storedAgain() {
+    const k = await storedOne();
+    app.wipe("case-a");
+    const r = await fetch(`${app.url}/api/anaes-record`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ caseId: "case-a", action: "add", by: `Knob ${DEVICE}`, ot: OT, made: t0, entry: { t: t0, ...body().entry, from: `knob:${DEVICE}:1` } }) });
+    assert.equal(r.status, 200);
+    assert.notEqual(stored(1)[0]!.id, k.ids[0]);
+    return k;
+  }
+  it("stored again under another id, the case closed: it stands, so the cancel is refused", async () => {
+    const k = await storedAgain();
+    k.gone();
+    assert.deepEqual(await k.undo(), { ok: false, error: "case_closed", retry: undefined });
+    assert.equal(voidPosts(), 0);
+  });
+  it("stored again under another id, the case open: the cancel takes the one that stands", async () => {
+    const k = await storedAgain();
+    const id = stored(1)[0]!.id;
+    assert.deepEqual(await k.undo(), done);
+    assert.deepEqual(app.entries("case-a").flatMap((e) => (e.voids ? [e.voids] : [])), [id]);
+  });
+
   it("the route of a drug is passed on", async () => {
     const d = await dev();
     assert.equal((await ent(d, 1, { off: 0, body: { entry: { group: "drug", entry: "opioid", name: "Fentanyl", dose: 50, unit: "mcg", route: "iv", mode: "bolus" } } })).ok, true);
